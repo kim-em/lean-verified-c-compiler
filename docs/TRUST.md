@@ -30,8 +30,8 @@ and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
 `Open.lean`, the first target instance), the intake's acceptance
-predicates (`Frontend/`: `Slice1`, `Typed1`, `Bounds1`, `Names1`,
-`Scoped1`), the object interface (`Target/X64/Obj.lean`: `Object`,
+predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
+`Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
@@ -203,10 +203,10 @@ yet; these places hard-code x86-64 where a target parameter would fit:
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
   System V layouts assumed in `C/Value.lean`'s documentation;
-- the acceptance predicates: `Slice1` (sizes from
+- the acceptance predicates: `Slice` (sizes from
   `x86_64_linux.intLayout`, `objSize`, `objAlign` and `subobject` at
-  `x86_64_linux`, `targetName`), `Typed1` (`T := x86_64_linux`, the
-  integer conversions), `Bounds1` (`objSize` at `x86_64_linux`; the
+  `x86_64_linux`, `targetName`), `Typed` (`T := x86_64_linux`, the
+  integer conversions), `Bounds` (`objSize` at `x86_64_linux`; the
   `2 ^ 47` rationale);
 - the spike's `Spike/Lang.lean` and `Spike/Mem.lean`, still in the
   specification for `Event`, `Access` and the pointer representation.
@@ -230,16 +230,16 @@ the same semantics.
 unit satisfying `Accepted`, under a unit tag the asm library accepts. The
 proved form is `TotalIntakeStatement compileObj`, with
 `TotalIntakeStatement compile := TotalStatement compile (fun p => Intake p
-∧ Bounds1 p ∧ Names1 p)`: the frontend intake, plus two decidable source predicates
+∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds1` (six parameters per function and call, objects below
-`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names1` (symbols are ASCII identifiers,
+`Frontend.Bounds` (six parameters per function and call, objects below
+`2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
 entities of a unit share a symbol). Both are trusted: a weaker
 predicate would make the theorem stronger, a stronger one would leave
 programs out unnoticed, so they are written to be read, tested
-(`tests/lean/Slice1Tests.lean`, `names1_*`, `bounds1_*`) and
+(`tests/lean/IntakeTests.lean`, `names_*`, `bounds_*`) and
 mutation-checked. `lower` rejects a unit failing either, with their
 reasons (`Compile/Lower.lean`, `sourceRejections`), through the intake's
 one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
@@ -248,15 +248,15 @@ calls too and which accepts exactly the units of
 
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
-WellTyped x86_64_linux p ∧ InSlice1 p ∧ Bounds1 p ∧ Names1 p)` states it
+WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
 **not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
-InSlice1 ∧ Bounds1 ∧ Names1 → Typed1 ∧ Scoped1`, with which it follows
-from `TotalIntakeStatement`. The one conjunct of `Typed1` the judgement
+InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
+from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds1`'s (`bounds1.align`). A further
-gap is known and filed: `Slice1` checks the declarations its own
-references reach, `Typed1` those of `C.usedSyms`.
+nothing of alignments), is now `Bounds`'s (`bounds.align`). A further
+gap is known and filed: `Slice` checks the declarations its own
+references reach, `Typed` those of `C.usedSyms`.
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
 1). The theorems are about the semantics of the AST they are given, but
@@ -264,7 +264,7 @@ that AST stands for a C program only if it satisfies the constraints the
 frontend checks: for `switch`, that the controlling expression is
 promoted (6.8.4.2p5), that `case` and `default` labels are only inside a
 `switch` (6.8.1p2), and that no two `case` values of one `switch` are
-equal and there is at most one `default` (6.8.4.2p3). `Typed1` checks only
+equal and there is at most one `default` (6.8.4.2p3). `Typed` checks only
 that every `case` value is a value of the controlling type; a hand-built
 AST with a stray `case`, duplicate labels or an unpromoted `unsigned
 char` controller passes `Compile.sourceCheck` and `Compile.compileUnit`,
@@ -272,9 +272,9 @@ and is compiled correctly with respect to the semantics' rules
 (`selectCase` takes the first match), but those rules then describe no C
 program. The driver runs the frontend's checker
 (`CFrontend.Check.checkWellTyped`) on every unit before the intake
-(`Driver.frontendSlice1`); any other caller of `sourceCheck` or
+(`Driver.frontendSlice`); any other caller of `sourceCheck` or
 `compileUnit` must do the same. (TODO, issue #72: check these
-constraints in `Typed1` itself, so the API boundary enforces them.)
+constraints in `Typed` itself, so the API boundary enforces them.)
 
 ## 1. Lean
 
@@ -602,7 +602,7 @@ its boundary assumes of the other code in the process:
   asks nothing of an unused header declaration (it would otherwise make
   the main theorems vacuous for any unit including one with seven
   parameters). Slice 1 calls only these: function pointers are outside
-  the slice, so a used declaration is called, and `Bounds1` bounds the
+  the slice, so a used declaration is called, and `Bounds` bounds the
   call by six arguments. `iface_two_units`, `iface_seven_params`
   (`Target/OpenTests.lean`).
 - **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;

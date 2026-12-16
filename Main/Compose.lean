@@ -43,7 +43,7 @@ startup otherwise, which permits every behaviour (`refines_of_ub`).
 
 The compiler's checks between passes (`Compile.checkLowered`,
 `Compile.checkLinearised`) give the premises the lanes' lemmas take:
-`Typed1` and `Scoped1` of each unit (`Lower.correct`, `C.progress1`),
+`Typed` and `Scoped` of each unit (`Lower.correct`, `C.progress`),
 `Lc.Ok` of each lowered unit (`Linearise.correct`, `Linearise.ok`,
 `Linearise.freshAllocs`), `ShapeExtra` and `progExtra` of each
 linearised unit (`shapeExtra_of_pipeline`, `progOk_of_pipeline`). The
@@ -66,9 +66,9 @@ theorems' statements (`VerifiedCCSpec/Correctness.lean`) are proved from any
 `Chain` (`Chain.refines`, `Chain.noStuck`), and totality from the lanes'
 totality lemmas (`total_of_passes`). `Main/Start.lean` splits
 `bridge_init` in three pieces and proves it from them. Source progress is
-`C.progress1_units` (lane A), which discharges `ProgressStatement`
+`C.progress_units` (lane A), which discharges `ProgressStatement`
 (`ProgressStatement.of_units`) once it is restated for the open semantics
-with the trace (`Progress1Units`). None of this is in the trusted base:
+with the trace (`ProgressUnits`). None of this is in the trusted base:
 it is proofs, from hypotheses.
 -/
 
@@ -79,14 +79,14 @@ open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR
 /-! ## The pipeline of a list of units -/
 
 /-- The units `units` lower to `lcs`, pass the checks after lowering
-(`Typed1`, `Scoped1`, `Lc.Ok`) and after linearisation (`ShapeExtra`,
+(`Typed`, `Scoped`, `Lc.Ok`) and after linearisation (`ShapeExtra`,
 `progExtra`), and emission of the selected linearisations gives `objs`:
 what `compileUnit` does, pass by pass. -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
     (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.select (linearise p.2)) X64.spillAll) = .ok objs ∧
     units.length = lcs.length ∧
-    (∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
+    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
     ∀ U ∈ lcs, X64.Select.ShapeExtra (linearise U) ∧ progExtra (linearise U) = true
 
 theorem pipeline_of_compile :
@@ -399,7 +399,7 @@ and selection keep all three); every external function a selected unit
 declares and no unit defines (`Lower.unit`'s `decls`, `sigOf?` of its
 type) is in `Open.extOf` with the declaration's widths (`abiSig` and
 `sigOf?` agree on the slice's types; every used declaration has a
-prototype, `Typed1`); a direct external call has its declaration's widths
+prototype, `Typed`); a direct external call has its declaration's widths
 (emission's `callDeclared`); and the lowered globals, the objects a unit
 defines or declares and uses, satisfy `C.Linked.WF`'s declaration
 consistency. Gives `EmitGaps.entry`, with the functions' placement, and
@@ -420,7 +420,7 @@ hypothesis): the `lower_correct` field of a chain whose `Lc` is `Lc.lts`
 started in `(.wait [] m₀, [])`. -/
 theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
     (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
-    (∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2) →
+    (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) →
     (srcOf units).WF → C.InitMem (srcOf units) m₀ → C.StartupOK (srcOf units) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcOf units) E) (.wait [] m₀, []) :=
   Proof.Lower.chain_form Proof.Lower.correct
@@ -459,7 +459,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
 
 /-! ## Source progress -/
 
-/-- `C.progress1` (lane A), as the composition uses it: no initial state
+/-- `C.progress` (lane A), as the composition uses it: no initial state
 of linked units that pass the intake check has a stuck source
 behaviour. -/
 def ProgressStatement : Prop :=
@@ -467,14 +467,14 @@ def ProgressStatement : Prop :=
     (∀ u ∈ units, Intake u.2) → C.openInit (srcOf units) c₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcOf units) E) c₀ (.stuck tr)
 
-/-- The statement of lane A's `C.progress1_units` (`Proof/Progress/Main.lean`
+/-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`
 on m3-laneA-progress c18724c), for the open semantics with the trace
 (m3-slice c38c71f): from a startup memory, with the empty trace. Lane A's
 theorem is proved for the semantics before the trace was added, at
 `.wait [] m₀`; restated as here when it is ported. -/
-def Progress1Units : Prop :=
+def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (m₀ : C.Mem),
-    (∀ u ∈ units, Frontend.Typed1 u.2) → (∀ u ∈ units, Proof.Progress.Scoped1 u.2) →
+    (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
     C.InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀ → ∀ tr,
     ¬ Behaves (C.openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr)
 
@@ -483,10 +483,10 @@ theorem wrong_no_step {S : C.Linked} {E : C.EnvSpec} {log : List C.Event} {l : O
     ¬ C.Step S E log .wrong l s' := by
   intro h; cases h
 
-/-- **`ProgressStatement` from lane A's `C.progress1_units`.** An initial
+/-- **`ProgressStatement` from lane A's `C.progress_units`.** An initial
 state is a startup memory with the empty trace, where progress applies,
 or undefined behaviour, which is not stuck. -/
-theorem ProgressStatement.of_units (h : Progress1Units) : ProgressStatement := by
+theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
   intro E units c₀ hin ⟨_, hlog, m₀, hm₀, hc⟩ tr hb
   obtain ⟨c, l⟩ := c₀
   cases hlog
@@ -531,7 +531,7 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 
 /-- **Theorem 1 from the lanes' totality lemmas**: `Lower.total` (lane A,
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
-after lowering (`Typed1`, `Scoped1`: the frontend's `WellTyped` is to
+after lowering (`Typed`, `Scoped`: the frontend's `WellTyped` is to
 imply them), `Linearise.ok` (lane B, `Cfg.Ok`), `Select.ok_of_cfgOk` (lane D,
 `Mx.Ok` from `Cfg.Ok` and `ShapeExtra`, which `lin_checks` gives: `Cfg.Ok`
 alone does not give it, a function returning the address of an
@@ -544,7 +544,7 @@ of the linearisation of a lowered unit, from the lowering). -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
     {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
-    (intake : ∀ p, Accepted p → Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p)
+    (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
     (linearise_ok : ∀ q, Lc.Ok q → CfgOk (linearise q))
     (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
@@ -565,7 +565,7 @@ theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
 `MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones. -/
 example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
-    (intake : ∀ p, Accepted p → Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p)
+    (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
     (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
@@ -576,7 +576,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
 
 /-- `total_of_passes`'s premise `lin_checks`, for any totality premise
 that implies the first slice (`Proof.Lower.lin_checks_of_lower`). -/
-theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice1.InSlice1 p) :
+theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice.InSlice p) :
     ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true :=
   fun p q hp hq => Proof.Lower.lin_checks_of_lower (h p hp) hq

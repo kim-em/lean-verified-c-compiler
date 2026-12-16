@@ -87,7 +87,7 @@ import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.LowerTests
-import VerifiedCC.Frontend.Typed1Facts
+import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds

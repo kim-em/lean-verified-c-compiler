@@ -43,10 +43,10 @@ theorem constVal_ofInt {w : Bits} {s : Bool} {v : Int} (h : Sty.IntFits w s v) :
     apply Int.bmod_eq_of_le <;> push_cast <;> omega
 
 /-- A value of an integer kind of the slice fits its lowered type. -/
-theorem intFits_of_inRange {k : IntKind} (hk : Slice1.intKindOk k = true) {v : Int}
+theorem intFits_of_inRange {k : IntKind} (hk : Slice.intKindOk k = true) {v : Int}
     (h : C.InRange Target.x86_64_linux k v) : Sty.IntFits (kbits k) (Target.x86_64_linux.isSigned k) v := by
   unfold C.InRange at h
-  cases k <;> simp [Slice1.intKindOk] at hk <;>
+  cases k <;> simp [Slice.intKindOk] at hk <;>
     simp (config := {decide := true}) [Target.intMin, Target.intMax, Target.intWidth, Target.isSigned,
       Target.x86_64_linux, kbits, Sty.IntFits, C.FitsSigned, Bits.n] at h ⊢ <;> omega
 

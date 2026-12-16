@@ -33,7 +33,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 theorem truth_int (m : C.Mem) (z : Int) : C.truth m (.int z) = some (z != 0) := rfl
 

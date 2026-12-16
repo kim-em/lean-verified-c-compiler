@@ -11,7 +11,7 @@ import CFrontend.Frontend
 import CFrontend.Check.Checker
 import CFrontend.Syntax.Print
 import CFrontend.Syntax.Lexer
-import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
 
 /-!
@@ -21,9 +21,9 @@ A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
 (`CFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
-decides (`Compile.sourceCheck`: the first slice, `Slice1.check`, its
-bounds, `Bounds1.check`, its symbol names, `Names1.check`, and the facts
-`Typed1` and `Scoped1`; exactly the accepted set of
+decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
+bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
+`Typed` and `Scoped`; exactly the accepted set of
 `Main.TotalIntakeStatement`, `Main.sourceCheck_ok_iff`), so that
 `-fsyntax-only` accepts exactly what compilation does not reject. Before that, the
 frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
@@ -78,7 +78,7 @@ whatever its scope) or `typeof`.
 
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
-system headers (`Slice1.intake`, `Slice1.prune`), which the frontend's
+system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 `WellTyped` checker must also accept. Flags that only
 change the host compiler's own predefined macros (`-O…`, `-fpie`, ...) do
 not reach the frontend, whose predefined macros are its own
@@ -209,9 +209,9 @@ lean-cc. -/
 def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
   | .rejected rs =>
     "\n".intercalate (rs.toList.map (·.render) ++
-      [s!"lean-cc: {path}: outside the first slice ({rs.size} {if rs.size == 1 then "reason" else "reasons"} above)"])
+      [s!"lean-cc: {path}: outside the slice ({rs.size} {if rs.size == 1 then "reason" else "reasons"} above)"])
   | .internal pass msg =>
-    s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the first slice, docs/COMPLETENESS.md)"
+    s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)"
 
 section ForDecl
 open CFrontend.Syntax
@@ -307,7 +307,7 @@ C17 6.2.7p1 makes two structure or union types of two units compatible
 only if, where one member is declared with an alignment specifier, the
 corresponding member is declared with an equivalent one. The frontend
 keeps only a member's effective alignment (`Ast.Member.align`), which the
-intake requires to be the member type's own (`Slice1.memberOk`), so
+intake requires to be the member type's own (`Slice.memberOk`), so
 `_Alignas(4) int x` and `int x` look alike to the intake and to the link
 check (`C.compMatch`). The driver therefore refuses any alignment
 specifier, or `aligned` attribute, written inside the braces of a
@@ -419,9 +419,9 @@ def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Arra
 
 /-- The rejections of `alignedMemberAt`. -/
 def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit) :
-    Array VerifiedCC.Frontend.Slice1.Rejection :=
+    Array VerifiedCC.Frontend.Slice.Rejection :=
   (alignedMemberAt sys tu).map fun (pos, h) =>
-    { id := "slice1.member-align", loc := some pos,
+    { id := "slice.member-align", loc := some pos,
       message := match h with
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
@@ -451,7 +451,7 @@ asked for. The driver refuses such a build before any step runs
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
-def frontendSlice1 (fo : CFrontend.Options) (path : String)
+def frontendSlice (fo : CFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     IO (Except String Ast.Program) := do
   if let some v ← depEnvSet getEnv then
@@ -462,7 +462,7 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
   -- `elaborateFile`, keeping the files that the preprocessor flags as
-  -- system headers, which the intake needs (`Slice1.prune`).
+  -- system headers, which the intake needs (`Slice.prune`).
   let fo' : CFrontend.Options := { fo with noWarnings := false }
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
@@ -474,7 +474,7 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
     -- whose diagnostics for the range (a duplicate case, say) it would
     -- otherwise meet first.
     if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
-      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the first slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice1.case-range]\nlean-cc: {path}: outside the first slice (1 reason above)"
+      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
@@ -530,9 +530,9 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
   -- the one function both call, so the two cannot drift apart): exactly
-  -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds1 ∧ Names1
+  -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
-  let q := VerifiedCC.Frontend.Slice1.prune r.systemFiles.contains p
+  let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

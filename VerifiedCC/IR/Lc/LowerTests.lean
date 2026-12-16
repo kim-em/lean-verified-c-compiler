@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
-import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Typed
 import CFrontend.Frontend
 
 /-!
@@ -16,13 +16,13 @@ Build-time tests, on C sources parsed and elaborated by the frontend
   the chosen evaluation order (left to right, a call's arguments before
   the call), structured control flow (`loop`, `block`, `exit`), scopes,
   initialisations;
-* the source predicates: a unit outside the first slice or with a
-  function of seven parameters is rejected with its reasons (`Slice1`,
-  `Bounds1`);
-* every program of `tests/slice1/accept` satisfies `Typed1` and lowers
+* the source predicates: a unit outside the slice or with a
+  function of seven parameters is rejected with its reasons (`Slice`,
+  `Bounds`);
+* every program of `tests/intake/accept` satisfies `Typed` and lowers
   to a well-formed unit
   (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
-  program of `tests/slice1/reject` is rejected.
+  program of `tests/intake/reject` is rejected.
 
 Owner: lane A.
 -/
@@ -103,7 +103,7 @@ def bodyTags (src : String) (f : String) : List String :=
     | none => ["no function"]
   | .error e => [e]
 
-/-- The same, for a source outside the first slice that the lowering
+/-- The same, for a source outside the slice that the lowering
 handles: without the source predicates (`Lower.unit`). -/
 def bodyTagsAny (src : String) (f : String) : List String :=
   match parse src with
@@ -238,7 +238,7 @@ System V AMD64 ABI §3.1.2). -/
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
-/- A `const` object (outside the first slice, but lowered): its slot is
+/- A `const` object (outside the slice, but lowered): its slot is
 read-only, as the C semantics' `localKind` makes its block, and its
 initialiser is an `init` (`Mem.Initialise`, which a read-only object
 admits), not a `store`; a `const` parameter's slot is read-only too, and
@@ -279,11 +279,11 @@ interface with the environment; a used one does. -/
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
-#guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice1.jump-init"]
-#guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice1.goto-back"]
+#guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice.jump-init"]
+#guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
-#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice1.goto-reinit"]
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice1.goto-reinit"]
+#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
@@ -292,23 +292,23 @@ leaves the object's padding unset (PR #51 relies on every initialised
 local aggregate having its padding zeroed). -/
 #guard rejections "int f(int n) { switch (n) { default: ; } return n; }" = []
 #guard rejections "int f(int n) { switch (n) { int x = 1; case 1: return x; } return 0; }" =
-  ["slice1.jump-init"]
+  ["slice.jump-init"]
 #guard rejections "int f(int n) { switch (n) { case 1: { int x = 1; return x; } default: ; } return 0; }" = []
 #guard rejections "int f(int n) { switch (n) { { int x = 1; case 1: return x; } } return 0; }" =
-  ["slice1.jump-init"]
+  ["slice.jump-init"]
 #guard rejections "int f(int n) { switch (n) { int x; case 1: x = 1; return x; } return 0; }" = []
 #guard rejections "int f(int n) { int x = 1; switch (n) { case 1: return x; } return 0; }" = []
 
-/- Seven parameters: rejected by `Bounds1`, at the definition and at the
+/- Seven parameters: rejected by `Bounds`, at the definition and at the
 call; six are accepted. -/
 #guard rejections "int g(int a, int b, int c, int d, int e, int f, int h) { return a; }
-  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds1.params", "bounds1.params"]
+  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds.params", "bounds.params"]
 #guard rejections "int g(int a, int b, int c, int d, int e, int f) { return a; }" = []
 
-/-! ### The typing facts `lower` checks (`Typed1.check`)
+/-! ### The typing facts `lower` checks (`Typed.check`)
 
 Each case changes an elaborated program the frontend accepts into one it
-would not produce, which `Typed1.check` (and so `lower`) must refuse. -/
+would not produce, which `Typed.check` (and so `lower`) must refuse. -/
 
 /-- Change the function bodies' outermost statements. -/
 def onBody (f : Ast.Stmt → Ast.Stmt) (p : Ast.Program) : Ast.Program :=
@@ -320,7 +320,7 @@ def onRet (g : Ast.Expr → Ast.Expr) : Ast.Stmt → Ast.Stmt
   | s => s
 
 def typedAfter (src : String) (f : Ast.Program → Ast.Program) : Option Bool :=
-  (parse src).toOption.map fun p => Frontend.Typed1.check (f p)
+  (parse src).toOption.map fun p => Frontend.Typed.check (f p)
 
 def setConst (v : Int) : Ast.Expr → Ast.Expr
   | .mk (.intConst _) ty c l => .mk (.intConst v) ty c l
@@ -364,7 +364,7 @@ def retInner (p : Ast.Program) : Ast.Program :=
 #guard typedAfter "int f(void) { return 7; }"
   (fun p => { p with functions := p.functions.map ({ · with body := none }) ++ p.functions }) = some false
 
-/-! ### The programs of `tests/slice1` -/
+/-! ### The programs of `tests/intake` -/
 
 /-- The C semantics' symbols of a unit (`C.unitSyms`), as references. -/
 def cSyms (p : Ast.Program) : List (String × Bool) :=
@@ -372,8 +372,8 @@ def cSyms (p : Ast.Program) : List (String × Bool) :=
 
 /-- Lower every accepted program (well formed, with the C symbols) and
 reject every rejected one; an exception fails the build. -/
-def checkSlice1 : IO PUnit := do
-  let dir : System.FilePath := "tests/slice1"
+def checkSlice : IO PUnit := do
+  let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
     let files ← (dir / sub).readDir
     let cs := files.filter (·.path.extension == some "c")
@@ -385,11 +385,11 @@ def checkSlice1 : IO PUnit := do
       if (src.splitOn "#include").length > 1 then continue
       -- So is a program the driver refuses on the syntax tree, before the
       -- intake (`Driver.alignedMemberAt`).
-      if (src.splitOn "expect: slice1.member-align").length > 1 then continue
+      if (src.splitOn "expect: slice.member-align").length > 1 then continue
       -- A rejection the driver makes before elaboration is not the
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
-      if !accept && (src.splitOn "expect: slice1.case-range").length > 1 then continue
+      if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
@@ -397,12 +397,12 @@ def checkSlice1 : IO PUnit := do
       | .ok p =>
         match lower p, accept with
         | .ok u, true =>
-          unless Frontend.Typed1 p do throw (IO.userError s!"{f.path}: not Typed1")
+          unless Frontend.Typed p do throw (IO.userError s!"{f.path}: not Typed")
           unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
           unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
             throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
         | .error e, true => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
-        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the first slice")
+        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the slice")
         | .error (.rejected _), false => pure ()
         | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
 
@@ -431,12 +431,12 @@ def nullOf (e : Ast.Expr) : Option String :=
 #guard nullOf readP == some "temp 0"
 #guard nullOf (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0) == some "null"
 
-/-! ### `void` expressions have no value (`Typed1`)
+/-! ### `void` expressions have no value (`Typed`)
 
 A `void` `?:` and a `void` comma lower to no result, and a null pointer
 constant of no result to null; the C semantics gives `?:` and `,` the
 value of the chosen operand (`C.Red.valR`), and keeps a pointer through
-`nullToPointer` (`C.Conv.nullPtr`). So `Typed1` admits a `void` `?:` only
+`nullToPointer` (`C.Conv.nullPtr`). So `Typed` admits a `void` `?:` only
 with `void` operands (C17 6.5.15p3), a `void` comma only with a `void`
 right operand (6.5.17p2), and a null pointer constant only of a value
 (6.3.2.3p3, 6.3.2.2p1). -/
@@ -445,7 +445,7 @@ right operand (6.5.17p2), and a null pointer constant only of a value
 def voidTy : Ast.QualType := .mk .void {} none
 
 /-- A function whose only object is the pointer `p`. -/
-def ctxPv : Frontend.Typed1.Ctx :=
+def ctxPv : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
 
 /-- `(void)p`. -/
@@ -455,35 +455,35 @@ def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue po
 def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
 def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e) intPtrTy .rvalue pos0
 
-def typed (e : Ast.Expr) : Bool := Frontend.Typed1.expr ctxPv e
+def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
 -- `p ? p : p` at type `void`, alone or as a null pointer constant
 -- (whose lowering, null, would differ from the C semantics' `p`), is
 -- rejected, and so is `p ? (void)p : p`; `p ? (void)p : (void)p` is
 -- accepted.
-theorem typed1_voidCond_operands :
+theorem typed_voidCond_operands :
     (typed (condV readP readP) = false ∧ typed (nullP (condV readP readP)) = false) ∧
     (typed (condV voidP readP) = false ∧ typed (condV readP voidP) = false) ∧
     (typed (condV voidP voidP) = true) := by decide
 
 -- `(p, p)` at type `void` is rejected, and so is `p ? (p, p) : (void)p`
 -- with that comma; `(p, (void)p)` is accepted.
-theorem typed1_voidComma_right :
+theorem typed_voidComma_right :
     (typed (commaV readP) = false ∧ typed (condV (commaV readP) voidP) = false) ∧
     (typed (nullP (commaV readP)) = false ∧ typed (commaV voidP) = true) := by decide
 
 -- A null pointer constant of a `void` expression is rejected; of a
 -- pointer or of `0` it is accepted.
-theorem typed1_null_of_value :
+theorem typed_null_of_value :
     (typed (nullP voidP) = false ∧ typed (nullP (condV voidP voidP)) = false) ∧
     (typed (nullP readP) = true ∧ typed (nullP (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0)) = true) := by
   decide
 
--- The frontend's `void` conditionals and commas are `Typed1`.
+-- The frontend's `void` conditionals and commas are `Typed`.
 #guard typedAfter "void g(void); void f(int c, int *p) { c ? g() : (void)p; c ? (void)0 : g(); (c, g()); }" id =
   some true
 
-/-! ### The conversions of a compound assignment (`Typed1.compoundConv`)
+/-! ### The conversions of a compound assignment (`Typed.compoundConv`)
 
 C17 6.5.16.2p3: `E1 op= E2` converts `E1` by the usual arithmetic
 conversions (by the integer promotions for a shift) and the result as if
@@ -494,7 +494,7 @@ a truth value where the lowering converts by `convTo`. -/
 def intTy : Ast.QualType := .mk (.int .int) {} none
 
 /-- A function whose objects are the `int`s `x` and `y`. -/
-def ctxXY : Frontend.Typed1.Ctx :=
+def ctxXY : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "x", type := intTy, align := 4, loc := pos0 },
                            { name := "y", type := intTy, align := 4, loc := pos0 }] }
 
@@ -506,22 +506,22 @@ def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
     intTy .rvalue pos0
 
 def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
-  Frontend.Typed1.expr ctxXY (compoundXY op c₁ c₂)
+  Frontend.Typed.expr ctxXY (compoundXY op c₁ c₂)
 
 -- The frontend's compound assignments (`+=` by the usual arithmetic
 -- conversions, `<<=` by the integer promotions, back as if by
 -- assignment) are accepted; a `toBool` or pointer conversion, or a result
 -- conversion other than assignment's, is rejected.
-theorem typed1_compound_conv :
+theorem typed_compound_conv :
     (compoundTyped .add .usualArith .assign = true ∧ compoundTyped .shl .intPromotion .assign = true) ∧
     (compoundTyped .add .toBool .assign = false ∧ compoundTyped .add .usualArith .toBool = false) ∧
     (compoundTyped .add .pointerToInt .assign = false ∧ compoundTyped .add .usualArith .cast = false) := by
   decide
 
--- The frontend's compound assignments are `Typed1`.
+-- The frontend's compound assignments are `Typed`.
 #guard typedAfter "void f(int x, int y) { x += y; x <<= y; x %= y; }" id = some true
 
-#eval checkSlice1
+#eval checkSlice
 
 /-! ### `const` objects
 
@@ -560,7 +560,7 @@ theorem lower_const_local :
 
 /-! ### A result that is a function pointer
 
-Outside the slice (`Slice1.checkFunType`), and outside what the
+Outside the slice (`Slice.checkFunType`), and outside what the
 lowering's calls return: `Lower.func` rejects it itself (`retFnPtr`), so
 that every lowered function's C result type lowers to its own
 (`RetsOK`). A pointer to an object is lowered. -/
@@ -599,9 +599,9 @@ elaborated away by the frontend. The other builtins are rejected. -/
 #guard rejections "void f(void) { __builtin_trap(); }" = []
 #guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
-#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice1.expr"]
-#guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = ["slice1.expr"]
-#guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice1.expr"
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice.expr"]
+#guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = ["slice.expr"]
+#guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice.expr"
 
 /-- `unsigned int`. -/
 def uintTy : Ast.QualType := .mk (.int .uint) {} none
@@ -617,9 +617,9 @@ def iZero : Ast.Expr := .mk (.intConst 0) intT .rvalue pos0
 -- A byte swap or bit count of an unsigned operand of its width, of the
 -- operand's type (a byte swap) or `int` (a count), and
 -- `__builtin_unreachable()` and `__builtin_trap()` of type `void`, are
--- `Typed1`; a signed operand, another width or result type (`int` for
+-- `Typed`; a signed operand, another width or result type (`int` for
 -- `__builtin_trap()`), and the other builtins are not.
-theorem typed1_bit_builtins :
+theorem typed_bit_builtins :
     ((typed (bi (.popcount 32) #[uZero] intT), typed (bi (.bswap 32) #[uZero] uintTy),
         (typed (bi .unreachable #[] voidTy))) = (true, true, true)) ∧
     ((typed (bi (.popcount 64) #[uZero] intT), typed (bi (.clz 32) #[iZero] intT),
@@ -672,41 +672,41 @@ theorem lower_bit_values :
       some 0x0807060504030201] := by
   decide +kernel
 
-/-! ### Loops, `break` and `continue` (`Typed1`)
+/-! ### Loops, `break` and `continue` (`Typed`)
 
 The condition of `do` and of `for` is scalar (C17 6.8.5p2), and a `for`
 may omit it; the step of a `for` is a typed expression of any type, and
 the bodies are typed. `break` and `continue` are inside a loop (6.8.6.2p1,
-6.8.6.3p1; the frontend rejects them elsewhere, and `Typed1.jumps` checks
+6.8.6.3p1; the frontend rejects them elsewhere, and `Typed.jumps` checks
 it, for the proofs: `Cont.breakOut` and `Cont.continueAt` find the loop,
 and `Lower.stmt` its exit). -/
 
-def stmtOk (s : Ast.Stmt) : Bool := Frontend.Typed1.stmt ctxPv intTy s
+def stmtOk (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s
 
-theorem typed1_loop_conds :
+theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
     (stmtOk (.for (some readP) (some voidP) .null), stmtOk (.for (some voidP) none .null),
       stmtOk (.for none none .null)) = (true, false, true) := by
   decide
 
-theorem typed1_loop_parts :
+theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
       stmtOk (.for none (some (nullP voidP)) .null), stmtOk (.for none none (.expr (nullP voidP)))) =
       (false, false, false, false) := by
   decide
 
-theorem typed1_jumps :
-    (Frontend.Typed1.jumps false false .break, Frontend.Typed1.jumps false false .continue,
-      Frontend.Typed1.jumps false false (.block #[] #[.null, .break]),
-      Frontend.Typed1.jumps false false (.ite readP .null .continue)) = (false, false, false, false) ∧
-    (Frontend.Typed1.jumps false false (.for none none (.block #[] #[.break, .continue])),
-      Frontend.Typed1.jumps false false (.doWhile (.ite readP .break .continue) readP),
-      Frontend.Typed1.jumps false false (.while readP .break)) = (true, true, true) ∧
+theorem typed_jumps :
+    (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
+      Frontend.Typed.jumps false false (.block #[] #[.null, .break]),
+      Frontend.Typed.jumps false false (.ite readP .null .continue)) = (false, false, false, false) ∧
+    (Frontend.Typed.jumps false false (.for none none (.block #[] #[.break, .continue])),
+      Frontend.Typed.jumps false false (.doWhile (.ite readP .break .continue) readP),
+      Frontend.Typed.jumps false false (.while readP .break)) = (true, true, true) ∧
     -- `break` leaves a `switch`, but `continue` needs a loop around it.
-    (Frontend.Typed1.jumps false false (.switch readP (.default .break)),
-      Frontend.Typed1.jumps false false (.switch readP (.case 1 1 .continue)),
-      Frontend.Typed1.jumps false false (.while readP (.switch readP (.default .continue))),
-      Frontend.Typed1.jumps true true (.switch readP (.block #[] #[.case 1 1 .break, .continue]))) =
+    (Frontend.Typed.jumps false false (.switch readP (.default .break)),
+      Frontend.Typed.jumps false false (.switch readP (.case 1 1 .continue)),
+      Frontend.Typed.jumps false false (.while readP (.switch readP (.default .continue))),
+      Frontend.Typed.jumps true true (.switch readP (.block #[] #[.case 1 1 .break, .continue]))) =
       (true, false, true, true) := by
   decide
 
@@ -728,10 +728,10 @@ A `case` of a nested `long` switch is that switch's, so a value that fits
 in the outer one; and the other way round, an inner `int` switch's case
 is checked against `int` inside an outer `long` one. These are
 constructed ASTs: the frontend converts case constants to the promoted
-controlling type before `Typed1.stmt` sees them (docs/C-SEMANTICS.md),
+controlling type before `Typed.stmt` sees them (docs/C-SEMANTICS.md),
 so in C source `case 2147483648L` of an `int` switch is accepted, as
 `INT_MIN`; a value out of range here is one left unconverted. -/
-theorem typed1_switch :
+theorem typed_switch :
     (stmtOk (.switch zeroC (.case 1 1 .null)), stmtOk (.switch readP (.default .null)),
       stmtOk (.switch zeroC (.case (-2147483648) 2147483647 .null)),
       stmtOk (.switch zeroC (.case 1 2147483648 .null)), stmtOk (.switch zeroC (.default (.expr voidP))),
@@ -747,37 +747,37 @@ theorem typed1_switch :
   decide
 
 /-- The labels of a function body are distinct and every `goto` names
-one of them, wherever the label is (`Typed1.labelsOk`); the statement of
-a label is typed (`Typed1.stmt`). -/
-theorem typed1_labels :
-    (Frontend.Typed1.labelsOk (.block #[] #[.goto "L", .label "L" .null]),
-      Frontend.Typed1.labelsOk (.goto "L"),
-      Frontend.Typed1.labelsOk (.block #[] #[.label "L" .null, .label "L" .null]),
-      Frontend.Typed1.labelsOk (.block #[] #[.while readP (.label "L" .null), .goto "L"])) =
+one of them, wherever the label is (`Typed.labelsOk`); the statement of
+a label is typed (`Typed.stmt`). -/
+theorem typed_labels :
+    (Frontend.Typed.labelsOk (.block #[] #[.goto "L", .label "L" .null]),
+      Frontend.Typed.labelsOk (.goto "L"),
+      Frontend.Typed.labelsOk (.block #[] #[.label "L" .null, .label "L" .null]),
+      Frontend.Typed.labelsOk (.block #[] #[.while readP (.label "L" .null), .goto "L"])) =
       (true, false, false, true) ∧
     (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
       (true, false, true) := by
   decide
 
 /-- The condition, the step and the body of a loop are scoped
-(`Typed1.stmtScoped`), also the body alone of a `do` loop with a
+(`Typed.stmtScoped`), also the body alone of a `do` loop with a
 constant condition. -/
-theorem typed1_loop_scoped :
-    (Frontend.Typed1.stmtScoped [] (.doWhile .null readP), Frontend.Typed1.stmtScoped [] (.for (some readP) none .null),
-      Frontend.Typed1.stmtScoped [] (.for none (some readP) .null),
-      Frontend.Typed1.stmtScoped [] (.for none none (.expr readP)),
-      Frontend.Typed1.stmtScoped [] (.doWhile (.expr readP) zeroC),
-      Frontend.Typed1.stmtScoped [] (.doWhile .null zeroC),
-      Frontend.Typed1.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP))) =
+theorem typed_loop_scoped :
+    (Frontend.Typed.stmtScoped [] (.doWhile .null readP), Frontend.Typed.stmtScoped [] (.for (some readP) none .null),
+      Frontend.Typed.stmtScoped [] (.for none (some readP) .null),
+      Frontend.Typed.stmtScoped [] (.for none none (.expr readP)),
+      Frontend.Typed.stmtScoped [] (.doWhile (.expr readP) zeroC),
+      Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
+      Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP))) =
       (false, false, false, false, false, true, true) := by
   decide
 
 /-- `int f(void) { body }`. -/
 def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
 
-theorem typed1_func_jumps :
-    (Frontend.Typed1.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
-      Frontend.Typed1.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break])))) =
+theorem typed_func_jumps :
+    (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
+      Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break])))) =
       (false, true) := by
   decide
 
@@ -842,7 +842,7 @@ theorem lower_readonly_nonconst :
 
 /-! ### Globals of positive size
 
-`Typed1` asks every global object to have a positive size (C17
+`Typed` asks every global object to have a positive size (C17
 6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
 constraint violation): the startup memory's blocks of the units' objects
 then have positive sizes (`SliceFacts.init`). -/
@@ -862,8 +862,8 @@ def arrGlobal (n : Nat) : Ast.GlobalVar where
 
 def arrUnit (n : Nat) : Ast.Program := { (default : Ast.Program) with globals := #[arrGlobal n] }
 
-theorem typed1_global_size :
-    (Frontend.Typed1.check (arrUnit 0), Frontend.Typed1.check (arrUnit 1)) = (false, true) := by
+theorem typed_global_size :
+    (Frontend.Typed.check (arrUnit 0), Frontend.Typed.check (arrUnit 1)) = (false, true) := by
   decide
 
 /-- A unit whose only declaration is the object `a`, declared (not
@@ -877,24 +877,24 @@ def doubleTy : Ast.QualType := .mk (.float .double) {} none
 defines or uses (as `Lower.unit` keeps them), not on an unused
 declaration, which gets no startup block and is not lowered: an unused
 declaration of type `double` or `int[]` (no `C.sizeOf`), or even
-`int[0]`, is `Typed1`; a definition of type `double` is not. (The C
+`int[0]`, is `Typed`; a definition of type `double` is not. (The C
 sources, through the frontend and `compileUnit`, are
-`tests/slice1/accept/unused-double.c` and `unused-incomplete.c`, which
+`tests/intake/accept/unused-double.c` and `unused-incomplete.c`, which
 `Compile.PipelineTests` compiles.) -/
-theorem typed1_unused_decl_unsized :
-    (Frontend.Typed1.check (declUnit doubleTy), Frontend.Typed1.check (declUnit (.mk (.array intTy .incomplete) {} none)),
-      Frontend.Typed1.check (declUnit (arrTy 0)),
-      Frontend.Typed1.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := doubleTy }] }) =
+theorem typed_unused_decl_unsized :
+    (Frontend.Typed.check (declUnit doubleTy), Frontend.Typed.check (declUnit (.mk (.array intTy .incomplete) {} none)),
+      Frontend.Typed.check (declUnit (arrTy 0)),
+      Frontend.Typed.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := doubleTy }] }) =
       (true, true, true, false) := by
   decide
 
--- From the frontend: `int a[0]` (if it elaborates) is not `Typed1`, `int a[1]` is.
+-- From the frontend: `int a[0]` (if it elaborates) is not `Typed`, `int a[1]` is.
 #guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
 #guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
 
 /-! Every global's alignment, declarations included and used or not, is a
-positive power of two (`Bounds1.alignPow2`, C17 6.2.8p4; PR 21's fourth
-review moved it from `Typed1`: it is a rejection, `bounds1.align`, not
+positive power of two (`Bounds.alignPow2`, C17 6.2.8p4; PR 21's fourth
+review moved it from `Typed`: it is a rejection, `bounds.align`, not
 an internal error), so that the
 startup block of an object the units only declare has an alignment every
 declaration's divides (`C.InitBlock.objEnv`). The frontend never gives
@@ -907,20 +907,20 @@ def alignUnit (al : Nat) : Ast.Program :=
     globals := #[{ arrGlobal 1 with align := 2 },
       { arrGlobal 1 with name := "b", symbol := "b", status := .declaration, align := al }] }
 
-theorem typed1_align_pow2 :
-    ((Frontend.Bounds1.check (alignUnit 3)).map (·.id), (Frontend.Bounds1.check (alignUnit 0)).map (·.id),
-      (Frontend.Bounds1.check (alignUnit 4)).map (·.id), (Frontend.Bounds1.check (alignUnit 16)).map (·.id)) =
-      (#["bounds1.align"], #["bounds1.align"], #[], #[]) := by
+theorem typed_align_pow2 :
+    ((Frontend.Bounds.check (alignUnit 3)).map (·.id), (Frontend.Bounds.check (alignUnit 0)).map (·.id),
+      (Frontend.Bounds.check (alignUnit 4)).map (·.id), (Frontend.Bounds.check (alignUnit 16)).map (·.id)) =
+      (#["bounds.align"], #["bounds.align"], #[], #[]) := by
   decide +kernel
 
-/-- The unused declaration of alignment 3 is `Typed1` (a typing fact of
+/-- The unused declaration of alignment 3 is `Typed` (a typing fact of
 the frontend's `WellTyped` would not exclude it), and the intake rejects
 it as a source restriction, not as an internal error (PR 21's fourth
 review). -/
 theorem align3_rejected_not_internal :
-    (Frontend.Typed1.check (alignUnit 3),
+    (Frontend.Typed.check (alignUnit 3),
       match Compile.sourceCheck (alignUnit 3) with
-      | .error (.rejected rs) => rs.toList.any (·.id == "bounds1.align")
+      | .error (.rejected rs) => rs.toList.any (·.id == "bounds.align")
       | _ => false) = (true, true) := by
   decide +kernel
 
@@ -928,9 +928,9 @@ theorem align3_rejected_not_internal :
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
 /-! Integration J: a used declaration, and a call's type, are prototyped
-(`Typed1.check`, `Typed1.funTypeOk`), for `Proof.Lower.decls_proto` and
+(`Typed.check`, `Typed.funTypeOk`), for `Proof.Lower.decls_proto` and
 `Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
-prototyped; dropping the prototype by hand makes them not `Typed1`. -/
+prototyped; dropping the prototype by hand makes them not `Typed`. -/
 
 def unproto : Ast.FunType → Ast.FunType
   | .mk r ps v _ => .mk r ps v false
@@ -947,26 +947,26 @@ def declsUnproto (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := unproto f.type } else f }
 
-theorem typed1_decl_proto :
-    (Frontend.Typed1.check declsProg, Frontend.Typed1.check (declsUnproto "used"),
-      Frontend.Typed1.check (declsUnproto "unused")) = (true, false, true) := by
+theorem typed_decl_proto :
+    (Frontend.Typed.check declsProg, Frontend.Typed.check (declsUnproto "used"),
+      Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
   decide +kernel
 
-theorem typed1_funType_proto :
-    (Frontend.Typed1.funTypeOk (.mk intTy [] false true), Frontend.Typed1.funTypeOk (.mk intTy [] false false)) =
+theorem typed_funType_proto :
+    (Frontend.Typed.funTypeOk (.mk intTy [] false true), Frontend.Typed.funTypeOk (.mk intTy [] false false)) =
       (true, false) := by
   decide
 
 -- From the frontend: a used declaration without a prototype is not
--- `Typed1`; an unused one is.
+-- `Typed`; an unused one is.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
 #guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
 #guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
--- A call through a type without a prototype is not `Typed1`.
+-- A call through a type without a prototype is not `Typed`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
 /-! StartBlocksPiece: a used declaration has a function type of the slice
-(`Typed1.usedDeclsOk`), so that `Lower.unit` keeps it in `decls` (with
+(`Typed.usedDeclsOk`), so that `Lower.unit` keeps it in `decls` (with
 `sigOf?` of its type) and the startup block of a function the
 environment defines is a declaration of the lowered units. -/
 
@@ -976,13 +976,13 @@ def declsI128 (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := .mk f.type.ret [.mk (.int .int128) {} none] false true } else f }
 
-theorem typed1_usedDecl_slice :
-    (Frontend.Typed1.usedDeclsOk declsProg, Frontend.Typed1.check (declsI128 "used"),
-      Frontend.Typed1.check (declsI128 "unused")) = (true, false, true) := by
+theorem typed_usedDecl_slice :
+    (Frontend.Typed.usedDeclsOk declsProg, Frontend.Typed.check (declsI128 "used"),
+      Frontend.Typed.check (declsI128 "unused")) = (true, false, true) := by
   decide +kernel
 
 /-! Lane A22: a call's function type is compatible with the callee's
-declaration in the unit (`Typed1.calleeCompat`, C17 6.5.2.2p2, p9;
+declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
 signature (`Emit.callDeclared`). -/
 
@@ -991,13 +991,13 @@ def calleeG : Ast.Expr :=
   .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
     .lvalue pos0)) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
 
-def ctxG : Frontend.Typed1.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
+def ctxG : Frontend.Typed.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
 
-theorem typed1_callee_compat :
-    (Frontend.Typed1.calleeCompat ctxG (.mk intTy [] false true) calleeG,
-      Frontend.Typed1.calleeCompat ctxG (.mk (.mk (.pointer intTy) {} none) [] false true) calleeG,
-      Frontend.Typed1.calleeCompat ctxG (.mk intTy [intTy] false true) calleeG,
-      Frontend.Typed1.calleeCompat { ctxG with P := declsProg } (.mk intTy [] false true) calleeG) =
+theorem typed_callee_compat :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [] false true) calleeG,
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.pointer intTy) {} none) [] false true) calleeG,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeG,
+      Frontend.Typed.calleeCompat { ctxG with P := declsProg } (.mk intTy [] false true) calleeG) =
       (true, false, false, false) := by
   decide
 
@@ -1007,7 +1007,7 @@ def ptrParamDecls (p : Ast.Program) : Ast.Program :=
       { f with type := match f.type with
         | .mk r ps v pr => .mk r (ps.map fun _ => .mk (.pointer intTy) {} none) v pr } else f }
 
--- From the frontend: a call through its declaration's type is `Typed1`; a
+-- From the frontend: a call through its declaration's type is `Typed`; a
 -- call whose type (`int (int)`) is not compatible with the declaration's
 -- (`int (int *)`) is not.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" ptrParamDecls = some false

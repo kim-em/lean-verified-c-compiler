@@ -161,8 +161,8 @@ def probe_cut(cut, scratch):
 
 
 # The slice checker: lean-cc's `-fsyntax-only`, which runs lean-c-frontend
-# and the first-slice check (VerifiedCCSpec/Frontend/Slice1.lean) and nothing
-# else. It is the authority on slice membership; check_slice1.py is only a
+# and the first-slice check (VerifiedCCSpec/Frontend/Slice.lean) and nothing
+# else. It is the authority on slice membership; check_slice.py is only a
 # lexical approximation, used when the real check is unavailable.
 OUT_OF_SLICE_SRC = "double probe(double x) { return x + 1; }\n"
 
@@ -175,7 +175,7 @@ def slice_argv(arg=None):
 
 def probe_slice(argv, scratch):
     """Is the real slice check available? It must accept an in-slice
-    program and reject an out-of-slice one with a `[slice1.*]`
+    program and reject an out-of-slice one with a `[slice.*]`
     diagnostic. Returns ("ready", ""), ("unavailable", why) when the
     command does not offer the check (lean-cc before the frontend refuses
     -fsyntax-only, or is not built), or ("broken", why)."""
@@ -196,7 +196,9 @@ def probe_slice(argv, scratch):
     # The same rejection rule as for every file (slice_check), plus a
     # slice diagnostic: a checker that crashes after printing one is broken.
     v, msg = slice_check(argv, bad)
-    if v != "out" or "[slice1." not in msg:
+    # The old spelling too, for one milestone (a slice checker from
+    # $SLICE_CHECK may be an older lean-cc; docs/DRIVER.md, *Stable ids*).
+    if v != "out" or ("[slice." not in msg and "[slice1." not in msg):
         return "broken", f"out-of-slice probe not rejected with a slice diagnostic ({v}): {msg[:400]}"
     return "ready", ""
 
@@ -243,8 +245,8 @@ def slice_check(argv, path, timeout=120, exempt=()):
         return "in", msg
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the
-        # slice, such as the ABI harness's stack arguments, Bounds1's
-        # `bounds1.params`), a rejection for exempt reasons alone is "in".
+        # slice, such as the ABI harness's stack arguments, Bounds's
+        # `bounds.params`), a rejection for exempt reasons alone is "in".
         ids, tagged = rejection_ids(err.decode(errors="replace"))
         if exempt and tagged and ids and ids <= set(exempt):
             return "in", msg

@@ -1,0 +1,59 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Frontend.Typed
+
+/-!
+# The conjuncts of `Typed.check`, by name
+
+Named accessors of `Typed`'s conjuncts, for the proofs, so that a new
+conjunct does not move every proof's projections. They are in their own
+module, apart from the trusted check, so that a mutation of the check
+(scripts/mutation_check.py) is not caught here, before its named test.
+-/
+
+namespace VerifiedCC.Frontend
+
+section
+open CFrontend CFrontend.Ast
+variable {p : Program}
+
+theorem Typed.defsNodup (h : Typed p) :
+    (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
+  simp only [Typed, Typed.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
+theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
+  simp only [Typed, Typed.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
+theorem Typed.globalSize (h : Typed p) :
+    ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+  simp only [Typed, Typed.check, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
+theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
+    | some b => Typed.func Target.x86_64_linux p f b
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
+  simp only [Typed, Typed.check, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
+theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
+  simp only [Typed, Typed.check, Bool.and_eq_true] at h; exact h.2
+
+/-- A function `Typed.func` accepts has no volatile parameter (they are
+of slice types, which are unqualified). -/
+theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body = true) : C.hasVolParam body = false := by
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+  have hs := h.1.1.1.1.1.1.1.2
+  simp only [C.hasVolParam, List.any_eq_false]
+  intro q hq hv
+  have key : ∀ t : QualType, (Slice.QualType.slice? t).isSome = true → t.quals.volatile = false := by
+    rintro ⟨t, qs, w⟩ h
+    simp only [Slice.QualType.slice?] at h
+    split at h
+    · rename_i hn
+      simp only [Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
+      exact hn.1.2
+    · simp at h
+  rw [key _ (hs q hq)] at hv
+  cases hv
+end
+
+end VerifiedCC.Frontend

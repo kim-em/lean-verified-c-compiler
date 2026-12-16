@@ -106,11 +106,11 @@ theorem sctx (hU : Units L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : Go
 
 /-! ### Lists of statements -/
 
-theorem stmtList_mem {X : Typed1.Ctx} {ret : QualType} :
-    ∀ {ss : List Stmt}, Typed1.stmtList X ret ss = true → ∀ s ∈ ss, Typed1.stmt X ret s = true
+theorem stmtList_mem {X : Typed.Ctx} {ret : QualType} :
+    ∀ {ss : List Stmt}, Typed.stmtList X ret ss = true → ∀ s ∈ ss, Typed.stmt X ret s = true
   | [], _, _, hs => by cases hs
   | s :: ss, h, x, hx => by
-    simp only [Typed1.stmtList, Bool.and_eq_true] at h
+    simp only [Typed.stmtList, Bool.and_eq_true] at h
     rcases List.mem_cons.1 hx with rfl | hx
     · exact h.1
     · exact stmtList_mem h.2 x hx
@@ -124,14 +124,14 @@ theorem scSL_mem : ∀ {ss : List Stmt}, scSL B ss = true → ∀ s ∈ ss, scS 
     · exact scSL_mem h.2 x hx
 
 theorem blockVarsList_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss →
-    ∃ l₁ l₂, Typed1.blockVarsList ss = l₁ ++ Typed1.blockVars s ++ l₂
+    ∃ l₁ l₂, Typed.blockVarsList ss = l₁ ++ Typed.blockVars s ++ l₂
   | [], _, hs => by cases hs
   | x :: ss, s, hs => by
-    simp only [Typed1.blockVarsList]
+    simp only [Typed.blockVarsList]
     rcases List.mem_cons.1 hs with rfl | hs
-    · exact ⟨[], Typed1.blockVarsList ss, by simp⟩
+    · exact ⟨[], Typed.blockVarsList ss, by simp⟩
     · obtain ⟨l₁, l₂, h⟩ := blockVarsList_mem hs
-      exact ⟨Typed1.blockVars x ++ l₁, l₂, by rw [h]; simp⟩
+      exact ⟨Typed.blockVars x ++ l₁, l₂, by rw [h]; simp⟩
 
 theorem stmtListRefs_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss → ∀ r ∈ stmtRefs s, r ∈ stmtListRefs ss
   | [], _, hs => by cases hs
@@ -143,11 +143,11 @@ theorem stmtListRefs_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss → ∀ r �
     · exact List.mem_append_right _ (stmtListRefs_mem hs r hr)
 
 theorem gotoNamesList_mem : ∀ {ss : List Stmt} {s : Stmt}, s ∈ ss →
-    ∀ l ∈ Typed1.gotoNames s, l ∈ Typed1.gotoNamesList ss
+    ∀ l ∈ Typed.gotoNames s, l ∈ Typed.gotoNamesList ss
   | [], _, hs => by cases hs
   | x :: ss, s, hs => by
     intro l hl
-    simp only [Typed1.gotoNamesList]
+    simp only [Typed.gotoNamesList]
     rcases List.mem_cons.1 hs with rfl | hs
     · exact List.mem_append_left _ hl
     · exact List.mem_append_right _ (gotoNamesList_mem hs l hl)
@@ -167,25 +167,25 @@ theorem stepListRefs_mem : ∀ {st : List InitStep} {s : InitStep}, s ∈ st →
 /-! ### Statement forms -/
 
 theorem GoodS.expr {e : Ast.Expr} (h : GoodS P a B (.expr e)) :
-    Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+    Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
-  exact ⟨by simpa [Typed1.stmt] using h₁, by simpa [scS] using h₂, by simpa [stmtRefs] using h₅⟩
+  exact ⟨by simpa [Typed.stmt] using h₁, by simpa [scS] using h₂, by simpa [stmtRefs] using h₅⟩
 
 theorem GoodS.ret {e : Ast.Expr} (h : GoodS P a B (.ret (some e))) :
-    Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+    Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   exact ⟨h₁.1.1, by simpa [scS] using h₂, by simpa [stmtRefs, optRefs] using h₅⟩
 
 theorem GoodS.ite {c : Ast.Expr} {t e : Stmt} (h : GoodS P a B (.ite c t e)) :
-    (Typed1.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
+    (Typed.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
       GoodS P a B t ∧ GoodS P a B e := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
-  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [Typed.blockVars] at h₃ h₄
   simp only [stmtRefs, List.mem_append] at h₅
-  simp only [Typed1.gotoNames, List.mem_append] at h₆
+  simp only [Typed.gotoNames, List.mem_append] at h₆
   obtain ⟨hn₁, hn₂, -⟩ := List.nodup_append.1 h₄
   exact ⟨⟨h₁.1.1.1, h₂.1.1, fun s hs => h₅ s (.inl (.inl hs))⟩,
     ⟨h₁.1.2, h₂.1.2, fun x hx => h₃ x (List.mem_append_left _ hx), hn₁, fun s hs => h₅ s (.inl (.inr hs)),
@@ -194,35 +194,35 @@ theorem GoodS.ite {c : Ast.Expr} {t e : Stmt} (h : GoodS P a B (.ite c t e)) :
       fun l hl => h₆ l (.inr hl)⟩⟩
 
 theorem GoodS.while {c : Ast.Expr} {b : Stmt} (h : GoodS P a B (.while c b)) :
-    (Typed1.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodS P a B b := by
+    (Typed.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodS P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
-  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [Typed.blockVars] at h₃ h₄
   simp only [stmtRefs, List.mem_append] at h₅
-  simp only [Typed1.gotoNames] at h₆
+  simp only [Typed.gotoNames] at h₆
   exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩
 
 theorem GoodS.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodS P a B (.doWhile b c)) :
-    (Typed1.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodS P a B b := by
+    (Typed.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodS P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
-  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [Typed.blockVars] at h₃ h₄
   simp only [stmtRefs, List.mem_append] at h₅
-  simp only [Typed1.gotoNames] at h₆
+  simp only [Typed.gotoNames] at h₆
   exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inr hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inl hs), h₆⟩⟩
 
 theorem GoodS.for {c st : Option Ast.Expr} {b : Stmt} (h : GoodS P a B (.for c st b)) :
-    (∀ e, c = some e → Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
-      (∀ e, st = some e → Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+    (∀ e, c = some e → Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+      (∀ e, st = some e → Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
       GoodS P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
-  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [Typed.blockVars] at h₃ h₄
   simp only [stmtRefs, List.mem_append] at h₅
-  simp only [Typed1.gotoNames] at h₆
+  simp only [Typed.gotoNames] at h₆
   obtain ⟨⟨hc₁, hs₁⟩, hb₁⟩ := h₁
   obtain ⟨⟨hc₂, hs₂⟩, hb₂⟩ := h₂
   refine ⟨fun e he => ?_, fun e he => ?_, ⟨hb₁, hb₂, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩
@@ -237,20 +237,20 @@ theorem GoodS.block {xs : Array String} {body : Array Stmt} (h : GoodS P a B (.b
       ∀ s ∈ body.toList, GoodS P a (xs.toList ++ B) s := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   obtain ⟨ss⟩ := body
-  simp only [Typed1.stmt, Typed1.stmts, Bool.and_eq_true, List.all_eq_true] at h₁
+  simp only [Typed.stmt, Typed.stmts, Bool.and_eq_true, List.all_eq_true] at h₁
   simp only [scS, scSs] at h₂
-  simp only [Typed1.blockVars, Typed1.blockVarsArr] at h₃ h₄
+  simp only [Typed.blockVars, Typed.blockVarsArr] at h₃ h₄
   simp only [stmtRefs, stmtArrRefs] at h₅
-  simp only [Typed1.gotoNames, Typed1.gotoNamesArr] at h₆
+  simp only [Typed.gotoNames, Typed.gotoNamesArr] at h₆
   refine ⟨fun x hx => h₃ x (List.mem_append_left _ hx), h₁.1, fun s hs => ?_⟩
   obtain ⟨l₁, l₂, hl⟩ := blockVarsList_mem hs
   rw [hl] at h₃ h₄
-  have hnd : (Typed1.blockVars s).Nodup := by
+  have hnd : (Typed.blockVars s).Nodup := by
     have := (List.nodup_append.1 h₄).2.1
     exact (List.nodup_append.1 (List.nodup_append.1 this).1).2.1
   refine ⟨stmtList_mem h₁.2 s hs, scSL_mem h₂ s hs, fun x hx hxB => ?_, hnd,
     fun r hr => h₅ r (stmtListRefs_mem hs r hr), fun l hl => h₆ l (gotoNamesList_mem hs l hl)⟩
-  have hx' : x ∈ l₁ ++ Typed1.blockVars s ++ l₂ := List.mem_append_left _ (List.mem_append_right _ hx)
+  have hx' : x ∈ l₁ ++ Typed.blockVars s ++ l₂ := List.mem_append_left _ (List.mem_append_right _ hx)
   rcases List.mem_append.1 hxB with hxB | hxB
   · exact (List.nodup_append.1 h₄).2.2 x hxB x hx' rfl
   · exact h₃ x (List.mem_append_right _ hx') hxB
@@ -259,14 +259,14 @@ theorem GoodS.block_nodup {xs : Array String} {body : Array Stmt} (h : GoodS P a
     xs.toList.Nodup := by
   obtain ⟨-, -, -, h₄, -⟩ := h
   obtain ⟨ss⟩ := body
-  simp only [Typed1.blockVars, Typed1.blockVarsArr] at h₄
+  simp only [Typed.blockVars, Typed.blockVarsArr] at h₄
   exact (List.nodup_append.1 h₄).1
 
 theorem GoodS.init {x : String} {steps : Array InitStep} (h : GoodS P a B (.init x steps)) :
     x ∈ B ∧ ∃ ty, (ctxOf P a).varTy x = some ty ∧ ∀ st ∈ steps.toList, GoodStep P a B ty st := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   simp only [scS, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h₂
-  simp only [Typed1.stmt] at h₁
+  simp only [Typed.stmt] at h₁
   split at h₁
   · rename_i ty hty
     simp only [List.all_eq_true] at h₁
@@ -276,13 +276,13 @@ theorem GoodS.init {x : String} {steps : Array InitStep} (h : GoodS P a B (.init
   · cases h₁
 
 theorem GoodS.switch {e : Ast.Expr} {b : Stmt} (h : GoodS P a B (.switch e b)) :
-    (Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodS P a B b := by
+    (Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodS P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
-  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
-  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [Typed.blockVars] at h₃ h₄
   simp only [stmtRefs, List.mem_append] at h₅
-  simp only [Typed1.gotoNames] at h₆
+  simp only [Typed.gotoNames] at h₆
   exact ⟨⟨h₁.1.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.1.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩
 
 /-- A `case` or `default` label's statement. -/
@@ -290,7 +290,7 @@ theorem GoodS.label {s t : Stmt} {lo hi : Int} {l : String}
     (hl : s = .case lo hi t ∨ s = .default t ∨ s = .label l t) (h : GoodS P a B s) : GoodS P a B t := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   rcases hl with rfl | rfl | rfl <;>
-  · simp only [Typed1.stmt, scS, Typed1.blockVars, stmtRefs, Typed1.gotoNames] at h₁ h₂ h₃ h₄ h₅ h₆
+  · simp only [Typed.stmt, scS, Typed.blockVars, stmtRefs, Typed.gotoNames] at h₁ h₂ h₃ h₄ h₅ h₆
     exact ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩
 
 /-- `GoodS` depends on the activation only through its function. -/
@@ -334,7 +334,7 @@ theorem GoodC.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.f
 
 theorem varTy_localVar {P : Program} {a : Act} {x : String} {ty : QualType} (h : (ctxOf P a).varTy x = some ty) :
     ∃ lv, a.localVar x = some lv ∧ lv.type = ty := by
-  unfold Typed1.Ctx.varTy ctxOf at h
+  unfold Typed.Ctx.varTy ctxOf at h
   obtain ⟨lv, hlv, rfl⟩ := Option.map_eq_some_iff.1 h
   exact ⟨lv, hlv, rfl⟩
 

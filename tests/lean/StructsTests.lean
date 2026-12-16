@@ -4,8 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
-import VerifiedCCSpec.Frontend.Slice1
-import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
 import Lean.Elab.Tactic.Basic
@@ -14,9 +14,9 @@ import Lean.Elab.Tactic.Basic
 4, docs/design/SLICES.md, *Structures and unions*), on programs
 elaborated by `lean-c-frontend` from preprocessed text, and on
 hand-made composite tables: which structures and unions are in
-(`Slice1.compOk`), which members (`Slice1.checkMember`,
-`Typed1.memberOk`), the alignment of their objects
-(`Slice1.checkCompObj`), and the link check's agreement of the sizes of
+(`Slice.compOk`), which members (`Slice.checkMember`,
+`Typed.memberOk`), the alignment of their objects
+(`Slice.checkCompObj`), and the link check's agreement of the sizes of
 an object's declarations (`Driver.CLinkCheck.symOK`,
 `C.Linked.WF.sameSize`). The theorems are the named tests of mutations
 of `scripts/mutation_check.py` (docs/design/MUTATIONS.md). -/
@@ -32,14 +32,14 @@ def elab? (src : String) : Option Ast.Program :=
   let (p, ds') := Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
-/-- The rejection identifiers of `Slice1.check`, or `none` if elaboration failed. -/
+/-- The rejection identifiers of `Slice.check`, or `none` if elaboration failed. -/
 def ids? (src : String) : Option (List String) :=
-  (elab? src).map fun p => (Slice1.check p).toList.map (·.id)
+  (elab? src).map fun p => (Slice.check p).toList.map (·.id)
 
-/-- In the slice and with `Typed1`'s facts. -/
+/-- In the slice and with `Typed`'s facts. -/
 def accepted (src : String) : Bool :=
   match elab? src with
-  | some p => (Slice1.check p).isEmpty && Typed1.check p
+  | some p => (Slice.check p).isEmpty && Typed.check p
   | none => false
 
 /-! ### Accepted -/
@@ -69,54 +69,54 @@ def accepted (src : String) : Bool :=
 
 -- A member packed by its own attribute, misaligned for its type.
 #guard ids? "struct s { char c; int i __attribute__((packed)); }; int f(struct s *p) { return p->i; }" ==
-  some ["slice1.member"]
+  some ["slice.member"]
 -- An unpacked structure holding a packed one, initialised through it.
 #guard ids? "struct __attribute__((packed)) in { char c; int i; }; struct out { struct in n; };
-  int f(void) { struct out o = { { 1, 2 } }; return 0; }" == some ["slice1.type"]
+  int f(void) { struct out o = { { 1, 2 } }; return 0; }" == some ["slice.type"]
 -- A const member, initialised (no internal error) or not.
 #guard ids? "struct s { const int x; int y; }; int f(void) { struct s v = { 1, 2 }; return v.y; }" ==
-  some ["slice1.type", "slice1.init", "slice1.member"]
+  some ["slice.type", "slice.init", "slice.member"]
 -- Pointer arithmetic on a pointer to a structure with a flexible array member.
-#guard ids? "struct f { int n; char t[]; }; struct f *g(struct f *p) { return p + 1; }" == some ["slice1.type"]
+#guard ids? "struct f { int n; char t[]; }; struct f *g(struct f *p) { return p + 1; }" == some ["slice.type"]
 -- A member of an over-aligned structure, though no object of it is declared.
-#guard ids? "struct s { _Alignas(32) int x; }; int f(struct s *p) { return p->x; }" == some ["slice1.member"]
+#guard ids? "struct s { _Alignas(32) int x; }; int f(struct s *p) { return p->x; }" == some ["slice.member"]
 -- A local holding a union, never initialised.
-#guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.i; }" == some ["slice1.init"]
+#guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.i; }" == some ["slice.init"]
 -- A local structure never initialised, whose padding a character read could see.
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s v; v.c = 1; v.i = 2; return v.c; }" ==
-  some ["slice1.init"]
+  some ["slice.init"]
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
-  some ["slice1.init"]
+  some ["slice.init"]
 -- An enumerated member reached only through a pointer member, by a pointer.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
-  some ["slice1.type"]
+  some ["slice.type"]
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
-  some ["slice1.type"]
+  some ["slice.type"]
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
-  some ["slice1.type"]
+  some ["slice.type"]
 -- An unused declaration reaching one is the link check's (`CLinkCheck.enumOK`), not the unit's.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
-  some ["slice1.type"]
+  some ["slice.type"]
 -- A volatile member, even if never stored to.
-#guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice1.type"]
+#guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice.type"]
 
 -- a member of an enumerated type (compared across units by index only)
-#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some ["slice1.type", "slice1.type"]
-#guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice1.type", "slice1.type"]
+#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+#guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice.type", "slice.type"]
 -- a volatile member (and an initialiser of it: no store of the slice)
 #guard ids? "struct s { volatile int v; int x; }; int f(void) { struct s v = { 1, 2 }; return v.x; }" ==
-  some ["slice1.type", "slice1.init", "slice1.member"]
+  some ["slice.type", "slice.init", "slice.member"]
 -- a member aligned beyond its type's alignment
-#guard ids? "struct s { char c; _Alignas(8) int x; } g;" == some ["slice1.type"]
+#guard ids? "struct s { char c; _Alignas(8) int x; } g;" == some ["slice.type"]
 -- Codex round 4: a misaligned array of arrays.
-#guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice1.type"]
-#guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice1.type"]
-#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice1.type"]
-#guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice1.expr"]
-#guard ids? "struct s { int n; int a[]; } g;" == some ["slice1.type"]
-#guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice1.type"]
-#guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice1.align")) == some true
+#guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
+#guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice.type"]
+#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type"]
+#guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
+#guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
+#guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
+#guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
 
 /-! ### Hand-made tables -/
 
@@ -161,36 +161,36 @@ no member misaligned), a flexible
 array member, an alignment above 16, a misaligned member (8) or a
 `const` one (9), and holding no structure that is not (10, 14), are in
 the slice. -/
-theorem comp_ok : Slice1.compOk cs 0 = true ∧ Slice1.compOk cs 1 = false ∧ Slice1.compOk cs 2 = false ∧
-    Slice1.compOk cs 3 = false ∧ Slice1.compOk cs 4 = false ∧ Slice1.compOk cs 6 = false ∧
-    Slice1.compOk cs 7 = true ∧ Slice1.compOk cs 15 = false ∧ Slice1.compOk cs 99 = false := by
+theorem comp_ok : Slice.compOk cs 0 = true ∧ Slice.compOk cs 1 = false ∧ Slice.compOk cs 2 = false ∧
+    Slice.compOk cs 3 = false ∧ Slice.compOk cs 4 = false ∧ Slice.compOk cs 6 = false ∧
+    Slice.compOk cs 7 = true ∧ Slice.compOk cs 15 = false ∧ Slice.compOk cs 99 = false := by
   decide +kernel
 
 /-- A member with its own `packed` attribute, misaligned for its type,
-puts its structure outside the slice (`Slice1.memberOk`). -/
-theorem comp_member_misaligned : Slice1.compOk cs 8 = false ∧
-    Slice1.compOk #[comp #[{ name := some "i", type := intTy, offset := 1, align := 4 }] 8 4] 0 = false := by
+puts its structure outside the slice (`Slice.memberOk`). -/
+theorem comp_member_misaligned : Slice.compOk cs 8 = false ∧
+    Slice.compOk #[comp #[{ name := some "i", type := intTy, offset := 1, align := 4 }] 8 4] 0 = false := by
   decide +kernel
 
 /-- `int [n][n]`. -/
 def int2Ty (n : Nat) : QualType := .mk (.array (.mk (.array intTy (.fixed n)) {} none) (.fixed n)) {} none
 
 /-- Codex round 4: a member of an array of arrays is checked for its
-alignment through every level (`Slice1.memberAlign`): `int a[1][1]` at
+alignment through every level (`Slice.memberAlign`): `int a[1][1]` at
 offset 1 (its own `packed` attribute) is misaligned; `int a[2][2]` at
 offset 4 is not. -/
 theorem comp_member_nested_array :
-    Slice1.compOk #[comp #[{ name := some "c", type := charTy, offset := 0, align := 1 },
+    Slice.compOk #[comp #[{ name := some "c", type := charTy, offset := 0, align := 1 },
       { name := some "a", type := int2Ty 1, offset := 1, align := 1 }] 5 1] 0 = false ∧
-    Slice1.compOk #[comp #[mem 0, { name := some "a", type := int2Ty 2, offset := 4, align := 4 }] 20 4] 0 = true := by
+    Slice.compOk #[comp #[mem 0, { name := some "a", type := int2Ty 2, offset := 4, align := 4 }] 20 4] 0 = true := by
   decide +kernel
 
 /-- So does a `const` member, at any depth. -/
-theorem comp_const_member : Slice1.compOk cs 9 = false ∧ Slice1.compOk cs 14 = false := by decide +kernel
+theorem comp_const_member : Slice.compOk cs 9 = false ∧ Slice.compOk cs 14 = false := by decide +kernel
 
 /-- A structure holding one outside the slice is outside it (`deepAll`),
 one holding one inside it is in. -/
-theorem comp_deep : Slice1.compOk cs 10 = false ∧ Slice1.compOk cs 13 = true := by decide +kernel
+theorem comp_deep : Slice.compOk cs 10 = false ∧ Slice.compOk cs 13 = true := by decide +kernel
 
 /-- `int (*)(enum e)`. -/
 def fpEnum : QualType :=
@@ -200,9 +200,9 @@ def fpEnum : QualType :=
 divisible offset) is outside the slice; a member of an enumerated type
 or a pointer to a function taking one too. -/
 theorem comp_member_align_enum :
-    Slice1.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] 0 = false ∧
-      Slice1.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] 0 = false ∧
-      Slice1.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] 0 = false := by
+    Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] 0 = false := by
   decide +kernel
 
 /-- Entry `i` of `chain`: 0 a structure of one `int`, and each further
@@ -215,11 +215,11 @@ def chain (n : Nat) : Array Composite :=
         { name := some "b", type := compTy (i - 1), offset := 0, align := 4 }]
       { comp ab 4 4 with isUnion := true }
 
-/-- The deep check visits each entry once (`Slice1.deepAllGo`), so a
+/-- The deep check visits each entry once (`Slice.deepAllGo`), so a
 table of shared entries, with `2 ^ 39` paths to its first entry, is
 checked in time linear in its size. -/
-theorem comp_shared_linear : Slice1.compOk (chain 40) 39 = true ∧ Slice1.reachAll (chain 40) Slice1.enumFree [39] = true ∧
-    Slice1.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
+theorem comp_shared_linear : Slice.compOk (chain 40) 39 = true ∧ Slice.reachAll (chain 40) Slice.enumFree [39] = true ∧
+    Slice.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
   decide +kernel
 
 /-- `int` and `enum e` structures (0, 1), and 2, `struct { struct s1 *p; }`. -/
@@ -228,19 +228,19 @@ def enumCs : Array Composite :=
     comp #[{ name := some "p", type := .mk (.pointer (compTy 1)) {} none, offset := 0, align := 8 }] 8 8,
     comp #[{ name := some "p", type := .mk (.pointer (compTy 0)) {} none, offset := 0, align := 8 }] 8 8]
 
-/-- `Slice1.reachAll` follows pointer members (2 reaches the enumerated
+/-- `Slice.reachAll` follows pointer members (2 reaches the enumerated
 member of 1 through a pointer; 3 reaches only `int`s). -/
-theorem enum_reach : Slice1.reachAll enumCs Slice1.enumFree [2] = false ∧
-    Slice1.reachAll enumCs Slice1.enumFree [3, 0] = true ∧ Slice1.reachAll enumCs Slice1.enumFree [0, 2] = false := by
+theorem enum_reach : Slice.reachAll enumCs Slice.enumFree [2] = false ∧
+    Slice.reachAll enumCs Slice.enumFree [3, 0] = true ∧ Slice.reachAll enumCs Slice.enumFree [0, 2] = false := by
   decide +kernel
 
 /-- A `volatile` member, or an array of `volatile` elements, puts its
-structure outside the slice (`Slice1.memberOk`). -/
+structure outside the slice (`Slice.memberOk`). -/
 def vintTy : QualType := .mk (.int .int) { volatile := true } none
 
 theorem comp_volatile_member :
-    Slice1.compOk #[comp #[{ name := some "v", type := vintTy, offset := 0, align := 4 }] 4 4] 0 = false ∧
-      Slice1.compOk #[comp #[{ name := some "a", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4] 0
+    Slice.compOk #[comp #[{ name := some "v", type := vintTy, offset := 0, align := 4 }] 4 4] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array vintTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4] 0
         = false := by
   decide +kernel
 
@@ -248,25 +248,25 @@ theorem comp_volatile_member :
 def boolTy : QualType := .mk (.int .bool) {} none
 
 /-- A `_Bool` member, or an array of `_Bool` as a member, is refused
-(`Slice1.memberOk`, `CType.boolHeld`); a pointer to `_Bool` is not. -/
+(`Slice.memberOk`, `CType.boolHeld`); a pointer to `_Bool` is not. -/
 theorem comp_bool_member :
-    Slice1.compOk #[comp #[{ name := some "b", type := boolTy, offset := 0, align := 1 }] 1 1] 0 = false ∧
-      Slice1.compOk #[comp #[{ name := some "a", type := .mk (.array boolTy (.fixed 2)) {} none, offset := 0, align := 1 }] 2 1] 0
+    Slice.compOk #[comp #[{ name := some "b", type := boolTy, offset := 0, align := 1 }] 1 1] 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "a", type := .mk (.array boolTy (.fixed 2)) {} none, offset := 0, align := 1 }] 2 1] 0
         = false ∧
-      Slice1.compOk #[comp #[{ name := some "p", type := .mk (.pointer boolTy) {} none, offset := 0, align := 8 }] 8 8] 0
+      Slice.compOk #[comp #[{ name := some "p", type := .mk (.pointer boolTy) {} none, offset := 0, align := 8 }] 8 8] 0
         = true := by
   decide +kernel
 
 -- From source: a `_Bool` member, in a structure and in a union.
-#guard ids? "struct s { _Bool b; int x; } g;" == some ["slice1.type"]
-#guard ids? "union u { _Bool b; char c; } g;" == some ["slice1.type"]
+#guard ids? "struct s { _Bool b; int x; } g;" == some ["slice.type"]
+#guard ids? "union u { _Bool b; char c; } g;" == some ["slice.type"]
 
 /-- Pointer arithmetic on a pointer to a structure needs the structure
-in the slice (`Slice1.checkPtrComp`). -/
+in the slice (`Slice.checkPtrComp`). -/
 theorem ptr_comp :
-    (Slice1.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 0)) {} none) .lvalue pos0)).rejections.isEmpty
+    (Slice.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 0)) {} none) .lvalue pos0)).rejections.isEmpty
       = true ∧
-    (Slice1.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 4)) {} none) .lvalue pos0)).rejections.isEmpty
+    (Slice.checkPtrComp cs pos0 (.mk (.var (.local "p")) (.mk (.pointer (compTy 4)) {} none) .lvalue pos0)).rejections.isEmpty
       = false := by
   decide +kernel
 
@@ -278,48 +278,48 @@ def volComp : Composite :=
   comp #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }, mem 4] 8 4
 
 /-- An initialiser of a `volatile` member is refused by the intake
-(`Slice1.compInitStep`: the subobject's type is not of the slice), of
+(`Slice.compInitStep`: the subobject's type is not of the slice), of
 the other member accepted. -/
 theorem init_dest :
-    (Slice1.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
-      (Slice1.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
+    (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
+      (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- The initialisers of an object whose type is outside the slice
 (`__int128`) are not refused: the object is, for its type
-(`Slice1.checkObjTy`), and only for it. -/
+(`Slice.checkObjTy`), and only for it. -/
 theorem init_dest_bad_object :
-    (Slice1.compInitStep #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
-      (Slice1.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
+    (Slice.compInitStep #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
+      (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
   decide +kernel
 
 def sArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
 def iLv : LocalVar := { name := "i", type := intTy, align := 4, loc := pos0 }
 
 /-- An object of a structure or union type, or of an array of them,
-needs an initialiser (`Slice1.checkCompInit`), so that its padding is
+needs an initialiser (`Slice.checkCompInit`), so that its padding is
 zeroed; a scalar does not. -/
 theorem comp_init :
-    (Slice1.checkCompInit ["u"] "f" uLv).rejections.isEmpty = true ∧
-      (Slice1.checkCompInit [] "f" uLv).rejections.isEmpty = false ∧
-      (Slice1.checkCompInit [] "f" sLv).rejections.isEmpty = false ∧
-      (Slice1.checkCompInit ["s"] "f" sLv).rejections.isEmpty = true ∧
-      (Slice1.checkCompInit [] "f" sArrLv).rejections.isEmpty = false ∧
-      (Slice1.checkCompInit [] "f" iLv).rejections.isEmpty = true := by
+    (Slice.checkCompInit ["u"] "f" uLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit [] "f" uLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit [] "f" sLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit ["s"] "f" sLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit [] "f" sArrLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit [] "f" iLv).rejections.isEmpty = true := by
   decide +kernel
 
 def volLv : LocalVar := { name := "s", type := compTy 0, align := 4, loc := pos0 }
 /-- The initialisation of `s`'s `volatile` member, which the intake refuses. -/
 def volInit : Stmt := .init "s" #[.store #[.member 0 0] default]
 
-/-- The structure and union checks of statements (`Slice1.compStmt`)
+/-- The structure and union checks of statements (`Slice.compStmt`)
 reach the bodies of `do` and `for` loops (PR #56's loops), as they do a
 `while` loop's. -/
 theorem comp_stmt_loops :
-    (Slice1.compStmt #[volComp] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.for none none volInit)).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.for none none .null)).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none .null)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- They reach a `switch`'s body and its labelled statements (PR #69's
@@ -327,11 +327,11 @@ theorem comp_stmt_loops :
 in a function body, here built directly; PR #76's `goto` brings labels
 into the slice). -/
 theorem comp_stmt_switch :
-    (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
-      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
   decide +kernel
 
 open Lean Elab Tactic in
@@ -339,7 +339,7 @@ open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
-/-- A structure with a packed, misaligned member `i` (`slice1.member` on
+/-- A structure with a packed, misaligned member `i` (`slice.member` on
 access) and a function of `p` and `k` with the body `body`; with
 `packed := false`, the member is aligned and the access in the slice. -/
 def swSrc (body : String) (packed := true) : String :=
@@ -349,21 +349,21 @@ def swSrc (body : String) (packed := true) : String :=
 /-- From source (Codex on PR #80): a misaligned member read in a
 `switch`'s controlling expression, under `case 0:` and under `default:`,
 is refused, as it is outside one; with the member aligned it is
-accepted. These programs passed `Slice1.check` before `compStmt` had
+accepted. These programs passed `Slice.check` before `compStmt` had
 its `switch`, `case` and `default` cases. -/
 theorem comp_switch_source : True := by
-  run_tac expectEq (ids? (swSrc "switch (p->i) { case 0: return 1; }")) (some ["slice1.member"])
-  run_tac expectEq (ids? (swSrc "switch (k) { case 0: return p->i; }")) (some ["slice1.member"])
-  run_tac expectEq (ids? (swSrc "switch (k) { default: return p->i; }")) (some ["slice1.member"])
+  run_tac expectEq (ids? (swSrc "switch (p->i) { case 0: return 1; }")) (some ["slice.member"])
+  run_tac expectEq (ids? (swSrc "switch (k) { case 0: return p->i; }")) (some ["slice.member"])
+  run_tac expectEq (ids? (swSrc "switch (k) { default: return p->i; }")) (some ["slice.member"])
   run_tac expectEq (ids? (swSrc "switch (p->i) { case 0: return p->i; default: return 1; }" (packed := false))) (some [])
   trivial
 
 /-- A member access: to a member that exists, at an offset below `2 ^ 62`. -/
 theorem member_ok :
-    (Slice1.checkMember cs pos0 0 1).rejections.isEmpty = true ∧
-      (Slice1.checkMember cs pos0 0 2).rejections.isEmpty = false ∧
-      (Slice1.checkMember cs pos0 5 1).rejections.isEmpty = false ∧
-      (Slice1.checkMember cs pos0 3 0).rejections.isEmpty = false := by
+    (Slice.checkMember cs pos0 0 1).rejections.isEmpty = true ∧
+      (Slice.checkMember cs pos0 0 2).rejections.isEmpty = false ∧
+      (Slice.checkMember cs pos0 5 1).rejections.isEmpty = false ∧
+      (Slice.checkMember cs pos0 3 0).rejections.isEmpty = false := by
   decide +kernel
 
 def P : Program where
@@ -387,22 +387,22 @@ def enumG (c : Nat) : GlobalVar where
 
 def enumP (c : Nat) : Program := { P with composites := enumCs, globals := #[enumG c] }
 
-/-- The unit-level check (`Slice1.checkEnumReach`) refuses a global the
+/-- The unit-level check (`Slice.checkEnumReach`) refuses a global the
 unit uses whose type reaches an enumerated member (2 through a pointer
 member), accepts one that reaches none (3), and leaves an unused one to
 the link check (`CLinkCheck.enumOK`). -/
 theorem enum_reach_unit :
-    (Slice1.checkEnumReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
-      (Slice1.checkEnumReach (enumP 3) (· == "g")).rejections.isEmpty = true ∧
-      (Slice1.checkEnumReach (enumP 2) (fun _ => false)).rejections.isEmpty = true ∧
-      (Slice1.checkEnumReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
+    (Slice.checkEnumReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
+      (Slice.checkEnumReach (enumP 3) (· == "g")).rejections.isEmpty = true ∧
+      (Slice.checkEnumReach (enumP 2) (fun _ => false)).rejections.isEmpty = true ∧
+      (Slice.checkEnumReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
         (fun _ => false)).rejections.isEmpty = false := by
   decide +kernel
 
-/-- `Typed1`'s fact of a member: it exists, at an offset below `2 ^ 62`. -/
-theorem typed1_member_ok :
-    Typed1.memberOk { P, vars := [] } 0 1 = true ∧ Typed1.memberOk { P, vars := [] } 0 2 = false ∧
-      Typed1.memberOk { P, vars := [] } 5 1 = false := by
+/-- `Typed`'s fact of a member: it exists, at an offset below `2 ^ 62`. -/
+theorem typed_member_ok :
+    Typed.memberOk { P, vars := [] } 0 1 = true ∧ Typed.memberOk { P, vars := [] } 0 2 = false ∧
+      Typed.memberOk { P, vars := [] } 5 1 = false := by
   decide
 
 def sQ : QualType := .mk (.composite 0) {} none
@@ -412,27 +412,27 @@ def sArrQ (n : Nat) : QualType := .mk (.array sQ (.fixed n)) {} none
 array of at least 16 bytes (of one element too: System V AMD64 ABI
 §3.1.2), never more than 16. -/
 theorem comp_obj_align :
-    (Slice1.checkCompObj cs pos0 "x" sQ 4).rejections.isEmpty = true ∧
-      (Slice1.checkCompObj cs pos0 "x" sQ 8).rejections.isEmpty = false ∧
-      (Slice1.checkCompObj cs pos0 "x" (sArrQ 2) 16).rejections.isEmpty = true ∧
-      (Slice1.checkCompObj cs pos0 "x" (sArrQ 1) 16).rejections.isEmpty = false ∧
-      (Slice1.checkCompObj cs pos0 "x" (.mk (.composite 1) {} none) 1).rejections.isEmpty = false ∧
-      (Slice1.checkCompObj cs pos0 "x" (.mk (.composite 6) {} none) 32).rejections.isEmpty = false := by
+    (Slice.checkCompObj cs pos0 "x" sQ 4).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs pos0 "x" sQ 8).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs pos0 "x" (sArrQ 2) 16).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs pos0 "x" (sArrQ 1) 16).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs pos0 "x" (.mk (.composite 1) {} none) 1).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs pos0 "x" (.mk (.composite 6) {} none) 32).rejections.isEmpty = false := by
   decide +kernel
 
 /-- An array of one 16-byte structure has alignment 16 (as the frontend
 gives a global one); the structure itself has its own. -/
 theorem comp_arr1_align :
-    (Slice1.checkCompObj cs pos0 "x" (.mk (.array (compTy 7) (.fixed 1)) {} none) 16).rejections.isEmpty = true ∧
-      (Slice1.checkCompObj cs pos0 "x" (compTy 7) 16).rejections.isEmpty = false ∧
-      (Slice1.checkCompObj cs pos0 "x" (compTy 7) 8).rejections.isEmpty = true := by
+    (Slice.checkCompObj cs pos0 "x" (.mk (.array (compTy 7) (.fixed 1)) {} none) 16).rejections.isEmpty = true ∧
+      (Slice.checkCompObj cs pos0 "x" (compTy 7) 16).rejections.isEmpty = false ∧
+      (Slice.checkCompObj cs pos0 "x" (compTy 7) 8).rejections.isEmpty = true := by
   decide +kernel
 
-/-- `Slice1.checkAlign` (of every global and local): a structure or union
+/-- `Slice.checkAlign` (of every global and local): a structure or union
 object has an alignment of at most 16. -/
 theorem comp_align_le_16 :
-    (Slice1.checkAlign pos0 "x" sQ 16).rejections.isEmpty = true ∧
-      (Slice1.checkAlign pos0 "x" sQ 32).rejections.isEmpty = false := by
+    (Slice.checkAlign pos0 "x" sQ 16).rejections.isEmpty = true ∧
+      (Slice.checkAlign pos0 "x" sQ 32).rejections.isEmpty = false := by
   decide
 
 /-! ### Linking: the sizes of an object's declarations agree -/

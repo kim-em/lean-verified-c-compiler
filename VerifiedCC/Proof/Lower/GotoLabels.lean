@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SwitchSeek
-import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Typed
 
 /-!
 # The labels of a function body, in C and in the lowering
@@ -11,7 +11,7 @@ import VerifiedCCSpec.Frontend.Typed1
 The lowering numbers the labels of a function body (`label`, `case`,
 `default`) in source order (`SCtx.lb`), and a label's name by its place
 among them (`SCtx.lab`, from `labs`). This file relates the two
-numberings, and shows that a `goto`'s label, which `Typed1.labelsOk`
+numberings, and shows that a `goto`'s label, which `Typed.labelsOk`
 asks the body to define, is found by C's jump (`C.seek`).
 -/
 
@@ -36,21 +36,21 @@ theorem nlabelsList_eq : ∀ ss : List Stmt, nlabelsList ss = (labsList ss).leng
 end
 
 mutual
-theorem labelNames_eq : ∀ s : Stmt, Frontend.Typed1.labelNames s = (labs s).filterMap id
-  | .label _ s => by simp [Frontend.Typed1.labelNames, labs, labelNames_eq s]
-  | .case _ _ s | .default s => by simp [Frontend.Typed1.labelNames, labs, labelNames_eq s]
-  | .block _ body => by simp only [Frontend.Typed1.labelNames, labs]; exact labelNamesArr_eq body
-  | .ite _ t e => by simp [Frontend.Typed1.labelNames, labs, labelNames_eq t, labelNames_eq e]
+theorem labelNames_eq : ∀ s : Stmt, Frontend.Typed.labelNames s = (labs s).filterMap id
+  | .label _ s => by simp [Frontend.Typed.labelNames, labs, labelNames_eq s]
+  | .case _ _ s | .default s => by simp [Frontend.Typed.labelNames, labs, labelNames_eq s]
+  | .block _ body => by simp only [Frontend.Typed.labelNames, labs]; exact labelNamesArr_eq body
+  | .ite _ t e => by simp [Frontend.Typed.labelNames, labs, labelNames_eq t, labelNames_eq e]
   | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => by
-    simp [Frontend.Typed1.labelNames, labs, labelNames_eq b]
+    simp [Frontend.Typed.labelNames, labs, labelNames_eq b]
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => rfl
 
-theorem labelNamesArr_eq : ∀ ss : Array Stmt, Frontend.Typed1.labelNamesArr ss = (labsArr ss).filterMap id
-  | ⟨ss⟩ => by simp only [Frontend.Typed1.labelNamesArr, labsArr]; exact labelNamesList_eq ss
+theorem labelNamesArr_eq : ∀ ss : Array Stmt, Frontend.Typed.labelNamesArr ss = (labsArr ss).filterMap id
+  | ⟨ss⟩ => by simp only [Frontend.Typed.labelNamesArr, labsArr]; exact labelNamesList_eq ss
 
-theorem labelNamesList_eq : ∀ ss : List Stmt, Frontend.Typed1.labelNamesList ss = (labsList ss).filterMap id
+theorem labelNamesList_eq : ∀ ss : List Stmt, Frontend.Typed.labelNamesList ss = (labsList ss).filterMap id
   | [] => rfl
-  | s :: ss => by simp [Frontend.Typed1.labelNamesList, labsList, labelNames_eq s, labelNamesList_eq ss]
+  | s :: ss => by simp [Frontend.Typed.labelNamesList, labsList, labelNames_eq s, labelNamesList_eq ss]
 end
 
 /-- In a list of labels whose names are distinct, a name's first place
@@ -135,9 +135,9 @@ theorem c_seekList_isSome_tail {J : C.JumpTo} {s : Stmt} {ss : List Stmt} (h : (
 
 mutual
 /-- A label of a statement is found by a `goto`'s jump to it. -/
-theorem c_seek_label : ∀ {x : String} (s : Stmt), x ∈ Frontend.Typed1.labelNames s → (C.seek (.label x) s).isSome
+theorem c_seek_label : ∀ {x : String} (s : Stmt), x ∈ Frontend.Typed.labelNames s → (C.seek (.label x) s).isSome
   | x, .label y t, h => by
-    simp only [Frontend.Typed1.labelNames, List.mem_cons] at h
+    simp only [Frontend.Typed.labelNames, List.mem_cons] at h
     show (if (C.JumpTo.label x).hits (.label y t) = true then some ([], Stmt.label y t)
       else C.seek (.label x) t).isSome = true
     cases hh : (C.JumpTo.label x).hits (.label y t)
@@ -147,34 +147,34 @@ theorem c_seek_label : ∀ {x : String} (s : Stmt), x ∈ Frontend.Typed1.labelN
       · exact c_seek_label t h
     · rfl
   | x, .case lo hi t, h | x, .default t, h => by
-    simp only [Frontend.Typed1.labelNames] at h
+    simp only [Frontend.Typed.labelNames] at h
     simp only [C.seek, C.JumpTo.hits]
     exact c_seek_label t h
   | x, .block xs body, h => by
-    simp only [Frontend.Typed1.labelNames] at h
+    simp only [Frontend.Typed.labelNames] at h
     simp only [C.seek, c_seekArr, Option.isSome_map]
     cases body with | mk ss => exact c_seekList_label ss h
   | x, .ite _ t e, h => by
-    simp only [Frontend.Typed1.labelNames, List.mem_append] at h
+    simp only [Frontend.Typed.labelNames, List.mem_append] at h
     simp only [C.seek]
     rcases h with h | h
     · have := c_seek_label t h; cases hs : C.seek (.label x) t <;> simp_all
     · have := c_seek_label e h; cases hs : C.seek (.label x) t <;> simp_all
   | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b, h | x, .switch _ b, h => by
-    simp only [Frontend.Typed1.labelNames] at h
+    simp only [Frontend.Typed.labelNames] at h
     simp only [C.seek, Option.isSome_map]
     exact c_seek_label b h
   | _, .expr _, h | _, .init _ _, h | _, .goto _, h | _, .break, h | _, .continue, h | _, .ret _, h | _, .null, h => by
-    simp [Frontend.Typed1.labelNames] at h
+    simp [Frontend.Typed.labelNames] at h
 
-theorem c_seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Frontend.Typed1.labelNamesArr ⟨ss⟩ →
+theorem c_seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Frontend.Typed.labelNamesArr ⟨ss⟩ →
     (C.seekList (.label x) ss).isSome
-  | _, [], h => by simp [Frontend.Typed1.labelNamesArr, Frontend.Typed1.labelNamesList] at h
+  | _, [], h => by simp [Frontend.Typed.labelNamesArr, Frontend.Typed.labelNamesList] at h
   | x, s :: ss, h => by
-    simp only [Frontend.Typed1.labelNamesArr, Frontend.Typed1.labelNamesList, List.mem_append] at h
+    simp only [Frontend.Typed.labelNamesArr, Frontend.Typed.labelNamesList, List.mem_append] at h
     rcases h with h | h
     · exact c_seekList_isSome_of (c_seek_label s h)
-    · exact c_seekList_isSome_tail (c_seekList_label ss (by simpa [Frontend.Typed1.labelNamesArr] using h))
+    · exact c_seekList_isSome_tail (c_seekList_label ss (by simpa [Frontend.Typed.labelNamesArr] using h))
 end
 
 end VerifiedCC.Proof.Lower

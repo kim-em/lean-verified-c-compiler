@@ -93,7 +93,7 @@ theorem bitwise_64 :
   decide
 
 /-- The ranges of the types (5.2.4.2.1, at the profile's widths), which
-the intake's `Typed1.constOk` asks of a constant (6.4.4.1p5). -/
+the intake's `Typed.constOk` asks of a constant (6.4.4.1p5). -/
 theorem ranges :
     InRange T .ushort 65535 ∧ ¬ InRange T .ushort 65536 ∧ InRange T .llong (-9223372036854775808) ∧
       ¬ InRange T .ulong (-1) ∧ InRange T .schar (-128) := by

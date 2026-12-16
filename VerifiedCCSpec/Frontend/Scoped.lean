@@ -1,0 +1,125 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Frontend.Typed
+
+/-!
+# `Scoped`: the source facts progress needs beyond `Typed`
+
+`C.progress` (`VerifiedCC/Proof/Progress/Main.lean`) holds of the
+units in the first slice with the typing facts of `Typed` and these two
+more, decidable facts about the AST, which the frontend's elaboration
+guarantees but `Typed` (made for the lowering's totality) does not
+state:
+
+* **Scoping.** Every local a function's code names (a variable, or the
+  object an initialisation initialises) is a parameter, or an object of
+  a block that encloses the use. `Typed` only asks that it be one of the
+  function's objects (`Typed.Ctx.varTy`). The C semantics binds a
+  block's objects when the block is entered (`Step.block`,
+  `AllocLocals`), so a use of an object outside its block has no rule
+  (`Red.localVar` needs the binding) and no undefined-behaviour rule
+  either: `{ { int x; } x = 1; }`, with `x` among the function's
+  `locals`, would be stuck. The frontend resolves names lexically
+  (`LocalVar.name`: "shadowing is resolved"), so its output never does
+  this.
+* **No integer conversion of a pointer.** An integer conversion kind
+  (`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`,
+  `cast`) is applied to integer operands only. `Typed` also admits one
+  between two identical pointer types, which the lowering treats as a
+  no-op; but the C semantics has no rule for it (`Conv.int` is for
+  integers) and does not count it as undefined (`ConvInSlice` asks for
+  integer types), so `int *p, *q; p = (conv assign q);` would be stuck.
+  The frontend never emits one (it leaves a conversion between identical
+  pointer types out, and uses `pointerToPointer` between different ones:
+  lean-c-frontend `Elab/Expr.lean`, `convertAssign`, and `Elab/Body.lean`,
+  `cast`).
+
+Both are gaps between `Typed` and the frontend's output, not between the
+C semantics and C: a C program never has either form.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend
+
+/-- A conversion that `Scoped` admits: not an integer conversion kind
+applied to a pointer. -/
+def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && Typed.isPtr e)
+
+mutual
+/-- Every local `e` names is in `B`, and no integer conversion kind is
+applied to a pointer in it. -/
+def scE (B : List String) : Expr → Bool
+  | .mk n _ _ _ => scN B n
+
+def scN (B : List String) : ExprNode → Bool
+  | .var (.local x) => decide (x ∈ B)
+  | .conv k e => convOk k e && scE B e
+  | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ =>
+      scE B e
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
+  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
+  | .cond c a b => scE B c && scE B a && scE B b
+  | .call f args _ => scE B f && scArgs B args
+  | .builtin _ args => scArgs B args
+  | _ => true
+
+def scArgs (B : List String) : Array Expr → Bool
+  | ⟨es⟩ => scList B es
+
+def scList (B : List String) : List Expr → Bool
+  | [] => true
+  | e :: es => scE B e && scList B es
+end
+
+/-- An initialisation step whose value names only locals in `B`. -/
+def scStep (B : List String) : InitStep → Bool
+  | .store _ e => scE B e
+  | _ => true
+
+mutual
+/-- The statement uses only locals in scope: those of `B` and of the
+blocks that enclose the use within it. -/
+def scS (B : List String) : Stmt → Bool
+  | .expr e => scE B e
+  | .init x steps => decide (x ∈ B) && steps.toList.all (scStep B)
+  | .block xs body => scSs (xs.toList ++ B) body
+  | .ite c t e => scE B c && scS B t && scS B e
+  | .while c b | .doWhile b c => scE B c && scS B b
+  | .for c st b =>
+    (match c with
+      | some c => scE B c
+      | none => true) &&
+    (match st with
+      | some e => scE B e
+      | none => true) && scS B b
+  | .ret (some e) => scE B e
+  | .switch e b => scE B e && scS B b
+  | .case _ _ s | .default s | .label _ s => scS B s
+  | _ => true
+
+def scSs (B : List String) : Array Stmt → Bool
+  | ⟨ss⟩ => scSL B ss
+
+def scSL (B : List String) : List Stmt → Bool
+  | [] => true
+  | s :: ss => scS B s && scSL B ss
+end
+
+/-- The decidable check: every function the unit defines uses only
+locals in scope, its parameters at the top. -/
+def Scoped.check (p : Program) : Bool :=
+  p.functions.toList.all fun f => match f.body with
+    | some b => scS (b.params.toList.map (·.var.name)) b.body
+    | none => true
+
+/-- **`Scoped`**: see the module documentation. -/
+def Scoped (p : Program) : Prop := Scoped.check p = true
+
+instance (p : Program) : Decidable (Scoped p) := inferInstanceAs (Decidable (_ = true))
+
+end VerifiedCC.Proof.Progress

@@ -191,7 +191,7 @@ theorem init_any_run {EM : EMatch} (hS : Setting ps us) (hZ : ZeroH ps us E) {n 
         have e : CMeas (.stmt (.init x steps) k a stk m₂) = CMeas (.stmt (.init x steps) k a stk m) := rfl
         omega
 
-theorem not_typed_of {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) (hs : ∀ Y ret, Frontend.Typed1.stmt Y ret s = false) :
+theorem not_typed_of {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) (hs : ∀ Y ret, Frontend.Typed.stmt Y ret s = false) :
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have h1 := hg.1; rw [hs] at h1; cases h1

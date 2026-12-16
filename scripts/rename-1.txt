@@ -1,0 +1,110 @@
+# The "...1" rename (scripts/rename-1.py), for scripts/rename-equiv.sh:
+# every tracked statement after the rename is the statement before it
+# with these renames. Longest name or module prefix wins; a string rule
+# replaces a substring of every string literal.
+#
+# Names: the specification's predicates and their namespaces, the
+# instances Lean derives for them, and the lemmas about them (all the
+# constants of the libraries and tests whose names change, minimised).
+name Driver.frontendSlice1 => Driver.frontendSlice
+name VerifiedCC.C.progress1 => VerifiedCC.C.progress
+name VerifiedCC.C.progress1_units => VerifiedCC.C.progress_units
+name VerifiedCC.Frontend.Bounds1 => VerifiedCC.Frontend.Bounds
+name VerifiedCC.Frontend.Names1 => VerifiedCC.Frontend.Names
+name VerifiedCC.Frontend.Slice1 => VerifiedCC.Frontend.Slice
+name VerifiedCC.Frontend.Slice1.InSlice1 => VerifiedCC.Frontend.Slice.InSlice
+name VerifiedCC.Frontend.Slice1.instDecidableInSlice1 => VerifiedCC.Frontend.Slice.instDecidableInSlice
+name VerifiedCC.Frontend.Typed1 => VerifiedCC.Frontend.Typed
+name VerifiedCC.Frontend.instDecidableBounds1 => VerifiedCC.Frontend.instDecidableBounds
+name VerifiedCC.Frontend.instDecidableNames1 => VerifiedCC.Frontend.instDecidableNames
+name VerifiedCC.Frontend.instDecidableTyped1 => VerifiedCC.Frontend.instDecidableTyped
+name VerifiedCC.IR.Lc.LowerTests.checkSlice1 => VerifiedCC.IR.Lc.LowerTests.checkSlice
+name VerifiedCC.IR.Lc.LowerTests.typed1_align_pow2 => VerifiedCC.IR.Lc.LowerTests.typed_align_pow2
+name VerifiedCC.IR.Lc.LowerTests.typed1_bit_builtins => VerifiedCC.IR.Lc.LowerTests.typed_bit_builtins
+name VerifiedCC.IR.Lc.LowerTests.typed1_callee_compat => VerifiedCC.IR.Lc.LowerTests.typed_callee_compat
+name VerifiedCC.IR.Lc.LowerTests.typed1_compound_conv => VerifiedCC.IR.Lc.LowerTests.typed_compound_conv
+name VerifiedCC.IR.Lc.LowerTests.typed1_decl_proto => VerifiedCC.IR.Lc.LowerTests.typed_decl_proto
+name VerifiedCC.IR.Lc.LowerTests.typed1_funType_proto => VerifiedCC.IR.Lc.LowerTests.typed_funType_proto
+name VerifiedCC.IR.Lc.LowerTests.typed1_func_jumps => VerifiedCC.IR.Lc.LowerTests.typed_func_jumps
+name VerifiedCC.IR.Lc.LowerTests.typed1_global_size => VerifiedCC.IR.Lc.LowerTests.typed_global_size
+name VerifiedCC.IR.Lc.LowerTests.typed1_jumps => VerifiedCC.IR.Lc.LowerTests.typed_jumps
+name VerifiedCC.IR.Lc.LowerTests.typed1_labels => VerifiedCC.IR.Lc.LowerTests.typed_labels
+name VerifiedCC.IR.Lc.LowerTests.typed1_loop_conds => VerifiedCC.IR.Lc.LowerTests.typed_loop_conds
+name VerifiedCC.IR.Lc.LowerTests.typed1_loop_parts => VerifiedCC.IR.Lc.LowerTests.typed_loop_parts
+name VerifiedCC.IR.Lc.LowerTests.typed1_loop_scoped => VerifiedCC.IR.Lc.LowerTests.typed_loop_scoped
+name VerifiedCC.IR.Lc.LowerTests.typed1_null_of_value => VerifiedCC.IR.Lc.LowerTests.typed_null_of_value
+name VerifiedCC.IR.Lc.LowerTests.typed1_switch => VerifiedCC.IR.Lc.LowerTests.typed_switch
+name VerifiedCC.IR.Lc.LowerTests.typed1_unused_decl_unsized => VerifiedCC.IR.Lc.LowerTests.typed_unused_decl_unsized
+name VerifiedCC.IR.Lc.LowerTests.typed1_usedDecl_slice => VerifiedCC.IR.Lc.LowerTests.typed_usedDecl_slice
+name VerifiedCC.IR.Lc.LowerTests.typed1_voidComma_right => VerifiedCC.IR.Lc.LowerTests.typed_voidComma_right
+name VerifiedCC.IR.Lc.LowerTests.typed1_voidCond_operands => VerifiedCC.IR.Lc.LowerTests.typed_voidCond_operands
+name VerifiedCC.Main.Progress1Units => VerifiedCC.Main.ProgressUnits
+name VerifiedCC.Main.StartBuild.typed1_of_units => VerifiedCC.Main.StartBuild.typed_of_units
+name VerifiedCC.Main.progress1Units => VerifiedCC.Main.progressUnits
+name VerifiedCC.Proof.Emit.names1_sound => VerifiedCC.Proof.Emit.names_sound
+name VerifiedCC.Proof.Iface.typed1_decl => VerifiedCC.Proof.Iface.typed_decl
+name VerifiedCC.Proof.Iface.typed1_nodup => VerifiedCC.Proof.Iface.typed_nodup
+name VerifiedCC.Proof.Lower.typed1_funDefIn => VerifiedCC.Proof.Lower.typed_funDefIn
+name VerifiedCC.Proof.Lower.typed1_func => VerifiedCC.Proof.Lower.typed_func
+name VerifiedCC.Proof.Lower.typed1_func' => VerifiedCC.Proof.Lower.typed_func'
+name VerifiedCC.Proof.Progress.Scoped1 => VerifiedCC.Proof.Progress.Scoped
+name VerifiedCC.Proof.Progress.instDecidableScoped1 => VerifiedCC.Proof.Progress.instDecidableScoped
+name VerifiedCC.StructsTests.typed1_member_ok => VerifiedCC.StructsTests.typed_member_ok
+name bounds1_init_rejected => bounds_init_rejected
+name bounds1_size_accepted => bounds_size_accepted
+name bounds1_size_rejected => bounds_size_rejected
+name bounds1_unused_decl7_accepted => bounds_unused_decl7_accepted
+name bounds1_unused_decl_accepted => bounds_unused_decl_accepted
+name bounds1_used_decl_rejected => bounds_used_decl_rejected
+name names1_distinct_rejected => names_distinct_rejected
+name names1_got_rejected => names_got_rejected
+name names1_ident_accepted => names_ident_accepted
+name names1_init_rejected => names_init_rejected
+name names1_label_rejected => names_label_rejected
+name names1_unused_decl_accepted => names_unused_decl_accepted
+name names1_vcc_rejected => names_vcc_rejected
+
+# Modules.
+module VerifiedCCSpec.Frontend.Slice1 => VerifiedCCSpec.Frontend.Slice
+module VerifiedCCSpec.Frontend.Typed1 => VerifiedCCSpec.Frontend.Typed
+module VerifiedCCSpec.Frontend.Bounds1 => VerifiedCCSpec.Frontend.Bounds
+module VerifiedCCSpec.Frontend.Names1 => VerifiedCCSpec.Frontend.Names
+module VerifiedCCSpec.Frontend.Scoped1 => VerifiedCCSpec.Frontend.Scoped
+module VerifiedCC.Frontend.Typed1Facts => VerifiedCC.Frontend.TypedFacts
+module Slice1Tests => IntakeTests
+
+# Strings: the diagnostic ids, and the messages that named the first slice.
+string bounds1.align => bounds.align
+string bounds1.params => bounds.params
+string bounds1.size => bounds.size
+string names1.distinct => names.distinct
+string names1.symbol => names.symbol
+string slice1.align => slice.align
+string slice1.attribute => slice.attribute
+string slice1.case-range => slice.case-range
+string slice1.conv => slice.conv
+string slice1.expr => slice.expr
+string slice1.function => slice.function
+string slice1.global => slice.global
+string slice1.goto => slice.goto
+string slice1.goto-back => slice.goto-back
+string slice1.goto-reinit => slice.goto-reinit
+string slice1.init => slice.init
+string slice1.jump-init => slice.jump-init
+string slice1.member => slice.member
+string slice1.member-align => slice.member-align
+string slice1.range => slice.range
+string slice1.static => slice.static
+string slice1.stmt => slice.stmt
+string slice1.target => slice.target
+string slice1.type => slice.type
+string outside the first slice => outside the slice
+string the first slice needs prototypes => the slice needs prototypes
+string the first slice passes at most => the slice passes at most
+string beyond the first slice's objects => beyond the slice's objects
+string is not an identifier the first slice takes => is not an identifier the slice takes
+string only direct calls of a named function are in the first slice => only direct calls of a named function are in the slice
+string unreachable for units in the first slice => unreachable for units in the slice
+string C input in the first slice is compiled => C input in the slice is compiled
+string frontend+slice1: => frontend+slice:
+string tests/slice1 => tests/intake

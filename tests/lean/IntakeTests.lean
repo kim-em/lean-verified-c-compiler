@@ -1,0 +1,530 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import CFrontend.Syntax.Parser
+import CFrontend.Elab.Decl
+import CFrontend.Elab.Dump
+import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Names
+import VerifiedCCSpec.Frontend.Bounds
+
+/-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
+checked at build time on programs elaborated by `lean-c-frontend` from
+preprocessed text (no external preprocessor, so no headers).
+
+* `__int128` and `unsigned __int128` (frontend `IntKind.int128`,
+  `.uint128`) are outside the slice, also as a global whose initialiser
+  flattens to two 8-byte items, which `DataItem.inSlice` allows.
+* The frontend's defined-bit mask (`--emit=data`, `Elab.staticData`): in
+  the slice every byte of an initialised object is defined, so the flat
+  items alone give its initial bytes (`VerifiedCC.C.initBytes`). -/
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend.Slice
+
+/-- Elaborate preprocessed text, or `none` if the frontend reports an error. -/
+private def elab? (src : String) : Option Ast.Program :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- The rejection identifiers of `check`, or `none` if elaboration failed. -/
+private def ids? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.id)
+
+/-- The `defined` masks of `--emit=data`, one per initialised object. -/
+private def masks? (src : String) : Option (List String) :=
+  (elab? src).map fun p =>
+    ((Elab.staticData {} p).splitOn "\n").filterMap fun l =>
+      if l.startsWith "  defined " then some (l.drop 10).toString else none
+
+private def allDefined (m : String) : Bool := m.length % 2 == 0 && m.all (· == 'f')
+
+/-- Rejected, and only for types outside the slice. -/
+private def onlyType (src : String) : Bool :=
+  match ids? src with
+  | some ids => !ids.isEmpty && ids.all (· == "slice.type")
+  | none => false
+
+-- `__int128` is outside the slice: as a global with an initialiser (the
+-- rejection names the type, not the flattened items), without one, as a
+-- local, a parameter and a result.
+#guard onlyType "__int128 g = 1;"
+#guard onlyType "unsigned __int128 g;"
+#guard (ids? "__int128_t g; __uint128_t h; int f(void) { return (int)g + (int)h; }").map
+  (fun ids => ids.contains "slice.type" && ids.contains "slice.conv") == some true
+#guard onlyType "int f(int x) { unsigned __int128 y = x; return x; }"
+#guard onlyType "__int128 f(__int128 x) { return x; }"
+-- Arithmetic at width 128 through a conversion back to `int`.
+#guard (ids? "int f(int x) { return (int)((__int128)x + 1); }").map (·.contains "slice.conv") == some true
+
+-- The slice's initialised objects are fully defined: no padding, no
+-- unnamed bit-fields, no unions.
+private def initialised : String :=
+  "int a = 1; int t[4] = {1, 2}; int *p = &t[1]; int **q = &p; int *z = 0; int u[5] = {0};"
+#guard ids? initialised == some []
+#guard (masks? initialised).map (·.length) == some 6
+#guard (masks? initialised).map (·.all allDefined) == some true
+-- The mask does distinguish padding where there is some (outside the slice).
+#guard (masks? "struct s { char c; int i; } v = {1, 2};").map (·.all allDefined) == some false
+
+-- A GNU range initialiser with a side effect goes through a `__range.N`
+-- temporary of the enclosing block (an `int` local, assigned by the first
+-- store and read by the others). The semantics may perform the stores in
+-- any order, so a read could precede the assignment: outside the slice
+-- (Codex review of PR 15, round 1).
+private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
+#guard ids? range == some ["slice.range"]
+#guard (elab? range).map (fun p => p.functions.any fun f =>
+  f.body.any fun b => b.locals.any isRangeTemp) == some true
+-- A range without side effects is a store per element, with no temporary.
+#guard ids? "int f(void) { int a[4] = {[0 ... 3] = 7}; return a[0]; }" == some []
+-- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
+-- source name: not a range temporary.
+#guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
+
+-- GNU `aligned(N)` on a function, on its definition or on another
+-- declaration (the frontend keeps the largest in `FunctionDecl.align`).
+#guard ids? "int f(void) __attribute__((aligned(64))); int f(void) { return 0; }" == some ["slice.align"]
+#guard ids? "__attribute__((aligned(32))) int f(void) { return 0; }" == some ["slice.align"]
+-- A used declaration only: no code of this unit is placed.
+#guard ids? "int g(void) __attribute__((aligned(64))); int f(void) { return g(); }" == some []
+
+/-! Unused definitions from system headers (`prune`, `intake`). A line
+marker with flag 3 makes the following lines a system header, as the
+external preprocessor writes them. -/
+
+/-- Elaborate preprocessed text and run the intake, giving the rejection
+identifiers and the symbols of the functions it keeps. -/
+private def intake? (src : String) : Option (List String × List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, rs) := intake sys.contains p
+  some (rs.toList.map (·.id), q.functions.toList.map (·.symbol))
+
+/-- A header with a helper outside the slice (a `double` parameter), one
+calling it, and a static object outside the slice. -/
+private def sysHdr : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\n" ++
+  "static inline int h_cls(double x) { return x != x; }\n" ++
+  "static inline int h_wrap(double x) { return h_cls(x); }\n" ++
+  "static double h_obj;\n" ++
+  "# 2 \"t.c\" 2\n"
+
+-- Unused: removed, and the rest is in the slice.
+#guard intake? (sysHdr ++ "int f(void) { return 0; }\n") == some ([], ["f"])
+-- Used, directly or through another helper: kept and checked.
+#guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
+  r.1.contains "slice.type" && r.2.contains "h_cls" && !r.2.contains "h_wrap") == some true
+#guard (intake? (sysHdr ++ "int f(void) { return h_wrap(0); }\n")).map (fun r =>
+  !r.1.isEmpty && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
+-- The same helper in the user's file is checked even when unused.
+#guard (intake? "static inline int h_cls(double x) { return x != x; }\nint f(void) { return 0; }\n").map
+  (·.1.contains "slice.type") == some true
+-- A header function with external linkage is not removed.
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nint e(double x) { return 0; }\n# 2 \"t.c\" 2\n" ++
+  "int f(void) { return 0; }\n")).map (fun r => r.2.contains "e" && !r.1.isEmpty) == some true
+
+/-! Kernel-checked tests on hand-built programs, the regression tests of
+the mutation checks (scripts/mutation_check.py) of the round-1 fixes of
+PR 15's Codex review: the range temporary, function alignment and the
+removal of unused header definitions. -/
+
+private def at_ (f : String) : SrcPos := { file := f, line := 1, col := 1 }
+private def intQ : QualType := .mk (.int .int) {} none
+private def dblQ : QualType := .mk (.float .double) {} none
+
+/-- A function definition, in file `file`, returning `int` and taking
+`params` (the body takes none of them). -/
+private def mkFn (name file : String) (linkage : Linkage) (params : List QualType)
+    (locals : Array LocalVar) (body : Stmt) (align : Option Nat := none) : FunctionDecl :=
+  { name, symbol := name, type := .mk intQ params false true, linkage,
+    definition := if linkage == .external then .external else .internal, isInline := false,
+    noreturn := false, body := some { params := #[], locals, body }, align, loc := at_ file }
+
+private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))]
+
+/-- `return g();` -/
+private def retCall (g : String) : Stmt :=
+  .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
+      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")) #[]
+    (.mk intQ [] false true)) intQ .rvalue (at_ "t.c")))]
+
+private def unit (fs : Array FunctionDecl) : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], globals := #[], functions := fs,
+    strings := #[] }
+
+private def idsOf (rs : Array Rejection) : List String := rs.toList.map (·.id)
+
+/-! The loops of milestone 4 (`do`, `for`, `break`, `continue`, C17
+6.8.5, 6.8.6.2, 6.8.6.3) are in the slice, and every part of them is
+checked: a `double` (outside the slice) in the condition, the step or the
+body is rejected. -/
+
+private def d0 : Expr := .mk (.intConst 0) dblQ .rvalue (at_ "t.c")
+private def i0 : Expr := .mk (.intConst 0) intQ .rvalue (at_ "t.c")
+
+/-- `int f(void) { ss; return 0; }` -/
+private def inBody (ss : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[] (.block #[] (ss.push (.ret (some i0))))]
+
+theorem loops_accepted :
+    idsOf (check (inBody #[.for (some i0) (some i0) (.block #[] #[.break, .continue]), .doWhile .continue i0,
+      .for none none .break])) = [] := by
+  decide +kernel
+
+theorem doWhile_parts_checked :
+    (idsOf (check (inBody #[.doWhile .null d0])), idsOf (check (inBody #[.doWhile (.expr d0) i0]))) =
+      (["slice.type"], ["slice.type"]) := by
+  decide +kernel
+
+theorem for_parts_checked :
+    (idsOf (check (inBody #[.for (some d0) none .null])), idsOf (check (inBody #[.for none (some d0) .null])),
+      idsOf (check (inBody #[.for none none (.expr d0)]))) = (["slice.type"], ["slice.type"], ["slice.type"]) := by
+  decide +kernel
+
+/-! The byte swaps and bit counts and `__builtin_unreachable` are in the
+slice (milestone 4), and the operands are checked; the other builtins are
+rejected (`slice.expr`). -/
+
+private def uQ : QualType := .mk (.int .uint) {} none
+private def voidQ : QualType := .mk .void {} none
+private def u0 : Expr := .mk (.intConst 0) uQ .rvalue (at_ "t.c")
+private def bi (b : Builtin) (args : Array Expr) (q : QualType) : Expr := .mk (.builtin b args) q .rvalue (at_ "t.c")
+
+theorem bit_builtins_accepted :
+    idsOf (check (inBody #[.expr (bi (.popcount 32) #[u0] intQ), .expr (bi (.bswap 32) #[u0] uQ),
+      .expr (bi (.clz 64) #[u0] intQ), .expr (bi .unreachable #[] voidQ)])) = [] := by
+  decide +kernel
+
+/-- `__builtin_trap()` is in the slice since milestone 4 (`C.Step.trap`). -/
+theorem trap_accepted : idsOf (check (inBody #[.expr (bi .trap #[] voidQ)])) = [] := by
+  decide +kernel
+
+theorem bit_builtin_operand_checked :
+    idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice.type"] := by
+  decide +kernel
+
+theorem other_builtins_rejected :
+    (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
+      (["slice.expr"], ["slice.expr"]) := by
+  decide +kernel
+
+/-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
+slice; the controlling expression and the body are checked; and a
+`switch` one of whose labels is past the initialisation of an object in
+whose scope the label is (in the same block or one around it inside the
+body) is refused (`slice.jump-init`): the jump would bypass the
+initialiser. A label before the initialisation, one past a block whose
+object's scope has ended, and the labels of a nested `switch` (which
+`casePastInit` checks for that `switch`) are accepted. -/
+
+/-- `int x = 0;` -/
+private def initX : Stmt := .init "x" #[.store #[] i0]
+
+theorem switch_accepted :
+    (idsOf (check (inBody #[.switch i0 (.block #["x"] #[.case 1 1 .null, initX, .break, .null])])),
+      idsOf (check (inBody #[.switch i0 (.block #[] #[.block #["x"] #[initX], .case 1 3 .break, .default .break])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .switch i0 (.default .break)])]))) =
+      ([], [], []) := by
+  decide +kernel
+
+theorem switch_parts_checked :
+    (idsOf (check (inBody #[.switch d0 .null])), idsOf (check (inBody #[.switch i0 (.default (.expr d0))]))) =
+      (["slice.type"], ["slice.type"]) := by
+  decide +kernel
+
+theorem switch_past_init_rejected :
+    (idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .case 1 1 .break])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .block #[] #[.default .break]])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .while i0 (.case 1 1 .break)])]))) =
+      (["slice.jump-init"], ["slice.jump-init"], ["slice.jump-init"]) := by
+  decide +kernel
+
+/-! Labels and `goto` (C17 6.8.6.1, milestone 4) are in the slice
+(`checkGotos`). Accepted: a forward and a backward jump, a jump into a
+block past a declaration without an initialiser, out of a block, back
+past an initialisation it is already past, and forward inside a block
+with an object that has no initialisation. Refused: a `goto` with
+no label (`slice.goto`), a label defined twice (`slice.goto`), a jump
+into an object's scope past its initialisation, also from before the
+initialisation in the same block, or into a loop body
+(`slice.jump-init`), and a jump back inside a block with an object that
+has no initialisation (`slice.goto-back`, C17 6.8p3). -/
+
+theorem goto_accepted :
+    (idsOf (check (inBody #[.goto "L", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .ite i0 (.goto "L") .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[.label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .goto "L"], .label "L" .null])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .label "L" .null, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", .label "L" .null]]))) =
+      ([], [], [], [], [], []) := by
+  decide +kernel
+
+theorem goto_rejected :
+    (idsOf (check (inBody #[.goto "M", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .label "L" .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .while i0 (.label "L" .null)], .goto "L"])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .goto "L"]]))) =
+      (["slice.goto"], ["slice.goto"], ["slice.jump-init"], ["slice.jump-init"], ["slice.jump-init"],
+        ["slice.goto-back"]) := by
+  decide +kernel
+
+/-! A backward jump over the initialisation of a structure, union or
+array whose block stays would run that initialiser again on the same
+object, which the semantics zeroes (or takes in member order) first
+while the initialiser may read it; it is refused (`slice.goto-reinit`,
+PR 76's first review). A scalar's initialisation, one the label is
+already past, and one in a block the jump leaves (a new object next
+time) are accepted. -/
+
+/-- `int x[2];` -/
+private def arrX : LocalVar :=
+  { name := "x", type := .mk (.array intQ (.fixed 2)) {} none, align := 4, loc := at_ "t.c" }
+
+/-- `x = {0, 0}` -/
+private def initArrX : Stmt := .init "x" #[.store #[.element 0] i0, .store #[.element 1] i0]
+
+private def withLocals (ls : Array LocalVar) (ss : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] ls (.block #[] (ss.push (.ret (some i0))))]
+
+private def gotoIds (agg : List String) (body : Stmt) : List String :=
+  (checkGotos (at_ "t.c") agg body).rejections.toList.map (·.id)
+
+theorem goto_reinit_rejected :
+    (idsOf (check (withLocals #[arrX] #[.block #["x"] #[.label "L" .null, initArrX, .goto "L"]])),
+      gotoIds ["x"] (.block #["x"] #[.label "L" .null, initX, .goto "L"]),
+      gotoIds ["x"] (.block #["x"] #[.label "L" .null, initX, .block #[] #[.goto "L"]])) =
+      (["slice.goto-reinit"], ["slice.goto-reinit"], ["slice.goto-reinit"]) := by
+  decide +kernel
+
+theorem goto_reinit_accepted :
+    (idsOf (check (withLocals #[arrX] #[.block #["x"] #[initArrX, .label "L" .null, .goto "L"]])),
+      idsOf (check (withLocals #[] #[.block #["x"] #[.label "L" .null, initX, .goto "L"]])),
+      gotoIds ["x"] (.block #["x"] #[initX, .label "L" .null, .goto "L"]),
+      gotoIds ["x"] (.block #[] #[.label "L" .null, .block #["x"] #[initX, .goto "L"]]),
+      gotoIds [] (.block #["x"] #[.label "L" .null, initX, .goto "L"])) =
+      ([], [], [], [], []) := by
+  decide +kernel
+
+/-! Issue #78: a function body with no label and no `goto` skips the
+jump analysis (`checkGotos`), whose jump sites cost time quadratic in
+the initialised objects. `hasJumps` finds a label or `goto` under every
+statement, inside a `switch`, a loop or an `if` arm too; with none, the
+result is `ok` by the skip alone (`checkGotos_skip`, for every body), as
+for 3000 initialised objects in nested blocks. -/
+
+theorem hasJumps_found :
+    (hasJumps (.block #["x"] #[initX, initX, .ret (some i0)]),
+      hasJumps (.block #[] #[.while i0 (.goto "L")]),
+      hasJumps (.switch i0 (.block #[] #[.case 1 1 (.label "L" .null)])),
+      hasJumps (.ite i0 .null (.block #[] #[.default (.goto "L")])),
+      hasJumps (.for none none (.doWhile (.label "L" .null) i0)),
+      hasJumps (.label "L" .null)) =
+      (false, true, true, true, true, true) := by
+  decide +kernel
+
+theorem checkGotos_skip (loc : SrcPos) (agg : List String) (body : Stmt) (h : hasJumps body = false) :
+    checkGotos loc agg body = ok := by
+  simp [checkGotos, h]
+
+/-- 3000 initialised objects, in 30 blocks of 100 distinct locals, each
+with its own initialiser (issue #87: not one local initialised 100 times
+per block), and no jump. -/
+private def manyInits : Stmt :=
+  .block #[] ((List.range 30).toArray.map fun b =>
+    let names := (List.range 100).toArray.map fun i => s!"x{b}_{i}"
+    .block names (names.map fun x => .init x #[.store #[] i0]))
+
+theorem checkGotos_many_inits : checkGotos (at_ "t.c") [] manyInits = ok :=
+  checkGotos_skip _ _ _ (by decide +kernel)
+
+theorem range_temp_rejected :
+    idsOf (check (unit #[mkFn "f" "t.c" .external []
+      #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
+    ["slice.range"] := by
+  decide +kernel
+
+theorem user_range_name_accepted :
+    idsOf (check (unit #[mkFn "f" "t.c" .external []
+      #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
+    [] := by
+  decide +kernel
+
+theorem fun_align_rejected :
+    idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by
+  decide +kernel
+
+/-- An internal helper outside the slice (a `double` parameter) in a
+system header. -/
+private def helper : FunctionDecl := mkFn "h" "/usr/include/m.h" .internal [dblQ] #[] ret0
+private def sysM (f : String) : Bool := f == "/usr/include/m.h"
+
+theorem unused_helper_pruned :
+    idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] ret0])).2 = [] := by
+  decide +kernel
+
+theorem used_helper_kept :
+    idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] (retCall "h")])).2 =
+    ["slice.type"] := by
+  decide +kernel
+
+theorem helper_via_helper_kept :
+    idsOf (intake sysM (unit #[helper, mkFn "w" "/usr/include/m.h" .internal [] #[] (retCall "h"),
+      mkFn "f" "t.c" .external [] #[] (retCall "w")])).2 = ["slice.type"] := by
+  decide +kernel
+
+theorem user_static_checked :
+    idsOf (intake sysM (unit #[{ helper with loc := at_ "t.c" }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
+    ["slice.type"] := by
+  decide +kernel
+
+theorem external_header_def_checked :
+    idsOf (intake sysM (unit #[mkFn "e" "/usr/include/m.h" .external [dblQ] #[] ret0,
+      mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice.type"] := by
+  decide +kernel
+
+/-! A function with internal linkage that the unit uses must be defined
+(`checkStaticDecl`, C17 6.9p3; integration round 3); an unused static
+prototype is accepted (PR 21's third review: `C.usedSyms`, as
+`Lower.unit`). -/
+
+#guard ids? "static int f(void); int g(void) { return f(); }" == some ["slice.static"]
+#guard ids? "static int f(void); int g(void) { return 1; }" == some []
+#guard ids? "static int unused(void); int main(void) { return 0; }" == some []
+#guard ids? "static int f(void); static int f(void) { return 0; } int g(void) { return f(); }" == some []
+#guard ids? "int f(void); int g(void) { return 1; }" == some []
+
+-- A static forward declaration, a use, then the definition: the frontend
+-- gives one function with its body (tests/intake/accept/staticfwd.c).
+#guard ids? "static int g(void); int f(void) { return g(); } static int g(void) { return 1; }" == some []
+#guard (elab? "static int g(void); int f(void) { return g(); } static int g(void) { return 1; }").map
+  (fun p => (p.functions.toList.filter (·.symbol == "g")).map (·.body.isSome)) == some [true]
+
+/-- A static prototype without its definition. -/
+private def staticProto : FunctionDecl :=
+  { mkFn "s" "t.c" .internal [] #[] ret0 with body := none, definition := .none }
+
+theorem static_undefined_rejected :
+    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice.static"] := by
+  decide +kernel
+
+/-- Unused, it is accepted. -/
+theorem static_unused_accepted :
+    idsOf (check (unit #[staticProto, mkFn "f" "t.c" .external [] #[] ret0])) = [] := by
+  decide +kernel
+
+/-- A static function without a body whose `definition` field claims one
+(an AST the frontend never gives, but which the AST type admits): no
+symbol is emitted for it, so it is rejected like a prototype (lane T,
+totality: emission's `callResolved` has no label to call). -/
+theorem static_bodyless_rejected :
+    idsOf (check (unit #[{ staticProto with definition := .external },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice.static"] := by
+  decide +kernel
+
+theorem static_defined_accepted :
+    idsOf (check (unit #[mkFn "s" "t.c" .internal [] #[] ret0, mkFn "f" "t.c" .external [] #[] (retCall "s")])) =
+    [] := by
+  decide +kernel
+
+/-- The intake compiles what it checks: the unit it returns is the one
+`check` ran on. -/
+theorem intake_checks_its_unit (sys : String → Bool) (p : Program) :
+    (intake sys p).2 = check (intake sys p).1 := rfl
+
+/-! The first slice's symbol names (`Names`) and object sizes
+(`Bounds`), the implementation limits under which every unit of the
+intake compiles (`Main.TotalIntakeStatement`): kernel-checked tests, the
+regression tests of their mutation checks. -/
+
+private def unitG (gs : Array GlobalVar) (fs : Array FunctionDecl) : Program :=
+  { unit fs with globals := gs }
+
+private def namesOf (p : Program) : List String := idsOf (VerifiedCC.Frontend.Names.check p)
+private def boundsOf (p : Program) : List String := idsOf (VerifiedCC.Frontend.Bounds.check p)
+
+private def fnSym (sym : String) : FunctionDecl := { mkFn "f" "t.c" .external [] #[] ret0 with symbol := sym }
+
+/-- A tentative definition of an object of type `ty`. -/
+private def mkGlob (sym : String) (ty : QualType) (status : DefStatus := .tentative)
+    (init : Option GlobalInit := none) : GlobalVar :=
+  { name := sym, symbol := sym, type := ty, linkage := .external, status, threadLocal := false, align := 1,
+    init, loc := at_ "t.c" }
+
+private def charArr (n : Nat) : QualType := .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+-- The assembler's GOT symbol, a local label, a compiler label, a name
+-- with a dot (an `__asm__` label), and two entities with one symbol.
+theorem names_got_rejected : namesOf (unit #[fnSym "_GLOBAL_OFFSET_TABLE_"]) = ["names.symbol"] := by
+  decide +kernel
+theorem names_label_rejected : namesOf (unit #[fnSym ".Lx"]) = ["names.symbol"] := by
+  decide +kernel
+theorem names_vcc_rejected : namesOf (unit #[fnSym "__vcc_x"]) = ["names.symbol"] := by
+  decide +kernel
+theorem names_distinct_rejected : namesOf (unit #[fnSym "f", fnSym "f"]) = ["names.distinct"] := by
+  decide +kernel
+-- The address an initialiser takes is a symbol of the unit too.
+theorem names_init_rejected :
+    namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "__vcc_x" 0] })]
+      #[]) = ["names.symbol"] := by
+  decide +kernel
+-- An unused declaration is no symbol of the unit: its name is not checked.
+theorem names_unused_decl_accepted :
+    namesOf (unit #[{ fnSym ".Lx" with body := none, definition := .none }, fnSym "f"]) = [] := by
+  decide +kernel
+theorem names_ident_accepted : namesOf (unit #[fnSym "_f9", fnSym "g__vcc"]) = [] := by
+  decide +kernel
+#guard (elab? "int g __asm__(\".Lg\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
+#guard (elab? "int f(void) __asm__(\"a.b\"); int f(void) { return 0; }").map namesOf == some ["names.symbol"]
+#guard (elab? "int _GLOBAL_OFFSET_TABLE_(void) { return 0; }").map namesOf == some ["names.symbol"]
+#guard (elab? "int g; int f(void) { return g; }").map namesOf == some []
+
+-- Objects of 2 ^ 62 bytes or more, by type or by initialiser.
+theorem bounds_size_rejected : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62))] #[]) = ["bounds.size"] := by
+  decide +kernel
+theorem bounds_size_accepted : boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62 - 1))] #[]) = [] := by
+  decide +kernel
+theorem bounds_init_rejected :
+    boundsOf (unitG #[mkGlob "a" intQ .definition (some { typed := .zero, flat := #[.zeros (2 ^ 62)] })] #[]) =
+      ["bounds.size"] := by
+  decide +kernel
+-- An unused declaration is no object of the unit: its size is not checked.
+theorem bounds_unused_decl_accepted :
+    boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
+  decide +kernel
+
+/-- A declaration of a function of seven parameters. -/
+private def decl7 : FunctionDecl :=
+  { fnSym "g" with type := .mk intQ (List.replicate 7 intQ) false true, body := none, definition := .none }
+
+-- A used declaration has at most six parameters, even when it is never
+-- called and only an initialiser takes its address (an AST whose flat
+-- items name it; lane T, totality: `Lower.unit` keeps it in `decls`).
+theorem bounds_used_decl_rejected :
+    boundsOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })]
+      #[decl7]) = ["bounds.params"] := by
+  decide +kernel
+-- An unused one is no function of the unit.
+theorem bounds_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
+  decide +kernel
+
+-- A function has internal or external linkage (C17 6.2.2): one without a
+-- body and with no linkage (an AST the frontend never gives) is rejected
+-- like a static prototype, since its symbol would be internal with no
+-- definition; a defined one is accepted (lane T, totality: `callResolved`).
+theorem nolink_bodyless_rejected :
+    idsOf (check (unit #[{ staticProto with linkage := .none },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = ["slice.static"] := by
+  decide +kernel
+theorem nolink_defined_accepted :
+    idsOf (check (unit #[{ mkFn "s" "t.c" .internal [] #[] ret0 with linkage := .none },
+      mkFn "f" "t.c" .external [] #[] (retCall "s")])) = [] := by
+  decide +kernel

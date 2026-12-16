@@ -146,7 +146,7 @@ inductive Instr where
   result if any. -/
   | call (f : SymRef) (args : List Arg) (ret : Option (Bits × VReg))
   /-- A call through the address in `f`, otherwise as `call`. Function
-  pointers are outside the first slice; this is here so that selection is
+  pointers are outside the slice; this is here so that selection is
   total on every `Cfg` program (`IR.Callee.indirect`), and so that the
   later slice does not change the type. -/
   | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × VReg))

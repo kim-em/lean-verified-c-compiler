@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.Syms
 /-!
 # The typing invariant of C's states
 
-The simulation's C states have the typing facts of `Typed1` (`TInv`):
+The simulation's C states have the typing facts of `Typed` (`TInv`):
 the code a C state still runs (its statement, or its expression's source
 parts, `TR`, and what is done with the expression's value, `TypedC`), its
 statement continuation (`TypedK`), and each suspended caller's
@@ -18,7 +18,7 @@ on operands with no lowered code needs them (`CatchUp.lean`: the range of
 an integer constant; `Combined.lean`: a compound assignment's
 conversions; `SimVoid.lean`: a `void` operand has no result).
 
-* `tinv_entry`: entering a definition of the units (whose `Typed1` check
+* `tinv_entry`: entering a definition of the units (whose `Typed` check
   holds, `Progress.Units.typed`), the body and the continuation
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStep.tr`).
@@ -36,39 +36,39 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 /-- The typing context of the function of activation `a`, of unit `P`
-(as `Typed1.func` has it). -/
-def actY (P : Program) (a : C.Act) : Typed1.Ctx :=
+(as `Typed.func` has it). -/
+def actY (P : Program) (a : C.Act) : Typed.Ctx :=
   { T := Target.x86_64_linux, P, vars := a.body.params.toList.map (·.var) ++ a.body.locals.toList }
 
-/-- A statement continuation with the typing facts of `Typed1`, in
+/-- A statement continuation with the typing facts of `Typed`, in
 context `Y`, of a function of result type `ret`. -/
-def TypedK (Y : Typed1.Ctx) (ret : QualType) : C.Cont → Prop
+def TypedK (Y : Typed.Ctx) (ret : QualType) : C.Cont → Prop
   | .stop => True
-  | .seq rest k => Typed1.stmtList Y ret rest = true ∧ TypedK Y ret k
+  | .seq rest k => Typed.stmtList Y ret rest = true ∧ TypedK Y ret k
   | .endBlock _ k => TypedK Y ret k
   | .loopWhile c body k =>
-      Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true ∧ TypedK Y ret k
-  | .loopDo body c k => Typed1.stmt Y ret (.doWhile body c) = true ∧ TypedK Y ret k
-  | .loopFor cond step body k => Typed1.stmt Y ret (.for cond step body) = true ∧ TypedK Y ret k
+      Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret body = true ∧ TypedK Y ret k
+  | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) = true ∧ TypedK Y ret k
+  | .loopFor cond step body k => Typed.stmt Y ret (.for cond step body) = true ∧ TypedK Y ret k
   | .endSwitch k => TypedK Y ret k
-  | .initRest _ ty steps k => (∀ st ∈ steps, Typed1.initStep Y ty st = true) ∧ TypedK Y ret k
+  | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st = true) ∧ TypedK Y ret k
 
 /-- What is done with the value of the full expression `e`, with the
-typing facts of `Typed1`. For `return e`, `Typed1`'s check of the
+typing facts of `Typed`. For `return e`, `Typed`'s check of the
 `return` statement (a value of the function's result type) while `e` is
 still unevaluated (`.src`): what ties the lowered result to the
 function's lowered result type when the expression starts (`RetR`). -/
-def TypedC (Y : Typed1.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
+def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .discard | .init .. => True
-  | .ret => ∀ e₀, e = .src e₀ → Typed1.stmt Y ret (.ret (some e₀)) = true
-  | .ite t e => Typed1.stmt Y ret t = true ∧ Typed1.stmt Y ret e = true
-  | .whileCond c body => Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true
-  | .doCond body c => Typed1.stmt Y ret (.doWhile body c) = true
-  | .forCond cond step body | .forStep cond step body => Typed1.stmt Y ret (.for cond step body) = true
-  | .switchCond body => Typed1.stmt Y ret body = true
+  | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) = true
+  | .ite t e => Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true
+  | .whileCond c body => Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret body = true
+  | .doCond body c => Typed.stmt Y ret (.doWhile body c) = true
+  | .forCond cond step body | .forStep cond step body => Typed.stmt Y ret (.for cond step body) = true
+  | .switchCond body => Typed.stmt Y ret body = true
 
 /-- A property of the typing context of activation `a`, in its unit. -/
-def ActT (ps : List Program) (a : C.Act) (f : Typed1.Ctx → QualType → Prop) : Prop :=
+def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) : Prop :=
   ∃ P, ps[a.unit]? = some P ∧ f (actY P a) a.fn.type.ret
 
 /-- A full expression in mid-evaluation, its use and its continuation,
@@ -82,7 +82,7 @@ def TypedF (ps : List Program) : C.Frame → Prop
 
 /-- **The typing invariant** of a C state. -/
 def TInv (ps : List Program) : C.State → Prop
-  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed1.stmt Y ret s = true ∧ TypedK Y ret k) ∧ ∀ f ∈ stk, TypedF ps f
+  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s = true ∧ TypedK Y ret k) ∧ ∀ f ∈ stk, TypedF ps f
   | .expr e c k a stk _ => ExprT ps e c k a ∧ ∀ f ∈ stk, TypedF ps f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedF ps f
   | .wrong | .envWrong | .halted | .trapped => True
@@ -104,19 +104,19 @@ theorem find?_mem {α : Type} {p : α → Bool} : ∀ {l : List α} {x : α}, l.
     · cases h; exact List.mem_cons_self ..
     · exact List.mem_cons_of_mem _ (find?_mem h)
 
-/-- A definition of a unit with `Typed1` has its typing facts. -/
-theorem typed1_func {P : Program} (hP : Typed1 P) {sym : String} {f : FunctionDecl} {b : FunctionBody}
+/-- A definition of a unit with `Typed` has its typing facts. -/
+theorem typed_func {P : Program} (hP : Typed P) {sym : String} {f : FunctionDecl} {b : FunctionBody}
     (hf : P.functions.toList.find? (·.symbol == sym) = some f) (hb : f.body = some b) :
-    Typed1.func Target.x86_64_linux P f b = true := by
+    Typed.func Target.x86_64_linux P f b = true := by
   have := hP.funcs f (find?_mem hf)
   rw [hb] at this; exact this
 
 /-- **Entering a definition**: its body, and the end of the function's
 block (`endBlock bs stop`), are typed. -/
-theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {sym : String} {d : FunctionDecl}
+theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
     {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) {a : C.Act} (hu : a.unit = u)
     (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId) :
-    ActT ps a fun Y ret => Typed1.stmt Y ret body.body = true ∧ TypedK Y ret (.endBlock bs .stop) := by
+    ActT ps a fun Y ret => Typed.stmt Y ret body.body = true ∧ TypedK Y ret (.endBlock bs .stop) := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -128,14 +128,14 @@ theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {
       simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
       have hPm : P ∈ ps := List.mem_of_getElem? hP
-      have h := typed1_func (hT P hPm) hf hfb
-      simp only [Typed1.func, Bool.and_eq_true] at h
+      have h := typed_func (hT P hPm) hf hfb
+      simp only [Typed.func, Bool.and_eq_true] at h
       refine ⟨P, by rw [hu]; exact hP, ?_, trivial⟩
       subst hu hfn hb
       exact h.1.1.1.2
 
-/-- A function of units with `Typed1` has no volatile parameter. -/
-theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {sym : String} {d : FunctionDecl}
+/-- A function of units with `Typed` has no volatile parameter. -/
+theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
     {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
@@ -147,7 +147,7 @@ theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : N
     | some f =>
       simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
-      exact Typed1.func_noVolParam (typed1_func (hT P (List.mem_of_getElem? hP)) hf hfb)
+      exact Typed.func_noVolParam (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
 /-! ### C's redex steps -/
 
@@ -171,7 +171,7 @@ theorem RStep.notSrc {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem} 
 
 /-- What is done with an expression's value stays typed once the
 expression is no longer unevaluated. -/
-theorem TypedC.notSrc {Y : Typed1.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.ExprCont} (h : TypedC Y ret e c)
+theorem TypedC.notSrc {Y : Typed.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.ExprCont} (h : TypedC Y ret e c)
     (he : NotSrc e') : TypedC Y ret e' c := by
   cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀)
 

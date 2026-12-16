@@ -114,13 +114,13 @@ structure StmtFacts (F : ExprFacts) : Prop where
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t'
 
 /-- **The facts of the first slice** the step lemmas take: from the
-units' lowering, `Typed1` and `Scoped1`, the definitions' facts
+units' lowering, `Typed` and `Scoped`, the definitions' facts
 (`DefsOK`, `RetsOK`, `ObjsPos`), and the positive sizes of the startup
 memory's objects. -/
 structure SliceFacts : Prop where
-  setting : ∀ {ps us}, ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p) →
+  setting : ∀ {ps us}, ps.mapM lower = .ok us → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     DefsOK ps ∧ RetsOK ps ∧ ObjsPos ps
-  init : ∀ {ps m₀}, (∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p) → C.InitMem (srcL ps) m₀ → ObjPos m₀
+  init : ∀ {ps m₀}, (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) → C.InitMem (srcL ps) m₀ → ObjPos m₀
 
 theorem notCall_or {S : St} : NotCall S ∨ ∃ dst f sig args, S = .instr (.call dst f sig args) := by
   cases S with

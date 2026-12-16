@@ -90,13 +90,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
 /-- The definition C calls, and its lowering, with their facts. -/
 theorem def_facts (hS : Setting ps us) {u sym d body} (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body = .ok fn ∧
-      DefOK P d body fn ∧ Typed1.func Target.x86_64_linux P d body = true := by
+      DefOK P d body fn ∧ Typed.func Target.x86_64_linux P d body = true := by
   obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefIn hS.lower hdef
-  obtain ⟨P', hP', ht⟩ := typed1_funDefIn hS.units.typed hdef
+  obtain ⟨P', hP', ht⟩ := typed_funDefIn hS.units.typed hdef
   rw [hP] at hP'; cases hP'
   exact ⟨P, fn, hP, hfi, hf, hS.defs u sym P d body fn hP hdef hf, ht⟩
 
-/-- The definition C calls passes the facts of `Slice1.check`
+/-- The definition C calls passes the facts of `Slice.check`
 (`DefSlice`). -/
 theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     SF.DefSlice d body := by
@@ -115,20 +115,20 @@ theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).fu
 /-- The received parameter types of the definition C calls slice as the
 declared ones. -/
 theorem incoming_slice (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type := fun p hp => by
+    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := fun p hp => by
   obtain ⟨τ, hτ, hinc, -⟩ := (defSlice_funDefIn hS hd).params p hp
   rw [hτ, hinc]
 
 theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed1.func Target.x86_64_linux P d body = true) :
-    ∀ p ∈ body.params.toList, (Slice1.QualType.slice? p.var.type).isSome := by
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at ht
+    (ht : Typed.func Target.x86_64_linux P d body = true) :
+    ∀ p ∈ body.params.toList, (Slice.QualType.slice? p.var.type).isSome := by
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at ht
   exact ht.1.1.1.1.1.1.1.2
 
 theorem params_not_bool {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed1.func Target.x86_64_linux P d body = true) :
-    ∀ p ∈ body.params.toList, Typed1.qIsBool p.var.type = false := by
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
+    (ht : Typed.func Target.x86_64_linux P d body = true) :
+    ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false := by
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
   exact ht.1.1.1.1.1.1.1.1.1.1
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
@@ -138,7 +138,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
     (habi : Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
-    (hal : Typed1.argList Y cargs.toList fty.params = true) (hft : Typed1.funTypeOk fty = true)
+    (hal : Typed.argList Y cargs.toList fty.params = true) (hft : Typed.funTypeOk fty = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
@@ -147,7 +147,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
-      simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1])
+      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1])
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
     have hbl' := hbl.ext m'.extDefs
@@ -161,7 +161,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
     have hproto : fty.prototyped = true := by
-      simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
+      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -223,7 +223,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [← hm₁.eq_withExt] at hbC
       rw [← hok.variadic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hcomp hargs hpass (Typed1.func_noVolParam htf) hbC)
+        hcomp hargs hpass (Typed.func_noVolParam htf) hbC)
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))

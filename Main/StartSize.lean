@@ -11,10 +11,10 @@ The startup block of a symbol of the linked source (`C.InitBlock`) has
 the size the lowered, linearised units give the symbol
 (`Bridge.symsOf`): a function's block has size 1, and the symbol is a
 function the units define (`Lower.unit`'s `funcs`) or a used declaration
-(its `decls`, which keep every used declaration: `Typed1.usedDeclsOk`);
+(its `decls`, which keep every used declaration: `Typed.usedDeclsOk`);
 an object's block has its type's size, which every lowered declaration
 or definition of it has (`Lower.global`; an object the environment
-defines has the size of every declaration of it with one, and `Typed1`
+defines has the size of every declaration of it with one, and `Typed`
 gives every one a size).
 -/
 
@@ -29,11 +29,11 @@ section
 variable {ps : List Ast.Program} {lcs : List Lc.Unit}
 
 /-- A function type with a signature of the slice has a lowered signature. -/
-theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed1.sliceSig f = true) :
+theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) :
     (sigOf? Target.x86_64_linux f).isSome = true := by
-  simp only [Frontend.Typed1.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+  simp only [Frontend.Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   obtain ⟨hps, hr⟩ := h
-  have hmap : ∀ (qs : List QualType), (∀ q ∈ qs, (Frontend.Slice1.QualType.slice? q).isSome = true) →
+  have hmap : ∀ (qs : List QualType), (∀ q ∈ qs, (Frontend.Slice.QualType.slice? q).isSome = true) →
       ∃ l, qs.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some l := by
     intro qs hqs
     induction qs with
@@ -88,16 +88,16 @@ theorem func_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   refine .inr ⟨lineariseFunc fn, List.mem_map_of_mem hfn, ?_⟩
   simp only [lineariseFunc, func_name hfb, cfg_symOfRef_refOf]
 
-/-- A used declaration of a `Typed1` unit is a lowered declaration of its symbol. -/
+/-- A used declaration of a `Typed` unit is a lowered declaration of its symbol. -/
 theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)
     (hu : (C.usedSyms P).contains f.symbol = true) :
     (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (lcs.map linearise) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed1.usedDeclsOk P = true := by
+  have hok : Frontend.Typed.usedDeclsOk P = true := by
     exact ht.usedDecls
-  have hft : Frontend.Typed1.sliceSig f.type = true := by
+  have hft : Frontend.Typed.sliceSig f.type = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
@@ -137,7 +137,7 @@ theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
   unfold C.Linked.funDefs
   exact List.mem_filterMap.2 ⟨(u, f), h, by simp [hb]⟩
 
-/-- **The size of a startup block**, for lowered `Typed1` units that link
+/-- **The size of a startup block**, for lowered `Typed` units that link
 (`C.Linked.WF`). -/
 theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →

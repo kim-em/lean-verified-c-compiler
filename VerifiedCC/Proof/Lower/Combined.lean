@@ -32,10 +32,10 @@ the combined step. The pointer forms (`ptrCompound`, `ptrIncDec`) are
 `CombinedPtr.lean`.
 
 The conversion kinds of a compound assignment are integer conversions
-(`IntConv`, `CompTy.htc`, `CompTy.hfc`): `Typed1` gives a compound
+(`IntConv`, `CompTy.htc`, `CompTy.hfc`): `Typed` gives a compound
 assignment the usual arithmetic conversions (or the integer promotions)
 into the computation type and the conversion as if by assignment back
-(`Typed1.compoundConv`, `compoundConv_of_srcT`); with `toBool` the C
+(`Typed.compoundConv`, `compoundConv_of_srcT`); with `toBool` the C
 semantics would compute a truth value where the lowering converts by
 `convTo`.
 
@@ -134,14 +134,14 @@ structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc
   sl' : styOf? T (.int kl) = some (.int wl sl)
   sc' : styOf? T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
-  /-- The lvalue is not a `_Bool` (`Typed1` refuses a compound assignment to one). -/
+  /-- The lvalue is not a `_Bool` (`Typed` refuses a compound assignment to one). -/
   nbl : kl ≠ .bool
   /-- The computation type is not `_Bool` (it is promoted). -/
   nbc : kc ≠ .bool
-  /-- `Typed1`'s conversions of a compound assignment (`compoundConv_of_srcT`). -/
-  conv : Frontend.Typed1.compoundConv tc fc = true
+  /-- `Typed`'s conversions of a compound assignment (`compoundConv_of_srcT`). -/
+  conv : Frontend.Typed.compoundConv tc fc = true
 
-theorem compoundConv_intConv {tc fc : ConvKind} (h : Frontend.Typed1.compoundConv tc fc = true) :
+theorem compoundConv_intConv {tc fc : ConvKind} (h : Frontend.Typed.compoundConv tc fc = true) :
     IntConv tc ∧ IntConv fc := by
   cases tc <;> cases fc <;> first | exact absurd h (by decide) | simp [IntConv]
 
@@ -437,7 +437,7 @@ structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl 
   sl' : styOf? T (.int kl) = some (.int wl sl)
   sc' : styOf? T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
-  /-- The lvalue is not a `_Bool` (`Typed1` refuses `++`/`--` on one). -/
+  /-- The lvalue is not a `_Bool` (`Typed` refuses `++`/`--` on one). -/
   nbl : kl ≠ .bool
   /-- The computation type is not `_Bool` (it is promoted). -/
   nbc : kc ≠ .bool

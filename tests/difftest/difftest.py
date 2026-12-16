@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """Differential testing of the compiler under test against gcc -O0
-(PLAN.md, *Testing* item 1), on programs from gen_slice1.py and on
+(PLAN.md, *Testing* item 1), on programs from gen_slice.py and on
 corpora (the frontend corpus, c-testsuite), filtered by the first-slice
 check.
 
 For each program: check it is in the first slice (lean-cc -fsyntax-only
-when available, else the lexical check_slice1.py); build it with the
+when available, else the lexical check_slice.py); build it with the
 reference (gcc -O0) and, when available, with sanitizers (the program is
 invalid unless every sanitizer build runs without a sanitizer report and
 with a permitted observation); build it with the compiler under test, both
@@ -55,8 +55,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check_slice1  # noqa: E402
-import gen_slice1  # noqa: E402
+import check_slice  # noqa: E402
+import gen_slice  # noqa: E402
 import harness  # noqa: E402
 import reduce as reducer  # noqa: E402
 
@@ -96,7 +96,7 @@ class Config:
         self.rt_objs = {}
 
     def to_json(self):
-        return {"cut": self.cut, "features": gen_slice1.feature_string(self.features),
+        return {"cut": self.cut, "features": gen_slice.feature_string(self.features),
                 "size": self.size, "timeout": self.timeout,
                 "sanitizers": self.sanitizers, "interp": self.interp,
                 "slice_check": self.slice_argv, "runtime": self.runtime,
@@ -105,7 +105,7 @@ class Config:
 
     @staticmethod
     def from_json(d, scratch):
-        return Config(d["cut"], gen_slice1.parse_features(d["features"]), d["size"],
+        return Config(d["cut"], gen_slice.parse_features(d["features"]), d["size"],
                       d["timeout"], [tuple(s) for s in d["sanitizers"]], d["interp"], scratch,
                       d.get("slice_check"), d.get("runtime", "gen"), d.get("deliver", True), d.get("init_guard"))
 
@@ -229,7 +229,7 @@ def membership(src, cfg):
         v, diag = harness.slice_check(cfg.slice_argv, src)
         return v, "" if v == "in" else "slice check (lean-cc -fsyntax-only): " + diag
     with open(src, errors="replace") as f:
-        errs = check_slice1.check(f.read(), cfg.lexical_allow())
+        errs = check_slice.check(f.read(), cfg.lexical_allow())
     return ("out" if errs else "in"), "; ".join(f"line {ln}: {m}" for ln, m in errs[:5])
 
 
@@ -505,7 +505,7 @@ def jsonable(res):
 
 
 def run_seed(seed, cfg, out_dir, keep):
-    src_text = gen_slice1.generate(seed, cfg.features, cfg.size)
+    src_text = gen_slice.generate(seed, cfg.features, cfg.size)
     work = os.path.join(cfg.scratch, f"seed-{seed}")
     os.makedirs(work, exist_ok=True)
     src = os.path.join(work, "prog.c")
@@ -522,7 +522,7 @@ def run_seed(seed, cfg, out_dir, keep):
         case = os.path.join(out_dir, "cases", f"seed-{seed}")
         os.makedirs(case, exist_ok=True)
         shutil.copy(src, os.path.join(case, "prog.c"))
-        meta = {"seed": seed, "generator": "gen_slice1", "generator_version": gen_slice1.GENERATOR_VERSION,
+        meta = {"seed": seed, "generator": "gen_slice", "generator_version": gen_slice.GENERATOR_VERSION,
                 "config": cfg.to_json(), "result": jsonable(res),
                 "prog_sha256": hashlib.sha256(src_text.encode()).hexdigest()}
         with open(os.path.join(case, "meta.json"), "w") as f:
@@ -591,7 +591,7 @@ def interp_coverage(cfg, counts, three):
 
 def cmd_run(a):
     seeds = harness.parse_seeds(a.seeds)
-    feats = gen_slice1.parse_features(a.features)
+    feats = gen_slice.parse_features(a.features)
     out_dir = os.path.abspath(a.out)
     os.makedirs(out_dir, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="difftest-", dir=os.environ.get("TMPDIR"))
@@ -604,8 +604,8 @@ def cmd_run(a):
               f"{'on' if cfg.deliver else 'off'})")
         print(f"difftest: reference: {' '.join(harness.REFERENCE)}; sanitizers: "
               f"{', '.join(n for n, _ in sans) or 'none'}; interpreter: {a.interp or 'none (coverage pending)'}")
-        print(f"difftest: generator gen_slice1 v{gen_slice1.GENERATOR_VERSION}, size {a.size}, "
-              f"features \"{gen_slice1.feature_string(feats)}\", seeds {seeds.start}:{seeds.stop}")
+        print(f"difftest: generator gen_slice v{gen_slice.GENERATOR_VERSION}, size {a.size}, "
+              f"features \"{gen_slice.feature_string(feats)}\", seeds {seeds.start}:{seeds.stop}")
         cfg.runtime_objs()
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=a.jobs) as ex:
@@ -624,8 +624,8 @@ def cmd_run(a):
         n = len(seeds)
         nfail = sum(counts.get(c, 0) for c in FAILURES)
         summary = {
-            "harness": "difftest", "generator": "gen_slice1",
-            "generator_version": gen_slice1.GENERATOR_VERSION,
+            "harness": "difftest", "generator": "gen_slice",
+            "generator_version": gen_slice.GENERATOR_VERSION,
             "seeds": [seeds.start, seeds.stop], "programs": n,
             "counts": counts, "failures": nfail,
             "disagreements": counts.get("disagree", 0) + counts.get("interp-disagree", 0),
@@ -908,7 +908,7 @@ def cmd_corpus(a):
 def cmd_slice(a):
     """Every generated program of a seed range under the real slice check."""
     seeds = harness.parse_seeds(a.seeds)
-    feats = gen_slice1.parse_features(a.features)
+    feats = gen_slice.parse_features(a.features)
     scratch = tempfile.mkdtemp(prefix="difftest-slice-", dir=os.environ.get("TMPDIR"))
     try:
         argv = harness.slice_argv(a.slice_check)
@@ -920,7 +920,7 @@ def cmd_slice(a):
         def one(seed):
             p = os.path.join(scratch, f"s{seed}.c")
             with open(p, "w") as f:
-                f.write(gen_slice1.generate(seed, feats, a.size))
+                f.write(gen_slice.generate(seed, feats, a.size))
             return seed, harness.slice_check(argv, p)
         with ThreadPoolExecutor(max_workers=a.jobs) as ex:
             res = list(ex.map(one, seeds))
@@ -930,7 +930,7 @@ def cmd_slice(a):
             print(f"FAIL seed {s}: out of the slice: {d[:400]}")
         for s, d in errs[:10]:
             print(f"FAIL seed {s}: slice checker error: {d[:400]}")
-        print(f"difftest: slice: {len(seeds)} programs (size {a.size}), {len(bad)} outside the first slice, "
+        print(f"difftest: slice: {len(seeds)} programs (size {a.size}), {len(bad)} outside the slice, "
               f"{len(errs)} slice checker errors")
         # 1: some programs are rejected; 2: the checker itself failed.
         return 2 if errs else 1 if bad else 0
@@ -1039,7 +1039,7 @@ def main(argv):
     r = sub.add_parser("run")
     r.add_argument("--seeds", required=True, help="A:B, the half-open range [A, B)")
     r.add_argument("--features", default="", help="changes to the default feature set, e.g. -arrays")
-    r.add_argument("--size", default="medium", choices=sorted(gen_slice1.SIZES))
+    r.add_argument("--size", default="medium", choices=sorted(gen_slice.SIZES))
     add_common(r)
     r.add_argument("--out", default=os.path.join(harness.REPO, "tests", "out", "difftest"))
     r.add_argument("--keep", action="store_true", help="keep every case, not only failures")
@@ -1059,7 +1059,7 @@ def main(argv):
     s = sub.add_parser("slice")
     s.add_argument("--seeds", required=True)
     s.add_argument("--features", default="")
-    s.add_argument("--size", default="medium", choices=sorted(gen_slice1.SIZES))
+    s.add_argument("--size", default="medium", choices=sorted(gen_slice.SIZES))
     s.add_argument("--slice-check")
     s.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     c = sub.add_parser("check")

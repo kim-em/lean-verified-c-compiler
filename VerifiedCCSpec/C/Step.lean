@@ -337,7 +337,7 @@ def VolRedex (T : Target) : RExpr → Prop
 or an array (of arrays) of volatile elements (the frontend keeps an
 array's qualifiers on its element type). The members of a structure or
 union are not looked at: the slice has no volatile member
-(`Slice1.compositeOk`). -/
+(`Slice.compositeOk`). -/
 def hasVolatile : QualType → Bool
   | .mk t q _ => q.volatile || match t with
     | .array e _ => hasVolatile e

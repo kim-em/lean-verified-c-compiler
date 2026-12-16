@@ -108,7 +108,7 @@ inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → 
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
       C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → styOf? X.E.T sty.ty = some t →
       C.alignOf X.E.T sty.ty = some al → LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIs X s ty rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true →
+      LowIs X s ty rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice.QualType.slice? sty).isSome = true →
       Start G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of

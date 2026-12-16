@@ -349,22 +349,22 @@ theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : (s
 
 /-- A function of the lowered unit named `sym` is the lowering of the
 unit's function `f0` of that name (functions have distinct symbols,
-`Typed1`). -/
+`Typed`). -/
 theorem func_named {T : Target} {P : Ast.Program} {U : Lc.Unit} (hU : Lower.unit T P = .ok U)
-    (ht : Frontend.Typed1 P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {fn : Lc.Func}
+    (ht : Frontend.Typed P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {fn : Lc.Func}
     (hfn : fn ∈ U.funcs) (hn : fn.name.name = f0.symbol) : fn.name = Lower.refOf f0.symbol f0.linkage := by
   obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hU) fn hfn
   have hname := func_name hfb
   have hsym : f.symbol = f0.symbol := by rw [← hn, hname]; rfl
-  have := eq_of_nodup_map (typed1_nodup ht) hf hf0 hsym
+  have := eq_of_nodup_map (typed_nodup ht) hf hf0 hsym
   subst this; exact hname
 
 theorem decl_named {T : Target} {P : Ast.Program} {U : Lc.Unit} (hU : Lower.unit T P = .ok U)
-    (ht : Frontend.Typed1 P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {d : Lc.FuncDecl}
+    (ht : Frontend.Typed P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {d : Lc.FuncDecl}
     (hd : d ∈ U.decls) (hn : d.name.name = f0.symbol) : d.name = Lower.refOf f0.symbol f0.linkage := by
   obtain ⟨f, hf, -, -, -, hname⟩ := decl_of_mem hU hd
   have hsym : f.symbol = f0.symbol := by rw [← hn, hname]; rfl
-  have := eq_of_nodup_map (typed1_nodup ht) hf hf0 hsym
+  have := eq_of_nodup_map (typed_nodup ht) hf hf0 hsym
   subst this; exact hname
 
 theorem refOf_internal (s : String) (l : Linkage) : (Lower.refOf s l).internal = (l != .external) := rfl
@@ -373,7 +373,7 @@ theorem refOf_internal (s : String) (l : Linkage) : (Lower.refOf s l).internal =
 semantics resolves it to a symbol of internal linkage** (`refInternal`
 against `C.declLinkage`). -/
 theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
-    (ht : Frontend.Typed1 P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
+    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {l : Linkage} (hl : C.declLinkage P sym = some l) (hs : C.symOf u sym l ∈ (srcL ps).syms) :
     refInternal (select (linearise U)) sym = (l != .external) := by
   have hU' := (lower_ok hU).2.2
@@ -479,7 +479,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
     (hlen : os.length = ((lcs.map linearise).map select).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
-    (ht : Frontend.Typed1 P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
+    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
     ∃ s, (srcL ps).syms[b]? = some s ∧
       (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (select (linearise U)) sym) := by
@@ -558,7 +558,7 @@ theorem dataImagePiece : DataImagePiece := by
         rw [← VerifiedCC.Proof.CStep.comps_of_unit (L := srcOf units) hPu]; exact hn
       rw [hysz] at this; cases this; rfl
     have hyi := global_init hgy hst
-    have ht : Frontend.Typed1 P := by
+    have ht : Frontend.Typed P := by
       obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_getElem? hPu)
       exact (hp.2.2.2.1 x hx).1
     obtain ⟨he, hlen⟩ := emit_of_pipeline hp

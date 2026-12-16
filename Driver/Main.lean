@@ -60,7 +60,7 @@ def versionString : String := "0.1.0"
 
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
-  "Milestone 3: C input in the first slice is compiled by the verified pipeline (lean-c-frontend, compileUnit);\n" ++
+  "Milestone 3: C input in the slice is compiled by the verified pipeline (lean-c-frontend, compileUnit);\n" ++
   "the linked-image check runs on freestanding (-nostdlib) links.\n" ++
   "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
 
@@ -84,7 +84,7 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
 def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
   | .ok p => pure p
   | .error e => die e
 
@@ -221,7 +221,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
-      match ← timed ref s!"frontend+slice1:{i.path}" (frontendSlice1 fo i.path) with
+      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
       | .ok _ => pure ()
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"

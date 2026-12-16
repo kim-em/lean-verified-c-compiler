@@ -1025,7 +1025,7 @@ if [ -n "$loc" ]; then
 else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
 chmod 0700 "$r12/w"
 
-# --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
+# --- tests/intake/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by
 #     gcc), with the C library and freestanding (the check required on
 #     lean-cc's links of both kinds); the
@@ -1046,10 +1046,10 @@ run_as_gcc() { # name exe: as gcc's program, or for trap.c killed by SIGILL
   if [ "$n" = trap ]; then trap_run "${1%"$suf"}, killed by SIGILL after printing 0123456789:T" "$2" sigill
   else check_run "$1" "$2"; fi
 }
-for f in "$root"/tests/slice1/accept/*.c; do
+for f in "$root"/tests/intake/accept/*.c; do
   n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
-  if [ -e "$root/tests/slice1/accept-env/$n.c" ]; then
-    "${fcc[@]}" "$root/tests/slice1/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
+  if [ -e "$root/tests/intake/accept-env/$n.c" ]; then
+    "${fcc[@]}" "$root/tests/intake/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
     env=("$o/env.o")
   fi
   gcc -O0 -c "$f" -o "$o/gcc.o" || { fail "accept $n: gcc -c"; continue; }
@@ -1193,7 +1193,7 @@ done
 # --- #58: under pipefail, `PRODUCER | grep -q` fails with the producer's
 #     SIGPIPE (exit 141) when grep stops at a match while the producer
 #     still writes. The slice1 check of reject/fpclassify.c failed so under
-#     load. In the setup that reproduced it, its [slice1.type] lines came
+#     load. In the setup that reproduced it, its [slice.type] lines came
 #     to 4108 bytes (they hold absolute paths, so the size differs between
 #     checkouts), over the 4096-byte output buffer of the grep feeding
 #     grep -q, so that grep wrote twice. `has` reads all of its input. A
@@ -1287,31 +1287,37 @@ fi
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
 
-# --- C input: lean-c-frontend and the first-slice check (tests/slice1).
+# --- A rename of the trusted definitions is checked as one
+#     (scripts/rename-equiv.sh): its self-test, on probe libraries.
+(cd "$root" && scripts/rename-equiv.sh --selftest) > "$out/rename-equiv.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "rename-equiv: a rename passes, and a planted change, a wrong map or changed elisions fail"
+else fail "rename-equiv: exit $r: $(grep -m3 -E 'FAIL|rename-equiv' "$out/rename-equiv.log")"; fi
+
+# --- C input: lean-c-frontend and the first-slice check (tests/intake).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
-for f in "$root"/tests/slice1/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
+for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "slice1: accepts $n"
-  else fail "slice1: accepts $n: $(head -3 "$out/s1.err")"; fi
+  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
+  else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
-for f in "$root"/tests/slice1/reject/*.c; do
+for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
-  [ -n "$id" ] || { fail "slice1: $n has no expect: line"; continue; }
-  why="outside the first slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "slice1: rejects $n (it was accepted)"
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
   elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "slice1: rejects $n ($id)"
-  else fail "slice1: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
+       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
+  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
-s1="$root/tests/slice1"
+s1="$root/tests/intake"
 # The frontend's own rejections are reported as such.
 printf 'int f(void) { return 1 +; }\n' > "$out/bad.c"
-if "$cc" -fsyntax-only "$out/bad.c" 2>"$out/s1.err"; then fail "slice1: a syntax error must fail"
+if "$cc" -fsyntax-only "$out/bad.c" 2>"$out/s1.err"; then fail "intake: a syntax error must fail"
 else grep -q "rejected by lean-c-frontend" "$out/s1.err" && grep -q "^$out/bad.c:1:" "$out/s1.err" \
-  && pass "slice1: frontend diagnostics are reported" || fail "slice1: frontend diagnostics: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: frontend diagnostics are reported" || fail "intake: frontend diagnostics: $(head -3 "$out/s1.err")"; fi
 # break outside a loop or switch, and continue outside a loop (also in a
 # switch that no loop encloses), are constraint violations (C17 6.8.6.2p1,
 # 6.8.6.3p1): the frontend rejects them, as gcc does, before the slice check.
@@ -1319,9 +1325,9 @@ printf 'int main(void) { break; return 0; }\n' > "$out/brk.c"
 printf 'int main(void) { if (1) { continue; } return 0; }\n' > "$out/cnt.c"
 printf 'int f(int n) { switch (n) { default: continue; } return 0; }\n' > "$out/cnts.c"
 for j in brk cnt cnts; do
-  if "$cc" -fsyntax-only "$out/$j.c" 2>"$out/s1.err" || gcc -fsyntax-only "$out/$j.c" 2>/dev/null; then fail "slice1: $j.c must be rejected by lean-cc and gcc"
+  if "$cc" -fsyntax-only "$out/$j.c" 2>"$out/s1.err" || gcc -fsyntax-only "$out/$j.c" 2>/dev/null; then fail "intake: $j.c must be rejected by lean-cc and gcc"
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
-    && pass "slice1: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "slice1: $j.c: $(head -3 "$out/s1.err")"; fi
+    && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there, which elaboration erases, is rejected from
@@ -1329,30 +1335,30 @@ done
 # with a typedef name is accepted.
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
-  if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "slice1: forfn.c must be rejected by lean-cc $m and gcc"
+  if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
   else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
-    && pass "slice1: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "slice1: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+    && pass "intake: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
 "$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
-  && pass "slice1: objects declared in a for clause 1 are accepted, as by gcc" || fail "slice1: forobj.c: $(head -3 "$out/s1.err")"
+  && pass "intake: objects declared in a for clause 1 are accepted, as by gcc" || fail "intake: forobj.c: $(head -3 "$out/s1.err")"
 # A static initialiser whose constant folding overflowed (C11 6.6p4) is
 # rejected, also under -w (PR 10's fourth review); one that does not
 # overflow is accepted.
 printf 'int x = 2147483647 + 1;\nint main(void) { return x; }\n' > "$out/ovf.c"
 for w in "" "-w"; do
-  if "$cc" -fsyntax-only $w "$out/ovf.c" 2>"$out/s1.err"; then fail "slice1: overflowing static initialiser must fail ${w:-(no -w)}"
+  if "$cc" -fsyntax-only $w "$out/ovf.c" 2>"$out/s1.err"; then fail "intake: overflowing static initialiser must fail ${w:-(no -w)}"
   else grep -q "a constant expression overflows (C11 6.6p4)" "$out/s1.err" \
-    && pass "slice1: overflowing static initialiser rejected ${w:-(no -w)}" || fail "slice1: overflow message: $(head -3 "$out/s1.err")"; fi
+    && pass "intake: overflowing static initialiser rejected ${w:-(no -w)}" || fail "intake: overflow message: $(head -3 "$out/s1.err")"; fi
 done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
-  && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+  && pass "intake: static initialiser at the int bound accepted" || fail "intake: no overflow: $(head -3 "$out/s1.err")"
 # PR #76, Codex round 1: gcc's answer for reject/goto-reinit.c, which the
 # loop above checks lean-cc refuses (it would answer 1), is 42.
 gcc -std=c17 -w "$s1/reject/goto-reinit.c" -o "$out/reinit-gcc" && { "$out/reinit-gcc"; grc=$?; } || grc=x
-[ "$grc" = 42 ] && pass "slice1: gcc's program for reject/goto-reinit.c exits with 42" \
-  || fail "slice1: goto-reinit.c: gcc's program should exit with 42 (got $grc)"
+[ "$grc" = 42 ] && pass "intake: gcc's program for reject/goto-reinit.c exits with 42" \
+  || fail "intake: goto-reinit.c: gcc's program should exit with 42 (got $grc)"
 # PR #69, Codex round 1: the frontend drops a GNU case range that is
 # empty only before its endpoints are converted (kim-em/lean-c-frontend#92),
 # so a program gcc runs to exit status 1 would compile to one exiting with 2.
@@ -1361,22 +1367,22 @@ gcc -std=c17 -w "$s1/reject/goto-reinit.c" -o "$out/reinit-gcc" && { "$out/reini
 printf 'int pick(unsigned int u) {\n  switch (u) {\n  case 4294967296UL ... 1: return 1;\n  default: return 2;\n  }\n}\nint main(void) { return pick(0); }\n' > "$out/crange.c"
 gcc -std=gnu17 -w "$out/crange.c" -o "$out/crange-gcc" && { "$out/crange-gcc"; grc=$?; } || grc=x
 rm -f "$out/crange.o"
-if [ "$grc" != 1 ]; then fail "slice1: crange.c: gcc's program should exit with 1 (got $grc)"
-elif "$cc" -std=gnu17 -c "$out/crange.c" -o "$out/crange.o" 2>"$out/s1.err"; then fail "slice1: a GNU case range (crange.c, gcc exits 1) must be refused"
-else grep -q "^$out/crange.c:3:3: .*\[slice1.case-range\]" "$out/s1.err" && [ ! -e "$out/crange.o" ] \
-  && pass "slice1: a GNU case range the frontend would drop (gcc exits 1) is refused" || fail "slice1: crange.c: $(head -3 "$out/s1.err")"; fi
+if [ "$grc" != 1 ]; then fail "intake: crange.c: gcc's program should exit with 1 (got $grc)"
+elif "$cc" -std=gnu17 -c "$out/crange.c" -o "$out/crange.o" 2>"$out/s1.err"; then fail "intake: a GNU case range (crange.c, gcc exits 1) must be refused"
+else grep -q "^$out/crange.c:3:3: .*\[slice.case-range\]" "$out/s1.err" && [ ! -e "$out/crange.o" ] \
+  && pass "intake: a GNU case range the frontend would drop (gcc exits 1) is refused" || fail "intake: crange.c: $(head -3 "$out/s1.err")"; fi
 # The other direction (Codex round 2 on PR #69): a range empty only once
 # its endpoints are converted, which the frontend reports as a duplicate
 # case during elaboration; the refusal must come first.
 printf 'int pick(unsigned int u) {\n  switch (u) {\n  case 0: return 3;\n  case 4294967295UL ... 4294967296UL: return 1;\n  default: return 2;\n  }\n}\nint main(void) { return pick(0); }\n' > "$out/crange3.c"
 rm -f "$out/crange3.o"
-if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; then fail "slice1: a GNU case range (crange3.c) must be refused"
-else grep -q "^$out/crange3.c:4:3: .*\[slice1.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
-  && pass "slice1: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "slice1: crange3.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; then fail "intake: a GNU case range (crange3.c) must be refused"
+else grep -q "^$out/crange3.c:4:3: .*\[slice.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
+  && pass "intake: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "intake: crange3.c: $(head -3 "$out/s1.err")"; fi
 printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (a[0]) { case 1 ? 1 : 2: return g(0, 1) - 7; default: return 3; } }\nint g(int n, ...) { return n + 7; }\n' > "$out/crange2.c"
 "$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
-grep -q "slice1.function" "$out/s1.err" && ! grep -q "slice1.case-range" "$out/s1.err" \
-  && pass "slice1: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "slice1: crange2.c: $(head -3 "$out/s1.err")"
+grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
+  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6), which its fold does not check: refused, also
@@ -1388,9 +1394,9 @@ printf 'enum { E = 1 + ((-2147483647 - 1) %% -1) };\nint main(void) { return E; 
 printf 'int main(void) { long a[1 + ((-9223372036854775807L - 1L) %% -1L)]; a[0] = 0; return (int)a[0]; }\n' > "$out/frem4.c"
 for f in frem1 frem2 frem3 frem4; do
   for w in "" "-w"; do
-    if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
+    if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "intake: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
     else grep -q "^lean-cc: $out/$f.c:1:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
-      && pass "slice1: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "slice1: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
+      && pass "intake: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "intake: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
   done
 done
 # PR #53, review 1: a system header's macro expanded into user code (GCC
@@ -1399,9 +1405,9 @@ done
 # system header itself is not).
 printf '#pragma GCC system_header\n#define FREM_N (1 + ((-2147483647 - 1) %% -1))\n' > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
-if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder from a system-header macro (frem5.c) must be refused"
+if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "intake: a folded remainder from a system-header macro (frem5.c) must be refused"
 else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
-  && pass "slice1: a folded remainder from a system-header macro, expanded in user code, refused" || fail "slice1: frem5.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a folded remainder from a system-header macro, expanded in user code, refused" || fail "intake: frem5.c: $(head -3 "$out/s1.err")"; fi
 # PR #53, review 2: also after a nested include returns into a user header
 # marked as a system header (flags "2 3"); and an overflow in a user
 # initialiser that expands <stdbool.h>'s true (flagged as a system-header
@@ -1409,13 +1415,13 @@ else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program 
 : > "$out/frem-empty.h"
 printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + ((-2147483647 - 1) %% -1)];\n' > "$out/fremh2.h"
 printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
-if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder after a nested include (frem6.c) must be refused"
+if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "intake: a folded remainder after a nested include (frem6.c) must be refused"
 else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
-  && pass "slice1: a folded remainder in a system-marked user header after a nested include refused" || fail "slice1: frem6.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a folded remainder in a system-marked user header after a nested include refused" || fail "intake: frem6.c: $(head -3 "$out/s1.err")"; fi
 printf '#include <stdbool.h>\n_Bool b = true + 2147483647;\nint main(void) { return b; }\n' > "$out/booltrue.c"
-if "$cc" -fsyntax-only -w "$out/booltrue.c" 2>"$out/s1.err"; then fail "slice1: an overflow beside a system macro (booltrue.c) must be refused"
+if "$cc" -fsyntax-only -w "$out/booltrue.c" 2>"$out/s1.err"; then fail "intake: an overflow beside a system macro (booltrue.c) must be refused"
 else grep -q "a constant expression overflows" "$out/s1.err" \
-  && pass "slice1: an overflow in a user initialiser expanding <stdbool.h>'s true refused" || fail "slice1: booltrue.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: an overflow in a user initialiser expanding <stdbool.h>'s true refused" || fail "intake: booltrue.c: $(head -3 "$out/s1.err")"; fi
 # PR #53, review 3: an overflow is refused also in user code renamed by
 # #line to a system header's name, and after a line marker in the source
 # that claims to enter one; the slice's glibc headers have none (the
@@ -1424,87 +1430,87 @@ sb=$(printf '#include <stdbool.h>\n' | gcc -E -x c - | sed -n 's/^# 1 "\(.*stdbo
 printf '#include <stdbool.h>\n#line 1 "%s"\nint ox = 2147483647 + 1;\nint main(void) { return 0; }\n' "$sb" > "$out/ovfline.c"
 printf '# 7 "%s" 1 3 4\nint oy = 2147483647 + 1;\n# 3 "ovfmark.c" 2\nint main(void) { return 0; }\n' "$sb" > "$out/ovfmark.c"
 for f in ovfline ovfmark; do
-  if "$cc" -fsyntax-only -w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: an overflow in user code passing for a system header ($f.c) must be refused"
+  if "$cc" -fsyntax-only -w "$out/$f.c" 2>"$out/s1.err"; then fail "intake: an overflow in user code passing for a system header ($f.c) must be refused"
   else grep -q "a constant expression overflows" "$out/s1.err" \
-    && pass "slice1: an overflow in user code passing for a system header ($f.c) refused" || fail "slice1: $f.c: $(head -3 "$out/s1.err")"; fi
+    && pass "intake: an overflow in user code passing for a system header ($f.c) refused" || fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
 done
 # PR #53, review 4: without the system headers' leniency the second pass
 # may stop before an overflow (strict C17, sizeof (void) in a header marked
 # as a system header): the check fails closed.
 printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
 printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
-if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "slice1: an overflow behind system-header leniency (sysvoid.c, -std=c17) must be refused"
+if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: an overflow behind system-header leniency (sysvoid.c, -std=c17) must be refused"
 else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency" "$out/s1.err" \
-  && pass "slice1: an overflow check that system-header leniency stops is refused (sysvoid.c, -std=c17)" || fail "slice1: sysvoid.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: an overflow check that system-header leniency stops is refused (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
 { for h in stdio.h stdlib.h string.h limits.h stdint.h stddef.h stdbool.h inttypes.h ctype.h errno.h assert.h; do printf '#include <%s>\n' "$h"; done
   printf 'int main(void) { return 0; }\n'; } > "$out/allhdr.c"
 for std in "" "-std=c17"; do
   "$cc" -fsyntax-only $std "$out/allhdr.c" 2>"$out/s1.err" \
-    && pass "slice1: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "slice1: allhdr.c ${std}: $(head -3 "$out/s1.err")"
+    && pass "intake: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "intake: allhdr.c ${std}: $(head -3 "$out/s1.err")"
 done
 # PR #53, review 3: block-scope statics without an initialiser are
 # zero-initialised, so the driver's _Bool-initialiser check passes them
-# (the slice then refuses their renamed symbols, names1.symbol); 40 sizeof
+# (the slice then refuses their renamed symbols, names.symbol); 40 sizeof
 # terms in a static initialiser are checked quickly (the scan was
 # exponential in them).
 printf 'int f(void) { static int x; static _Bool b; static _Bool ba[3]; return x + b + ba[0]; }\nint main(void) { return f(); }\n' > "$out/bstatic.c"
 "$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"
-if grep -q "names1.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
-  pass "slice1: block-scope statics without an initialiser pass the _Bool-initialiser check"
-else fail "slice1: bstatic.c: $(head -3 "$out/s1.err")"; fi
+if grep -q "names.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
+  pass "intake: block-scope statics without an initialiser pass the _Bool-initialiser check"
+else fail "intake: bstatic.c: $(head -3 "$out/s1.err")"; fi
 printf 'unsigned long n = %s0;\nint main(void) { return 0; }\n' "$(for i in $(seq 40); do printf 'sizeof(int) + '; done)" > "$out/sizeofs.c"
 timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
-  && pass "slice1: a static initialiser with 40 sizeof terms checked in 20 s" || fail "slice1: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
+  && pass "intake: a static initialiser with 40 sizeof terms checked in 20 s" || fail "intake: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
 # PR #53, review 1: a pointer converted to a static _Bool is folded by
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
-if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
+if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
-  && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
 # _Bool keyword; the fold would hide the null-pointer arithmetic.
 printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
-if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "slice1: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
+if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
-  && pass "slice1: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "slice1: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
 printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
-if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "slice1: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
+if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "intake: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit-s.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object" "$out/s1.err" \
-  && pass "slice1: a cast to _Bool in a static structure's initialiser refused" || fail "slice1: boolinit-s.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a cast to _Bool in a static structure's initialiser refused" || fail "intake: boolinit-s.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
 rm -f "$out/frem-ok"
 if "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
   "$out/frem-ok"; rc=$?
-  [ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc)"
-else fail "slice1: run-time remainders not compiled cleanly: $(head -3 "$out/s1.err")"; fi
+  [ "$rc" -eq 4 ] && pass "intake: remainders evaluated at run time are compiled" || fail "intake: run-time remainders (exit $rc)"
+else fail "intake: run-time remainders not compiled cleanly: $(head -3 "$out/s1.err")"; fi
 # -fsyntax-only and compilation make one decision (Compile.sourceCheck,
-# Main.sourceCheck_ok_iff): a Names1 rejection is reported by both, with
+# Main.sourceCheck_ok_iff): a Names rejection is reported by both, with
 # the same reason at the same position.
 "$cc" -fsyntax-only "$s1/reject/names1.c" 2>"$out/n1s.err"; "$cc" -S "$s1/reject/names1.c" -o "$out/n1.s" 2>"$out/n1c.err"
-if grep -F "[names1.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names1.symbol]" "$out/n1c.err" > "$out/n1c.ids" \
-   && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "slice1: -fsyntax-only and -S agree on a Names1 rejection"
-else fail "slice1: Names1 rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
+if grep -F "[names.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names.symbol]" "$out/n1c.err" > "$out/n1c.ids" \
+   && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "intake: -fsyntax-only and -S agree on a Names rejection"
+else fail "intake: Names rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
 # Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/float.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
-else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every input is checked" || fail "slice1: mixed inputs: $(tail -1 "$out/s1.err")"; fi
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/float.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
+else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -1 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
-if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
-# A unit outside Bounds1 (more than six parameters, which `lower` rejects,
+if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
+# A unit outside Bounds (more than six parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
 # object is written.
 printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a; }\n' > "$out/seven.c"
 if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a seven-parameter function must be rejected"
-else grep -q "seven.c:1:.*\[bounds1.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the first slice (1 reason above)" "$out/s1.err" \
-  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds1.params) is reported, no object" \
+else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the slice (1 reason above)" "$out/s1.err" \
+  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
   || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
 "$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
-  || { grep -q "\[bounds1.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+  || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
-  || { grep -q "\[slice1.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+  || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
@@ -1531,32 +1537,32 @@ printf 'int one(void); int two(void); int four(void);\nint main(void) { return o
 # The header lives in its own directory, found only through -I.
 mkdir -p "$out/inc"
 printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\ndouble y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
-"$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "slice1: -D, -U and -I reach the frontend" || fail "slice1: -D/-U/-I"
-"$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "slice1: without -I the header must not be found" || pass "slice1: the header needs the -I path"
-"$cc" -fsyntax-only -D T=double -I "$out/inc" "$out/d.c" 2>/dev/null && fail "slice1: -D T=double must be rejected" || pass "slice1: a -D that leaves the slice is rejected"
+"$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -D, -U and -I reach the frontend" || fail "intake: -D/-U/-I"
+"$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "intake: without -I the header must not be found" || pass "intake: the header needs the -I path"
+"$cc" -fsyntax-only -D T=double -I "$out/inc" "$out/d.c" 2>/dev/null && fail "intake: -D T=double must be rejected" || pass "intake: a -D that leaves the slice is rejected"
 printf '#define T int\n' > "$out/inc.h"
-"$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "slice1: -include reaches the frontend" || fail "slice1: -include"
+"$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -include reaches the frontend" || fail "intake: -include"
 # Options and inputs the frontend path does not take are refused, not dropped.
-"$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -isystem must be refused" \
-  || { grep -q "not supported with C input" "$out/s1.err" && pass "slice1: unsupported preprocessor option refused" || fail "slice1: -isystem message"; }
-"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>/dev/null && fail "slice1: -std=c99 must be refused" || pass "slice1: dialect the frontend lacks refused"
-"$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "slice1: -std=c11 accepted" || fail "slice1: -std=c11"
+"$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -isystem must be refused" \
+  || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
+"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c99 must be refused" || pass "intake: dialect the frontend lacks refused"
+"$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"
-"$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "slice1: .i input must be refused" \
-  || { grep -q "preprocessed (.i) input is not supported" "$out/s1.err" && pass "slice1: .i input refused" || fail "slice1: .i message"; }
+"$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "intake: .i input must be refused" \
+  || { grep -q "preprocessed (.i) input is not supported" "$out/s1.err" && pass "intake: .i input refused" || fail "intake: .i message"; }
 # PR 10's first review: with -fsyntax-only a .i input beside a .c one is
 # refused too, not dropped unchecked.
 printf 'int f(void) { return 1 +; }\n' > "$out/bad.i"
-"$cc" -fsyntax-only "$s1/accept/control.c" "$out/bad.i" 2>"$out/s1.err" && fail "slice1: -fsyntax-only with a .i input must fail" \
-  || { grep -q "bad.i: preprocessed (.i) input is not supported" "$out/s1.err" && pass "slice1: -fsyntax-only refuses a .i input beside a .c one" \
-       || fail "slice1: -fsyntax-only .i message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only "$s1/accept/control.c" "$out/bad.i" 2>"$out/s1.err" && fail "intake: -fsyntax-only with a .i input must fail" \
+  || { grep -q "bad.i: preprocessed (.i) input is not supported" "$out/s1.err" && pass "intake: -fsyntax-only refuses a .i input beside a .c one" \
+       || fail "intake: -fsyntax-only .i message: $(head -3 "$out/s1.err")"; }
 # -Werror cannot be applied by the frontend, so it is refused with C input.
 printf '#warning w\nint x;\n' > "$out/warn.c"
-"$cc" -fsyntax-only -Werror "$out/warn.c" 2>"$out/s1.err" && fail "slice1: -Werror with #warning must fail" \
-  || { grep -q "'-Werror' is not supported with C input" "$out/s1.err" && pass "slice1: -Werror refused with C input" \
-       || fail "slice1: -Werror message: $(head -3 "$out/s1.err")"; }
-"$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "slice1: -Werror= must be refused" \
-  || pass "slice1: -Werror= refused with C input"
+"$cc" -fsyntax-only -Werror "$out/warn.c" 2>"$out/s1.err" && fail "intake: -Werror with #warning must fail" \
+  || { grep -q "'-Werror' is not supported with C input" "$out/s1.err" && pass "intake: -Werror refused with C input" \
+       || fail "intake: -Werror message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "intake: -Werror= must be refused" \
+  || pass "intake: -Werror= refused with C input"
 # Milestone 5: -pthread with C input is GCC's -D_REENTRANT, before the
 # command line's -D and -U (so -pthread -U_REENTRANT leaves it undefined),
 # and -lpthread at the link: the program's exit status is gcc's.
@@ -1565,53 +1571,53 @@ for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -
   # shellcheck disable=SC2086
   if gcc $pa "$out/pth.c" -o "$out/pth-gcc" 2>/dev/null && "$cc" $pa "$out/pth.c" -o "$out/pth-lean" 2>"$out/s1.err"; then
     "$out/pth-gcc"; grc=$?; "$out/pth-lean"; lrc=$?
-    [ "$grc" -eq "$lrc" ] && pass "slice1: C with '$pa' preprocesses as gcc's (_REENTRANT: exit $lrc)" \
-      || fail "slice1: C with '$pa': exit $lrc, gcc's $grc"
-  else fail "slice1: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
+    [ "$grc" -eq "$lrc" ] && pass "intake: C with '$pa' preprocesses as gcc's (_REENTRANT: exit $lrc)" \
+      || fail "intake: C with '$pa': exit $lrc, gcc's $grc"
+  else fail "intake: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
 done
 # Where the driver host-preprocesses C (a dependency file, -save-temps),
 # the frontend still checks the C source itself: a rejected program is
 # reported as such, and no dependency file is published.
 mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
-  && pass "slice1: -c -MD reports the slice rejection, publishes nothing" || fail "slice1: -c -MD: $(head -3 "$out/s1.err")"; fi
-if (cd "$out/mdc" && "$cc" -c -save-temps float.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ -s "$out/mdc/float.i" ] \
-  && pass "slice1: -c -save-temps keeps the .i and reports the slice rejection" || fail "slice1: -c -save-temps: $(head -3 "$out/s1.err")"; fi
+if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
+  && pass "intake: -c -MD reports the slice rejection, publishes nothing" || fail "intake: -c -MD: $(head -3 "$out/s1.err")"; fi
+if (cd "$out/mdc" && "$cc" -c -save-temps float.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ -s "$out/mdc/float.i" ] \
+  && pass "intake: -c -save-temps keeps the .i and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then
-  pass "slice1: -c -MD of an in-slice program writes the object and publishes the dependency file"
-else fail "slice1: -c -MD in slice: $(head -3 "$out/s1.err")"; fi
+  pass "intake: -c -MD of an in-slice program writes the object and publishes the dependency file"
+else fail "intake: -c -MD in slice: $(head -3 "$out/s1.err")"; fi
 # An option the frontend does not take is refused with -c too.
-"$cc" -c -isystem "$out" "$s1/accept/control.c" -o "$out/is.o" 2>"$out/s1.err" && fail "slice1: -c -isystem must be refused" \
-  || { grep -q "not supported with C input" "$out/s1.err" && [ ! -e "$out/is.o" ] && pass "slice1: -c with an unsupported preprocessor option refused" \
-       || fail "slice1: -c -isystem message: $(head -3 "$out/s1.err")"; }
+"$cc" -c -isystem "$out" "$s1/accept/control.c" -o "$out/is.o" 2>"$out/s1.err" && fail "intake: -c -isystem must be refused" \
+  || { grep -q "not supported with C input" "$out/s1.err" && [ ! -e "$out/is.o" ] && pass "intake: -c with an unsupported preprocessor option refused" \
+       || fail "intake: -c -isystem message: $(head -3 "$out/s1.err")"; }
 # -fsyntax-only writes nothing, so outputs it would owe are refused.
-"$cc" -fsyntax-only -MD "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -fsyntax-only -MD must be refused" \
-  || { grep -q "'-MD' is not supported with -fsyntax-only" "$out/s1.err" && pass "slice1: -fsyntax-only -MD refused" \
-       || fail "slice1: -fsyntax-only -MD message: $(head -3 "$out/s1.err")"; }
-"$cc" -fsyntax-only -save-temps "$s1/accept/control.c" 2>"$out/s1.err" && fail "slice1: -fsyntax-only -save-temps must be refused" \
-  || { grep -q "'-save-temps' is not supported with -fsyntax-only" "$out/s1.err" && pass "slice1: -fsyntax-only -save-temps refused" \
-       || fail "slice1: -fsyntax-only -save-temps message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -MD "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -fsyntax-only -MD must be refused" \
+  || { grep -q "'-MD' is not supported with -fsyntax-only" "$out/s1.err" && pass "intake: -fsyntax-only -MD refused" \
+       || fail "intake: -fsyntax-only -MD message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -save-temps "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -fsyntax-only -save-temps must be refused" \
+  || { grep -q "'-save-temps' is not supported with -fsyntax-only" "$out/s1.err" && pass "intake: -fsyntax-only -save-temps refused" \
+       || fail "intake: -fsyntax-only -save-temps message: $(head -3 "$out/s1.err")"; }
 # Codex review of PR 15, round 1: the frontend's force-included feature
 # header redefines __has_builtin and the like after the command line, so a
 # -D or -U of them is refused rather than silently overridden.
 printf '#if __has_builtin(__builtin_expect)\nint f(void) { return 0; }\n#endif\n' > "$out/hb.c"
-"$cc" -fsyntax-only "$out/hb.c" && pass "slice1: __has_builtin answers for the frontend" || fail "slice1: __has_builtin"
+"$cc" -fsyntax-only "$out/hb.c" && pass "intake: __has_builtin answers for the frontend" || fail "intake: __has_builtin"
 for d in "-D__has_builtin(x)=0" "-U__has_feature" "-D__has_extension(x)=1" "-D__lean_cfront_has_builtin___builtin_expect=0"; do
-  "$cc" -fsyntax-only "$d" "$out/hb.c" 2>"$out/s1.err" && fail "slice1: $d must be refused" \
-    || { grep -q "lean-c-frontend defines '.*' itself" "$out/s1.err" && pass "slice1: $d refused" \
-         || fail "slice1: $d message: $(head -3 "$out/s1.err")"; }
+  "$cc" -fsyntax-only "$d" "$out/hb.c" 2>"$out/s1.err" && fail "intake: $d must be refused" \
+    || { grep -q "lean-c-frontend defines '.*' itself" "$out/s1.err" && pass "intake: $d refused" \
+         || fail "intake: $d message: $(head -3 "$out/s1.err")"; }
 done
-"$cc" -fsyntax-only -U __has_builtin "$out/hb.c" 2>"$out/s1.err" && fail "slice1: separate -U __has_builtin must be refused" \
-  || { grep -q "'-U __has_builtin' is not supported" "$out/s1.err" && pass "slice1: separate -U __has_builtin refused" \
-       || fail "slice1: separate -U message: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -U __has_builtin "$out/hb.c" 2>"$out/s1.err" && fail "intake: separate -U __has_builtin must be refused" \
+  || { grep -q "'-U __has_builtin' is not supported" "$out/s1.err" && pass "intake: separate -U __has_builtin refused" \
+       || fail "intake: separate -U message: $(head -3 "$out/s1.err")"; }
 # Same round: an unused helper of <math.h> is removed (accept/mathh.c), but
 # a used one is kept and checked: fpclassify's double helper is reported.
-"$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "slice1: fpclassify must be rejected" \
-  || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "slice1: a used <math.h> helper is checked" \
-       || fail "slice1: fpclassify helper: $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
+  || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
+       || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
 #     without a newline (PR 10's first review).

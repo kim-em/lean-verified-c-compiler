@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "difftest"))
-import check_slice1  # noqa: E402
+import check_slice  # noqa: E402
 import gen_abi  # noqa: E402
 import harness  # noqa: E402
 
@@ -73,13 +73,13 @@ def run_exe(exe, timeout, meta):
 
 
 # Every generated pair passes arguments on the stack (more than six
-# parameters), which the first slice's parameter bound excludes (Bounds1,
-# `[bounds1.params]`): stack arguments come with the ABI slice. A pair is
+# parameters), which the first slice's parameter bound excludes (Bounds,
+# `[bounds.params]`): stack arguments come with the ABI slice. A pair is
 # valid for this harness when it is in the first slice but for that bound
 # (`harness.slice_check`'s `exempt`), and lean-cc's compile of it fails
 # with that rejection alone (`expected_rejection`), which `run` reports
 # as an expected rejection, not a failure.
-BOUND_EXEMPT = ("bounds1.params",)
+BOUND_EXEMPT = ("bounds.params", "bounds1.params")  # the old spelling too, for one milestone
 
 
 def expected_rejection(err):
@@ -90,7 +90,7 @@ def expected_rejection(err):
 
 
 def membership(work, slice_argv):
-    """None if caller.c and callee.c are in the slice (but for Bounds1,
+    """None if caller.c and callee.c are in the slice (but for Bounds,
     BOUND_EXEMPT), else why not."""
     whys = []
     for unit in ("caller.c", "callee.c"):
@@ -101,7 +101,7 @@ def membership(work, slice_argv):
                 whys.append(f"{unit}: {'slice checker error' if v == 'error' else 'rejected'}: {diag[:600]}")
         else:
             with open(p) as f:
-                errs = check_slice1.check(f.read())
+                errs = check_slice.check(f.read())
             if errs:
                 whys.append(f"{unit}: " + "; ".join(f"line {ln}: {m}" for ln, m in errs[:3]))
     return "; ".join(whys) or None
@@ -121,7 +121,7 @@ def run_seed(seed, cut, scratch, out_dir, timeout, support, slice_argv, deliver)
     failed = False
     why = membership(work, slice_argv)
     if why:
-        res["invalid"] = "outside the first slice: " + why
+        res["invalid"] = "outside the slice: " + why
         failed = True
     for unit in ("caller", "callee"):
         src = os.path.join(work, unit + ".c")
@@ -272,7 +272,7 @@ def cmd_run(a):
               f"run, {sites} check sites, in {summary['seconds']}s")
         if n_rejected:
             print(f"abi: {n_rejected} of {n} seeds rejected by the compiler under test as expected: "
-                  f"stack arguments are outside the first slice ({', '.join(BOUND_EXEMPT)})")
+                  f"stack arguments are outside the slice ({', '.join(BOUND_EXEMPT)})")
         return 0 if n_fail + n_invalid == 0 else 1
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -301,7 +301,7 @@ def cmd_slice(a):
         bad = [(s, w) for s, w in res if w]
         for s, w in bad[:10]:
             print(f"FAIL seed {s}: {w[:400]}")
-        print(f"abi: slice: {len(seeds)} caller/callee pairs, {len(bad)} outside the first slice")
+        print(f"abi: slice: {len(seeds)} caller/callee pairs, {len(bad)} outside the slice")
         return 1 if bad else 0
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

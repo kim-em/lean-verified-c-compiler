@@ -84,7 +84,7 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 
 /-- **The C access of a slice-typed subobject** is the chunk of its
 lowered type. -/
-theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice1.QualType.slice? ty).isSome = true)
+theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.slice? ty).isSome = true)
     (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
@@ -104,7 +104,7 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice1.QualTy
       intro f hf
       obtain ⟨qt, qq, qw⟩ := q
       simp only [QualType.ty] at hf; subst hf
-      simp [Slice1.CType.slice?, Slice1.QualType.slice?] at ht'
+      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht'
     unfold C.accessOf
     simp only [QualType.ty] at ha ⊢
     rw [ha]
@@ -174,7 +174,7 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
     (hmr : MR X.E (a'.ctx us) a'.temps m e n [] (some ⟨t, v⟩) n')
     (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty = some t) (hal : C.alignOf X.E.T ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIs X s ty₀ rest n₂ sts n₃) (hk : LowK X k' L B)
-    (hsl : (Slice1.QualType.slice? ty).isSome = true) (hkk : k = .initRest b ty₀ rest k')
+    (hsl : (Slice.QualType.slice? ty).isSome = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :
     StepOut ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
   subst hkk

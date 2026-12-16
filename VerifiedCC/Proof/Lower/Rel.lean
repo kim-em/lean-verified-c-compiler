@@ -52,7 +52,7 @@ top), and the memories are equal but for `extDefs` (`MemEq`; for statements and 
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
-of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed1` of
+of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed` of
 their code (`TInv`, `TInv.lean`), the blocks of the scopes being
 objects (`StateObjs`, `ScopeObjs.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of

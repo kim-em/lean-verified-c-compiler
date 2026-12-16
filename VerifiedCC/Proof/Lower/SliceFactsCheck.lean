@@ -5,9 +5,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Total
 
 /-!
-# The first slice's facts: what `Slice1.check` says of definitions
+# The first slice's facts: what `Slice.check` says of definitions
 
-`lower` succeeds only on units that `Slice1.check` accepts. This file
+`lower` succeeds only on units that `Slice.check` accepts. This file
 extracts from an empty list of rejections what the facts of the first
 slice (`SliceFacts.lean`) take of each function definition:
 
@@ -23,7 +23,7 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
-open VerifiedCC.Frontend VerifiedCC.Frontend.Slice1
+open VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 
 namespace SliceCheck
 

@@ -193,7 +193,7 @@ theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
 
 /-! ### At the head -/
 
-variable {X : ECtx} {Y : Typed1.Ctx} in
+variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
@@ -212,8 +212,8 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
-    simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
-    have hconv : Typed1.compoundConv tc fc = true := hty.2.1
+    simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    have hconv : Typed.compoundConv tc fc = true := hty.2.1
     have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.1.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
@@ -231,7 +231,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
-    simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
     have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
@@ -249,7 +249,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
-    simp only [Typed1.node', Bool.and_eq_true] at hty
+    simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
     obtain ⟨τ, hτ⟩ := ptr_of hptr
@@ -271,7 +271,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
-    simp only [Typed1.node', Bool.and_eq_true] at hty
+    simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
     obtain ⟨τ, hτ⟩ := ptr_of hptr
     rw [hXT] at hal

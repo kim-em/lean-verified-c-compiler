@@ -255,7 +255,7 @@ arguments' widths are the declaration's parameters', and its result's
 the declaration's result's (`IfaceMx.callDecl`: the environment
 intercepts the call at the declaration's widths, `Open.extOf`). The
 lowering gives a direct call the signature of its function type
-(`Lower.sigOf?`), which `Typed1.calleeCompat` makes compatible with the
+(`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
 callee's declaration in the unit, and so of its lowered declaration's
 signature; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
@@ -271,15 +271,15 @@ def callArgsOk : Mx.Instr → Bool
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most six
-parameters (the argument registers; the source's `Bounds1`), returns
+parameters (the argument registers; the source's `Bounds`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most six arguments (`callArgsOk`; `Bounds1` bounds every call),
+passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
 every direct call of an external function the unit does not define has
 its declaration's widths (`callDeclared`), and every function the unit
 declares has at most six parameters (the
 declarations are those the unit uses, and slice 1 has no function
-pointers, so each is called, and `Bounds1` bounds the call), and every
+pointers, so each is called, and `Bounds` bounds the call), and every
 defined object's alignment is a power of two (`globalAlignOk`). Each
 failure is an internal error, owed by `Emit.total`. -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=

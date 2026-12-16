@@ -11,9 +11,9 @@ import VerifiedCC.Proof.Lower.IntKinds
 
 * `valsOf_done_kids`: evaluated operands are done (for `C.Step.callUB`);
 * `call_typed`: a call node of a C state with the invariants has the
-  typing facts of `Typed1` (`argList`, `funTypeOk`);
-* `typed1_funDefIn`: a definition of the units has those of
-  `Typed1.func`;
+  typing facts of `Typed` (`argList`, `funTypeOk`);
+* `typed_funDefIn`: a definition of the units has those of
+  `Typed.func`;
 * `entryIds_call`: the arguments of a call C can make are their own
   values at the callee's entry (`EntryId`): they agree with the
   parameters (`ArgsOK`) and fit their lowered types (`ArgFits`);
@@ -42,23 +42,23 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
   | .hole _ :: _, _, _, h => by simp [C.valsOf] at h
 
 /-- A call node of a C state with the invariants has the typing facts of
-`Typed1`. -/
+`Typed`. -/
 theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
     (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') :
-    ∃ Y, Typed1.argList Y cargs.toList fty.params = true ∧ Typed1.funTypeOk fty = true := by
+    ∃ Y, Typed.argList Y cargs.toList fty.params = true ∧ Typed.funTypeOk fty = true := by
   obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨actY P a, ?_⟩
   rcases hs with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact ⟨h.1.2, h.1.1.1.1.2⟩
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
-/-- A definition of the units has the typing facts of `Typed1.func`. -/
-theorem typed1_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {sym : String} {d : FunctionDecl}
+/-- A definition of the units has the typing facts of `Typed.func`. -/
+theorem typed_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
     {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed1.func Target.x86_64_linux P d body = true := by
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -69,7 +69,7 @@ theorem typed1_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : N
     | some f =>
       simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
-      exact ⟨P, rfl, typed1_func (hT P (List.mem_of_getElem? hP)) hf hfb⟩
+      exact ⟨P, rfl, typed_func (hT P (List.mem_of_getElem? hP)) hf hfb⟩
 
 theorem wrapS_fits {n : Nat} (hn : 1 ≤ n) {z : Int} (h : C.FitsSigned n z) : C.wrapS n z = z := by
   unfold C.wrapS
@@ -87,7 +87,7 @@ theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
 
 /-- An integer in range of an integer type of the slice is its own
 conversion to it. -/
-theorem convInt_id {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+theorem convInt_id {k : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
     (h : C.InRange Target.x86_64_linux k z) : C.convInt Target.x86_64_linux k z = z := by
   by_cases hb : k = .bool
   · subst hb
@@ -101,21 +101,21 @@ theorem convInt_id {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
   unfold C.convInt
   rw [if_neg hb]
   unfold convTo at hc
-  cases k <;> simp [Slice1.intKindOk] at hk hb <;> exact hc
+  cases k <;> simp [Slice.intKindOk] at hk hb <;> exact hc
 
 /-- An argument of an integer type of the slice, of its own value at
 entry, is in range of the type. -/
-theorem inRange_of_argFits {k : IntKind} (hk : Slice1.intKindOk k = true) (hnb : k ≠ .bool) {z : Int}
+theorem inRange_of_argFits {k : IntKind} (hk : Slice.intKindOk k = true) (hnb : k ≠ .bool) {z : Int}
     (h : ArgFits (sty (.int k)) (.int z)) : C.InRange Target.x86_64_linux k z := by
   unfold ArgFits at h
   unfold C.InRange
-  cases k <;> simp [Slice1.intKindOk] at hk hnb <;>
+  cases k <;> simp [Slice.intKindOk] at hk hnb <;>
     simp (config := {decide := true}) [Target.intMin, Target.intMax, Target.intWidth, Target.isSigned,
       Target.x86_64_linux, sty, kbits, C.FitsSigned, Bits.n] at h ⊢ <;> omega
 
 /-- An argument of an integer type of the slice, in range, is its own
 value at entry. -/
-theorem entryVal_intK {k k' : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
     (h : C.InRange Target.x86_64_linux k z) :
     C.entryVal Target.x86_64_linux (.int k') (.int k) (.int z) = .int z := by
   show C.Val.int (C.convInt _ k z) = _
@@ -129,9 +129,9 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
       Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) →
-      (∀ p ∈ params, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type) →
-      (∀ p ∈ params, Typed1.qIsBool p.var.type = false) →
+      (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome) →
+      (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →
+      (∀ p ∈ params, Typed.qIsBool p.var.type = false) →
       Pw (EntryId Target.x86_64_linux) params vs
   | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
     cases hargs with
@@ -176,7 +176,7 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
                   refine inRange_of_argFits hK ?_ hf
                   rintro rfl
                   have := hnb p (List.mem_cons_self ..)
-                  simp [Typed1.qIsBool, hτ] at this
+                  simp [Typed.qIsBool, hτ] at this
                 · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
                   cases hx
                   rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩
@@ -205,7 +205,7 @@ theorem toAbiList_c {T : Target} :
     | cons h1 h2 => exact .cons (toAbi_c ht h1) (toAbiList_c hts h2)
 
 /-- A slice type crosses the ABI boundary at its lowered type. -/
-theorem abiTyR_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
   have := slice_ctype h
@@ -214,15 +214,15 @@ theorem abiTyR_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice?
   · simp [QualType.ty] at hf
   have := slice_ctype hσ
   rw [hf] at this
-  simp [Slice1.CType.slice?] at this
+  simp [Slice.CType.slice?] at this
 
 /-- The call's C result type lowers to its signature's. -/
-theorem retTyR_of_sig {fty : FunType} {sig : Sig} (hft : Typed1.funTypeOk fty = true)
+theorem retTyR_of_sig {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty = true)
     (hsig : sigOf? Target.x86_64_linux fty = some sig) : RetTyR Target.x86_64_linux fty.ret sig.ret := by
   obtain ⟨sig', h, hret⟩ := sigOf?_ok hft
   rw [hsig] at h; cases h
-  have hr : (Slice1.QualType.slice? fty.ret).isSome ∨ Slice1.isVoidTy fty.ret = true := by
-    simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft; exact hft.2
+  have hr : (Slice.QualType.slice? fty.ret).isSome ∨ Slice.isVoidTy fty.ret = true := by
+    simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft; exact hft.2
   rcases hr with hr | hr
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
     exact .inr ⟨_, hret τ hτ, abiTyR_slice hτ⟩

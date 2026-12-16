@@ -1536,23 +1536,23 @@ Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
 
 ### PR 15 review 1, first-slice intake
 
-The first mutations of the intake (`VerifiedCCSpec/Frontend/Slice1.lean`),
+The first mutations of the intake (`VerifiedCCSpec/Frontend/Slice.lean`),
 killed by kernel-checked tests on hand-built programs in
-`tests/lean/Slice1Tests.lean` (module `Slice1Tests` of the `Tests`
+`tests/lean/IntakeTests.lean` (module `IntakeTests` of the `Tests`
 library: `module_of` names the modules under `tests/lean/` from there).
 The `#guard` tests of the same file, which elaborate C text, repeat the
 cases through the frontend.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `s1-r1-range` | Frontend/Slice1 | Slice1.checkLocal: a GNU range temporary __range.N is in the slice, so a read of it may precede its assignment | Slice1Tests `range_temp_rejected` | none |
-| `s1-r1-range-source` | Frontend/Slice1 | Slice1.isRangeTemp: a user's shadowed __range (renamed __range.N) is taken for a temporary | Slice1Tests `user_range_name_accepted` | none |
-| `s1-r1-fun-align` | Frontend/Slice1 | Slice1.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined function | Slice1Tests `fun_align_rejected` | none |
-| `s1-r1-prune-none` | Frontend/Slice1 | Slice1.prune: nothing is removed, so an unused <math.h> helper rejects the unit | Slice1Tests `unused_helper_pruned` | none |
-| `s1-r1-prune-used` | Frontend/Slice1 | Slice1.prune: a used header helper is removed too, so its use is not checked | Slice1Tests `used_helper_kept` | none |
-| `s1-r1-prune-transitive` | Frontend/Slice1 | Slice1.reachable: only the helpers the unit's own definitions name are kept, not those they reach through other helpers | Slice1Tests `helper_via_helper_kept` | none |
-| `s1-r1-prune-provenance` | Frontend/Slice1 | Slice1.funPrunable: any unused static definition is removed, the user's own included | Slice1Tests `user_static_checked` | none |
-| `s1-r1-prune-linkage` | Frontend/Slice1 | Slice1.funPrunable: an unused header definition with external linkage is removed | Slice1Tests `external_header_def_checked` | none |
+| `s1-r1-range` | Frontend/Slice | Slice.checkLocal: a GNU range temporary __range.N is in the slice, so a read of it may precede its assignment | IntakeTests `range_temp_rejected` | none |
+| `s1-r1-range-source` | Frontend/Slice | Slice.isRangeTemp: a user's shadowed __range (renamed __range.N) is taken for a temporary | IntakeTests `user_range_name_accepted` | none |
+| `s1-r1-fun-align` | Frontend/Slice | Slice.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined function | IntakeTests `fun_align_rejected` | none |
+| `s1-r1-prune-none` | Frontend/Slice | Slice.prune: nothing is removed, so an unused <math.h> helper rejects the unit | IntakeTests `unused_helper_pruned` | none |
+| `s1-r1-prune-used` | Frontend/Slice | Slice.prune: a used header helper is removed too, so its use is not checked | IntakeTests `used_helper_kept` | none |
+| `s1-r1-prune-transitive` | Frontend/Slice | Slice.reachable: only the helpers the unit's own definitions name are kept, not those they reach through other helpers | IntakeTests `helper_via_helper_kept` | none |
+| `s1-r1-prune-provenance` | Frontend/Slice | Slice.funPrunable: any unused static definition is removed, the user's own included | IntakeTests `user_static_checked` | none |
+| `s1-r1-prune-linkage` | Frontend/Slice | Slice.funPrunable: an unused header definition with external linkage is removed | IntakeTests `external_header_def_checked` | none |
 
 The driver's refusal of `-D`/`-U` of the frontend's feature macros
 (`Driver.reservedMacroArg?`) is not a trusted definition and its string
@@ -1576,14 +1576,14 @@ cover (decision 12, `Target/X64/Open.lean`).
 (`retFnPtr`), so that a lowered function's C result type lowers to its
 own (`RetsOK`). Every object of the startup memory has a positive size
 (C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
-its external objects (`InitBlock.objEnv`), and, by `Typed1`, the units'
+its external objects (`InitBlock.objEnv`), and, by `Typed`, the units'
 objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
 | `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
-| `typed1-global-size` | Frontend/Typed1 | Typed1.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed1_global_size` | Proof/Lower/SliceFacts |
+| `typed1-global-size` | Frontend/Typed | Typed.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed_global_size` | Proof/Lower/SliceFacts |
 
 ## Milestone 3, integration A: the unit's declarations
 
@@ -1619,15 +1619,15 @@ plain store (`FAct.instr`), sound only in the stack.
 `Lc.CallStep.external` checks a call's signature against every
 declaration of the callee in the units (`Lc.ExtSigOK`, lane E6). C's
 check of the call (`C.ExtCallOK`) implies it for prototyped types only
-(`Proof.Common.extSigOK_of_extCallOK`), so `Typed1` asks every function
+(`Proof.Common.extSigOK_of_extCallOK`), so `Typed` asks every function
 type of the slice to be prototyped (`funTypeOk`, also a call's type) and
-every declaration the unit uses (`check`), as `Slice1.checkFunType` does;
+every declaration the unit uses (`check`), as `Slice.checkFunType` does;
 `Proof.Lower.decls_proto` gives the lowered declarations' premise.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-decl-proto` | Frontend/Typed1 | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed1_decl_proto` | Proof/Lower/Syms |
-| `typed1-funtype-proto` | Frontend/Typed1 | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed1_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
+| `typed1-decl-proto` | Frontend/Typed | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed_decl_proto` | Proof/Lower/Syms |
+| `typed1-funtype-proto` | Frontend/Typed | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
 
 ### Milestone 3, lane E5: emission's checks
 
@@ -1721,12 +1721,12 @@ declaration.
 
 
 The first-slice intake's rule that a function with internal linkage is
-defined in its unit (`Slice1.checkStaticDecl`, C17 6.9p3; integration
+defined in its unit (`Slice.checkStaticDecl`, C17 6.9p3; integration
 round 3).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |
+| `s1-static-decl` | Frontend/Slice | Slice.checkStaticDecl: a static function declared and never defined is accepted | IntakeTests `static_undefined_rejected` | tests/intake `reject/staticdecl.c` (not measured) |
 
 Lane E7: `Emit.symName` names a symbol of internal linkage only if its
 unit defines the label (5fc22a0).
@@ -1749,15 +1749,15 @@ has blocks since PR 21's first review (below).
 
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
-`Typed1` asks a call's function type to be compatible with the unit's
-declaration of the callee (`Typed1.calleeCompat`; C17 6.5.2.2p2, p9 and
+`Typed` asks a call's function type to be compatible with the unit's
+declaration of the callee (`Typed.calleeCompat`; C17 6.5.2.2p2, p9 and
 6.7.6.3p15), so that the signature the lowering gives a direct call
 (`sigOf?` of the call's type) is that of the callee's lowered
 declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-callee-compat` | Frontend/Typed1 | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed1_callee_compat` | not measured |
+| `typed1-callee-compat` | Frontend/Typed | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed_callee_compat` | not measured |
 
 The lowered unit's globals are the objects it defines, or declares and
 uses (`Lower.unit`, as `unitRefs` and `decls`): an unused declaration is
@@ -1772,7 +1772,7 @@ its definition in its unit for internal linkage) says nothing of it, and
 Emission checks that a direct call of an external function the unit does
 not define has a declaration of the call's widths (`callDeclared` in
 `unitChecks`, internal error otherwise, owed by `Emit.total`; true of
-the lowering since `Typed1.calleeCompat`), which `IfaceMx.callDecl`
+the lowering since `Typed.calleeCompat`), which `IfaceMx.callDecl`
 takes.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -1809,39 +1809,39 @@ holds for every input AST.
 
 ### Milestone 3, StartBlocksPiece: used declarations are of the slice
 
-`Typed1.usedDeclsOk` (an intake rule) asks every function declaration a
+`Typed.usedDeclsOk` (an intake rule) asks every function declaration a
 unit uses (`C.usedSyms`) and does not define to have a function type of
-a signature of the slice (`Typed1.sliceSig`), so that `Lower.unit` keeps it in `decls`
+a signature of the slice (`Typed.sliceSig`), so that `Lower.unit` keeps it in `decls`
 and the startup block of a function the environment defines is a
 declaration of the lowered units (`Bridge.StartBlock.size`, `func`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration may have any type | IR/Lc/LowerTests `typed1_usedDecl_slice` | |
+| `typed1-used-decl-slice` | Frontend/Typed | usedDeclsOk: a used declaration may have any type | IR/Lc/LowerTests `typed_usedDecl_slice` | |
 
-`Bounds1` asks every global of a unit, declarations included and used or
-not, to have a positive power-of-two alignment (`Bounds1.alignPow2`,
-`bounds1.align`; C17 6.2.8p4, so no valid program is rejected; moved from
-`Typed1` in PR 21's fourth review, as the frontend's `WellTyped` does not
+`Bounds` asks every global of a unit, declarations included and used or
+not, to have a positive power-of-two alignment (`Bounds.alignPow2`,
+`bounds.align`; C17 6.2.8p4, so no valid program is rejected; moved from
+`Typed` in PR 21's fourth review, as the frontend's `WellTyped` does not
 state it): the startup block of an object
 the units only declare has an alignment every declaration's divides
 (`C.InitBlock.objEnv`), the largest of them.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-align-pow2` | Frontend/Bounds1 | checkAlign: any alignment passes | IR/Lc/LowerTests `typed1_align_pow2` | not measured |
-## PR 21, round 1: `Typed1`'s sizes are those of the kept objects
+| `typed1-align-pow2` | Frontend/Bounds | checkAlign: any alignment passes | IR/Lc/LowerTests `typed_align_pow2` | not measured |
+## PR 21, round 1: `Typed`'s sizes are those of the kept objects
 
-`Typed1.check` asks a type of positive size only of the objects a unit
+`Typed.check` asks a type of positive size only of the objects a unit
 defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
 them): an unused declaration gets no startup block and is not lowered, so
 `double unused;` or `int unused[];` declared and never used does not stop
-compilation (`tests/slice1/accept/unused-double.c`,
+compilation (`tests/intake/accept/unused-double.c`,
 `unused-incomplete.c`, compiled by `Compile.PipelineTests`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `typed1-size-all-globals` | Frontend/Typed1 | Typed1.check: every global needs a positive size | IR/Lc/LowerTests `typed1_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |
+| `typed1-size-all-globals` | Frontend/Typed | Typed.check: every global needs a positive size | IR/Lc/LowerTests `typed_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |
 
 ## PR 21, round 1: the environment's objects are the live symbols'
 
@@ -1902,14 +1902,14 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 | `frame-ldrsp-movimm` | Backend/X64/Frame | retired (PR #66): lean-verified-asm 076f3f98 prints `2^63`, so one `movImm` is valid | — | — |
 | `frame-strsp-movimm` | Backend/X64/Frame | retired (PR #66): as above | — | — |
 
-## Lane T: the source limits of totality (`Names1`, `Bounds1`, static functions)
+## Lane T: the source limits of totality (`Names`, `Bounds`, static functions)
 
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
-within the first slice's symbol names (`Frontend.Names1`) and bounds
-(`Frontend.Bounds1`) compiles. `Names1` rejects a used symbol that is not
+within the first slice's symbol names (`Frontend.Names`) and bounds
+(`Frontend.Bounds`) compiles. `Names` rejects a used symbol that is not
 an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
-the unit with one symbol. `Bounds1` rejects an object of the unit of
+the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
 are no symbols or objects of the unit and are not checked. The slice
 rejects every static function without a body, whatever its `definition`
@@ -1917,18 +1917,18 @@ field says.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `s1-static-bodyless` | Frontend/Slice1 | checkStaticDecl: only a static function with `definition = .none` and no body is rejected | Slice1Tests `static_bodyless_rejected` | not measured |
-| `names1-reserved` | Frontend/Names1 | nameOk: `_GLOBAL_OFFSET_TABLE_` accepted | Slice1Tests `names1_got_rejected` | not measured |
-| `names1-ident` | Frontend/Names1 | nameOk: any label accepted | Slice1Tests `names1_label_rejected` | not measured |
-| `names1-prefix` | Frontend/Names1 | nameOk: `__vcc_…` accepted | Slice1Tests `names1_vcc_rejected` | not measured |
-| `names1-distinct` | Frontend/Names1 | check: no distinctness rejection | Slice1Tests `names1_distinct_rejected` | not measured |
-| `names1-init` | Frontend/Names1 | names: initialisers' address symbols not checked | Slice1Tests `names1_init_rejected` | not measured |
-| `names1-kept` | Frontend/Names1 | keptFunctions: every function checked | Slice1Tests `names1_unused_decl_accepted` | not measured |
-| `bounds1-size` | Frontend/Bounds1 | maxObjSize: `2 ^ 62 + 1` | Slice1Tests `bounds1_size_rejected` | not measured |
-| `bounds1-init` | Frontend/Bounds1 | checkGlobal: initialiser length not bounded | Slice1Tests `bounds1_init_rejected` | not measured |
-| `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
-| `bounds1-used-decl` | Frontend/Bounds1 | check: a used declaration never called is not bounded | Slice1Tests `bounds1_used_decl_rejected` | not measured |
-| `s1-nolink-bodyless` | Frontend/Slice1 | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | Slice1Tests `nolink_bodyless_rejected` | not measured |
+| `s1-static-bodyless` | Frontend/Slice | checkStaticDecl: only a static function with `definition = .none` and no body is rejected | IntakeTests `static_bodyless_rejected` | not measured |
+| `names1-reserved` | Frontend/Names | nameOk: `_GLOBAL_OFFSET_TABLE_` accepted | IntakeTests `names_got_rejected` | not measured |
+| `names1-ident` | Frontend/Names | nameOk: any label accepted | IntakeTests `names_label_rejected` | not measured |
+| `names1-prefix` | Frontend/Names | nameOk: `__vcc_…` accepted | IntakeTests `names_vcc_rejected` | not measured |
+| `names1-distinct` | Frontend/Names | check: no distinctness rejection | IntakeTests `names_distinct_rejected` | not measured |
+| `names1-init` | Frontend/Names | names: initialisers' address symbols not checked | IntakeTests `names_init_rejected` | not measured |
+| `names1-kept` | Frontend/Names | keptFunctions: every function checked | IntakeTests `names_unused_decl_accepted` | not measured |
+| `bounds1-size` | Frontend/Bounds | maxObjSize: `2 ^ 62 + 1` | IntakeTests `bounds_size_rejected` | not measured |
+| `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
+| `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |
+| `bounds1-used-decl` | Frontend/Bounds | check: a used declaration never called is not bounded | IntakeTests `bounds_used_decl_rejected` | not measured |
+| `s1-nolink-bodyless` | Frontend/Slice | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | IntakeTests `nolink_bodyless_rejected` | not measured |
 
 ## PR 21, round 2: idling during an external call is unconditional
 
@@ -2008,7 +2008,7 @@ end to end (not measured).
 | `cunit-tag-prefix` | Driver/CUnit | sanitizeTag adds no `u_` prefix | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (not measured) |
 | `cunit-unique-tag` | Driver/CUnit | uniqueTag keeps a used tag | tests/lean/DriverTests `unique_tag` | tests/run.sh (not measured) |
 | `cunit-foreign-arity` | Driver/CUnit | foreignOf: every arity 0 | tests/lean/DriverTests `foreign_arities` | tests/run.sh (freestanding links; not measured) |
-| `cunit-reject-reasons` | Driver/CUnit | errorMessage drops the reasons | tests/lean/DriverTests `rejection_reported` | tests/run.sh (bounds1.params; not measured) |
+| `cunit-reject-reasons` | Driver/CUnit | errorMessage drops the reasons | tests/lean/DriverTests `rejection_reported` | tests/run.sh (bounds.params; not measured) |
 | `build-frame-pointer` | Driver/Build | refuse `-fomit-frame-pointer` instead of `-fno-omit-frame-pointer` | tests/lean/DriverTests `verified_refusals` | tests/driver/flags.sh (not measured) |
 | `build-require-check` | Driver/Build | `-fvcc-require-image-check` refuses nothing | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
 | `build-free-pie` | Driver/Build | `-nostdlib -pie` not refused | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
@@ -2016,12 +2016,12 @@ end to end (not measured).
 
 ## Integration K: one intake decision for `-fsyntax-only` and compilation
 
-`Compile.sourceCheck` (the first slice, `Bounds1`, `Names1`, `Typed1`,
-`Scoped1`) is called by `lower` and by the driver's `-fsyntax-only`
-(`Driver.frontendSlice1`), and accepts exactly the units of
+`Compile.sourceCheck` (the first slice, `Bounds`, `Names`, `Typed`,
+`Scoped`) is called by `lower` and by the driver's `-fsyntax-only`
+(`Driver.frontendSlice`), and accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`, a proof). Both report
 a rejection with `intakeMessage`; tests/run.sh runs `-fsyntax-only` and
-`-S` on `tests/slice1/reject/names1.c`. The driver's check after a link
+`-S` on `tests/intake/reject/names1.c`. The driver's check after a link
 carries the C units' interface (`CUnit.ifaceOfTagged`), as
 `--check-image --c-unit` does; tests/link-image.sh links `rw-main.c`
 against an undersized and a misaligned foreign `y` (not measured).
@@ -2039,7 +2039,7 @@ result after them; `Target/ForeignStaticTests.lean`); the linked-image
 check's refusal of pieces at address 0 (`ImageCheck.zeroPieceProblems`)
 and of declared arities that disagree with the units' prototypes
 (`ImageCheck.arityProblems`); the C units' tags from their paths
-(`CUnit.tagOf`); unused static prototypes (`Slice1.checkStaticDecl`); the
+(`CUnit.tagOf`); unused static prototypes (`Slice.checkStaticDecl`); the
 foreign objects' loaded bytes (`Main.ImageMem`). The checker's decisions
 `zeroPieceProblems` and `arityProblems` have soundness proofs
 (`zeroPieceProblems_nil`, `arityProblems_nil`, carried by
@@ -2057,7 +2057,7 @@ passes `a/io.c` with `b/io.c`.
 | `img-arity-zero` | Target/ImageCheck | arityProblems: arity 0 refused | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
 | `img-arity-ignored` | Target/ImageCheck | ifaceProblems: arities not compared | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
 | `cunit-tag-stem` | Driver/CUnit | tagOf: the stem only | tests/lean/DriverTests `tagOf_distinct` | tests/link-image.sh (not measured) |
-| `s1-static-unused` | Frontend/Slice1 | checkStaticDecl: unused static prototypes rejected | tests/lean/Slice1Tests `static_unused_accepted` | tests/slice1 `accept/static-unused.c` (not measured) |
+| `s1-static-unused` | Frontend/Slice | checkStaticDecl: unused static prototypes rejected | tests/lean/IntakeTests `static_unused_accepted` | tests/intake `accept/static-unused.c` (not measured) |
 | `imagemem-foreign-bytes` | VerifiedCCSpec/Correctness | ImageMem: foreign objects need not hold the loaded bytes | tests/lean/ImageStartTests `foreign_bytes_checked` | statement-deps (golden) |
 
 ## Lane D: dynamically linked executables
@@ -2286,15 +2286,15 @@ assignment clause.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4a-bool-in` | Frontend/Slice1 | intKindOk: `_Bool` out of the slice (since lane A2, which made `_Bool` an intake type) | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
-| `m4a-int128-in` | Frontend/Slice1 | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
-| `m4a-ptrconv-ints` | Frontend/Slice1 | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
-| `m4a-data-16` | Frontend/Slice1 | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
-| `m4a-const-range` | Frontend/Typed1 | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
-| `m4a-arith-kind` | Frontend/Typed1 | arithOk: any arithmetic kind | tests/lean/IntsTests `arith_kind` | the Lower proofs (not measured) |
-| `m4a-right-operand` | Frontend/Typed1 | rightOk: a non-shift right operand of another integer type | tests/lean/IntsTests `right_operand` | the Lower proofs (not measured) |
-| `m4a-cmp-int` | Frontend/Typed1 | a comparison of any integer type | tests/lean/IntsTests `cmp_is_int` | the Lower proofs (not measured) |
-| `m4a-ptradd-size` | Frontend/Typed1 | pointer arithmetic at element size 0 | tests/lean/IntsTests `ptr_add_index` | the Lower proofs (not measured) |
+| `m4a-bool-in` | Frontend/Slice | intKindOk: `_Bool` out of the slice (since lane A2, which made `_Bool` an intake type) | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
+| `m4a-int128-in` | Frontend/Slice | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
+| `m4a-ptrconv-ints` | Frontend/Slice | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
+| `m4a-data-16` | Frontend/Slice | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
+| `m4a-const-range` | Frontend/Typed | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
+| `m4a-arith-kind` | Frontend/Typed | arithOk: any arithmetic kind | tests/lean/IntsTests `arith_kind` | the Lower proofs (not measured) |
+| `m4a-right-operand` | Frontend/Typed | rightOk: a non-shift right operand of another integer type | tests/lean/IntsTests `right_operand` | the Lower proofs (not measured) |
+| `m4a-cmp-int` | Frontend/Typed | a comparison of any integer type | tests/lean/IntsTests `cmp_is_int` | the Lower proofs (not measured) |
+| `m4a-ptradd-size` | Frontend/Typed | pointer arithmetic at element size 0 | tests/lean/IntsTests `ptr_add_index` | the Lower proofs (not measured) |
 
 ## Milestone 4, `switch` and `goto`
 
@@ -2373,26 +2373,26 @@ docs/DRIVER.md, *C input and predefined macros*).
 ## Milestone 4, lane B2a (`do`, `for`, `break`, `continue` in the intake)
 
 The typing of the loops' conditions, steps and bodies, their scoping (by
-`Typed1.stmtScoped` and by `Scoped1`), `Slice1`'s checks of their parts,
-and `Typed1.jumps`, which keeps every `break` and `continue` inside a
+`Typed.stmtScoped` and by `Scoped`), `Slice`'s checks of their parts,
+and `Typed.jumps`, which keeps every `break` and `continue` inside a
 loop (C17 6.8.6.2p1, 6.8.6.3p1).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4-jumps-anywhere` | Frontend/Typed1 | Typed1.jumps: break may be outside every loop and switch | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-jumps-loop-context` | Frontend/Typed1 | Typed1.jumps: a loop's body has the context of the loop, not inside it | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-func-jumps` | Frontend/Typed1 | Typed1.func: a function body's break and continue need not be inside a loop | IR/Lc/LowerTests `typed1_func_jumps` | not measured |
-| `m4-dowhile-scalar` | Frontend/Typed1 | Typed1.stmt: the condition of a do statement need not be scalar | IR/Lc/LowerTests `typed1_loop_conds` | not measured |
-| `m4-dowhile-body` | Frontend/Typed1 | Typed1.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed1_loop_parts` | not measured |
-| `m4-for-scalar` | Frontend/Typed1 | Typed1.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed1_loop_conds` | not measured |
-| `m4-for-step` | Frontend/Typed1 | Typed1.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed1_loop_parts` | not measured |
-| `m4-for-scoped` | Frontend/Typed1 | Typed1.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
-| `m4-dowhile-scoped` | Frontend/Typed1 | Typed1.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
-| `m4-slice1-dowhile-cond` | Frontend/Slice1 | Slice1.checkStmt: the condition of a do statement is not checked | tests/lean/Slice1Tests `doWhile_parts_checked` | not measured |
-| `m4-slice1-for-step` | Frontend/Slice1 | Slice1.checkStmt: the step of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
-| `m4-slice1-for-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
-| `m4-scoped1-for-cond` | Frontend/Scoped1 | Scoped1 (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
-| `m4-scoped1-dowhile-cond` | Frontend/Scoped1 | Scoped1 (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-jumps-anywhere` | Frontend/Typed | Typed.jumps: break may be outside every loop and switch | IR/Lc/LowerTests `typed_jumps` | not measured |
+| `m4-jumps-loop-context` | Frontend/Typed | Typed.jumps: a loop's body has the context of the loop, not inside it | IR/Lc/LowerTests `typed_jumps` | not measured |
+| `m4-func-jumps` | Frontend/Typed | Typed.func: a function body's break and continue need not be inside a loop | IR/Lc/LowerTests `typed_func_jumps` | not measured |
+| `m4-dowhile-scalar` | Frontend/Typed | Typed.stmt: the condition of a do statement need not be scalar | IR/Lc/LowerTests `typed_loop_conds` | not measured |
+| `m4-dowhile-body` | Frontend/Typed | Typed.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
+| `m4-for-scalar` | Frontend/Typed | Typed.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed_loop_conds` | not measured |
+| `m4-for-step` | Frontend/Typed | Typed.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed_loop_parts` | not measured |
+| `m4-for-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
+| `m4-dowhile-scoped` | Frontend/Typed | Typed.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
+| `m4-slice1-dowhile-cond` | Frontend/Slice | Slice.checkStmt: the condition of a do statement is not checked | tests/lean/IntakeTests `doWhile_parts_checked` | not measured |
+| `m4-slice1-for-step` | Frontend/Slice | Slice.checkStmt: the step of a for statement is not checked | tests/lean/IntakeTests `for_parts_checked` | not measured |
+| `m4-slice1-for-body` | Frontend/Slice | Slice.checkStmt: the body of a for statement is not checked | tests/lean/IntakeTests `for_parts_checked` | not measured |
+| `m4-scoped1-for-cond` | Frontend/Scoped | Scoped (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-scoped1-dowhile-cond` | Frontend/Scoped | Scoped (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 
 Review round 1 of B2a. A `for` clause 1 declares only objects (C17
 6.8.5p3), checked by the driver on the syntax tree because elaboration
@@ -2408,8 +2408,8 @@ scoped on its own.
 | `m4-for-decl-ptr` | Driver/Frontend | declKind: a pointer to a function counts as a function | tests/lean/DriverTests `for_decl_functions` | not measured |
 | `m4-do-continue-body` | C/Step | nullDo: the end of a do loop's body (and continue) runs the body again without the condition | C/SemTestsJump `continue_do_cond` | not measured |
 | `m4-for-continue-no-step` | C/Step | nullForStep: the end of a for loop's body (and continue) skips the step | C/SemTestsJump `for_no_cond_step` | not measured |
-| `m4-dowhile-scoped-body` | Frontend/Typed1 | Typed1.stmtScoped: the body of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
-| `m4-scoped1-dowhile-body` | Frontend/Scoped1 | Scoped1 (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-dowhile-scoped-body` | Frontend/Typed | Typed.stmtScoped: the body of a do statement is not scoped | IR/Lc/LowerTests `typed_loop_scoped` | not measured |
+| `m4-scoped1-dowhile-body` | Frontend/Scoped | Scoped (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 
 ## Milestone 4, lane A2: the integer slice's follow-ups (issue #48) and `_Bool`
 
@@ -2421,13 +2421,13 @@ scoped on its own.
 | `m4b-argext-off` | Backend/X64/Frame | argExt: no extension of narrow arguments | tests/lean/BoolTests `arg_ext_32` | tests/abi/narrow (`n_out`), the Emit proofs (not measured) |
 | `m4b-tobool-trunc` | Compile/Lower | a conversion to `_Bool` truncates to the byte instead of comparing with 0 | tests/lean/BoolTests `toBool_values` | the Lower proofs, tests/abi/narrow (`n_ret_b`), difftest `+ints` (not measured) |
 | `m4b-bool-signed` | Compile/Lower | styOf?: `_Bool` lowered to the signed byte | tests/lean/BoolTests `bool_intake` | the Lower proofs (not measured) |
-| `m4b-tobool-any` | Frontend/Slice1 | toBoolConv: a `toBool` conversion to a type other than `_Bool` | tests/lean/BoolTests `bool_intake` | not measured |
-| `m4b-intconv-bool` | Frontend/Slice1 | intToIntConv: an integer conversion to `_Bool` | tests/lean/BoolTests `bool_intake` | the Lower proofs (not measured) |
-| `m4b-compound-bool` | Frontend/Slice1 | a compound assignment to a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/bool.c (not measured) |
-| `m4b-incdec-bool` | Frontend/Slice1 | `++`/`--` of a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/boolinc.c (not measured) |
-| `m4b-boolparam` | Frontend/Slice1 | checkFunction: a definition with a `_Bool` parameter | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/boolparam.c (not measured) |
-| `m4b-typed-tobool` | Frontend/Typed1 | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
-| `m4b-arith-bool` | Frontend/Typed1 | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
+| `m4b-tobool-any` | Frontend/Slice | toBoolConv: a `toBool` conversion to a type other than `_Bool` | tests/lean/BoolTests `bool_intake` | not measured |
+| `m4b-intconv-bool` | Frontend/Slice | intToIntConv: an integer conversion to `_Bool` | tests/lean/BoolTests `bool_intake` | the Lower proofs (not measured) |
+| `m4b-compound-bool` | Frontend/Slice | a compound assignment to a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/intake/reject/bool.c (not measured) |
+| `m4b-incdec-bool` | Frontend/Slice | `++`/`--` of a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/intake/reject/boolinc.c (not measured) |
+| `m4b-boolparam` | Frontend/Slice | checkFunction: a definition with a `_Bool` parameter | tests/lean/BoolTests `bool_intake` | tests/intake/reject/boolparam.c (not measured) |
+| `m4b-typed-tobool` | Frontend/Typed | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
+| `m4b-arith-bool` | Frontend/Typed | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 
 PR #53, reviews 1 to 4 (Codex): folded and discarded remainders (no
 system-header exemption, `%=` too), overflowing constant expressions
@@ -2438,7 +2438,7 @@ initialisers (a pointer's conversion to `_Bool` is folded unchecked; one
 pass over each initialiser, implicit zero initialisation accepted, and
 `sizeof _Generic(...)` skipped), and the conversion of a null pointer to
 `_Bool`. The harness fixes of the same reviews (`tests/abi/narrow/probe.c`'s
-`_Bool` inputs without undefined shifts, `check_slice1.py`'s pointer casts
+`_Bool` inputs without undefined shifts, `check_slice.py`'s pointer casts
 after an integer cast or a control statement's condition, and its
 parenthesised function declarators) are checked by `tests/abi/quick.sh`
 (the probe under the shift sanitizer, where clang links it) and
@@ -2467,13 +2467,13 @@ text of `foldedRems` and `exprRems`, `m4b-boolinit-qcomma` and
 | `m4b-boolinit-zero` | Driver/BoolInit | boolInitPtrs: an object without an initialiser is refused (completeness) | tests/lean/DriverTests `bool_init_zero` | tests/run.sh `bstatic.c` (not measured) |
 | `m4b-boolinit-generic` | Driver/BoolInit | intInitBad: an unparenthesised generic selection ends a `sizeof` operand (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-overflow-errors` | Driver/Overflow | overflowIn: an error of the second elaboration is ignored, so an overflow it never reaches passes | tests/lean/DriverTests `overflow_fail_closed` | tests/run.sh `sysvoid.c` (not measured) |
-| `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/slice1/accept/toBool.c (run), the Lower proofs (not measured) |
+| `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/intake/accept/toBool.c (run), the Lower proofs (not measured) |
 
 Issue #62 (PR #53, Codex round 5): a cast to `typeof(true)` converts to
 `_Bool` in C23 with no `_Bool` keyword. The other fixes of the issue are
-in the harness (`check_slice1.py`'s `int ((f))(void)` and
+in the harness (`check_slice.py`'s `int ((f))(void)` and
 `int *(f)(void)`, checked by `tests/difftest/quick.sh`'s `fdecl2.c` and
-`ptrcast5.c`; `tests/slice1/accept/toBool.c` reads its static `_Bool`
+`ptrcast5.c`; `tests/intake/accept/toBool.c` reads its static `_Bool`
 first) and the docs.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2491,7 +2491,7 @@ must name one of the `DT_NEEDED` entries (`Elf.File.lookupTableErrors`).
 with their prototypes' arities, as the post-link check does
 (`CheckImage.replayForeign`, `CUnit.foreignOf`), and the frontend is
 not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
-(`Frontend.frontendSlice1`, `depEnvSet`). A pure linker query
+(`Frontend.frontendSlice`, `depEnvSet`). A pure linker query
 (`-Wl,--version`, `--help`) is no unchecked final link
 (`Build.linkerQuery`, `ldQueryNames`). The existing mutation
 `r9-drv-staging-name` was updated for the new staging path.
@@ -2503,7 +2503,7 @@ not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
 | `r11-elf-verneed-file` | Target/Elf | lookupTableErrors: vn_file need not be a DT_NEEDED entry | Target/ElfTests `dyn_verneed_file` | not measured |
 | `r11-replay-foreign` | Driver/CheckImage | replayForeign: explicit --foreign only | tests/lean/DriverTests `replay_foreign` | tests/run.sh (not measured) |
 | `r11-replay-foreign-override` | Driver/CheckImage | replayForeign: the derived arity kept beside an explicit one | tests/lean/DriverTests `replay_foreign` | not measured |
-| `r11-dep-env-guard` | Driver/Frontend | frontendSlice1: runs with DEPENDENCIES_OUTPUT set | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
+| `r11-dep-env-guard` | Driver/Frontend | frontendSlice: runs with DEPENDENCIES_OUTPUT set | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
 | `r11-drv-stage-unchecked` | Driver/Build | stagedLink: an unchecked (-pie) link staged | tests/lean/DriverTests `staged_only_checked` | tests/run.sh (not measured) |
 | `i39-linker-query` | Driver/Build | uncheckedFinalLink: -Wl,--version refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
 | `i39-linker-query-v` | Driver/Build | ldQueryNames: -v a pure query | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
@@ -2695,13 +2695,13 @@ already compiles.
 | `m4s-red-member-bounds` | C/Expr | Red.member: the member need not lie in the object | C/SemTestsStructs `member_beyond_ub` | not measured |
 | `m4s-member-lvalue` | C/Expr | NodeInSlice: a member of a non-lvalue | C/SemTestsStructs `member_needs_lvalue` | not measured |
 | `m4s-store-padding` | C/Mem | setBytes: a store clobbers the bytes after it | C/SemTestsStructs `member_store_keeps_padding` | not measured |
-| `m4s-compok-packed` | Frontend/Slice1 | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
-| `m4s-compok-fam` | Frontend/Slice1 | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
-| `m4s-compok-empty` | Frontend/Slice1 | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
-| `m4s-member-offset-bound` | Frontend/Slice1 | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
-| `m4s-typed1-member` | Frontend/Typed1 | memberOk: any member offset | tests/lean/StructsTests `typed1_member_ok` | the Lower proofs (not measured) |
-| `m4s-compobj-array16` | Frontend/Slice1 | checkCompObj: a single structure aligned to 16 | tests/lean/StructsTests `comp_obj_align` | not measured |
-| `m4s-align-le-16` | Frontend/Slice1 | checkAlign: any alignment of a structure object | tests/lean/StructsTests `comp_align_le_16` | not measured |
+| `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-compok-fam` | Frontend/Slice | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-compok-empty` | Frontend/Slice | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-member-offset-bound` | Frontend/Slice | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
+| `m4s-typed1-member` | Frontend/Typed | memberOk: any member offset | tests/lean/StructsTests `typed_member_ok` | the Lower proofs (not measured) |
+| `m4s-compobj-array16` | Frontend/Slice | checkCompObj: a single structure aligned to 16 | tests/lean/StructsTests `comp_obj_align` | not measured |
+| `m4s-align-le-16` | Frontend/Slice | checkAlign: any alignment of a structure object | tests/lean/StructsTests `comp_align_le_16` | not measured |
 
 **Codex round 1 on PR #51.** The fixes have these mutations, and four
 existing ones were updated for the changed texts (`c-r2-knr-proto`,
@@ -2716,13 +2716,13 @@ first.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-r1-member-const` | Frontend/Slice1 | memberOk: a `const` member | tests/lean/StructsTests `comp_const_member` | not measured |
-| `m4s-r1-member-align` | Frontend/Slice1 | memberOk: a member misaligned for its type | tests/lean/StructsTests `comp_member_misaligned` | not measured |
-| `m4s-r1-comp-deep` | Frontend/Slice1 | deepAll: the held structures unchecked | tests/lean/StructsTests `comp_deep` | not measured |
-| `m4s-r1-comp-align16` | Frontend/Slice1 | compShallowOk: an alignment above 16 | tests/lean/StructsTests `comp_ok` | not measured |
-| `m4s-r1-ptr-comp` | Frontend/Slice1 | checkPtrComp: arithmetic on a pointer to any structure | tests/lean/StructsTests `ptr_comp` | not measured |
-| `m4s-r1-union-init` | Frontend/Slice1 | checkCompInit: a structure or union local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
-| `m4s-r1-compobj-arr1` | Frontend/Slice1 | checkCompObj: an array of one structure has no exception | tests/lean/StructsTests `comp_arr1_align` | not measured |
+| `m4s-r1-member-const` | Frontend/Slice | memberOk: a `const` member | tests/lean/StructsTests `comp_const_member` | not measured |
+| `m4s-r1-member-align` | Frontend/Slice | memberOk: a member misaligned for its type | tests/lean/StructsTests `comp_member_misaligned` | not measured |
+| `m4s-r1-comp-deep` | Frontend/Slice | deepAll: the held structures unchecked | tests/lean/StructsTests `comp_deep` | not measured |
+| `m4s-r1-comp-align16` | Frontend/Slice | compShallowOk: an alignment above 16 | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-r1-ptr-comp` | Frontend/Slice | checkPtrComp: arithmetic on a pointer to any structure | tests/lean/StructsTests `ptr_comp` | not measured |
+| `m4s-r1-union-init` | Frontend/Slice | checkCompInit: a structure or union local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r1-compobj-arr1` | Frontend/Slice | checkCompObj: an array of one structure has no exception | tests/lean/StructsTests `comp_arr1_align` | not measured |
 | `m4s-r1-local-align` | C/Step | localAlign: a local array keeps its element's alignment | C/SemTestsStructs `local_array_align` | not measured |
 | `m4s-r1-member-fit` | C/Expr | Red.member: the structure need not fit from the pointer | C/SemTestsStructs `member_one_past_ub` | not measured |
 | `m4s-r1-init-agg-zero` | C/Step | initAgg: the object's bytes indeterminate, not zero | C/SemTestsStructs `union_init_zeroes` | not measured |
@@ -2742,11 +2742,11 @@ own tests, not by the proofs, which they also break.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-r2-member-enum` | Frontend/Slice1 | memberOk: a member of an enumerated type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
-| `m4s-r2-member-explicit-align` | Frontend/Slice1 | memberOk: a member aligned beyond its type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
-| `m4s-r2-deep-seen` | Frontend/Slice1 | deepAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
-| `m4s-r2-init-dest` | Frontend/Slice1 | compInitStep: a store into a `volatile` subobject | tests/lean/StructsTests `init_dest` | not measured |
-| `m4s-r2-init-dest-obj` | Frontend/Slice1 | compInitStep: the initialisers of an object outside the slice refused too | tests/lean/StructsTests `init_dest_bad_object` | not measured |
+| `m4s-r2-member-enum` | Frontend/Slice | memberOk: a member of an enumerated type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-member-explicit-align` | Frontend/Slice | memberOk: a member aligned beyond its type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-deep-seen` | Frontend/Slice | deepAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
+| `m4s-r2-init-dest` | Frontend/Slice | compInitStep: a store into a `volatile` subobject | tests/lean/StructsTests `init_dest` | not measured |
+| `m4s-r2-init-dest-obj` | Frontend/Slice | compInitStep: the initialisers of an object outside the slice refused too | tests/lean/StructsTests `init_dest_bad_object` | not measured |
 | `m4s-r2-zero-bound` | Compile/Lower | zeroBody: the loop stops one element early | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
 | `m4s-r2-zero-start` | Compile/Lower | zeroLoop: the counter starts at 1 | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
 | `m4s-r2-zero-step` | Compile/Lower | zeroBody: the counter counts by 2 | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
@@ -2761,12 +2761,12 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-r3-member-volatile` | Frontend/Slice1 | memberOk: a `volatile` member | tests/lean/StructsTests `comp_volatile_member` | not measured |
-| `m4s-r3-enum-reach-ptr` | Frontend/Slice1 | reachAllGo: pointer members not followed | tests/lean/StructsTests `enum_reach` | not measured |
-| `m4s-r3-enum-reach-seen` | Frontend/Slice1 | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
-| `m4s-r3-enum-reach-unit` | Frontend/Slice1 | checkEnumReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-enum-reach-roots` | Frontend/Slice1 | checkEnumReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-comp-init-struct` | Frontend/Slice1 | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r3-member-volatile` | Frontend/Slice | memberOk: a `volatile` member | tests/lean/StructsTests `comp_volatile_member` | not measured |
+| `m4s-r3-enum-reach-ptr` | Frontend/Slice | reachAllGo: pointer members not followed | tests/lean/StructsTests `enum_reach` | not measured |
+| `m4s-r3-enum-reach-seen` | Frontend/Slice | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
+| `m4s-r3-enum-reach-unit` | Frontend/Slice | checkEnumReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-enum-reach-roots` | Frontend/Slice | checkEnumReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
 | `m4s-r3-align-alignas` | Driver/Frontend | alignedScan: `_Alignas` on a member | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r3-align-attr` | Driver/Frontend | alignedScan: `aligned` on a member | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r3-align-tag` | Driver/Frontend | alignedScan: a tagged structure's body missed | tests/lean/DriverTests `aligned_member_at` | not measured |
@@ -2777,12 +2777,12 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-zero-run-pair` | Compile/Lower | groupCons: a pair keeps the second's elements only | IR/Lc/LowerTests `lower_zero_run` | the Lower proofs (not measured) |
 
 **Rebased onto PR #56.** The structure and union checks of statements
-(`Slice1.compStmt`) reach the bodies of the new `do` and `for` loops.
+(`Slice.compStmt`) reach the bodies of the new `do` and `for` loops.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-rb-comp-do` | Frontend/Slice1 | compStmt: a `do` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
-| `m4s-rb-comp-for` | Frontend/Slice1 | compStmt: a `for` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
+| `m4s-rb-comp-do` | Frontend/Slice | compStmt: a `do` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
+| `m4s-rb-comp-for` | Frontend/Slice | compStmt: a `for` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
 
 **Rebased onto PR #53.** `_Bool` members are refused for now, and a
 static structure or union's initialiser is scanned for casts to `_Bool`
@@ -2790,39 +2790,39 @@ static structure or union's initialiser is scanned for casts to `_Bool`
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-rb53-bool-member` | Frontend/Slice1 | memberOk: a `_Bool` member | tests/lean/StructsTests `comp_bool_member` | tests/run.sh `struct-bool-member.c` (not measured) |
-| `m4s-rb53-bool-member-array` | Frontend/Slice1 | boolHeld: an array of `_Bool` not seen | tests/lean/StructsTests `comp_bool_member` | not measured |
+| `m4s-rb53-bool-member` | Frontend/Slice | memberOk: a `_Bool` member | tests/lean/StructsTests `comp_bool_member` | tests/run.sh `struct-bool-member.c` (not measured) |
+| `m4s-rb53-bool-member-array` | Frontend/Slice | boolHeld: an array of `_Bool` not seen | tests/lean/StructsTests `comp_bool_member` | not measured |
 | `m4s-rb53-comp-init` | Driver/BoolInit | boolInitPtrs: structure initialisers not scanned | tests/lean/DriverTests `bool_init_comp` | not measured |
 | `m4s-rb53-comp-typedef` | Driver/BoolInit | compInitBad: a typedef name of `_Bool` passes | tests/lean/DriverTests `bool_init_comp` | not measured |
 | `m4s-rb53-comp-typeof` | Driver/BoolInit | compInitBad: `typeof` passes | tests/lean/DriverTests `bool_init_comp` | not measured |
 
 Milestone 4, lane B2b: `switch`, `case` and `default` in the first
 slice. The intake refuses a `switch` one of whose labels is past an
-initialisation in whose scope it is (`slice1.jump-init`), types the
+initialisation in whose scope it is (`slice.jump-init`), types the
 controlling expression as an integer and the `case` values as its
 values, lets `break` leave a `switch`, and scopes the parts; the
 semantics' `switchUB` covers a pointer.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4-slice1-switch-init` | Frontend/Slice1 | Slice1.checkStmt: a switch label past an initialisation is not refused (slice1.jump-init) | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
-| `m4-slice1-switch-init-seq` | Frontend/Slice1 | casePastInitList: the initialisations earlier in a block are forgotten | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
-| `m4-slice1-switch-init-block` | Frontend/Slice1 | casePastInit: a nested block forgets the initialisations of the blocks around it | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
-| `m4-slice1-switch-init-loop` | Frontend/Slice1 | casePastInit: the labels inside a loop of the switch body are not looked at | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
-| `m4-slice1-switch-init-nested` | Frontend/Slice1 | casePastInit: the labels of a nested switch count for the outer one | tests/lean/Slice1Tests `switch_accepted` | not measured |
-| `m4-slice1-switch-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a switch is not checked | tests/lean/Slice1Tests `switch_parts_checked` | not measured |
-| `m4-typed1-switch-int` | Frontend/Typed1 | Typed1.stmt: the controlling expression of a switch need not have an integer type | IR/Lc/LowerTests `typed1_switch` | not measured |
-| `m4-typed1-case-fits` | Frontend/Typed1 | Typed1.stmt: a case value need not be a value of the controlling expression's type | IR/Lc/LowerTests `typed1_switch` | not measured |
-| `m4-typed1-switch-body` | Frontend/Typed1 | Typed1.stmt: the statement of a default label is not typed | IR/Lc/LowerTests `typed1_switch` | not measured |
-| `m4-typed1-jumps-switch-cont` | Frontend/Typed1 | Typed1.jumps: a continue inside a switch needs no loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-typed1-jumps-switch-brk` | Frontend/Typed1 | Typed1.jumps: a break inside a switch needs a loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-scoped1-switch-cond` | Frontend/Scoped1 | Scoped1 (scS): the controlling expression of a switch is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
-| `m4-scoped1-case-body` | Frontend/Scoped1 | Scoped1 (scS): the statement of a case label is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-slice1-switch-init` | Frontend/Slice | Slice.checkStmt: a switch label past an initialisation is not refused (slice.jump-init) | tests/lean/IntakeTests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-seq` | Frontend/Slice | casePastInitList: the initialisations earlier in a block are forgotten | tests/lean/IntakeTests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-block` | Frontend/Slice | casePastInit: a nested block forgets the initialisations of the blocks around it | tests/lean/IntakeTests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-loop` | Frontend/Slice | casePastInit: the labels inside a loop of the switch body are not looked at | tests/lean/IntakeTests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-nested` | Frontend/Slice | casePastInit: the labels of a nested switch count for the outer one | tests/lean/IntakeTests `switch_accepted` | not measured |
+| `m4-slice1-switch-body` | Frontend/Slice | Slice.checkStmt: the body of a switch is not checked | tests/lean/IntakeTests `switch_parts_checked` | not measured |
+| `m4-typed1-switch-int` | Frontend/Typed | Typed.stmt: the controlling expression of a switch need not have an integer type | IR/Lc/LowerTests `typed_switch` | not measured |
+| `m4-typed1-case-fits` | Frontend/Typed | Typed.stmt: a case value need not be a value of the controlling expression's type | IR/Lc/LowerTests `typed_switch` | not measured |
+| `m4-typed1-switch-body` | Frontend/Typed | Typed.stmt: the statement of a default label is not typed | IR/Lc/LowerTests `typed_switch` | not measured |
+| `m4-typed1-jumps-switch-cont` | Frontend/Typed | Typed.jumps: a continue inside a switch needs no loop | IR/Lc/LowerTests `typed_jumps` | not measured |
+| `m4-typed1-jumps-switch-brk` | Frontend/Typed | Typed.jumps: a break inside a switch needs a loop | IR/Lc/LowerTests `typed_jumps` | not measured |
+| `m4-scoped1-switch-cond` | Frontend/Scoped | Scoped (scS): the controlling expression of a switch is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-scoped1-case-body` | Frontend/Scoped | Scoped (scS): the statement of a case label is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
 | `m4-switch-ptr-ub` | C/Step | switchUB: a switch on a pointer has no rule | C/SemTestsJump `switch_ptr_ub` | not measured |
 | `m4-case-range-off` | Driver/CaseRange | isRange: a '...' at depth 0 does not make a case label a range | DriverTests `case_ranges` | not measured |
 | `m4-case-range-ternary` | Driver/CaseRange | isRange: the ':' of a conditional expression ends the case label | DriverTests `case_ranges` | not measured |
-| `m4-continue-anywhere` | Frontend/Typed1 | Typed1.jumps: continue may be outside every loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-switch-continue` | Frontend/Typed1 | Typed1.jumps: a switch is a target for continue, as a loop is | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-continue-anywhere` | Frontend/Typed | Typed.jumps: continue may be outside every loop | IR/Lc/LowerTests `typed_jumps` | not measured |
+| `m4-switch-continue` | Frontend/Typed | Typed.jumps: a switch is a target for continue, as a loop is | IR/Lc/LowerTests `typed_jumps` | not measured |
 
 ## Issue 65 (PR #43's sixth review)
 
@@ -2857,15 +2857,15 @@ with the variable set empty).
 
 GCC's byte swaps and bit counts (`C.bitBuiltin`, `Red.builtin`) and
 `__builtin_unreachable()` (in `NodeInSlice` with no rule, so reaching it
-is undefined), their intake (`Slice1`, `Typed1.bitBuiltinOk`, `Scoped1`)
+is undefined), their intake (`Slice`, `Typed.bitBuiltinOk`, `Scoped`)
 and the lowering's trees (`Compile/BitOps.lean`), each killed by a
 definitions-only test (`VerifiedCC/C/SemTests.lean`, *Byte swaps and bit
-counts*; `IR/Lc/LowerTests` `typed1_bit_builtins`, `lower_bit_values`;
-tests/lean/Slice1Tests; `Proof/Progress/ScopeTests`). Not told apart by a
+counts*; `IR/Lc/LowerTests` `typed_bit_builtins`, `lower_bit_values`;
+tests/lean/IntakeTests; `Proof/Progress/ScopeTests`). Not told apart by a
 Lean test: the operand mask of the lowering (`lowBits`), which matters
-only for operands `Typed1` refuses (the proofs need it, and fail without
+only for operands `Typed` refuses (the proofs need it, and fail without
 it), and the lowering of `__builtin_unreachable()` to no code (a guard
-of `LowerTests` and tests/slice1/accept/builtins.c cover it).
+of `LowerTests` and tests/intake/accept/builtins.c cover it).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2881,12 +2881,12 @@ of `LowerTests` and tests/slice1/accept/builtins.c cover it).
 | `m4-bi-nis-width` | C/Expr | NodeInSlice: a builtin of any width is in the slice | C/SemTests `bswap128_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
-| `m4-bi-slice1-memcpy` | Frontend/Slice1 | forbidden?: `__builtin_memcpy` is not refused | tests/lean/Slice1Tests `other_builtins_rejected` | not measured |
-| `m4-bi-slice1-args` | Frontend/Slice1 | checkNode: a builtin's operands are not checked | tests/lean/Slice1Tests `bit_builtin_operand_checked` | not measured |
-| `m4-bi-typed1-width` | Frontend/Typed1 | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
-| `m4-bi-typed1-signed` | Frontend/Typed1 | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
-| `m4-bi-typed1-count-res` | Frontend/Typed1 | bitBuiltinOk: a count of any result type | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
-| `m4-bi-typed1-bswap-res` | Frontend/Typed1 | bitBuiltinOk: a byte swap of any result type | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-bi-slice1-memcpy` | Frontend/Slice | forbidden?: `__builtin_memcpy` is not refused | tests/lean/IntakeTests `other_builtins_rejected` | not measured |
+| `m4-bi-slice1-args` | Frontend/Slice | checkNode: a builtin's operands are not checked | tests/lean/IntakeTests `bit_builtin_operand_checked` | not measured |
+| `m4-bi-typed1-width` | Frontend/Typed | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
+| `m4-bi-typed1-signed` | Frontend/Typed | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
+| `m4-bi-typed1-count-res` | Frontend/Typed | bitBuiltinOk: a count of any result type | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
+| `m4-bi-typed1-bswap-res` | Frontend/Typed | bitBuiltinOk: a byte swap of any result type | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
 | `m4-bi-scoped1-builtin` | Proof/Progress/Scope | scN: a builtin's operands are not scoped | Proof/Progress/ScopeTests `scN_builtin` | not measured |
 | `m4-bi-lower-clz-le` | Compile/BitOps | clzE: counts the k with x <= 2^k | IR/Lc/LowerTests `lower_bit_values` | not measured |
 | `m4-bi-lower-ctz-mask` | Compile/BitOps | ctzE: the mask of j bits, not j + 1 | IR/Lc/LowerTests `lower_bit_values` | not measured |
@@ -2904,8 +2904,8 @@ mutation sends a trap elsewhere (to `halted`, a return, `hlt`, the
 permitted fault) or drops it, and is killed by a definitions-only test
 (`C/SemTestsR1` *`__builtin_trap()`*, `Target/OpenTests` *The trap*, the
 IR semantics tests, `LineariseTests`, `SelectTests`, `Proof/Emit/Tests`,
-`IR/Lc/LowerTests`, tests/lean/Slice1Tests); end to end,
-tests/slice1/accept/trap.c.
+`IR/Lc/LowerTests`, tests/lean/IntakeTests); end to end,
+tests/intake/accept/trap.c.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2924,8 +2924,8 @@ tests/slice1/accept/trap.c.
 | `m4-trap-sel` | Backend/X64/Select | selTerm: trap as a return | Backend/X64/Mx/SelectTests `sel_trap` | not measured |
 | `m4-trap-seq` | Backend/X64/Seq | SCtx.term: trap as `hlt` | Proof/Emit/Tests `term_trap_ud2` | not measured |
 | `m4-trap-lower` | Compile/Lower | rvalueNode: `__builtin_trap()` emits nothing | IR/Lc/LowerTests `lower_trap` | not measured |
-| `m4-trap-typed1` | Frontend/Typed1 | node': `__builtin_trap()` is not typed | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
-| `m4-trap-slice1` | Frontend/Slice1 | forbidden?: `__builtin_trap` is refused | tests/lean/Slice1Tests `trap_accepted` | not measured |
+| `m4-trap-typed1` | Frontend/Typed | node': `__builtin_trap()` is not typed | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
+| `m4-trap-slice1` | Frontend/Slice | forbidden?: `__builtin_trap` is refused | tests/lean/IntakeTests `trap_accepted` | not measured |
 
 ## PR 74, Codex round 1 (issue #75)
 
@@ -2956,36 +2956,36 @@ The test-only fixes have no product code to mutate.
 
 Milestone 4, lane B2b: labels and `goto` in the first slice. The intake
 refuses a `goto` with no label and a label defined twice
-(`slice1.goto`), a `goto` into an object's scope past its initialisation
-(`slice1.jump-init`), and a `goto` back inside a block with an object
-declared without an initialiser (`slice1.goto-back`) or over the
+(`slice.goto`), a `goto` into an object's scope past its initialisation
+(`slice.jump-init`), and a `goto` back inside a block with an object
+declared without an initialiser (`slice.goto-back`) or over the
 initialisation of a structure, union or array in a block it stays in
-(`slice1.goto-reinit`); `Typed1.labelsOk`
+(`slice.goto-reinit`); `Typed.labelsOk`
 asks distinct labels and a label for every `goto`, and the labelled
 statement is typed and scoped.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4-slice1-goto-missing` | Frontend/Slice1 | Slice1.gotoProblems: a goto with no label in its function is not refused (slice1.goto) | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-label-twice` | Frontend/Slice1 | Slice1.checkGotos: a label defined twice in a function is not refused (slice1.goto) | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-init` | Frontend/Slice1 | Slice1.gotoProblems: a goto into an object's scope past its initialisation is not refused (slice1.jump-init) | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-init-seq` | Frontend/Slice1 | Slice1.sitesList: the initialisations earlier in a block are forgotten | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-loop` | Frontend/Slice1 | Slice1.sites: the labels inside a loop or switch are not found | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-back` | Frontend/Slice1 | Slice1.gotoProblems: a goto back inside a block with an object without an initialiser is not refused (slice1.goto-back) | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-back-uninit` | Frontend/Slice1 | Slice1.sites: no block counts as having an object without an initialiser | tests/lean/Slice1Tests `goto_rejected` | not measured |
-| `m4-slice1-goto-back-forward` | Frontend/Slice1 | Slice1.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back | tests/lean/Slice1Tests `goto_accepted` | not measured |
-| `m4-slice1-goto-reinit` | Frontend/Slice1 | Slice1.gotoProblems: a goto back over the initialisation of an aggregate in a block it stays in is not refused (slice1.goto-reinit) | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
-| `m4-slice1-goto-reinit-agg` | Frontend/Slice1 | Slice1.checkFunction: no local counts as an aggregate | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
-| `m4-slice1-goto-reinit-scope` | Frontend/Slice1 | Slice1.sites: a block's objects are not in scope inside it | tests/lean/Slice1Tests `goto_reinit_rejected` | not measured |
-| `m4-typed1-labels-nodup` | Frontend/Typed1 | Typed1.labelsOk: the labels of a function body need not be distinct | IR/Lc/LowerTests `typed1_labels` | not measured |
-| `m4-typed1-labels-goto` | Frontend/Typed1 | Typed1.labelsOk: a goto need not name a label of the function body | IR/Lc/LowerTests `typed1_labels` | not measured |
-| `m4-typed1-labelnames-loop` | Frontend/Typed1 | Typed1.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed1_labels` | not measured |
-| `m4-typed1-label-body` | Frontend/Typed1 | Typed1.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed1_labels` | not measured |
-| `m4-scoped1-label-body` | Frontend/Scoped1 | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
+| `m4-slice1-goto-missing` | Frontend/Slice | Slice.gotoProblems: a goto with no label in its function is not refused (slice.goto) | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-label-twice` | Frontend/Slice | Slice.checkGotos: a label defined twice in a function is not refused (slice.goto) | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-init` | Frontend/Slice | Slice.gotoProblems: a goto into an object's scope past its initialisation is not refused (slice.jump-init) | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-init-seq` | Frontend/Slice | Slice.sitesList: the initialisations earlier in a block are forgotten | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-loop` | Frontend/Slice | Slice.sites: the labels inside a loop or switch are not found | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-back` | Frontend/Slice | Slice.gotoProblems: a goto back inside a block with an object without an initialiser is not refused (slice.goto-back) | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-back-uninit` | Frontend/Slice | Slice.sites: no block counts as having an object without an initialiser | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-back-forward` | Frontend/Slice | Slice.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back | tests/lean/IntakeTests `goto_accepted` | not measured |
+| `m4-slice1-goto-reinit` | Frontend/Slice | Slice.gotoProblems: a goto back over the initialisation of an aggregate in a block it stays in is not refused (slice.goto-reinit) | tests/lean/IntakeTests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-agg` | Frontend/Slice | Slice.checkFunction: no local counts as an aggregate | tests/lean/IntakeTests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-scope` | Frontend/Slice | Slice.sites: a block's objects are not in scope inside it | tests/lean/IntakeTests `goto_reinit_rejected` | not measured |
+| `m4-typed1-labels-nodup` | Frontend/Typed | Typed.labelsOk: the labels of a function body need not be distinct | IR/Lc/LowerTests `typed_labels` | not measured |
+| `m4-typed1-labels-goto` | Frontend/Typed | Typed.labelsOk: a goto need not name a label of the function body | IR/Lc/LowerTests `typed_labels` | not measured |
+| `m4-typed1-labelnames-loop` | Frontend/Typed | Typed.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed_labels` | not measured |
+| `m4-typed1-label-body` | Frontend/Typed | Typed.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed_labels` | not measured |
+| `m4-scoped1-label-body` | Frontend/Scoped | Scoped (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
 
 ## Issue 78 (the goto follow-ups of PR 76's second review)
 
-`Slice1.checkGotos` skips a function body with no label and no `goto`
+`Slice.checkGotos` skips a function body with no label and no `goto`
 (`hasJumps`): its jump sites cost time quadratic in the initialised
 objects. `checkGotos_skip` proves the skip for every such body (so the
 skip's removal fails to build it, with no timing), and
@@ -2997,9 +2997,9 @@ docs.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `i78-goto-skip-off` | Frontend/Slice1 | checkGotos: no skip | tests/lean/Slice1Tests `checkGotos_skip` | not measured |
-| `i78-hasjumps-switch` | Frontend/Slice1 | hasJumps: a switch skipped | tests/lean/Slice1Tests `hasJumps_found` | not measured |
-| `i78-hasjumps-case` | Frontend/Slice1 | hasJumps: under case or default not found | tests/lean/Slice1Tests `hasJumps_found` | not measured |
+| `i78-goto-skip-off` | Frontend/Slice | checkGotos: no skip | tests/lean/IntakeTests `checkGotos_skip` | not measured |
+| `i78-hasjumps-switch` | Frontend/Slice | hasJumps: a switch skipped | tests/lean/IntakeTests `hasJumps_found` | not measured |
+| `i78-hasjumps-case` | Frontend/Slice | hasJumps: under case or default not found | tests/lean/IntakeTests `hasJumps_found` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
@@ -3256,19 +3256,19 @@ block of `tests/run.sh` (and its freestanding `main` tests) run:
 | plans not cached | Driver/Build | gccWritesIn: no cache | 2 failures (`gcc -###` twice for `-c`, five times for a checked link) |
 | post-link writes of the staged plan | Driver/Build | refuseOverwrites on the staged plan, not `p₀` | 1 failure (a checked link asked `gcc -###` twice) |
 | replay scratch in TMPDIR | Driver/CUnit | withReplayCpp: `mktemp -t`, not `scratch` | 1 failure (the replay's directory in an unstable `TMPDIR`) |
-| replay under the dependency guard | Driver/CUnit | compileRecorded: frontendSlice1 with the real environment | 1 failure (a replay under `SUNPRO_DEPENDENCIES`) |
+| replay under the dependency guard | Driver/CUnit | compileRecorded: frontendSlice with the real environment | 1 failure (a replay under `SUNPRO_DEPENDENCIES`) |
 | unstaged output stamp not taken | Driver/Main | `before` only for a link without units | 1 failure (a `-pie` linker query over an earlier output) |
 
-**After PR #69 (switch).** `Slice1.compStmt` had no case for `switch`,
+**After PR #69 (switch).** `Slice.compStmt` had no case for `switch`,
 `case`, `default` (or `label`), so a structure or union operation in a
 `switch` went unchecked; it now reaches them.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-rb69-comp-switch` | Frontend/Slice1 | compStmt: a `switch` body unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
-| `m4s-rb69-comp-case` | Frontend/Slice1 | compStmt: a `case` or `default` statement unchecked (labels still checked) | tests/lean/StructsTests `comp_switch_source` | not measured |
-| `m4s-rb69-comp-switch-ctl` | Frontend/Slice1 | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
-| `m4s-rb69-comp-label` | Frontend/Slice1 | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+| `m4s-rb69-comp-switch` | Frontend/Slice | compStmt: a `switch` body unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+| `m4s-rb69-comp-case` | Frontend/Slice | compStmt: a `case` or `default` statement unchecked (labels still checked) | tests/lean/StructsTests `comp_switch_source` | not measured |
+| `m4s-rb69-comp-switch-ctl` | Frontend/Slice | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
+| `m4s-rb69-comp-label` | Frontend/Slice | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
 
 ## Issue 70 (the one-pass branch check)
 
@@ -3377,14 +3377,14 @@ are scanned), and `m4s-r3-enum-reach-roots` for the roots of
 |---|---|---|---|---|
 | `m4s-r4-align-brace` | Driver/Frontend | alignGroupEnd: a brace in an attribute's arguments | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r4-align-allow-user` | Driver/Frontend | alignedMemberAt: `max_align_t` admitted from any file | tests/lean/DriverTests `aligned_member_at` | not measured |
-| `m4s-r4-member-nested-array` | Frontend/Slice1 | memberAlign: one level of arrays only | tests/lean/StructsTests `comp_member_nested_array` | not measured |
-| `m4s-r4-enum-unused` | Frontend/Slice1 | checkEnumReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r4-member-nested-array` | Frontend/Slice | memberAlign: one level of arrays only | tests/lean/StructsTests `comp_member_nested_array` | not measured |
+| `m4s-r4-enum-unused` | Frontend/Slice | checkEnumReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
 | `m4s-r4-enum-link` | Driver/CLinkCheck | wfCheck (problem before #91): no enumerated-member check of a linked symbol's declarations | tests/lean/DriverTests `link_enum_unused` | not measured |
 | `m4s-r4-enum-link-fun` | Driver/CLinkCheck | enumUnitsOK (enumOK before #91): function declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
 | `m4s-r4-enum-link-obj` | Driver/CLinkCheck | enumUnitsOK (enumOK before #91): object declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
 | `m4s-r4-decl-used` | Driver/CLinkCheck | declUsedB: every declaration counts as used | tests/lean/DriverTests `link_incomplete_unused` | not measured |
-| `m4s-r4-enum-unused-fun` | Frontend/Slice1 | checkEnumReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
-| `m4s-r4-enum-used-fun` | Frontend/Slice1 | checkEnumReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+| `m4s-r4-enum-unused-fun` | Frontend/Slice | checkEnumReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+| `m4s-r4-enum-used-fun` | Frontend/Slice | checkEnumReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
 
 **Issue #91 (Codex round 1 on PR #90).** `wfCheck` is now the whole link
 check, `C.Linked.WF` (`wfCore`) with the enumerated-type guard, so that a

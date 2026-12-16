@@ -257,12 +257,12 @@ theorem abiSig_of_sigOf {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux 
   abiSig_of (mapM_abiWidth (sigOf?_inv h).1) (sigOf?_inv h).2
 
 /-- The lowering's type of a slice type. -/
-def stySl : Frontend.Slice1.Ty → Sty
+def stySl : Frontend.Slice.Ty → Sty
   | .int k => Proof.Lower.sty (.int k)
   | .ptr _ => .ptr
   | .comp _ => .ptr
 
-theorem styOf?_slice {q : QualType} {τ : Frontend.Slice1.Ty} (h : Frontend.Slice1.QualType.slice? q = some τ) :
+theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Proof.Progress.slice_ty h
   rcases Proof.Progress.ctype_slice ht with ⟨_, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩

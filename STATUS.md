@@ -67,7 +67,7 @@ waiting for the language slices.
   GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
   refused.
 
-- *(milestone 4, integer types)* The intake (`Slice1`, `Typed1`) accepts
+- *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
   `int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
@@ -76,7 +76,7 @@ waiting for the language slices.
   integer type, and pointer arithmetic with any index type. The intake is
   widened in place (docs/design/SLICES.md), so the four main theorems
   cover it with unchanged statements (their dependency goldens moved with
-  `Slice1`/`Typed1`). Tests: `tests/slice1/accept/ints.c`, semantics tests
+  `Slice`/`Typed`). Tests: `tests/intake/accept/ints.c`, semantics tests
   `VerifiedCC/C/SemTestsInts.lean`, intake tests
   `tests/lean/IntsTests.lean` with their mutations, difftest feature
   `+ints` (`tests/difftest/gen_ints.py`), the narrow-integer ABI test
@@ -87,7 +87,7 @@ waiting for the language slices.
   assignment and `++`/`--` on a `_Bool`, and definitions with a `_Bool`
   parameter (docs/C-SEMANTICS.md, *Restrictions of the supported
   domain*). Tests: `tests/lean/BoolTests.lean`,
-  `tests/slice1/accept/toBool.c`, the `_Bool` rows of
+  `tests/intake/accept/toBool.c`, the `_Bool` rows of
   `tests/abi/narrow/`, `_Bool` in `+ints`, Cerberus probes p31 and p32.
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:
   a GCC-compatible driver for real builds (`docs/DRIVER.md`): the GCC flag
@@ -100,15 +100,15 @@ waiting for the language slices.
   select, emit, the asm library's printer); a program outside the slice
   is rejected with the precise reasons (`-fsyntax-only` checks only). The
   two-translation-unit fixture, the two integration-gate fixtures
-  (`tests/fixtures/`) and `tests/slice1/accept` build and run as gcc's,
+  (`tests/fixtures/`) and `tests/intake/accept` build and run as gcc's,
   linked with the C library and freestanding. The milestone-1 placeholder
   backend and the hand-built fixture ASTs are removed. The linked-image
   check runs, mandatory, on freestanding (`-nostdlib`) links and on links
   with the host C library (non-PIE, `-z now`; lane D's dynamic reader);
   only a user's `-pie`, `-static` or `-z lazy` link is not checked (a
   note, or a refusal under `-fvcc-require-image-check`; docs/TRUST.md).
-- *(milestone 3)* `VerifiedCC.Frontend.Slice1`: the decidable
-  first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
+- *(milestone 3)* `VerifiedCC.Frontend.Slice`: the decidable
+  first-slice predicate `InSlice` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`
   refuses a program that the frontend's own checker
   (`CFrontend.Check.checkWellTyped`) rejects before it checks the slice.
@@ -140,10 +140,10 @@ waiting for the language slices.
   (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
   `TotalStatement` is the totality schema, over an acceptance predicate
   (`VerifiedCCSpec/Correctness.lean`); `compile_total` proves its instance
-  `TotalIntakeStatement` (the intake check, `Bounds1` and `Names1`).
+  `TotalIntakeStatement` (the intake check, `Bounds` and `Names`).
   `TotalWTStatement`, its instance for units the frontend's `WellTyped`
-  judgement accepts that are also in the first slice (`InSlice1`) and
-  satisfy `Bounds1` and `Names1`, for an admissible unit tag, is stated,
+  judgement accepts that are also in the first slice (`InSlice`) and
+  satisfy `Bounds` and `Names`, for an admissible unit tag, is stated,
   not yet proved (#28): it is not totality over all of the frontend's
   well-typed programs.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check

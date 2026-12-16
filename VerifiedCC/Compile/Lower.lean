@@ -4,10 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
-import VerifiedCCSpec.Frontend.Bounds1
-import VerifiedCCSpec.Frontend.Names1
-import VerifiedCCSpec.Frontend.Typed1
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Names
+import VerifiedCCSpec.Frontend.Typed
+import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
@@ -17,7 +17,7 @@ import VerifiedCCSpec.C.Step
 
 `docs/design/COMPILER-ARCH.md`, *Lowering*. `lower` is the only pass
 that may reject a unit: it first decides the source predicates
-(`sourceCheck`: `Slice1.check`, `Bounds1.check`, `Names1.check`) and returns `rejected` with every
+(`sourceCheck`: `Slice.check`, `Bounds.check`, `Names.check`) and returns `rejected` with every
 reason; otherwise it must succeed (`Lower.total`, in the design
 document). It is total by structural recursion over the AST.
 
@@ -71,7 +71,7 @@ parentheses, `docs/C-SEMANTICS.md`):
   initialisers are kept (`DataItem`s).
 
 The typing facts it relies on (operand types of each node, and that each
-variable is declared) are those of `Frontend.Typed1`; where one fails, it
+variable is declared) are those of `Frontend.Typed`; where one fails, it
 returns an internal error, which `Lower.total` proves unreachable on
 accepted units.
 
@@ -943,25 +943,25 @@ def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
 end Lower
 
 /-- Every reason the unit is outside the source domain: the first slice
-(`Slice1.check`), its bounds (`Bounds1.check`) and its symbol names
-(`Names1.check`). -/
-def sourceRejections (p : Program) : Array Frontend.Slice1.Rejection :=
-  Frontend.Slice1.check p ++ Frontend.Bounds1.check p ++ Frontend.Names1.check p
+(`Slice.check`), its bounds (`Bounds.check`) and its symbol names
+(`Names.check`). -/
+def sourceRejections (p : Program) : Array Frontend.Slice.Rejection :=
+  Frontend.Slice.check p ++ Frontend.Bounds.check p ++ Frontend.Names.check p
 
 /-- **The intake's decision**, the one function both `lower` and the
-driver's `-fsyntax-only` call (`Driver.frontendSlice1`), so that the two
+driver's `-fsyntax-only` call (`Driver.frontendSlice`), so that the two
 cannot drift apart: `.ok` exactly on the units of the totality premise
-`Main.TotalIntakeStatement` (`Intake ∧ Bounds1 ∧ Names1`, with `Intake`
-the first slice, `Typed1` and `Scoped1`; `Main.sourceCheck_ok_iff`).
+`Main.TotalIntakeStatement` (`Intake ∧ Bounds ∧ Names`, with `Intake`
+the first slice, `Typed` and `Scoped`; `Main.sourceCheck_ok_iff`).
 A unit outside the source domain is rejected with every reason
 (`sourceRejections`). A unit without the typing and scoping facts the
-lowering and the pipeline rely on (`Frontend.Typed1` and
-`Proof.Progress.Scoped1`, which the frontend's `WellTyped` is to imply)
-is an internal error: the lowering's correctness is proved for `Typed1`
+lowering and the pipeline rely on (`Frontend.Typed` and
+`Proof.Progress.Scoped`, which the frontend's `WellTyped` is to imply)
+is an internal error: the lowering's correctness is proved for `Typed`
 units only, so that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first
-(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed1` does not
+(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
 check all of C's constraints on `switch` (a promoted controlling
 expression, `case` and `default` only inside a `switch`, distinct `case`
 values, at most one `default`; docs/TRUST.md, *Callers of the AST API
@@ -970,8 +970,8 @@ compiled by the semantics' rules, which then describe no C program. -/
 def sourceCheck (p : Program) : Except CompileError Unit :=
   let rs := sourceRejections p
   if rs.isEmpty then
-    if Frontend.Typed1.check p && Proof.Progress.Scoped1.check p then .ok ()
-    else .error (.internal "lower" "the unit does not have the facts of Typed1 and Scoped1")
+    if Frontend.Typed.check p && Proof.Progress.Scoped.check p then .ok ()
+    else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
 
 /-- Lower one translation unit: reject it if the intake does not accept

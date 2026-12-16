@@ -48,15 +48,15 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-/-- **The conversions of a typed compound assignment** are `Typed1`'s
+/-- **The conversions of a typed compound assignment** are `Typed`'s
 (`CompTy.conv`). -/
-theorem compoundConv_of_srcT {Y : Frontend.Typed1.Ctx} {o k l r ct tc fc ty c lc}
-    (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc) ty c lc)) : Frontend.Typed1.compoundConv tc fc = true := by
+theorem compoundConv_of_srcT {Y : Frontend.Typed.Ctx} {o k l r ct tc fc ty c lc}
+    (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
   rcases h with h | h | h
-  · simp only [Frontend.Typed1.expr, Frontend.Typed1.node', Bool.and_eq_true] at h
+  · simp only [Frontend.Typed.expr, Frontend.Typed.node', Bool.and_eq_true] at h
     exact h.2.1
-  · simp [Frontend.Typed1.lvalue] at h
-  · simp [Frontend.Typed1.callee] at h
+  · simp [Frontend.Typed.lvalue] at h
+  · simp [Frontend.Typed.callee] at h
 
 /-- The lowered test of a loop condition: branch out of the loop when
 false. -/
@@ -102,7 +102,7 @@ inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont
   the same slot (`LowIs`), and the continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
       styOf? X.E.T ty.ty = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
-      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? ty).isSome = true →
+      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice.QualType.slice? ty).isSome = true →
       FullR G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
   /-- The controlling expression of `switch (e) body`, of integer result

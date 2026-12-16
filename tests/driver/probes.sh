@@ -11,9 +11,9 @@
 # Meson's sanity check) must show the first slice's explicit rejection of
 # the tool's own test program, about a C input file, and not a driver
 # deficiency. (At milestone 3, Autoconf's test program declares
-# `int main ()` without a prototype, `[slice1.function]`, and CMake's
-# `int main(int argc, char* argv[])` has `char **`, `[slice1.type]`:
-# both are outside the first slice, so their detection fails, for that
+# `int main ()` without a prototype, `[slice.function]`, and CMake's
+# `int main(int argc, char* argv[])` has `char **`, `[slice.type]`:
+# both are outside the slice, so their detection fails, for that
 # reason.)
 # In every case, every option lean-cc refused during detection must be one
 # that gcc refuses too (or a code-generation setting the verified backend
@@ -34,12 +34,12 @@ skip() { echo "SKIP $1"; }
 
 # The diagnostic of an expected rejection: a tool's test program outside
 # the first slice.
-nocompile="outside the first slice"
+nocompile="outside the (first )?slice"  # the old spelling too, for one milestone
 
 banner=$("$cc" --version | head -1)
 printf 'int main(void) { return 0; }\n' > "$out/hello.c"
 if (cd "$out" && "$cc" hello.c -o hello 2>"$out/hello.err") && "$out/hello"; then
-  echo "# lean-cc compiles and links C: detection must succeed, or fail on a test program outside the first slice"
+  echo "# lean-cc compiles and links C: detection must succeed, or fail on a test program outside the slice"
 else
   fail "a one-line C program fails to build: $(head -1 "$out/hello.err")"
   echo "---"; echo "$passes passed, $fails failed"; exit 1
@@ -67,7 +67,7 @@ check() {
     decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
     if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: detection failed (exit $rc), and the check that stopped it is not found in $dlog"
     elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
-      pass "$tool: detection fails as an expected rejection: its test program is outside the first slice ($(grep -o '\[slice1\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
+      pass "$tool: detection fails as an expected rejection: its test program is outside the slice ($(grep -oE '\[slice1?\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
     else fail "$tool: detection failed (exit $rc), not on the first slice's rejection of its test program"; fi
   fi
   if [ "$vp" -eq 1 ]; then

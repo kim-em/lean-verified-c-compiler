@@ -3,15 +3,15 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Static
-import VerifiedCC.Frontend.Typed1Facts
+import VerifiedCC.Frontend.TypedFacts
 
 /-!
 # Facts about the linked units
 
 * a global that a unit declares and uses resolves (`resolve_of_used`);
 * the definition a function block names is one of its unit's functions
-  (`funDefIn_mem`), so it has the typing facts of `Typed1` and the scoping
-  of `Scoped1` (`defFacts`);
+  (`funDefIn_mem`), so it has the typing facts of `Typed` and the scoping
+  of `Scoped` (`defFacts`);
 * the statements of a statement that `GoodS` describes are `GoodS` too,
   and its expressions are `GE` (`GoodS.*`).
 
@@ -96,16 +96,16 @@ theorem funDefIn_mem {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
 /-- The parameters' names. -/
 def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var.name)
 
-/-- The facts of a definition of a unit that `Typed1` and `Scoped1`
+/-- The facts of a definition of a unit that `Typed` and `Scoped`
 give. -/
 structure DefFacts (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
-  func : Typed1.func Target.x86_64_linux P d body = true
+  func : Typed.func Target.x86_64_linux P d body = true
   scope : scS (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
-theorem defFacts {P : Program} (h₁ : Typed1 P) (h₂ : Scoped1 P) {d : FunctionDecl} {body : FunctionBody}
+theorem defFacts {P : Program} (h₁ : Typed P) (h₂ : Scoped P) {d : FunctionDecl} {body : FunctionBody}
     (hd : d ∈ P.functions.toList) (hb : d.body = some body) : DefFacts P d body := by
-  simp only [Scoped1, Scoped1.check, List.all_eq_true] at h₂
+  simp only [Scoped, Scoped.check, List.all_eq_true] at h₂
   refine ⟨?_, ?_, fun r hr => ?_⟩
   · have := h₁.funcs d hd; rw [hb] at this; exact this
   · have := h₂ d hd; rw [hb] at this; exact this
@@ -113,37 +113,37 @@ theorem defFacts {P : Program} (h₁ : Typed1 P) (h₂ : Scoped1 P) {d : Functio
     refine List.mem_append_left _ (List.mem_flatMap.2 ⟨d, hd, ?_⟩)
     rw [hb]; exact hr
 
-/-- `Typed1.func`, decomposed. -/
+/-- `Typed.func`, decomposed. -/
 theorem func_facts {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed1.func Target.x86_64_linux P d body = true) :
+    (h : Typed.func Target.x86_64_linux P d body = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome) ∧
-      (pnames body ++ Typed1.blockVars body.body).Nodup ∧
-      Typed1.stmt { P, vars } d.type.ret body.body = true := by
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+      (pnames body ++ Typed.blockVars body.body).Nodup ∧
+      Typed.stmt { P, vars } d.type.ret body.body = true := by
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hnames⟩, hsz⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩, -⟩, -⟩ := h
   exact ⟨hnames, fun v hv => (hsz v hv).1.1, by simpa [pnames] using hbnd, hst⟩
 
-/-- `Typed1.func`: every `break` and `continue` of the body is inside a
+/-- `Typed.func`: every `break` and `continue` of the body is inside a
 loop of it, and every `break` inside a loop or `switch` of it. -/
 theorem func_jumps {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed1.func Target.x86_64_linux P d body = true) : Typed1.jumps false false body.body = true := by
-  simp only [Typed1.func, Bool.and_eq_true] at h
+    (h : Typed.func Target.x86_64_linux P d body = true) : Typed.jumps false false body.body = true := by
+  simp only [Typed.func, Bool.and_eq_true] at h
   exact h.1.2
 
-/-- `Typed1.func`: the body's labels are distinct and every `goto` names
+/-- `Typed.func`: the body's labels are distinct and every `goto` names
 one of them. -/
 theorem func_labels {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed1.func Target.x86_64_linux P d body = true) : Typed1.labelsOk body.body = true := by
-  simp only [Typed1.func, Bool.and_eq_true] at h
+    (h : Typed.func Target.x86_64_linux P d body = true) : Typed.labelsOk body.body = true := by
+  simp only [Typed.func, Bool.and_eq_true] at h
   exact h.2
 
-/-- `Typed1.func`: every `goto` of the body names one of its labels. -/
+/-- `Typed.func`: every `goto` of the body names one of its labels. -/
 theorem func_gotos {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed1.func Target.x86_64_linux P d body = true) :
-    ∀ l ∈ Typed1.gotoNames body.body, l ∈ Typed1.labelNames body.body := by
+    (h : Typed.func Target.x86_64_linux P d body = true) :
+    ∀ l ∈ Typed.gotoNames body.body, l ∈ Typed.labelNames body.body := by
   have h := func_labels h
-  simp only [Typed1.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   exact h.2
 
 end VerifiedCC.Proof.Progress

@@ -21,7 +21,7 @@ match's code:
 * the caught-up expression is still a match (`MCtx`), so it has no hole
   and the call node is its only ready call node (`MR.good`);
 * the arguments' lowered types are their types at the ABI boundary
-  (`ValOk`, `Typed1.argList`), the values fit them (`TyOK`), and the
+  (`ValOk`, `Typed.argList`), the values fit them (`TyOK`), and the
   call's destination has its lowered result type (`CallRes`);
 * filling the call's hole with a value fitting the destination is
   replacing the call node by it (`plug_hole`); that value, in the
@@ -75,13 +75,13 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
       | _ => trivial
 
 /-- A slice type is not a function type. -/
-theorem slice_not_fun {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     ∀ f, q.ty ≠ .function f := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
 /-- A slice type lowers to its lowered type at the ABI boundary. -/
-theorem abiTyR_of_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
@@ -91,16 +91,16 @@ theorem abiTyR_of_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.sli
   · simp [QualType.ty] at hf
   · exact slice_not_fun hτ' f hf
 
-theorem argList_abi {Y : Typed1.Ctx} :
-    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed1.argList Y es qs = true →
+theorem argList_abi {Y : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs = true →
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) es vs →
       Pw (AbiTyR Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
   | [], _, [], _, .nil => .nil
   | e :: es, q :: qs, v :: vs, h, .cons hv hs => by
-    simp only [Typed1.argList, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨-, he⟩, hq⟩, h⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
-    have hτe : Slice1.QualType.slice? e.ty = some τ := by
+    have hτe : Slice.QualType.slice? e.ty = some τ := by
       rw [← hτ, ← he]; rfl
     obtain ⟨v', hv', hvt⟩ := hv τ hτe
     cases hv'
@@ -108,15 +108,15 @@ theorem argList_abi {Y : Typed1.Ctx} :
     show AbiTyR _ e.ty.ty v.1
     rw [hvt]
     exact abiTyR_of_slice hτe
-  | _ :: _, [], _, h, _ => by simp [Typed1.argList] at h
+  | _ :: _, [], _, h, _ => by simp [Typed.argList] at h
 
-theorem call_argList {Y : Typed1.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
-    Typed1.argList Y args.toList fty.params = true := by
+theorem call_argList {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
+    Typed.argList Y args.toList fty.params = true := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact h.1.2
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 @[simp] theorem setDst_ctx (a : Lc.Act) (us : List Lc.Unit) (dst : Option ATemp) (v : C.Val) :
     (a.setDst dst v).ctx us = a.ctx us := by

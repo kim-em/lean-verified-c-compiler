@@ -18,11 +18,11 @@ import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
-import VerifiedCCSpec.Frontend.Slice1
-import VerifiedCCSpec.Frontend.Typed1
-import VerifiedCCSpec.Frontend.Bounds1
-import VerifiedCCSpec.Frontend.Names1
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Typed
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Names
+import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 

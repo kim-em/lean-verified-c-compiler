@@ -13,8 +13,8 @@ in (`keptPart`) on top of the outermost frame of its continuation
 (`Cont.base`), the end of the body with the parameters' blocks.
 
 * The function body is `GoodS` with the parameters in scope
-  (`body_good`, from `ActOK.defn` and the units' `Typed1` and
-  `Scoped1`), so the path is `PathGood` (`seek_good`); its label is one
+  (`body_good`, from `ActOK.defn` and the units' `Typed` and
+  `Scoped`), so the path is `PathGood` (`seek_good`); its label is one
   of the body's (`GoodS`'s last conjunct), so `seek` finds it
   (`seek_label`).
 * The outermost frame of a `GoodK` continuation is the end of the body,
@@ -46,9 +46,9 @@ theorem seekList_isSome_tail {J : JumpTo} {s : Stmt} {ss : List Stmt} (h : (seek
 
 mutual
 /-- A label of a statement is found by a `goto`'s jump to it. -/
-theorem seek_label : ∀ {x : String} (s : Stmt), x ∈ Typed1.labelNames s → (seek (.label x) s).isSome
+theorem seek_label : ∀ {x : String} (s : Stmt), x ∈ Typed.labelNames s → (seek (.label x) s).isSome
   | x, .label y t, h => by
-    simp only [Typed1.labelNames, List.mem_cons] at h
+    simp only [Typed.labelNames, List.mem_cons] at h
     show (if (JumpTo.label x).hits (.label y t) = true then some ([], Stmt.label y t)
       else seek (.label x) t).isSome = true
     cases hh : (JumpTo.label x).hits (.label y t)
@@ -58,37 +58,37 @@ theorem seek_label : ∀ {x : String} (s : Stmt), x ∈ Typed1.labelNames s → 
       · exact seek_label t h
     · rfl
   | x, .case lo hi t, h | x, .default t, h => by
-    simp only [Typed1.labelNames] at h
+    simp only [Typed.labelNames] at h
     simp only [seek, JumpTo.hits]
     exact seek_label t h
   | x, .block xs body, h => by
-    simp only [Typed1.labelNames] at h
+    simp only [Typed.labelNames] at h
     cases body with
     | mk ss =>
       simp only [seek, seekArr, Option.isSome_map]
       exact seekList_label ss h
   | x, .ite _ t e, h => by
-    simp only [Typed1.labelNames, List.mem_append] at h
+    simp only [Typed.labelNames, List.mem_append] at h
     simp only [seek]
     rcases h with h | h
     · have := seek_label t h; cases hs : seek (.label x) t <;> simp_all
     · have := seek_label e h; cases hs : seek (.label x) t <;> simp_all
   | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b, h | x, .switch _ b, h => by
-    simp only [Typed1.labelNames] at h
+    simp only [Typed.labelNames] at h
     simp only [seek, Option.isSome_map]
     exact seek_label b h
   | _, .expr _, h | _, .init _ _, h | _, .goto _, h | _, .break, h | _, .continue, h | _, .ret _, h
   | _, .null, h => by
-    simp [Typed1.labelNames] at h
+    simp [Typed.labelNames] at h
 
-theorem seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Typed1.labelNamesArr ⟨ss⟩ →
+theorem seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Typed.labelNamesArr ⟨ss⟩ →
     (seekList (.label x) ss).isSome
-  | _, [], h => by simp [Typed1.labelNamesArr, Typed1.labelNamesList] at h
+  | _, [], h => by simp [Typed.labelNamesArr, Typed.labelNamesList] at h
   | x, s :: ss, h => by
-    simp only [Typed1.labelNamesArr, Typed1.labelNamesList, List.mem_append] at h
+    simp only [Typed.labelNamesArr, Typed.labelNamesList, List.mem_append] at h
     rcases h with h | h
     · exact seekList_isSome_of (seek_label s h)
-    · exact seekList_isSome_tail (seekList_label ss (by simpa [Typed1.labelNamesArr] using h))
+    · exact seekList_isSome_tail (seekList_label ss (by simpa [Typed.labelNamesArr] using h))
 end
 
 /-! ### The function body -/
@@ -97,8 +97,8 @@ end
 the parameters in scope, its jumps inside loops, its labels distinct
 and its names distinct. -/
 theorem body_good (hU : Units L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
-    GoodS P a (pnames a.body) a.body.body ∧ Typed1.jumps false false a.body.body = true ∧
-      (pnames a.body ++ Typed1.blockVars a.body.body).Nodup := by
+    GoodS P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
+      (pnames a.body ++ Typed.blockVars a.body.body).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -273,11 +273,11 @@ theorem MemOK.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h 
 /-! ### The jump -/
 
 theorem GoodS.goto_any {B B' : List String} {l : String} (h : GoodS P a B (.goto l)) : GoodS P a B' (.goto l) :=
-  ⟨h.1, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
+  ⟨h.1, rfl, by simp [Typed.blockVars], by simp [Typed.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
 
 theorem GoodS.goto_label {B : List String} {l : String} (h : GoodS P a B (.goto l)) :
-    l ∈ Typed1.labelNames a.body.body :=
-  h.2.2.2.2.2 l (by simp [Typed1.gotoNames])
+    l ∈ Typed.labelNames a.body.body :=
+  h.2.2.2.2.2 l (by simp [Typed.gotoNames])
 
 /-- **The kept part of a `goto`'s path** from the top of the function
 body is a good continuation, with distinct blocks among those the jump

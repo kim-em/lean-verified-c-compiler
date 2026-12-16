@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.SliceFactsCheck
 /-!
 # The first slice's references cover the symbols a unit uses
 
-`Slice1.check` checks a declaration the unit does not define when its own
+`Slice.check` checks a declaration the unit does not define when its own
 references (`Result.refs`, collected while checking the definitions)
 name it. Where the definitions are accepted, those references include
 every symbol the C semantics counts as used (`C.usedSyms`): `RC r l`
@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Lower.SliceRefs
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice1
+open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append)
 
 /-- If `r` has no rejection, the symbols `l` are among its references. -/
@@ -61,10 +61,10 @@ theorem RC.foldl {α : Type} (f : α → Result) (g : α → List String) (hf : 
 
 /-- An expression of a form or type outside the slice is rejected. -/
 theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {l : List String}
-    (hv : ∀ x, n ≠ .var x) (h : Slice1.ExprNode.forbidden? n = none → RC (checkNode loc ty n) l) :
+    (hv : ∀ x, n ≠ .var x) (h : Slice.ExprNode.forbidden? n = none → RC (checkNode loc ty n) l) :
     RC (checkExpr (.mk n ty c loc)) l := by
   unfold checkExpr
-  cases hf : Slice1.ExprNode.forbidden? n with
+  cases hf : Slice.ExprNode.forbidden? n with
   | some msg => exact RC.reject l
   | none =>
     simp only
@@ -255,13 +255,13 @@ theorem global_rc (g : GlobalVar) (hd : (g.status == .declaration) = false) : RC
     have := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
     simpa using this
 
-/-- The definitions' part of `Slice1.check`. -/
+/-- The definitions' part of `Slice.check`. -/
 def defsOf (p : Program) : Result :=
   p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g) ok ++
     p.functions.foldl (fun acc f => if f.body.isSome || f.definition != .none then acc ++ checkFunction f else acc) ok ++
     p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
 
-/-- The declarations' part of `Slice1.check`. -/
+/-- The declarations' part of `Slice.check`. -/
 def declsOf (p : Program) : Result :=
   p.globals.foldl (fun acc g =>
     if g.status == .declaration && (defsOf p).refs.contains g.symbol then acc ++ checkGlobal g else acc) ok ++
@@ -269,14 +269,14 @@ def declsOf (p : Program) : Result :=
     if f.body.isNone && f.definition == .none && (defsOf p).refs.contains f.symbol then acc ++ checkFunction f
     else acc) ok
 
-theorem check_parts {p : Program} (h : InSlice1 p) :
+theorem check_parts {p : Program} (h : InSlice p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
-  unfold InSlice1 check at h
+  unfold InSlice check at h
   simp only [isEmpty_append] at h
   exact ⟨h.1.1.2, h.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
-theorem used_refs {p : Program} (h : InSlice1 p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf p).refs := by
+theorem used_refs {p : Program} (h : InSlice p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf p).refs := by
   have hd := (check_parts h).1
   have hg := RC.foldlIf (fun g : GlobalVar => !(g.status == .declaration)) checkGlobal initRefs
     (fun g hc => global_rc g (by simpa using hc)) p.globals.toList ok [] (RC.nil _)
@@ -317,7 +317,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty)
 (`checkFunction`): by the definitions' part if it has a definition
 status, otherwise by the declarations' part, since the definitions refer
 to it (`used_refs`). -/
-theorem used_decl_checked {p : Program} (h : InSlice1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+theorem used_decl_checked {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hu : f.symbol ∈ C.usedSyms p) : (checkFunction f).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   by_cases hc : (f.body.isSome || f.definition != .none) = true
@@ -356,12 +356,12 @@ theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejec
   · exact nomatch this
 
 /-- **A function the unit uses and does not define has a prototype.** -/
-theorem used_decl_prototyped {p : Program} (h : InSlice1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+theorem used_decl_prototyped {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
   checkFunction_prototyped (used_decl_checked h hf hu)
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
-theorem linkage_defined {p : Program} (h : InSlice1 p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+theorem linkage_defined {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hl : f.linkage ≠ .external) (hu : f.symbol ∈ C.usedSyms p) : f.body.isSome = true := by
   have hd := (check_parts h).1
   unfold defsOf at hd

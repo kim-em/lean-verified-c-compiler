@@ -8,11 +8,11 @@ import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
 
 /-!
-# The lowering of `Typed1` statements, functions and units succeeds
+# The lowering of `Typed` statements, functions and units succeeds
 
 The success half of `Lower.total` (`docs/design/COMPILER-ARCH.md`,
 *Lowering*, *Totality*): `lower_succeeds`, for a unit in the first slice,
-within the bounds of `Bounds1`, with the typing facts of `Typed1`.
+within the bounds of `Bounds`, with the typing facts of `Typed`.
 
 Owner: lane A.
 -/
@@ -21,7 +21,7 @@ namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
-open VerifiedCC.Frontend.Slice1 (Ty)
+open VerifiedCC.Frontend.Slice (Ty)
 
 /-! ### Monadic lists -/
 
@@ -44,25 +44,25 @@ theorem succ_forM {α : Type} {f : α → LM PUnit} :
 
 /-- The statement context of the lowering agrees with the typing
 context. -/
-structure SCompat (X : SCtx) (Y : Typed1.Ctx) : Prop where
+structure SCompat (X : SCtx) (Y : Typed.Ctx) : Prop where
   E : Compat X.E Y
   T : Y.T = Target.x86_64_linux
   vars : X.vars = Y.vars
 
-theorem succ_exprStmt {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {e : Ast.Expr} (h : Typed1.expr Y e = true) :
+theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {e : Ast.Expr} (h : Typed.expr Y e = true) :
     Succ (exprStmt X e) StOk := by
   unfold exprStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
-theorem succ_condStmt {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {c : Ast.Expr} (h : Typed1.expr Y c = true)
-    (hs : Typed1.isScalar c = true) : Succ (condStmt X c) (fun r => StOk r.1) := by
+theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {c : Ast.Expr} (h : Typed.expr Y c = true)
+    (hs : Typed.isScalar c = true) : Succ (condStmt X c) (fun r => StOk r.1) := by
   obtain ⟨τ, hτ⟩ := scalar_of hs
   unfold condStmt
   exact Succ.mono (succ_sub' (P := fun _ => True) (Succ.bindVal (rvalue_succ hc.E c h) hτ fun v hv =>
     succ_condOf (hv ▸ sty_scalar τ))) fun _ h => h.2
 
-theorem succ_loopTest {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {c : Ast.Expr} (h : Typed1.expr Y c = true)
-    (hs : Typed1.isScalar c = true) :
+theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {c : Ast.Expr} (h : Typed.expr Y c = true)
+    (hs : Typed.isScalar c = true) :
     Succ (loopTest X c) (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) := by
   unfold loopTest
   refine Succ.bind (succ_condStmt hc h hs) fun ⟨sc, w, sg, ec⟩ hr => Succ.pure ⟨fun r' d hd => ?_, ?_, ?_⟩
@@ -90,11 +90,11 @@ theorem succ_zeroLoop (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSo
 
 /-- The scalar types of the slice have sizes the lowering stores zeros
 of. -/
-theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ es, C.scalarSize Target.x86_64_linux q.ty = some es ∧ (bitsOf (8 * es)).isSome = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · cases k <;> simp [Slice1.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
+  · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
   · exact ⟨8, rfl, rfl⟩
 
 /-- A zero initialisation's shape exists for an object with a size, and
@@ -176,11 +176,11 @@ theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
       · exact hone g
     · exact hone g
 
-theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {st : InitStep}
-    (h : Typed1.initStep Y ty st = true) : Succ (initStep X s ty st) StOk := by
+theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {st : InitStep}
+    (h : Typed.initStep Y ty st = true) : Succ (initStep X s ty st) StOk := by
   cases st with
   | store path e =>
-    simp only [Typed1.initStep] at h
+    simp only [Typed.initStep] at h
     rw [initStep, hc.E.T, hc.E.P]
     rw [hc.T] at h
     split at h
@@ -198,7 +198,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId
       exact Succ.pure hr.2
     · cases h
   | zero path =>
-    simp only [Typed1.initStep] at h
+    simp only [Typed.initStep] at h
     rw [initStep, hc.E.T, hc.E.P]
     rw [hc.T] at h
     split at h
@@ -207,7 +207,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId
       dsimp only
       simp only [Bool.and_eq_true] at h
       replace h := h.1
-      unfold Typed1.fits at h
+      unfold Typed.fits at h
       rw [hc.T] at h
       split at h
       · rename_i n N hn _
@@ -218,16 +218,16 @@ theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId
           Succ.pure hr.2
       · cases h
     · cases h
-  | string => simp [Typed1.initStep] at h
+  | string => simp [Typed.initStep] at h
 
-theorem varTy_some {Y : Typed1.Ctx} {x : String} {ty : QualType} (h : Y.varTy x = some ty) :
+theorem varTy_some {Y : Typed.Ctx} {x : String} {ty : QualType} (h : Y.varTy x = some ty) :
     ∃ lv, Y.vars.find? (·.name == x) = some lv ∧ lv.type = ty := by
-  unfold Typed1.Ctx.varTy at h
+  unfold Typed.Ctx.varTy at h
   cases h' : Y.vars.find? (·.name == x) with
   | none => rw [h'] at h; cases h
   | some lv => rw [h'] at h; cases h; exact ⟨lv, rfl, rfl⟩
 
-theorem SCompat.loopBody {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) : SCompat X.loopBody Y :=
+theorem SCompat.loopBody {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) : SCompat X.loopBody Y :=
   ⟨hc.E, hc.T, hc.vars⟩
 
 theorem seqList_check (r : Option Sty) (d : Nat) :
@@ -274,14 +274,14 @@ theorem succ_mapM_filterMap {α β : Type} {f : α → LM β} {g : α → Option
 
 /-- The lowered result type agrees with the C one. -/
 def RetOk (ret : QualType) (sret : Option Sty) : Prop :=
-  (∀ τ, Slice1.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice1.isVoidTy ret = true → sret = none)
+  (∀ τ, Slice.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none)
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
 def DepthOk (X : SCtx) (d : Nat) : Prop := (∀ n, X.brk = some n → n < d) ∧ ∀ n, X.cont = some n → n < d
 
 /-- `break` and `continue` have a target in the context `X` where the
-statement is inside a loop or `switch` (`Typed1.jumps`'s `brk`), or a
+statement is inside a loop or `switch` (`Typed.jumps`'s `brk`), or a
 loop (its `cont`). -/
 def JumpOk (X : SCtx) (brk cont : Bool) : Prop :=
   (brk = true → X.brk.isSome = true) ∧ (cont = true → X.cont.isSome = true)
@@ -300,10 +300,10 @@ theorem depthOk_switchBody {X : SCtx} {d : Nat} (h : DepthOk X d) : DepthOk X.sw
 theorem jumpOk_switchBody {X : SCtx} {brk cont : Bool} (h : JumpOk X brk cont) : JumpOk X.switchBody true cont :=
   ⟨fun _ => rfl, fun hc => by simp [SCtx.switchBody, h.2 hc]⟩
 
-theorem SCompat.shift {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) (k : Nat) : SCompat (X.shift k) Y :=
+theorem SCompat.shift {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) (k : Nat) : SCompat (X.shift k) Y :=
   ⟨hc.E, hc.T, hc.vars⟩
 
-theorem SCompat.switchBody {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) : SCompat X.switchBody Y :=
+theorem SCompat.switchBody {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) : SCompat X.switchBody Y :=
   ⟨hc.E, hc.T, hc.vars⟩
 
 theorem seqList_labels : ∀ l : List Lc.Stmt, (seqList l).labels = l.flatMap (·.labels)
@@ -367,20 +367,20 @@ source's blocks' objects, in order, its labels are numbered from
 `X.lb` in order, it has no `goto`, and its `case` labels (outside nested
 `switch`es) are the source's. -/
 def SOk (sret : Option Sty) (X : SCtx) (s : Ast.Stmt) (st : Lc.Stmt) : Prop :=
-  (∀ d, DepthOk X d → st.check sret d = true) ∧ st.binders = (Typed1.blockVars s).filterMap X.E.slotOf ∧
-    st.labels = List.range' X.lb (nlabels s) ∧ GotoOkL X.lab (Typed1.gotoNames s) (gotoTargets st) ∧
-    caseRangesLc st = Typed1.caseRanges s
+  (∀ d, DepthOk X d → st.check sret d = true) ∧ st.binders = (Typed.blockVars s).filterMap X.E.slotOf ∧
+    st.labels = List.range' X.lb (nlabels s) ∧ GotoOkL X.lab (Typed.gotoNames s) (gotoTargets st) ∧
+    caseRangesLc st = Typed.caseRanges s
 
 /-- A statement with no labels, emitted as the lowering of expressions. -/
 theorem SOk.of_stOk {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt} (h : StOk st)
-    (hb : Typed1.blockVars s = []) (hn : nlabels s = 0) (hcr : Typed1.caseRanges s = []) : SOk sret X s st :=
+    (hb : Typed.blockVars s = []) (hn : nlabels s = 0) (hcr : Typed.caseRanges s = []) : SOk sret X s st :=
   ⟨fun d _ => h.check _ d, by rw [h.2.1, hb]; rfl, by rw [jumpFree_labels h.2.2, hn]; rfl,
     by rw [gotoTargets_jf h.2.2]; exact GotoOkL.nil, by rw [jumpFree_caseRanges h.2.2, hcr]⟩
 
 /-- The controlling expression of a `switch` of an integer type `k` is
 lowered to code and a value of `k`'s lowered type. -/
-theorem succ_switchVal {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {e : Ast.Expr} (h : Typed1.expr Y e = true)
-    {k : IntKind} (hk : Slice1.QualType.slice? e.ty = some (.int k)) :
+theorem succ_switchVal {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {e : Ast.Expr} (h : Typed.expr Y e = true)
+    {k : IntKind} (hk : Slice.QualType.slice? e.ty = some (.int k)) :
     Succ (switchVal X e) (fun r => StOk r.1 ∧ r.2.1 = kbits k ∧ r.2.2.1 = Target.x86_64_linux.isSigned k) := by
   unfold switchVal
   exact Succ.mono (succ_sub' (P := fun r => r.1 = kbits k ∧ r.2.1 = Target.x86_64_linux.isSigned k)
@@ -390,18 +390,18 @@ theorem succ_switchVal {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {e : Ast.E
       exact Succ.pure ⟨rfl, rfl⟩)) fun _ h => ⟨h.2, h.1⟩
 
 mutual
-/-- **Statements**: lowering a `Typed1` statement succeeds, with a
+/-- **Statements**: lowering a `Typed` statement succeeds, with a
 well-formed result. -/
-theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
-    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed1.stmt Y ret st = true →
-      Typed1.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed1.gotoNames st, (X.lab x).isSome) →
+theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
+    ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st = true →
+      Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st) (SOk sret X st)
   | X, .expr e, _, _, hc, _, h, _, hla, hgo => by
-    simp only [Typed1.stmt] at h
+    simp only [Typed.stmt] at h
     rw [stmt]
     exact Succ.mono (succ_exprStmt hc h) fun r h' => SOk.of_stOk h' rfl rfl rfl
   | X, .init x steps, _, _, hc, _, h, _, hla, hgo => by
-    simp only [Typed1.stmt] at h
+    simp only [Typed.stmt] at h
     split at h
     · rename_i ty hty
       obtain ⟨sl, hs⟩ := Option.isSome_iff_exists.mp (hc.E.slot x (by rw [hty]; rfl))
@@ -433,89 +433,89 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       exact Succ.pure (SOk.of_stOk (stOk_seqList hss) rfl rfl rfl)
     · cases h
   | X, .block xs body, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [Typed.stmt, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨hxs, hb⟩ := h
     rw [stmt]
     refine Succ.bind (succ_mapM_filterMap (g := X.E.slotOf) fun x hx => ?_) fun ss hss =>
-      Succ.bind (stmts_succ hr X body brk cont hc hl hb (by simpa [Typed1.jumps] using hj)
-        (by simpa [labs] using hla) (by simpa [Typed1.gotoNames] using hgo)) fun b hb' =>
-        Succ.pure ⟨fun d hd => hb'.1 d hd, ?_, ?_, by simpa [Typed1.gotoNames, gotoTargets] using hb'.2.2.2.1, ?_⟩
+      Succ.bind (stmts_succ hr X body brk cont hc hl hb (by simpa [Typed.jumps] using hj)
+        (by simpa [labs] using hla) (by simpa [Typed.gotoNames] using hgo)) fun b hb' =>
+        Succ.pure ⟨fun d hd => hb'.1 d hd, ?_, ?_, by simpa [Typed.gotoNames, gotoTargets] using hb'.2.2.2.1, ?_⟩
     · obtain ⟨sl, hs⟩ := Option.isSome_iff_exists.mp (hc.E.slot x (hxs x hx))
       rw [hs]; exact Succ.pure rfl
     · show ss ++ b.binders = _
-      rw [hss, hb'.2.1]; simp [Typed1.blockVars]
+      rw [hss, hb'.2.1]; simp [Typed.blockVars]
     · show b.labels = _
       rw [hb'.2.2.1]; obtain ⟨l⟩ := body; rfl
     · show caseRangesLc b = _
       rw [hb'.2.2.2.2]; obtain ⟨l⟩ := body; rfl
   | X, .ite c t e, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, and_assoc] at h
+    simp only [Typed.stmt, Bool.and_eq_true, and_assoc] at h
     obtain ⟨hcc, hs, ht, he⟩ := h
-    simp only [Typed1.jumps, Bool.and_eq_true] at hj
+    simp only [Typed.jumps, Bool.and_eq_true] at hj
     rw [stmt]
     refine Succ.bind (succ_condStmt hc hcc hs) fun ⟨sc, _, _, _⟩ hsc => ?_
     have hla' : LabAt X (labs t ++ labs e) := by simpa [labs] using hla
     have hlae : LabAt (X.shift (nlabels t)) (labs e) := by rw [nlabels_eq]; exact hla'.append_right
     refine Succ.bind (stmt_succ hr X t brk cont hc hl ht hj.1 hla'.append_left
-        (fun x hx => hgo x (by simp [Typed1.gotoNames, hx]))) fun t' ht' =>
+        (fun x hx => hgo x (by simp [Typed.gotoNames, hx]))) fun t' ht' =>
       Succ.bind (stmt_succ hr (X.shift (nlabels t)) e brk cont (hc.shift _) hl he hj.2 hlae
-        (fun x hx => hgo x (by simp [Typed1.gotoNames, hx]))) fun e' he' =>
+        (fun x hx => hgo x (by simp [Typed.gotoNames, hx]))) fun e' he' =>
         Succ.pure ⟨fun d hd => ?_, ?_, ?_, ?_, ?_⟩
     · show (sc.check sret d && (t'.check sret d && e'.check sret d)) = true
       rw [hsc.check, ht'.1 d hd, he'.1 d hd]; rfl
     · show sc.binders ++ (t'.binders ++ e'.binders) = _
-      rw [hsc.2.1, ht'.2.1, he'.2.1]; simp [Typed1.blockVars]; rfl
+      rw [hsc.2.1, ht'.2.1, he'.2.1]; simp [Typed.blockVars]; rfl
     · show sc.labels ++ (t'.labels ++ e'.labels) = _
       rw [jumpFree_labels hsc.2.2, ht'.2.2.1, he'.2.2.1]
       simp only [SCtx.shift, List.nil_append, nlabels]
       exact List.range'_append_1
     · show GotoOkL X.lab _ (gotoTargets sc ++ (gotoTargets t' ++ gotoTargets e'))
       rw [gotoTargets_jf hsc.2.2]
-      exact GotoOkL.nil.append ((ht'.2.2.2.1.mono (by simp [Typed1.gotoNames])).append
-        (he'.2.2.2.1.mono (by simp [Typed1.gotoNames])))
+      exact GotoOkL.nil.append ((ht'.2.2.2.1.mono (by simp [Typed.gotoNames])).append
+        (he'.2.2.2.1.mono (by simp [Typed.gotoNames])))
     · show caseRangesLc sc ++ (caseRangesLc t' ++ caseRangesLc e') = _
       rw [jumpFree_caseRanges hsc.2.2, ht'.2.2.2.2, he'.2.2.2.2]; rfl
   | X, .while c b, _, _, hc, _, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, and_assoc] at h
+    simp only [Typed.stmt, Bool.and_eq_true, and_assoc] at h
     obtain ⟨hcc, hs, hb⟩ := h
     rw [stmt]
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.jumps] at hj
     refine Succ.bind (succ_loopTest hc hcc hs) fun test ht =>
       Succ.bind (stmt_succ hr X.loopBody b true true hc.loopBody (jumpOk_loopBody X) hb hj
-        (by simpa [labs] using hla) (by simpa [Typed1.gotoNames] using hgo)) fun b' hb' =>
+        (by simpa [labs] using hla) (by simpa [Typed.gotoNames] using hgo)) fun b' hb' =>
         Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_⟩
     · show (test.check sret (d + 1) && b'.check sret (d + 1 + 1)) = true
       rw [ht.1 _ _ (by omega), hb'.1 _ (depthOk_loopBody X d)]; rfl
     · show test.binders ++ b'.binders = _
-      rw [ht.2.1, hb'.2.1]; simp [Typed1.blockVars]; rfl
+      rw [ht.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show test.labels ++ b'.labels = _
       rw [jumpFree_labels ht.2.2, hb'.2.2.1]; rfl
     · show GotoOkL X.lab _ (gotoTargets test ++ gotoTargets b')
-      rw [gotoTargets_jf ht.2.2]; simpa [Typed1.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf ht.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc test ++ caseRangesLc b' = _
       rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2]; rfl
   | X, .doWhile b c, _, _, hc, _, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, and_assoc] at h
+    simp only [Typed.stmt, Bool.and_eq_true, and_assoc] at h
     obtain ⟨hcc, hs, hb⟩ := h
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.jumps] at hj
     rw [stmt]
     refine Succ.bind (stmt_succ hr X.loopBody b true true hc.loopBody (jumpOk_loopBody X) hb hj
-        (by simpa [labs] using hla) (by simpa [Typed1.gotoNames] using hgo)) fun b' hb' =>
+        (by simpa [labs] using hla) (by simpa [Typed.gotoNames] using hgo)) fun b' hb' =>
       Succ.bind (succ_loopTest hc hcc hs) fun test ht => Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_⟩
     · show (b'.check sret (d + 1 + 1) && test.check sret (d + 1)) = true
       rw [ht.1 _ _ (by omega), hb'.1 _ (depthOk_loopBody X d)]; rfl
     · show b'.binders ++ test.binders = _
-      rw [ht.2.1, hb'.2.1]; simp [Typed1.blockVars]; rfl
+      rw [ht.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show b'.labels ++ test.labels = _
       rw [jumpFree_labels ht.2.2, hb'.2.2.1]; simp only [List.append_nil, nlabels]; rfl
     · show GotoOkL X.lab _ (gotoTargets b' ++ gotoTargets test)
-      rw [gotoTargets_jf ht.2.2]; simpa [Typed1.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf ht.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc b' ++ caseRangesLc test = _
-      rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2]; simp [Typed1.caseRanges]
+      rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2]; simp [Typed.caseRanges]
   | X, .for c step b, _, _, hc, _, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at h
+    simp only [Typed.stmt, Bool.and_eq_true] at h
     obtain ⟨⟨hcc, hst⟩, hb⟩ := h
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.jumps] at hj
     have key : ∀ (T S : LM Lc.Stmt),
         Succ T (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) →
         Succ S StOk →
@@ -527,19 +527,19 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       fun T S htest hstep =>
         Succ.bind htest fun test ht =>
           Succ.bind (stmt_succ hr X.loopBody b true true hc.loopBody (jumpOk_loopBody X) hb hj
-            (by simpa [labs] using hla) (by simpa [Typed1.gotoNames] using hgo)) fun b' hb' =>
+            (by simpa [labs] using hla) (by simpa [Typed.gotoNames] using hgo)) fun b' hb' =>
             Succ.bind hstep fun st hs => Succ.pure ⟨fun d _ => by
               show (test.check sret (d + 1) && (b'.check sret (d + 1 + 1) && st.check sret (d + 1))) = true
               rw [ht.1 _ _ (by omega), hb'.1 _ (depthOk_loopBody X d), hs.1]; rfl, by
               show test.binders ++ (b'.binders ++ st.binders) = _
-              rw [ht.2.1, hb'.2.1, hs.2.1]; simp [Typed1.blockVars]; rfl, by
+              rw [ht.2.1, hb'.2.1, hs.2.1]; simp [Typed.blockVars]; rfl, by
               show test.labels ++ (b'.labels ++ st.labels) = _
               rw [jumpFree_labels ht.2.2, hb'.2.2.1, jumpFree_labels hs.2.2]
               simp only [List.append_nil, List.nil_append, nlabels]; rfl, by
               show GotoOkL X.lab _ (gotoTargets test ++ (gotoTargets b' ++ gotoTargets st))
-              rw [gotoTargets_jf ht.2.2, gotoTargets_jf hs.2.2]; simpa [Typed1.gotoNames] using hb'.2.2.2.1, by
+              rw [gotoTargets_jf ht.2.2, gotoTargets_jf hs.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1, by
               show caseRangesLc test ++ (caseRangesLc b' ++ caseRangesLc st) = _
-              rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2, jumpFree_caseRanges hs.2.2]; simp [Typed1.caseRanges]⟩
+              rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2, jumpFree_caseRanges hs.2.2]; simp [Typed.caseRanges]⟩
     have hskip : Succ (pure Lc.Stmt.skip : LM Lc.Stmt) StOk := Succ.pure ⟨fun _ _ => rfl, rfl, rfl⟩
     have hskip' : Succ (pure Lc.Stmt.skip : LM Lc.Stmt)
         (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) :=
@@ -555,19 +555,19 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       | some e => rw [stmt.eq_def]; exact key _ _ hskip' (succ_exprStmt hc hst)
       | none => rw [stmt.eq_def]; exact key _ _ hskip' hskip
   | X, .break, brk, _, _, hl, _, hj, hla, hgo => by
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.jumps] at hj
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hl.1 hj)
     rw [stmt, hn]
-    exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.1 n hn, by simp [Typed1.blockVars]; rfl,
+    exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.1 n hn, by simp [Typed.blockVars]; rfl,
       rfl, GotoOkL.nil, rfl⟩
   | X, .continue, _, cont, _, hl, _, hj, hla, hgo => by
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.jumps] at hj
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (hl.2 hj)
     rw [stmt, hn]
-    exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.2 n hn, by simp [Typed1.blockVars]; rfl,
+    exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.2 n hn, by simp [Typed.blockVars]; rfl,
       rfl, GotoOkL.nil, rfl⟩
   | X, .ret (some e), _, _, hc, _, h, _, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
+    simp only [Typed.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
     obtain ⟨he, hs, hte⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     rw [stmt]
@@ -577,7 +577,7 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       show (s.check sret d && (some v'.1 == sret)) = true
       rw [hst.check, hv', hr.1 τ hτ]; simp
     · show s.binders ++ [] = _
-      rw [hst.2.1]; simp [Typed1.blockVars]
+      rw [hst.2.1]; simp [Typed.blockVars]
     · show s.labels ++ [] = _
       rw [jumpFree_labels hst.2.2]; rfl
     · show GotoOkL X.lab _ (gotoTargets s ++ [])
@@ -585,22 +585,22 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
     · show caseRangesLc s ++ [] = _
       rw [jumpFree_caseRanges hst.2.2]; rfl
   | X, .ret none, _, _, _, _, h, _, hla, hgo => by
-    simp only [Typed1.stmt] at h
+    simp only [Typed.stmt] at h
     rw [stmt]
-    exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2 h]; rfl, by simp [Typed1.blockVars]; rfl,
+    exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2 h]; rfl, by simp [Typed.blockVars]; rfl,
       rfl, GotoOkL.nil, rfl⟩
   | X, .null, _, _, _, _, _, _, hla, hgo => by
-    rw [stmt]; exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed1.blockVars]; rfl, rfl, GotoOkL.nil, rfl⟩
+    rw [stmt]; exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed.blockVars]; rfl, rfl, GotoOkL.nil, rfl⟩
   | X, .switch e b, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [Typed.stmt, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨⟨he, hint⟩, hb⟩, hcases⟩ := h
-    simp only [Typed1.jumps] at hj
-    obtain ⟨k, hk⟩ : ∃ k, Slice1.QualType.slice? e.ty = some (.int k) := by
-      simp only [Typed1.isIntTy, Typed1.qIsIntTy] at hint
+    simp only [Typed.jumps] at hj
+    obtain ⟨k, hk⟩ : ∃ k, Slice.QualType.slice? e.ty = some (.int k) := by
+      simp only [Typed.isIntTy, Typed.qIsIntTy] at hint
       split at hint
       · exact ⟨_, by assumption⟩
       · cases hint
-    have hkok : Slice1.intKindOk k = true := by
+    have hkok : Slice.intKindOk k = true := by
       obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty hk
       rcases ctype_slice ht with ⟨k', hk', h1, h2⟩ | ⟨_, _, _, h2⟩
       · cases h2; exact hk'
@@ -608,7 +608,7 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
     rw [stmt]
     refine Succ.bind (succ_switchVal hc he hk) fun ⟨sc, w, sg, ev⟩ ⟨hsc, hw, hsg⟩ => ?_
     refine Succ.bind (stmt_succ hr X.switchBody b true cont hc.switchBody (jumpOk_switchBody hl) hb hj
-        (by simpa [labs] using hla) (by simpa [Typed1.gotoNames] using hgo))
+        (by simpa [labs] using hla) (by simpa [Typed.gotoNames] using hgo))
       fun b' hb' => Succ.pure ⟨fun d hd => ?_, ?_, ?_, ?_, ?_⟩
     · show (sc.check sret d && (b'.check sret (d + 1) &&
           b'.caseCands.all fun c => Lc.caseFits w sg c.2.caseRange.1 && Lc.caseFits w sg c.2.caseRange.2)) = true
@@ -619,25 +619,25 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       have hr' := mem_cands_caseRanges hcm hcase
       rw [hb'.2.2.2.2] at hr'
       obtain ⟨h1, h2⟩ := hcases _ hr'
-      simp only [Typed1.constOk, hk, decide_eq_true_eq] at h1 h2
+      simp only [Typed.constOk, hk, decide_eq_true_eq] at h1 h2
       dsimp only at hw hsg
       subst hw; subst hsg
       exact ⟨caseFits_of_intFits (intFits_of_inRange hkok h1), caseFits_of_intFits (intFits_of_inRange hkok h2)⟩
     · show sc.binders ++ b'.binders = _
-      rw [hsc.2.1, hb'.2.1]; simp [Typed1.blockVars]; rfl
+      rw [hsc.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show sc.labels ++ b'.labels = _
       rw [jumpFree_labels hsc.2.2, hb'.2.2.1]; rfl
     · show GotoOkL X.lab _ (gotoTargets sc ++ gotoTargets b')
-      rw [gotoTargets_jf hsc.2.2]; simpa [Typed1.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf hsc.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc sc ++ [] = _
       rw [jumpFree_caseRanges hsc.2.2]; rfl
   | X, .case lo hi t, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt] at h
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.stmt] at h
+    simp only [Typed.jumps] at hj
     rw [stmt]
     refine Succ.bind (stmt_succ hr (X.shift 1) t brk cont (hc.shift 1) hl h hj
-        (LabAt.cons (by simpa [labs] using hla)) (by simpa [Typed1.gotoNames] using hgo)) fun t' ht' =>
-      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed1.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
+        (LabAt.cons (by simpa [labs] using hla)) (by simpa [Typed.gotoNames] using hgo)) fun t' ht' =>
+      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
     · show t'.binders = _
       rw [ht'.2.1]; rfl
     · show X.lb :: t'.labels = _
@@ -645,12 +645,12 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
     · show (lo, hi) :: caseRangesLc t' = _
       rw [ht'.2.2.2.2]; rfl
   | X, .default t, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt] at h
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.stmt] at h
+    simp only [Typed.jumps] at hj
     rw [stmt]
     refine Succ.bind (stmt_succ hr (X.shift 1) t brk cont (hc.shift 1) hl h hj
-        (LabAt.cons (by simpa [labs] using hla)) (by simpa [Typed1.gotoNames] using hgo)) fun t' ht' =>
-      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed1.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
+        (LabAt.cons (by simpa [labs] using hla)) (by simpa [Typed.gotoNames] using hgo)) fun t' ht' =>
+      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
     · show t'.binders = _
       rw [ht'.2.1]; rfl
     · show X.lb :: t'.labels = _
@@ -658,13 +658,13 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
     · show caseRangesLc t' = _
       rw [ht'.2.2.2.2]; rfl
   | X, .label x t, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmt] at h
-    simp only [Typed1.jumps] at hj
+    simp only [Typed.stmt] at h
+    simp only [Typed.jumps] at hj
     have hla' : LabAt X (some x :: labs t) := by simpa [labs] using hla
     rw [stmt]; simp only [hla'.head, ↓reduceIte]
     refine Succ.bind (stmt_succ hr (X.shift 1) t brk cont (hc.shift 1) hl h hj hla'.cons
-        (by simpa [Typed1.gotoNames] using hgo)) fun t' ht' =>
-      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed1.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
+        (by simpa [Typed.gotoNames] using hgo)) fun t' ht' =>
+      Succ.pure ⟨fun d hd => ht'.1 d hd, ?_, ?_, by simpa [Typed.gotoNames, gotoTargets] using ht'.2.2.2.1, ?_⟩
     · show t'.binders = _
       rw [ht'.2.1]; rfl
     · show X.lb :: t'.labels = _
@@ -672,67 +672,67 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
     · show caseRangesLc t' = _
       rw [ht'.2.2.2.2]; rfl
   | X, .goto x, _, _, _, _, _, _, _, hgo => by
-    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (hgo x (by simp [Typed1.gotoNames]))
+    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (hgo x (by simp [Typed.gotoNames]))
     rw [stmt, hl]
-    exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed1.blockVars]; rfl, rfl,
-      fun l' hl' => ⟨x, by simp [Typed1.gotoNames], by simp [gotoTargets] at hl'; rw [hl', hl]⟩, rfl⟩
+    exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed.blockVars]; rfl, rfl,
+      fun l' hl' => ⟨x, by simp [Typed.gotoNames], by simp [gotoTargets] at hl'; rw [hl', hl]⟩, rfl⟩
 
-theorem stmts_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
+theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed1.stmts Y ret ss = true → Typed1.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
-      (∀ x ∈ Typed1.gotoNamesArr ss, (X.lab x).isSome) →
+      Typed.stmts Y ret ss = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
+      (∀ x ∈ Typed.gotoNamesArr ss, (X.lab x).isSome) →
       Succ (stmts X ss) (fun st => (∀ d, DepthOk X d → st.check sret d = true) ∧
-        st.binders = (Typed1.blockVarsArr ss).filterMap X.E.slotOf ∧
-        st.labels = List.range' X.lb (nlabelsArr ss) ∧ GotoOkL X.lab (Typed1.gotoNamesArr ss) (gotoTargets st) ∧
-        caseRangesLc st = Typed1.caseRangesArr ss)
+        st.binders = (Typed.blockVarsArr ss).filterMap X.E.slotOf ∧
+        st.labels = List.range' X.lb (nlabelsArr ss) ∧ GotoOkL X.lab (Typed.gotoNamesArr ss) (gotoTargets st) ∧
+        caseRangesLc st = Typed.caseRangesArr ss)
   | X, ⟨ss⟩, brk, cont, hc, hl, h, hj, hla, hgo => by
     rw [stmts]
-    simp only [Typed1.stmts] at h
-    simp only [Typed1.jumpsArr] at hj
+    simp only [Typed.stmts] at h
+    simp only [Typed.jumpsArr] at hj
     refine Succ.bind (stmtList_succ hr X ss brk cont hc hl h hj (by simpa [labsArr] using hla)
-      (by simpa [Typed1.gotoNamesArr] using hgo)) fun l hl => Succ.pure ⟨fun d hd => ?_, ?_, ?_, ?_, ?_⟩
+      (by simpa [Typed.gotoNamesArr] using hgo)) fun l hl => Succ.pure ⟨fun d hd => ?_, ?_, ?_, ?_, ?_⟩
     · rw [seqList_check]; simp only [List.all_eq_true]; exact fun st hst => hl.1 st hst d hd
     · rw [seqList_binders, hl.2.1]; rfl
     · rw [seqList_labels, hl.2.2.1]; rfl
     · rw [seqList_gotoTargets]
       intro l' hl'
       obtain ⟨st, hst, hl'⟩ := List.mem_flatMap.1 hl'
-      simpa [Typed1.gotoNamesArr] using hl.2.2.2.1 st hst l' hl'
+      simpa [Typed.gotoNamesArr] using hl.2.2.2.1 st hst l' hl'
     · rw [seqList_caseRanges, hl.2.2.2.2]; rfl
 
-theorem stmtList_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
+theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
-      Typed1.stmtList Y ret ss = true → Typed1.jumpsList brk cont ss = true → LabAt X (labsList ss) →
-      (∀ x ∈ Typed1.gotoNamesList ss, (X.lab x).isSome) →
+      Typed.stmtList Y ret ss = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
+      (∀ x ∈ Typed.gotoNamesList ss, (X.lab x).isSome) →
       Succ (stmtList X ss) (fun l => (∀ st ∈ l, ∀ d, DepthOk X d → st.check sret d = true) ∧
-        l.flatMap (·.binders) = (Typed1.blockVarsList ss).filterMap X.E.slotOf ∧
+        l.flatMap (·.binders) = (Typed.blockVarsList ss).filterMap X.E.slotOf ∧
         l.flatMap (·.labels) = List.range' X.lb (nlabelsList ss) ∧
-        (∀ st ∈ l, GotoOkL X.lab (Typed1.gotoNamesList ss) (gotoTargets st)) ∧
-        l.flatMap caseRangesLc = Typed1.caseRangesList ss)
+        (∀ st ∈ l, GotoOkL X.lab (Typed.gotoNamesList ss) (gotoTargets st)) ∧
+        l.flatMap caseRangesLc = Typed.caseRangesList ss)
   | X, [], _, _, _, _, _, _, _, _ => by
     rw [stmtList]
-    exact Succ.pure ⟨by simp, by simp [Typed1.blockVarsList], by simp [nlabelsList], by simp,
-      by simp [Typed1.caseRangesList]⟩
+    exact Succ.pure ⟨by simp, by simp [Typed.blockVarsList], by simp [nlabelsList], by simp,
+      by simp [Typed.caseRangesList]⟩
   | X, st :: ss, brk, cont, hc, hl, h, hj, hla, hgo => by
-    simp only [Typed1.stmtList, Bool.and_eq_true] at h
-    simp only [Typed1.jumpsList, Bool.and_eq_true] at hj
+    simp only [Typed.stmtList, Bool.and_eq_true] at h
+    simp only [Typed.jumpsList, Bool.and_eq_true] at hj
     have hla' : LabAt X (labs st ++ labsList ss) := by simpa [labsList] using hla
     have hlas : LabAt (X.shift (nlabels st)) (labsList ss) := by rw [nlabels_eq]; exact hla'.append_right
     rw [stmtList]
     exact Succ.bind (stmt_succ hr X st brk cont hc hl h.1 hj.1 hla'.append_left
-        (fun x hx => hgo x (by simp [Typed1.gotoNamesList, hx]))) fun s hs =>
+        (fun x hx => hgo x (by simp [Typed.gotoNamesList, hx]))) fun s hs =>
       Succ.bind (stmtList_succ hr (X.shift (nlabels st)) ss brk cont (hc.shift _) hl h.2 hj.2 hlas
-        (fun x hx => hgo x (by simp [Typed1.gotoNamesList, hx]))) fun l hl =>
+        (fun x hx => hgo x (by simp [Typed.gotoNamesList, hx]))) fun l hl =>
       Succ.pure ⟨by
         intro x hx; simp at hx; exact hx.elim (fun e => e ▸ hs.1) (fun hx => hl.1 x hx), by
-        simp [Typed1.blockVarsList, hs.2.1, hl.2.1]; rfl, by
+        simp [Typed.blockVarsList, hs.2.1, hl.2.1]; rfl, by
         simp only [List.flatMap_cons, hs.2.2.1, hl.2.2.1, SCtx.shift, nlabelsList]
         exact List.range'_append_1, by
         intro x hx; simp only [List.mem_cons] at hx
         rcases hx with rfl | hx
-        · exact hs.2.2.2.1.mono (by simp [Typed1.gotoNamesList])
-        · exact (hl.2.2.2.1 x hx).mono (by simp [Typed1.gotoNamesList]), by
-        simp only [List.flatMap_cons, hs.2.2.2.2, hl.2.2.2.2, Typed1.caseRangesList]⟩
+        · exact hs.2.2.2.1.mono (by simp [Typed.gotoNamesList])
+        · exact (hl.2.2.2.1 x hx).mono (by simp [Typed.gotoNamesList]), by
+        simp only [List.flatMap_cons, hs.2.2.2.2, hl.2.2.2.2, Typed.caseRangesList]⟩
 end
 
 end VerifiedCC.Proof.Lower

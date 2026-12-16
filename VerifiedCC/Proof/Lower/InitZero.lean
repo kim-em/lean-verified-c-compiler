@@ -523,7 +523,7 @@ theorem zeroH_of_obj (hS : Setting ps us)
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
-  simp only [Frontend.Typed1.initStep] at h₁
+  simp only [Frontend.Typed.initStep] at h₁
   rw [hT₀, hC₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁
@@ -566,7 +566,7 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
-  simp only [Frontend.Typed1.initStep] at h₁
+  simp only [Frontend.Typed.initStep] at h₁
   rw [hT₀, hC₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁

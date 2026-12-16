@@ -21,7 +21,7 @@ undefined redex (`Wrongs`).
 
 The facts this uses: the lowered activation's slots and symbols are the
 C activation's objects (`AtomR`), C's expression has a rule everywhere
-(`Progress.GR`), and its source parts have the typing facts of `Typed1`
+(`Progress.GR`), and its source parts have the typing facts of `Typed`
 (`TR`; for the range of an integer constant).
 
 Owner: lane A (`Lower.correct`).
@@ -34,27 +34,27 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-! ### Typing facts of runtime expressions -/
 
-/-- A source expression with the typing facts of `Typed1`, as a value,
+/-- A source expression with the typing facts of `Typed`, as a value,
 a designator or a callee. -/
-def SrcT (Y : Typed1.Ctx) (e : Ast.Expr) : Prop :=
-  Typed1.expr Y e = true ∨ Typed1.lvalue Y e = true ∨ Typed1.callee Y e = true
+def SrcT (Y : Typed.Ctx) (e : Ast.Expr) : Prop :=
+  Typed.expr Y e = true ∨ Typed.lvalue Y e = true ∨ Typed.callee Y e = true
 
-theorem argList_kids {Y : Typed1.Ctx} :
-    ∀ {es : List Ast.Expr} {qs}, Typed1.argList Y es qs = true → ∀ e ∈ es, SrcT Y e
+theorem argList_kids {Y : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs}, Typed.argList Y es qs = true → ∀ e ∈ es, SrcT Y e
   | [], _, _ => by simp
   | e :: es, q :: qs, h => by
-    simp only [Typed1.argList, Bool.and_eq_true] at h
+    simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
     · exact .inl h.1.1.1
     · exact argList_kids h.2 x hx
-  | _ :: _, [], h => by simp [Typed1.argList] at h
+  | _ :: _, [], h => by simp [Typed.argList] at h
 
-theorem callee_kid {Y : Typed1.Ctx} {k e ty c l} (h : Typed1.callee Y (.mk (.conv k e) ty c l) = true) :
-    Typed1.lvalue Y e = true := by
-  unfold Typed1.callee at h
+theorem callee_kid {Y : Typed.Ctx} {k e ty c l} (h : Typed.callee Y (.mk (.conv k e) ty c l) = true) :
+    Typed.lvalue Y e = true := by
+  unfold Typed.callee at h
   split at h
-  · next heq => cases heq; simpa [Typed1.lvalue] using h
+  · next heq => cases heq; simpa [Typed.lvalue] using h
   · cases h
 
 /-- A builtin that unfolds evaluates its arguments. -/
@@ -63,44 +63,44 @@ theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr
   cases b <;> simp [C.builtinKids] at h <;> first | exact h.symm | exact h.2.symm
 
 /-- The operands of a typed node are typed. -/
-theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :
+theorem srcT_kids {Y : Typed.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :
     ∀ e ∈ es, SrcT Y e := by
   rcases h with h | h | h
-  · simp only [Typed1.expr] at h
+  · simp only [Typed.expr] at h
     cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk)
     case call =>
-      simp only [Typed1.node', Bool.and_eq_true] at h
+      simp only [Typed.node', Bool.and_eq_true] at h
       intro x hx
       rcases List.mem_cons.1 hx with rfl | hx
       · exact .inr (.inr h.1.1.1.1.1)
       · exact argList_kids h.1.2 x hx
     case cmp k _ _ =>
-      unfold Typed1.node' at h
+      unfold Typed.node' at h
       cases k <;> simp_all [SrcT]
     case builtin b args =>
       obtain rfl := builtinKids_eq hk
       rcases args with ⟨_ | ⟨e, _ | ⟨_, _⟩⟩⟩
       · simp
-      · simp only [Typed1.node', Bool.and_eq_true] at h
+      · simp only [Typed.node', Bool.and_eq_true] at h
         intro x hx; simp at hx; subst hx; exact .inl h.1
-      · simp [Typed1.node'] at h
+      · simp [Typed.node'] at h
     all_goals first
-      | (rename_i k _; cases k) <;> simp_all [Typed1.node', SrcT]
-      | simp_all [Typed1.node', SrcT]
+      | (rename_i k _; cases k) <;> simp_all [Typed.node', SrcT]
+      | simp_all [Typed.node', SrcT]
   · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;>
-      simp_all [Typed1.lvalue, SrcT]
+      simp_all [Typed.lvalue, SrcT]
   · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;>
       first
         | exact fun x hx => by simp at hx; subst hx; exact .inr (.inl (callee_kid h))
-        | simp_all [Typed1.callee]
+        | simp_all [Typed.callee]
 
 /-- The operands a typed sequenced operator evaluates later are typed. -/
-theorem srcT_seqRest {Y : Typed1.Ctx} {n ty c l} (h : SrcT Y (.mk n ty c l)) : ∀ e ∈ seqRest n, SrcT Y e := by
+theorem srcT_seqRest {Y : Typed.Ctx} {n ty c l} (h : SrcT Y (.mk n ty c l)) : ∀ e ∈ seqRest n, SrcT Y e := by
   cases n <;> simp only [seqRest, List.not_mem_nil, false_imp_iff, imp_true_iff, List.mem_cons, forall_eq_or_imp] <;>
-    rcases h with h | h | h <;> simp_all [Typed1.expr, Typed1.node', Typed1.lvalue, Typed1.callee, SrcT]
+    rcases h with h | h | h <;> simp_all [Typed.expr, Typed.node', Typed.lvalue, Typed.callee, SrcT]
 
 /-- Every source part of a runtime expression is typed. -/
-inductive TR (Y : Typed1.Ctx) : C.RExpr → Prop
+inductive TR (Y : Typed.Ctx) : C.RExpr → Prop
   | src {e} : SrcT Y e → TR Y (.src e)
   | val {v fp} : TR Y (.val v fp)
   | loc {p fp} : TR Y (.loc p fp)
@@ -328,29 +328,29 @@ theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
   cases h with
   | src h => exact h
 
-theorem tr_op {Y : Typed1.Ctx} {n ty kids} (h : TR Y (.op n ty kids)) :
+theorem tr_op {Y : Typed.Ctx} {n ty kids} (h : TR Y (.op n ty kids)) :
     (∃ c l, SrcT Y (.mk n ty c l)) ∧ ∀ k ∈ kids, TR Y k := by
   cases h with
   | op h₁ h₂ => exact ⟨h₁, h₂⟩
 
-theorem tr_seqd {Y : Typed1.Ctx} {n ty fp r} (h : TR Y (.seqd n ty fp r)) : TR Y r := by
+theorem tr_seqd {Y : Typed.Ctx} {n ty fp r} (h : TR Y (.seqd n ty fp r)) : TR Y r := by
   cases h with
   | seqd _ h => exact h
 
-theorem tr_src {Y : Typed1.Ctx} {e} (h : TR Y (.src e)) : SrcT Y e := by
+theorem tr_src {Y : Typed.Ctx} {e} (h : TR Y (.src e)) : SrcT Y e := by
   cases h with
   | src h => exact h
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
-theorem intConst_valR {Y : Typed1.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+theorem intConst_valR {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
     (hs : styOf? T ty.ty = some (.int w s)) (ht : SrcT Y (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
-  have h : Typed1.qIsIntTy ty = true ∧ Typed1.constOk ty v = true := by
-    rcases ht with h | h | h <;> simp_all [Typed1.expr, Typed1.node', Typed1.lvalue, Typed1.callee]
+  have h : Typed.qIsIntTy ty = true ∧ Typed.constOk ty v = true := by
+    rcases ht with h | h | h <;> simp_all [Typed.expr, Typed.node', Typed.lvalue, Typed.callee]
   obtain ⟨k, hk⟩ := slice_intTy h.1
   have hr : C.InRange Target.x86_64_linux k v := by
-    have := h.2; simp only [Typed1.constOk, hk, decide_eq_true_eq] at this; exact this
+    have := h.2; simp only [Typed.constOk, hk, decide_eq_true_eq] at this; exact this
   have h2 := styOf?_slice hk
   subst hT
   rw [hs] at h2
@@ -372,7 +372,7 @@ theorem unfold_cul {nd ty c l es p} (hk : C.kidsOf nd = some es) (h : CUL L a G 
 /-! ### Catching up on source operands -/
 
 section
-variable {X : ECtx} {Y : Typed1.Ctx}
+variable {X : ECtx} {Y : Typed.Ctx}
 
 mutual
 /-- A source operand whose lowering emits no code. -/
@@ -473,7 +473,7 @@ end
 /-! ### Catching up on operands in mid-evaluation -/
 
 section
-variable {X : ECtx} {Y : Typed1.Ctx} {m₀ : C.Mem}
+variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
 
 theorem kid1 {n ty k} (hg : GR L a (.op n ty [k])) (ht : TR Y (.op n ty [k])) :
     ((∀ f args fty, n ≠ .call f args fty) → n ≠ .builtin .trap ⟨[]⟩ → C.NodeInSlice L.target n ty) ∧ GR L a k ∧

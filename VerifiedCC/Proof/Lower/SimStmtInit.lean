@@ -110,11 +110,11 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX]; exact hsub
-  have hsl : (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true := by
+  have hsl : (VerifiedCC.Frontend.Slice.QualType.slice? sty).isSome = true := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
-    simp only [Frontend.Typed1.initStep] at h₁
+    simp only [Frontend.Typed.initStep] at h₁
     have hT : (Progress.ctxOf P₀ a).T = Target.x86_64_linux := rfl
     have hT' : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
     have hPc : (Progress.ctxOf P₀ a).P.composites = X.E.P.composites := by

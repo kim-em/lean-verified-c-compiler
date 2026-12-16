@@ -2,17 +2,17 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Frontend.Scoped1
-import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Scoped
+import VerifiedCCSpec.Frontend.Slice
 import CFrontend.Frontend
 
 /-!
-# Tests of `Scoped1`
+# Tests of `Scoped`
 
-Every program of `tests/slice1/accept` that is in the first slice and
-`Typed1` is `Scoped1` (the frontend uses each local inside its scope),
-so `C.progress1` applies to it. A program whose inner block's local is
-moved out of scope is still `InSlice1` and `Typed1` but not `Scoped1`:
+Every program of `tests/intake/accept` that is in the first slice and
+`Typed` is `Scoped` (the frontend uses each local inside its scope),
+so `C.progress` applies to it. A program whose inner block's local is
+moved out of scope is still `InSlice` and `Typed` but not `Scoped`:
 the scoping gap the hypothesis closes.
 
 Owner: lane A.
@@ -30,9 +30,9 @@ def parse (src : String) : Except String Ast.Program :=
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
-/-- Every accepted first-slice program that is `Typed1` is `Scoped1`. -/
+/-- Every accepted first-slice program that is `Typed` is `Scoped`. -/
 def checkAccept : IO PUnit := do
-  let dir : System.FilePath := "tests/slice1/accept"
+  let dir : System.FilePath := "tests/intake/accept"
   let files ← dir.readDir
   let cs := files.filter (·.path.extension == some "c")
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
@@ -42,10 +42,10 @@ def checkAccept : IO PUnit := do
     match parse src with
     | .error _ => pure ()
     | .ok p =>
-      if Slice1.InSlice1 p && Typed1 p then
+      if Slice.InSlice p && Typed p then
         n := n + 1
-        unless Scoped1 p do throw (IO.userError s!"{f.path}: Typed1 but not Scoped1")
-  if n == 0 then throw (IO.userError "no Typed1 program in tests/slice1/accept")
+        unless Scoped p do throw (IO.userError s!"{f.path}: Typed but not Scoped")
+  if n == 0 then throw (IO.userError "no Typed program in tests/intake/accept")
 
 #eval checkAccept
 
@@ -59,17 +59,17 @@ def unscope (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => { f with body := f.body.map fun b => { b with body := dropInner b.body } } }
 
 /-- `x` is used inside its block; with the block's locals dropped it is
-used outside every scope that binds it. `Scoped1` rejects it, and so now
-does `Typed1` (`Typed1.stmtScoped`, lane A3, which `lower` checks). -/
+used outside every scope that binds it. `Scoped` rejects it, and so now
+does `Typed` (`Typed.stmtScoped`, lane A3, which `lower` checks). -/
 def checkGap : IO PUnit := do
   match parse "int f(void) { int y = 0; { int x; x = 1; y = x; } return y; }" with
   | .error e => throw (IO.userError e)
   | .ok p =>
-    unless Slice1.InSlice1 p && Typed1 p && Scoped1 p do throw (IO.userError "the scoped program is not accepted")
+    unless Slice.InSlice p && Typed p && Scoped p do throw (IO.userError "the scoped program is not accepted")
     let q := unscope p
-    unless Slice1.InSlice1 q do throw (IO.userError "the unscoped program is not InSlice1")
-    if Typed1 q then throw (IO.userError "the unscoped program is Typed1")
-    if Scoped1 q then throw (IO.userError "the unscoped program is Scoped1")
+    unless Slice.InSlice q do throw (IO.userError "the unscoped program is not InSlice")
+    if Typed q then throw (IO.userError "the unscoped program is Typed")
+    if Scoped q then throw (IO.userError "the unscoped program is Scoped")
 
 #eval checkGap
 
@@ -83,7 +83,7 @@ def zero : Ast.Expr :=
   .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue default
 
 /-- The condition, the step and the body of a loop are scoped (`scS`):
-a use of `x` outside its scope in any of them is not `Scoped1`, also
+a use of `x` outside its scope in any of them is not `Scoped`, also
 when it is only in the body of a `do` loop with a constant condition. -/
 theorem scS_loops :
     (scS [] (.doWhile .null readX), scS [] (.doWhile (.expr readX) zero), scS [] (.for (some readX) none .null),

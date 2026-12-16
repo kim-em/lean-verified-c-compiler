@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Common.CompatSig
 
 For emission's totality (`Emit.total'`: `NamesOk.refs`, and the
 `unitChecks` clauses `callResolved`, `callDeclared`, `callArgsOk`): the
-code the lowering of a `Typed1` function produces refers only to symbols
+code the lowering of a `Typed` function produces refers only to symbols
 the unit declares, by their linkage (`SymGood`: `refOf s ln` with
 `C.declLinkage P s = some ln`), and only to symbols its definitions
 use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
@@ -156,21 +156,21 @@ end
 
 /-! ### Typing facts -/
 
-theorem argList_expr {Y : Typed1.Ctx} : ∀ {es : List Ast.Expr} {qs : List QualType},
-    Typed1.argList Y es qs = true → ∀ e ∈ es, Typed1.expr Y e = true
+theorem argList_expr {Y : Typed.Ctx} : ∀ {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList Y es qs = true → ∀ e ∈ es, Typed.expr Y e = true
   | [], [], _ => fun _ h => nomatch h
   | e :: es, q :: qs, h => by
-    simp only [Typed1.argList, Bool.and_eq_true] at h
+    simp only [Typed.argList, Bool.and_eq_true] at h
     intro e' he'
     rcases List.mem_cons.1 he' with rfl | he'
     · exact h.1.1.1
     · exact argList_expr h.2 e' he'
-  | [], _ :: _, h => by simp [Typed1.argList] at h
-  | _ :: _, [], h => by simp [Typed1.argList] at h
+  | [], _ :: _, h => by simp [Typed.argList] at h
+  | _ :: _, [], h => by simp [Typed.argList] at h
 
-theorem callee_direct {Y : Typed1.Ctx} {fn : Ast.Expr} (h : Typed1.callee Y fn = true) :
+theorem callee_direct {Y : Typed.Ctx} {fn : Ast.Expr} (h : Typed.callee Y fn = true) :
     ∃ f, directOf fn = some f ∧ (C.declLinkage Y.P f).isSome = true := by
-  unfold Typed1.callee at h
+  unfold Typed.callee at h
   split at h
   · exact ⟨_, rfl, h⟩
   · cases h
@@ -188,11 +188,11 @@ theorem exprListRefs_mem {S : List String} : ∀ {es : List Ast.Expr}, (∀ s �
     · exact h s (.inl hs)
     · exact exprListRefs_mem (fun s hs => h s (.inr hs)) e' he' s hs
 
-theorem calleeCompat_of {Y : Typed1.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String}
-    (h : Typed1.calleeCompat Y fty fn = true) (hd : directOf fn = some f) :
+theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String}
+    (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = some f) :
     ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ C.funCompat d.type fty = true := by
   obtain ⟨_, _, _, _, _, _, rfl⟩ := directOf_some hd
-  simp only [Typed1.calleeCompat] at h
+  simp only [Typed.calleeCompat] at h
   split at h
   · exact ⟨_, ‹_›, h⟩
   · cases h
@@ -249,116 +249,116 @@ end
 /-! ### Expressions -/
 
 section
-variable {X : ECtx} {Y : Typed1.Ctx} {S : List String}
+variable {X : ECtx} {Y : Typed.Ctx} {S : List String}
 
-/-- **The lowered code of a `Typed1` expression** names only good symbols
+/-- **The lowered code of a `Typed` expression** names only good symbols
 and makes only good calls. -/
 theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r n'} (h : LowR X e n code r n') :
-    Typed1.expr Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) → CodeGood X.P S code ∧ RGood X.P S r := by
+    Typed.expr Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) → CodeGood X.P S code ∧ RGood X.P S r := by
   apply LowR.rec
-    (motive_1 := fun e _ code r _ _ => Typed1.expr Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
+    (motive_1 := fun e _ code r _ _ => Typed.expr Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood X.P S code ∧ RGood X.P S r)
-    (motive_2 := fun fn _ code c _ _ => Typed1.callee Y fn = true → (∀ s ∈ C.exprRefs fn, s ∈ S) →
+    (motive_2 := fun fn _ code c _ _ => Typed.callee Y fn = true → (∀ s ∈ C.exprRefs fn, s ∈ S) →
       code = [] ∧ ∃ s ln, c = .direct (refOf s ln) ∧ directOf fn = some s ∧ C.declLinkage X.P s = some ln ∧ s ∈ S)
-    (motive_3 := fun e _ code a _ _ => Typed1.lvalue Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
+    (motive_3 := fun e _ code a _ _ => Typed.lvalue Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood X.P S code ∧ ESyms (SymGood X.P S) a)
-    (motive_4 := fun es _ code vs _ _ => (∀ e ∈ es, Typed1.expr Y e = true) → (∀ s ∈ C.exprListRefs es, s ∈ S) →
+    (motive_4 := fun es _ code vs _ _ => (∀ e ∈ es, Typed.expr Y e = true) → (∀ s ∈ C.exprListRefs es, s ∈ S) →
       CodeGood X.P S code ∧ ∀ v ∈ vs, ESyms (SymGood X.P S) v.2) (t := h)
 
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case load =>
     intro e ty c l n code a n₁ t al hL hs hal ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1.1 hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2, trivial⟩), RGood.temp⟩
   case arrayDecay =>
     intro e ty c l n code a n₁ hL ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1 hr
     exact ⟨this.1, RGood.of this.2⟩
-  case funDecay => intro _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
+  case funDecay => intro _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node', Typed.intConv] at ht
   case toVoid =>
     intro e ty c l n code r n₁ hR ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     exact ⟨(ih ht.1 hr).1, RGood.none⟩
   case nullPtr =>
     intro e ty c l n code r n₁ hR hn ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     exact ⟨(ih ht.1.1 hr).1, RGood.of trivial⟩
   case nullKeep =>
     intro e ty c l n code p n₁ hR ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     exact ih ht.1.1 hr
   case ptrPtr =>
     intro e ty c l n code p n₁ hR ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     exact ih ht.1.1 hr
   case ptrToInt =>
     intro e ty c l n code p n₁ w s hR hs ih ht hr
-    simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
+    simp [Typed.expr, Typed.node', Typed.intConv] at ht
   case intToPtr =>
     intro e ty c l n code w s v n₁ hR ih ht hr
-    simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
+    simp [Typed.expr, Typed.node', Typed.intConv] at ht
   case convInt =>
     intro k e ty c l n code w s v n₁ w' s' hk hR hs ih ht hr
-    have he : Typed1.expr Y e = true := by
+    have he : Typed.expr Y e = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;>
-        simp only [Typed1.expr, Typed1.node', Typed1.intConv, Bool.and_eq_true, Bool.true_and] at ht <;>
+        simp only [Typed.expr, Typed.node', Typed.intConv, Bool.and_eq_true, Bool.true_and] at ht <;>
         exact ht.1.1
     have := ih he hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convPtr =>
     intro k e ty c l n code p n₁ hk hR hs ih ht hr
-    have he : Typed1.expr Y e = true := by
+    have he : Typed.expr Y e = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;>
-        simp only [Typed1.expr, Typed1.node', Typed1.intConv, Bool.and_eq_true, Bool.true_and] at ht <;>
+        simp only [Typed.expr, Typed.node', Typed.intConv, Bool.and_eq_true, Bool.true_and] at ht <;>
         exact ht.1.1
     exact ih he hr
   case unary =>
     intro op k e ty c l n code w s v n₁ hR hk ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1.1.2 hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case builtin =>
     intro b e ty c l n code w s v n₁ r hR hb ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>
     intro e ty c l n code v n₁ cc cv n₂ hR hc ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1.1 hr
     have hc' := condR_good hc this.2.get
     exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨hc'.2, trivial⟩), RGood.temp⟩
   case toBool =>
     intro e ty c l n code v n₁ cc cv n₂ hR hc ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1.1 hr
     have hc' := condR_good hc this.2.get
     exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨⟨hc'.2, trivial⟩, trivial⟩), RGood.temp⟩
   case arith =>
     intro op k a b ty c l n ca va n₁ cb vb n₂ r hA hB hk har iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha ht.1.1.1.1.2 (fun s hs => hr s (.inl hs))
     have h2 := ihb ht.1.1.1.2 (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨arithR_good har h1.2.get h2.2.get, trivial⟩), RGood.temp⟩
   case cmpPtr =>
     intro op a b ty c l n ca pa n₁ cb pb n₂ hA hB iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha ht.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihb ht.1.1.1.2 (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case cmpInt =>
     intro op k a b ty c l n ca w s ea n₁ cb eb n₂ hk hA hB iha ihb ht hr
-    have hab : Typed1.expr Y a = true ∧ Typed1.expr Y b = true := by
+    have hab : Typed.expr Y a = true ∧ Typed.expr Y b = true := by
       cases k with
       | pointer => exact absurd rfl hk
       | _ =>
-        simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+        simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
         exact ⟨ht.1.1.1.1.2, ht.1.1.1.2⟩
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha hab.1 (fun s hs => hr s (.inl hs))
@@ -366,16 +366,16 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case ptrAdd =>
     intro p i sz sub ty c l n cp vp n₁ ci vi n₂ cx x n₃ hP hI hX ihp ihi ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihp ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihi ht.1.1.1.1.2 (fun s hs => hr s (.inr hs))
     have h3 := ptrAddR_good hX h1.2.get h2.2.get
     exact ⟨(h1.1.append h2.1).append h3.1, RGood.of h3.2⟩
-  case ptrDiff => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed1.expr, Typed1.node'] at ht
+  case ptrDiff => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case logAnd =>
     intro a b ty c l n ca va n₁ cc cv n₂ cb vb n₃ sb hA hC hB hT iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha ht.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihb ht.1.1.1.2 (fun s hs => hr s (.inr hs))
@@ -384,7 +384,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     exact CodeGood.seq (h2.1.append (CodeGood.one (truthR_good hT h2.2.get)))
   case logOr =>
     intro a b ty c l n ca va n₁ cc cv n₂ cb vb n₃ sb hA hC hB hT iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha ht.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihb ht.1.1.1.2 (fun s hs => hr s (.inr hs))
@@ -393,7 +393,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     exact CodeGood.seq (h2.1.append (CodeGood.one (truthR_good hT h2.2.get)))
   case condVoid =>
     intro cnd a b ty c l n cc vc n₁ ct cv n₂ ca ra n₃ cb rb n₄ hv hC hCR hA hB ihc iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h0 := ihc ht.1.1.1.1 (fun s hs => hr s (.inl (.inl hs)))
     have h1 := iha ht.1.1.2 (fun s hs => hr s (.inl (.inr hs)))
@@ -402,7 +402,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     exact ⟨(h0.1.append hc.1).append (CodeGood.one ⟨hc.2, CodeGood.seq h1.1, CodeGood.seq h2.1⟩), RGood.none⟩
   case condVal =>
     intro cnd a b ty c l n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄ hv hC hCR hs hA hB ihc iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h0 := ihc ht.1.1.1.1 (fun s hs => hr s (.inl (.inl hs)))
     have h1 := iha ht.1.1.2 (fun s hs => hr s (.inl (.inr hs)))
@@ -413,26 +413,26 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
       CodeGood.seq (h2.1.append (CodeGood.one ⟨h2.2.get, trivial⟩))⟩), RGood.temp⟩
   case comma =>
     intro a b ty c l n ca ra n₁ cb rb n₂ hA hB iha ihb ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := iha ht.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihb ht.1.2 (fun s hs => hr s (.inr hs))
     exact ⟨h1.1.append h2.1, h2.2⟩
   case addrOf =>
     intro e ty c l n code a n₁ hL ih ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1 hr
     exact ⟨this.1, RGood.of this.2⟩
   case assign =>
     intro lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal ihl ihr ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihl ht.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihr ht.1.1.2 (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), RGood.of h2.2.get⟩
   case compound =>
     intro op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er hL hR hs hs' hal hk har ihl ihr ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihl ht.1.1.1.1.1.1.2 (fun s hs => hr s (.inl hs))
     have h2 := ihr ht.1.1.1.1.2 (fun s hs => hr s (.inr hs))
@@ -442,7 +442,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
       (CodeGood.cons ⟨trivial, trivial⟩ (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))))
   case ptrCompound =>
     intro lv i sz sub ty c l n cl a n₁ ci vi n₂ al cx x n₃ hL hI hal hX ihl ihi ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     have h1 := ihl ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := ihi ht.1.1.1.2 (fun s hs => hr s (.inr hs))
@@ -452,39 +452,39 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     · exact CodeGood.one ⟨⟨h1.2, h3.2⟩, trivial⟩
   case incDec =>
     intro pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al hL hs hs' hal hk ihl ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have h1 := ihl ht.1.1.1.2 hr
     refine ⟨h1.1.append ?_, by cases pre <;> exact RGood.temp⟩
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨trivial, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨trivial, trivial⟩ (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))))
   case ptrIncDec =>
     intro pre inc lv sz ty c l n cl a n₁ al hL hal ihl ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have h1 := ihl ht.1.1 hr
     refine ⟨h1.1.append ?_, RGood.of trivial⟩
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case callVoid =>
     intro fn args fty ty c l n cc callee n₁ ca vs n₂ sig hC hA hsig hret ihc iha ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
     obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
-    simp only [Typed1.funTypeOk, Bool.and_eq_true] at ht
+    simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
     exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
   case callVal =>
     intro fn args fty ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
     obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
     obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
-    simp only [Typed1.funTypeOk, Bool.and_eq_true] at ht
+    simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
     exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
   case direct =>
     intro fn f n ln hd hl ht hr
@@ -502,12 +502,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     exact ⟨CodeGood.nil, g, ln, rfl, hl, hr g (by simp [C.exprRefs, C.nodeRefs])⟩
   case deref =>
     intro e ty c l n code p n₁ hR ih ht hr
-    simp only [Typed1.lvalue, Bool.and_eq_true] at ht
+    simp only [Typed.lvalue, Bool.and_eq_true] at ht
     have := ih ht.1 hr
     exact ⟨this.1, this.2.get⟩
   case member =>
     intro e c i ty cat l n code p n₁ mb hL hmb ih ht hr
-    simp only [Typed1.lvalue, Bool.and_eq_true] at ht
+    simp only [Typed.lvalue, Bool.and_eq_true] at ht
     have := ih ht.1.1 hr
     exact ⟨this.1.append (CodeGood.instr ⟨this.2, by simp⟩ trivial), trivial⟩
   case nil => intro n _ _; exact ⟨CodeGood.nil, fun _ h => nomatch h⟩
@@ -526,7 +526,7 @@ end
 /-! ### Statements -/
 
 section
-variable {E : ECtx} {Y : Typed1.Ctx} {S : List String} {ret : QualType}
+variable {E : ECtx} {Y : Typed.Ctx} {S : List String} {ret : QualType}
 
 theorem zeroL_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) base) :
     ∀ {k n cs n'}, ZeroL base es k n cs n' → CodeGood E.P S cs := by
@@ -551,14 +551,14 @@ theorem stepListRefs_append : ∀ l₁ l₂ : List InitStep, C.stepListRefs (l�
   | .string _ _ _ :: l, l₂ => stepListRefs_append l l₂
 
 theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty i n st n'}
-    (h : LowI X s ty i n st n') (ht : Typed1.initStep Y ty i = true)
+    (h : LowI X s ty i n st n') (ht : Typed.initStep Y ty i = true)
     (hr : ∀ x ∈ (match i with | .store _ e => C.exprRefs e | _ => []), x ∈ S) :
     st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
   subst hX
   cases h with
   | store hsub hs hal hR hO =>
-    have hse : Typed1.expr Y ‹Ast.Expr› = true := by
-      simp only [Typed1.initStep] at ht
+    have hse : Typed.expr Y ‹Ast.Expr› = true := by
+      simp only [Typed.initStep] at ht
       split at ht
       · simp only [Bool.and_eq_true] at ht; exact ht.1.1.2
       · cases ht
@@ -570,7 +570,7 @@ theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (
     exact CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))
 
 theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty} :
-    ∀ {is n sts n'}, LowIs X s ty is n sts n' → (∀ i ∈ is, Typed1.initStep Y ty i = true) →
+    ∀ {is n sts n'}, LowIs X s ty is n sts n' → (∀ i ∈ is, Typed.initStep Y ty i = true) →
       (∀ x ∈ C.stepListRefs is, x ∈ S) → CodeGood E.P S sts := by
   intro is n sts n' h
   induction h with
@@ -596,7 +596,7 @@ theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
     rw [stepListRefs_append]; exact List.mem_append_right _ hx
 
 theorem condS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {c n sc cv n'}
-    (h : CondS X c n sc cv n') (ht : Typed1.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    (h : CondS X c n sc cv n') (ht : Typed.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
     sc.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) ∧ ESyms (SymGood E.P S) cv.2.2 := by
   subst hX
   cases h with
@@ -606,7 +606,7 @@ theorem condS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
     exact ⟨CodeGood.seq (h1.1.append h2.1), h2.2⟩
 
 theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {c n t n'}
-    (h : TestS X c n t n') (ht : Typed1.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
+    (h : TestS X c n t n') (ht : Typed.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
     t.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
   cases h with
   | mk hc =>
@@ -616,26 +616,26 @@ theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
-theorem stmt_for_parts {c st : Option Ast.Expr} {b : Stmt} (h : Typed1.stmt Y ret (.for c st b) = true) :
-    (∀ e, c = some e → Typed1.expr Y e = true) ∧ (∀ e, st = some e → Typed1.expr Y e = true) ∧
-      Typed1.stmt Y ret b = true := by
-  simp only [Typed1.stmt, Bool.and_eq_true] at h
+theorem stmt_for_parts {c st : Option Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.for c st b) = true) :
+    (∀ e, c = some e → Typed.expr Y e = true) ∧ (∀ e, st = some e → Typed.expr Y e = true) ∧
+      Typed.stmt Y ret b = true := by
+  simp only [Typed.stmt, Bool.and_eq_true] at h
   refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩
   · subst he; simp only [Bool.and_eq_true] at h; exact h.1.1.1
   · subst he; exact h.1.2
 
-/-- **The lowered code of a `Typed1` statement** names only good symbols
+/-- **The lowered code of a `Typed` statement** names only good symbols
 and makes only good calls. -/
 theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {st n st' n'}
     (h : LowS X st n st' n') :
-    X.E = E → X.vars = Y.vars → Typed1.stmt Y ret st = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
+    X.E = E → X.vars = Y.vars → Typed.stmt Y ret st = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
       st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S) := by
   apply LowS.rec
-    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed1.stmt Y ret st = true →
+    (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed.stmt Y ret st = true →
       (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed1.expr Y e = true) →
+    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed.expr Y e = true) →
       (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed1.stmtList Y ret ss = true →
+    (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss = true →
       (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts) (t := h)
   case expr =>
     intro X e n code r n₁ hR hE _ ht hr
@@ -643,9 +643,9 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
     exact CodeGood.seq (lowR_good hT hY hR ht hr).1
   case init =>
     intro X x steps n s lv sts n₁ hs hlv hI hE hv ht hr
-    simp only [Typed1.stmt] at ht
+    simp only [Typed.stmt] at ht
     have hty : Y.varTy x = some lv.type := by
-      simp only [Typed1.Ctx.varTy, ← hv, hlv, Option.map_some]
+      simp only [Typed.Ctx.varTy, ← hv, hlv, Option.map_some]
     rw [hty] at ht
     simp only [List.all_eq_true] at ht
     have hr' : ∀ x ∈ C.stepListRefs (C.initPre lv.type steps), x ∈ S := by
@@ -656,25 +656,25 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
     exact CodeGood.seq (lowIs_good hT hY hE hI ht hr')
   case block =>
     intro X xs body n ss sts n₁ hm hL ih hE hv ht hr
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     rw [stmts_toList] at ht
     exact CodeGood.seq (ih hE hv ht.2 (by intro x hx; apply hr; simp only [C.stmtRefs, stmtArrRefs_toList]; exact hx))
   case ite =>
     intro X c t e n sc cv n₁ st n₂ se n₃ hC hT' hE' iht ihe hE hv ht hr
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     simp only [C.stmtRefs, List.mem_append] at hr
     have h1 := condS_good hT hY hE hC ht.1.1.1 (fun x hx => hr x (.inl (.inl hx)))
     exact ⟨h1.1, h1.2, iht hE hv ht.1.2 (fun x hx => hr x (.inl (.inr hx))),
       ihe hE hv ht.2 (fun x hx => hr x (.inr hx))⟩
   case «while» =>
     intro X c body n test n₁ b n₂ hTe hB ih hE hv ht hr
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     simp only [C.stmtRefs, List.mem_append] at hr
     exact ⟨testS_good hT hY hE hTe ht.1.1 (fun x hx => hr x (.inl hx)),
       ih hE hv ht.2 (fun x hx => hr x (.inr hx))⟩
   case doWhile =>
     intro X body c n b n₁ test n₂ hB hTe ih hE hv ht hr
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     simp only [C.stmtRefs, List.mem_append] at hr
     exact ⟨ih hE hv ht.2 (fun x hx => hr x (.inl hx)), testS_good hT hY hE hTe ht.1.1 (fun x hx => hr x (.inr hx))⟩
   case forTest =>
@@ -693,14 +693,14 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
   case retSome =>
     intro X e n code r n₁ hR hE _ ht hr
     subst hE
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     have := lowR_good hT hY hR ht.1.1 hr
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retNone => intros; exact RGood.none
   case null => intros; trivial
   case switch =>
     intro X e body n sc v n₁ b n₂ hV hB ih hE hv ht hr
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hV with
     | mk hR =>
@@ -728,7 +728,7 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
   case nil => intros; exact CodeGood.nil
   case cons =>
     intro X s ss n st n₁ sts n₂ hS hL ihs ihl hE hv ht hr
-    simp only [Typed1.stmtList, Bool.and_eq_true] at ht
+    simp only [Typed.stmtList, Bool.and_eq_true] at ht
     simp only [C.stmtListRefs, List.mem_append] at hr
     exact CodeGood.cons (ihs hE hv ht.1 (fun x hx => hr x (.inl hx))) (ihl hE hv ht.2 (fun x hx => hr x (.inr hx)))
 

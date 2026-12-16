@@ -60,10 +60,26 @@ second review). (Issue #27: `TotalIntakeStatement` is
 as well, and its listing no longer follows the compiler's
 implementation.)
 
+**Renaming** (`--rename=FILE`; `scripts/rename-equiv.sh`). A rename of
+trusted definitions changes every listing it reaches: the names, and the
+fingerprint of every constant that refers to a renamed one. To review such
+a change as a rename, the listing of the tree before it is computed with
+the map `FILE` applied: to every constant name the encoding records and
+the listing prints, to the module column, and to the string literals
+(see *The rename map* below). The tree after the rename must then list
+exactly its committed golden files. The renamed listing fails if two
+different names get the same name, across all the statements listed
+together: the statements, the constants their listings name and the
+elisions (a map that merges two constants is no rename; PR #124's first
+review: within one listing only, two statements renamed to one name
+would have overwritten each other's file).
+
 Usage:
-`lake env lean --run scripts/StatementDeps.lean OUTDIR MODULES [--elide=FILE] NAME...`,
+`lake env lean --run scripts/StatementDeps.lean OUTDIR MODULES [--elide=FILE] [--rename=FILE] NAME...`,
 where `MODULES` is a comma-separated list of modules to import. Writes
-`OUTDIR/NAME.txt` for each theorem `NAME`.
+`OUTDIR/NAME.txt` for each theorem `NAME` (renamed, with `--rename`, and
+then also `OUTDIR/elided.renamed`, the elisions `THEOREM CONSTANT` renamed
+and sorted).
 `lake env lean --run scripts/StatementDeps.lean --selftest` checks the
 SHA-256 implementation against known answers.
 -/
@@ -183,6 +199,76 @@ subterm already decoded. (Sharing is decided by `Expr.equal`, which also
 compares binder names, so a renamed binder can change the encoding: a
 spurious change, on the safe side, never a missed one.) -/
 
+/-! ## The rename map
+
+Lines `KIND OLD => NEW` (`#` comments, blank lines ignored):
+- `name OLD => NEW`: a constant whose name has the components of `OLD`
+  as a prefix gets them replaced by `NEW` (`Name.replacePrefix`), so a
+  rule for a namespace or a definition also renames its auxiliary
+  constants (`match_1`, `eq_1`, the declarations under it); of the rules
+  that apply, the one with the longest `OLD` wins;
+- `module OLD => NEW`: the same, for the module column;
+- `string OLD => NEW`: every occurrence of `OLD` in a string literal is
+  replaced by `NEW`, the rules in file order. A string rule changes text
+  the definitions compute with (a diagnostic id, a message), so each one
+  is part of what the reviewer reads.
+Universe parameter names are not renamed. The encoding shares equal
+subterms, so a map that makes two different subterms equal changes the
+encoding's shape and the listing differs: a spurious failure, never a
+missed change. -/
+
+structure Rename where
+  names : Array (Name × Name) := #[]
+  mods : Array (Name × Name) := #[]
+  strs : Array (String × String) := #[]
+
+/-- `n` under the longest applicable prefix rule of `rules`. -/
+def Rename.prefix (rules : Array (Name × Name)) (n : Name) : Name :=
+  let best := rules.foldl (init := none) fun acc (o, nw) =>
+    if o.isPrefixOf n then
+      match acc with
+      | some (o', _) => if o.getNumParts > o'.getNumParts then some (o, nw) else acc
+      | none => some (o, nw)
+    else acc
+  match best with
+  | some (o, nw) => n.replacePrefix o nw
+  | none => n
+
+def Rename.name (r : Rename) (n : Name) : Name := Rename.prefix r.names n
+def Rename.mod (r : Rename) (n : Name) : Name := Rename.prefix r.mods n
+def Rename.str (r : Rename) (s : String) : String := r.strs.foldl (fun s (o, nw) => s.replace o nw) s
+
+/-- Parse a rename map. -/
+def Rename.parse (file : System.FilePath) : IO (Except String Rename) := do
+  let mut r : Rename := {}
+  for l in (← IO.FS.lines file) do
+    let l := (l.splitOn "#").head!.trimAscii.toString
+    if l.isEmpty then continue
+    let bad := s!"{file}: malformed line (KIND OLD => NEW): {l}"
+    let some kind := (l.splitOn " ").head? | return .error bad
+    let rest := (l.drop (kind.length + 1)).toString
+    let [o, nw] := rest.splitOn " => " | return .error bad
+    let o := o.trimAscii.toString; let nw := nw.trimAscii.toString
+    if o.isEmpty || nw.isEmpty || o == nw then return .error bad
+    match kind with
+    | "name" | "module" =>
+      if o.contains ' ' || nw.contains ' ' then return .error bad
+      -- A name must read back as itself: `.` or `a..b` would parse to
+      -- another name (the anonymous one, a prefix of every name).
+      for x in [o, nw] do
+        let n := x.toName
+        if n.isAnonymous || n.toString (escape := false) != x then
+          return .error s!"{file}: '{x}' is not a name: {l}"
+      let rules := if kind == "name" then r.names else r.mods
+      if rules.any (·.1 == o.toName) then return .error s!"{file}: two {kind} rules for {o}"
+      if kind == "name" then r := { r with names := r.names.push (o.toName, nw.toName) }
+      else r := { r with mods := r.mods.push (o.toName, nw.toName) }
+    | "string" =>
+      if r.strs.any (·.1 == o) then return .error s!"{file}: two string rules for {o}"
+      r := { r with strs := r.strs.push (o, nw) }
+    | _ => return .error bad
+  return .ok r
+
 /-- A key comparing expressions by `Expr.equal` (`Expr`'s `BEq`, `eqv`,
 ignores binder info, which the encoding records). -/
 structure ExprKey where
@@ -192,6 +278,7 @@ instance : BEq ExprKey := ⟨fun a b => a.e.equal b.e⟩
 instance : Hashable ExprKey := ⟨fun a => hash a.e⟩
 
 structure EncState where
+  ren : Rename := {}
   out : ByteArray := .empty
   seen : Std.HashMap ExprKey Nat := {}
   next : Nat := 0
@@ -217,6 +304,11 @@ def encName : Name → EncM Unit
   | .str p s => do encByte 1; encName p; encStr s
   | .num p n => do encByte 2; encName p; encNat n
 
+/-- A constant's name, renamed. -/
+def encConst (n : Name) : EncM Unit := do encName ((← get).ren.name n)
+
+def encConsts (ns : List Name) : EncM Unit := do encNat ns.length; ns.forM encConst
+
 def encLevel : Level → EncM Unit
   | .zero => encByte 0
   | .succ u => do encByte 1; encLevel u
@@ -239,14 +331,14 @@ partial def encExpr (e : Expr) : EncM Unit := do
   | .fvar x => encByte 2; encName x.name
   | .mvar x => encByte 3; encName x.name
   | .sort u => encByte 4; encLevel u
-  | .const n us => encByte 5; encName n; encNat us.length; us.forM encLevel
+  | .const n us => encByte 5; encConst n; encNat us.length; us.forM encLevel
   | .app f a => encByte 6; encExpr f; encExpr a
   | .lam _ t b bi => encByte 7; encByte (encBinder bi); encExpr t; encExpr b
   | .forallE _ t b bi => encByte 8; encByte (encBinder bi); encExpr t; encExpr b
   | .letE _ t v b _ => encByte 9; encExpr t; encExpr v; encExpr b
   | .lit (.natVal n) => encByte 10; encNat n
-  | .lit (.strVal s) => encByte 11; encStr s
-  | .proj s i b => encByte 12; encName s; encNat i; encExpr b
+  | .lit (.strVal s) => encByte 11; encStr ((← get).ren.str s)
+  | .proj s i b => encByte 12; encConst s; encNat i; encExpr b
   | .mdata _ b => encExpr b
   modify fun st => { st with seen := st.seen.insert key st.next, next := st.next + 1 }
 
@@ -254,18 +346,18 @@ def encNames (ns : List Name) : EncM Unit := do encNat ns.length; ns.forM encNam
 
 def encBool (b : Bool) : EncM Unit := encByte (if b then 1 else 0)
 
-/-- The digest of an encoding. -/
-def digestOf (act : EncM Unit) : String := Sha256.digest (act.run {}).2.out
+/-- The digest of an encoding, under the rename map `R`. -/
+def digestOf (R : Rename) (act : EncM Unit) : String := Sha256.digest (act.run { ren := R }).2.out
 
 /-- The universe parameters and type of `ci`, tagged with `tag`: the
 fingerprint of a statement or an elided constant. -/
-def typeFingerprint (tag : String) (ci : ConstantInfo) : String := digestOf do
+def typeFingerprint (R : Rename) (tag : String) (ci : ConstantInfo) : String := digestOf R do
   encStr tag; encNames ci.levelParams; encExpr ci.type
 
 /-- Structural fingerprint of a constant: its kind, universe parameters
 and type, and (by kind) its value, its constructors and mutual block, or
 its inductive type and index. -/
-def fingerprint (ci : ConstantInfo) : String := digestOf do
+def fingerprint (R : Rename) (ci : ConstantInfo) : String := digestOf R do
   encStr (kindOf ci); encNames ci.levelParams; encExpr ci.type
   match ci with
   | .defnInfo d =>
@@ -273,10 +365,10 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
     encByte (match d.safety with | .safe => 0 | .unsafe => 1 | .partial => 2)
   | .opaqueInfo d => encExpr d.value; encBool d.isUnsafe
   | .inductInfo i =>
-    encNat i.numParams; encNat i.numIndices; encNames i.all; encNames i.ctors
+    encNat i.numParams; encNat i.numIndices; encConsts i.all; encConsts i.ctors
     encNat i.numNested; encBool i.isRec; encBool i.isUnsafe; encBool i.isReflexive
-  | .ctorInfo c => encName c.induct; encNat c.cidx; encNat c.numParams; encNat c.numFields; encBool c.isUnsafe
-  | .recInfo r => encNames r.all; encNat r.numParams; encNat r.numIndices; encNat r.numMotives; encNat r.numMinors
+  | .ctorInfo c => encConst c.induct; encNat c.cidx; encNat c.numParams; encNat c.numFields; encBool c.isUnsafe
+  | .recInfo r => encConsts r.all; encNat r.numParams; encNat r.numIndices; encNat r.numMotives; encNat r.numMinors
   | .axiomInfo a => encBool a.isUnsafe
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
@@ -323,8 +415,9 @@ partial def constCount (n : Name) : Expr → Nat
   | .mdata _ e | .proj _ _ e => constCount n e
   | _ => 0
 
-/-- The listing for theorem `thm`, or an error. -/
-def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String) := do
+/-- The listing for theorem `thm`, or an error; with the names, modules
+and strings renamed by `R`; and the names it lists, before the rename. -/
+def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String × Array Name) := do
   let elide := (elideAll.find? thm).getD {}
   -- A theorem's statement is its type. A statement not yet proved is a
   -- definition of it (`VerifiedCCSpec/Correctness.lean`, `…Statement : Prop`, or a
@@ -333,9 +426,9 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
   -- of its type (a theorem's, not its proof) or of the whole definition
   -- (its type and value).
   let (start, tfp) ← match env.find? thm with
-    | some ci@(.thmInfo t) => pure (t.type.getUsedConstants, typeFingerprint "statement" ci)
+    | some ci@(.thmInfo t) => pure (t.type.getUsedConstants, typeFingerprint R "statement" ci)
     | some ci@(.defnInfo d) =>
-      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint ci)
+      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint R ci)
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   -- The statement wrappers (PR #43's first and second reviews): the
@@ -393,6 +486,7 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
   let mut seen : NameSet := {}
   let mut work : Array Name := start
   let mut out : Array (String × String) := #[]
+  let mut listed : Array Name := #[thm]
   while h : work.size > 0 do
     let n := work[work.size - 1]
     work := work.pop
@@ -401,18 +495,20 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
     let some ci := env.find? n | throw s!"{thm}: constant {n} not found"
     if ci matches .thmInfo _ then continue
     let mod := match env.getModuleIdxFor? n with
-      | some i => toString (env.header.moduleNames[i.toNat]!)
+      | some i => toString (R.mod env.header.moduleNames[i.toNat]!)
       | none => "(current)"
+    let rn := R.name n
+    listed := listed.push n
     if elide.contains n then
       unless ci matches .defnInfo _ do throw s!"elided constant {n} is not a definition"
-      out := out.push (toString n, s!"{n} elided {typeFingerprint "elided" ci} {mod}")
+      out := out.push (toString rn, s!"{rn} elided {typeFingerprint R "elided" ci} {mod}")
       -- Its type is retained and followed: a wrapper used there is a use
       -- outside the wrapper path (PR #43's fourth review).
       if let some w := ci.type.getUsedConstants.find? wrappers.contains then
         throw s!"the statement wrapper {w} is used by the type of {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
       work := work ++ ci.type.getUsedConstants
     else
-      out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
+      out := out.push (toString rn, s!"{rn} {kindOf ci} {fingerprint R ci} {mod}")
       let succ := successors ci
       -- An elided body may matter only where the statement itself uses it,
       -- or another tracked statement that elides it too (issue #27:
@@ -431,20 +527,34 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
           throw s!"the statement wrapper {w} is used by {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
+  -- Renamed, two constants may meet (a map that merges them is no rename).
+  for i in [1:sorted.size] do
+    if sorted[i]!.1 == sorted[i-1]!.1 then
+      throw s!"{thm}: the rename map gives two listed constants the name {sorted[i]!.1}"
+  let rthm := R.name thm
+  if sorted.any (·.1 == toString rthm) then
+    throw s!"{thm}: the rename map gives a listed constant the statement's name {rthm}"
   let tmod := match env.getModuleIdxFor? thm with
-    | some i => toString (env.header.moduleNames[i.toNat]!)
+    | some i => toString (R.mod env.header.moduleNames[i.toNat]!)
     | none => "(current)"
-  return #[s!"{thm} statement {tfp} {tmod}"] ++ sorted.map (·.2)
+  return (#[s!"{rthm} statement {tfp} {tmod}"] ++ sorted.map (·.2), listed)
 
 unsafe def main (args : List String) : IO UInt32 := do
   if args == ["--selftest"] then
     if Sha256.selftest then IO.println "statement-deps: SHA-256 known answers ok"; return 0
     else IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
   let outDir :: mods :: names := args
-    | IO.eprintln "usage: StatementDeps OUTDIR MODULES [--elide=FILE] NAME..."; return 2
+    | IO.eprintln "usage: StatementDeps OUTDIR MODULES [--elide=FILE] [--rename=FILE] NAME..."; return 2
   let (opts, names) := names.partition (·.startsWith "--")
   let mut elide : NameMap NameSet := {}
+  let mut ren : Option Rename := none
   for o in opts do
+    if let some file := o.dropPrefix? "--rename=" then
+      if ren.isSome then IO.eprintln "statement-deps: --rename given twice"; return 2
+      match ← Rename.parse file.toString with
+      | .ok r => ren := some r
+      | .error e => IO.eprintln s!"statement-deps: {e}"; return 2
+      continue
     let some file := o.dropPrefix? "--elide=" | IO.eprintln s!"statement-deps: unknown option {o}"; return 2
     for l in (← IO.FS.lines file.toString) do
       let l := (l.splitOn "#").head!.trimAscii.toString
@@ -462,11 +572,33 @@ unsafe def main (args : List String) : IO UInt32 := do
     for c in cs do
       unless env.contains c do IO.eprintln s!"statement-deps: elided constant {c} not found"; return 1
   IO.FS.createDirAll outDir
+  let R := ren.getD {}
+  -- Every listing first: the map must be injective on all the names they
+  -- list together (PR #124's first review), before any file is written.
   let mut ok := true
-  for s in names do
-    match depsOf env elide s.toName with
+  let mut results : Array (String × Array String) := #[]
+  let mut origin : NameMap Name := {}
+  let mut clash := false
+  let mut all : Array Name := #[]
+  for (t, cs) in elide do all := all.push t ++ cs.toList.toArray
+  for s0 in names do
+    let s := if ren.isSome then toString (R.name s0.toName) else s0
+    match depsOf R env elide s0.toName with
     | .error e => IO.eprintln s!"statement-deps: {e}"; ok := false
-    | .ok lines =>
+    | .ok (lines, listed) => results := results.push (s, lines); all := all ++ listed
+  for n in all do
+    let rn := R.name n
+    match origin.find? rn with
+    | some o =>
+      if o != n then
+        IO.eprintln s!"statement-deps: the rename map gives {o} and {n} the same name {rn}"; clash := true
+    | none => origin := origin.insert rn n
+  if clash then return 1
+  if ren.isSome then
+    let rows := elide.toList.flatMap fun (t, cs) => cs.toList.map fun c => s!"{R.name t} {R.name c}"
+    let rows := rows.toArray.qsort (· < ·)
+    IO.FS.writeFile (System.FilePath.mk outDir / "elided.renamed") (String.join (rows.toList.map (· ++ "\n")))
+  for (s, lines) in results do
       let header := s!"# Constants the statement of {s} depends on (scripts/StatementDeps.lean).\n\
         # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).\n\
         # Changes need human review (PLAN.md, *Ground rules*).\n"

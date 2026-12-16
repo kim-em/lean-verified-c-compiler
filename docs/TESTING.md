@@ -2,7 +2,7 @@
 
 PLAN.md, *Testing*, items 1 (differential testing) and 2 (ABI interop),
 for milestone 3 (the first slice: `int`, pointers, functions, `if`/`while`,
-globals and external calls, as `VerifiedCCSpec/Frontend/Slice1.lean` decides
+globals and external calls, as `VerifiedCCSpec/Frontend/Slice.lean` decides
 it). The harnesses are ready before `lean-cc` compiles C. Until it does,
 they run against gcc as a self-test and must detect deliberately injected
 faults. As soon as `lean-cc` has the frontend and the slice check, every
@@ -12,12 +12,12 @@ nightly job switch over on their own, with no change to the scripts.
 
 | Script | Does |
 |---|---|
-| `tests/difftest/gen_slice1.py` | seed-reproducible generator of first-slice programs |
+| `tests/difftest/gen_slice.py` | seed-reproducible generator of first-slice programs |
 | `tests/difftest/gen_ints.py` | the integer-types part of the generator (feature `ints`) |
 | `tests/difftest/rt.c` | the environment of those programs: their external functions (always built by gcc) |
 | `tests/difftest/difftest.py` | `run` a seed range against the reference; `corpus` (in-slice corpus files); `slice` (the real slice check of generated programs); `check` (the interestingness test); `reduce`; `probe`; `sanitizers` |
 | `tests/difftest/reduce.py` | test-case reduction: cvise or C-Reduce if installed, else a built-in line-based reducer |
-| `tests/difftest/check_slice1.py` | lexical approximation of the slice check, used only when the real one is unavailable |
+| `tests/difftest/check_slice.py` | lexical approximation of the slice check, used only when the real one is unavailable |
 | `tests/difftest/fault_cc.py` | a deliberately wrong compiler (a gcc wrapper with one injected fault), for the self-tests |
 | `tests/difftest/fake_interp.py` | a stand-in for the interpreter hook, for the self-tests |
 | `tests/difftest/harness.py` | shared helpers: the compiler under test, the slice check, running commands, seed ranges, sanitizer detection |
@@ -94,12 +94,12 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCCSpec/Frontend/Slice1.lean` and nothing else. The slice checker
+and `VerifiedCCSpec/Frontend/Slice.lean` and nothing else. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `long` function) with a `[slice1.*]`
+reject an out-of-slice one (a `long` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
-otherwise falls back to `check_slice1.py`, a lexical approximation
+otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
 `--slice on` requires it. The quick modes and the nightly job use
 `--slice on` as soon as `lean-cc` has the frontend (probe exit 0 or 4), so
@@ -113,7 +113,7 @@ from then on:
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
 may contain spaces). The startup probe's out-of-slice program must be
-rejected by the same rule, with a `[slice1.` diagnostic, and so must the
+rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
@@ -125,7 +125,7 @@ from a run.
 
 ### The generator
 
-`gen_slice1.py --seed N [--size small|medium|large] [--features ±name,...]`
+`gen_slice.py --seed N [--size small|medium|large] [--features ±name,...]`
 writes one translation unit to standard output. The output depends only
 on `GENERATOR_VERSION`, the seed, the size and the feature set (Python's
 `random.Random(seed)`, whose sequence is stable across Python versions for
@@ -143,7 +143,7 @@ other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
-`goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice1.lean`
+`goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
 quick mode applies it to 840 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops` and 120 with `+bits,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
@@ -158,10 +158,10 @@ function `dt_unit_cb`), and calls with up to six arguments. All of
 these are on by default, and the unit tests check that each occurs in the
 default output. The opt-in feature `+manyargs` adds functions and calls
 with up to eight arguments, some on the stack, which are outside the first
-slice's parameter bound (`Bounds1`, `[bounds1.params]`): it was on by
+slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
 default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), which are outside the first slice; it is kept for later
+`dt_apply`), which are outside the slice; it is kept for later
 slices, and both slice checks reject its output (the lexical fallback
 checks the first slice whatever features were generated). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
@@ -182,8 +182,8 @@ tests, so it terminates as a loop does; and a forward `goto` out of a
 block (from a block inside it) to a label at the start of the next
 sibling block, before its declarations. So no jump passes an
 initialised declaration into its scope, and no backward jump reaches a
-declaration again in a block it stays in (`slice1.jump-init`,
-`slice1.goto-back`, `slice1.goto-reinit`). The opt-in feature `+bits` adds
+declaration again in a block it stays in (`slice.jump-init`,
+`slice.goto-back`, `slice.goto-reinit`). The opt-in feature `+bits` adds
 GCC's byte swaps and bit counts (`__builtin_bswap16/32/64`, `clz`,
 `ctz`, `popcount` and their `l` and `ll` forms, in the first slice since
 milestone 4) on `int` operands, which convert to the builtin's unsigned
@@ -199,7 +199,7 @@ with `+bits,+loops,+switch` had 29, and its checked link took over 125 s,
 issue #92). The lexical check admits the builtins only
 with `--allow bits` (`difftest.py` passes it for `+bits`). The quick mode runs the compiler
 under test on all four (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`
-and `+bits,+loops,+switch`). `gen_slice1.py --list-features` lists all
+and `+bits,+loops,+switch`). `gen_slice.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -629,10 +629,10 @@ Every check has a numbered site. A failing run prints its sites, and
 `abi.py run --seeds A:B` first checks that `caller.c` and `callee.c` are
 in the first slice but for its parameter bound (*The slice check*; a
 pair outside it is `invalid`): every pair has stack arguments, which
-`Bounds1` excludes (`[bounds1.params]`; they come with the ABI slice), so
+`Bounds` excludes (`[bounds.params]`; they come with the ABI slice), so
 the real slice check's rejection of a pair for that reason alone counts
 as in (`harness.slice_check`'s `exempt`). For the same reason a compile
-by the compiler under test that fails with exit 1 and `[bounds1.params]`
+by the compiler under test that fails with exit 1 and `[bounds.params]`
 reasons alone is an **expected rejection**: the combinations needing that
 object are reported as such, not run and not failed, and the run says
 how many seeds were rejected so (`abi: N of M seeds rejected by the
@@ -871,8 +871,8 @@ class.
   the three-way and `interp-inconclusive` counts as well.
 - **ABI:** seeds 0–1999, all four combinations and the delivery path, 0
   failures. At milestone 3 every pair is an expected rejection of
-  `lean-cc` (stack arguments, `[bounds1.params]`): the criterion applies
-  from the slice that lifts `Bounds1`.
+  `lean-cc` (stack arguments, `[bounds.params]`): the criterion applies
+  from the slice that lifts `Bounds`.
 
 The quick ranges in `tests/run.sh` are part of CI from the first day that
 `lean-cc` compiles C.
@@ -886,7 +886,7 @@ first slice:
   `printf`;
 - YARPGen generates many integer types and arrays.
 
-So milestone 3 uses `gen_slice1.py`. Csmith and YARPGen are added with
+So milestone 3 uses `gen_slice.py`. Csmith and YARPGen are added with
 the all-integer-types slice, the first slice whose programs they can
 produce. Each gets a `kind: tool` record in `tests/MANIFEST`, with:
 - its pinned revision and checksums;

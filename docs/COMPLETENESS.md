@@ -34,16 +34,16 @@ and totality owes it.
 
 | # | Where | Branch | Kind | Discharged by |
 |---|---|---|---|---|
-| 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice1.check p)` when the check finds a reason | documented rejection | the premise `Slice1.InSlice1 p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice1.lean` documents every reason) |
-| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (`Frontend/Bounds1.lean`) |
-| 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names1` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, distinct) | documented rejection | the premise `Names1 p` (`Frontend/Names1.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
-| 3 | `Compile/Lower.lean`, `lower` (`Compile.sourceCheck`) | `.internal "lower"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise `Intake` (which has both; `WellTyped` is to imply them, as row 6) |
+| 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice.check p)` when the check finds a reason | documented rejection | the premise `Slice.InSlice p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice.lean` documents every reason) |
+| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds` (every function type at most six parameters, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds p` (`Frontend/Bounds.lean`) |
+| 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, distinct) | documented rejection | the premise `Names p` (`Frontend/Names.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
+| 3 | `Compile/Lower.lean`, `lower` (`Compile.sourceCheck`) | `.internal "lower"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise `Intake` (which has both; `WellTyped` is to imply them, as row 6) |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | emission's totality (`Emit.total'`, from `NamesOk'` of the selected unit and the tag, COMPILER-ARCH.md section 8; `Main.total_intake`) |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
-| 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed1`) |
+| 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`); `Main.compile_total` |
-| 9 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size and of an alignment dividing 16, calls agreeing with their signatures, returned values of the result type) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice1.checkAlign`; lanes A, B) |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size and of an alignment dividing 16, calls agreeing with their signatures, returned values of the result type) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B) |
 
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
@@ -56,14 +56,14 @@ the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).
 
 The source predicates of the totality premise (`Accepted`) are the
-frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice1`
-(row 1), `Bounds1` (row 2) and `Names1` (row 2a): `Main.TotalWTStatement`,
-not proved yet (it owes `WellTyped ∧ InSlice1 ∧ Bounds1 ∧ Names1 →
-Typed1 ∧ Scoped1`; docs/TRUST.md, *Totality against the frontend's
+frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice`
+(row 1), `Bounds` (row 2) and `Names` (row 2a): `Main.TotalWTStatement`,
+not proved yet (it owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names →
+Typed ∧ Scoped`; docs/TRUST.md, *Totality against the frontend's
 `WellTyped`*). The proved form is `Main.TotalIntakeStatement`, for the
-intake (`Typed1` and `Scoped1` in place of `WellTyped`). Every global's
-power-of-two alignment, which `WellTyped` does not state, is `Bounds1`'s
-(`bounds1.align`, PR 21's fourth review), a rejection, not an internal
+intake (`Typed` and `Scoped` in place of `WellTyped`). Every global's
+power-of-two alignment, which `WellTyped` does not state, is `Bounds`'s
+(`bounds.align`, PR 21's fourth review), a rejection, not an internal
 error. None is equivalent to "the compiler
 succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
@@ -88,5 +88,5 @@ The driver compiles every C input with `compileUnit`
 (`Driver/Main.lean`; the milestone-1 placeholder backend is removed).
 A rejection (rows 1 and 2) is reported with its reasons and exit status
 1; an internal error is reported as a bug of lean-cc, also with exit
-status 1. Every unit of `tests/slice1/accept` and of the fixtures
+status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.

@@ -8,7 +8,7 @@ import VerifiedCC.IR.Lc.LowerTests
 /-!
 # Tests of the pipeline (`Compile/Pipeline.lean`)
 
-Every accepted first-slice program (`tests/slice1/accept`) passes the
+Every accepted first-slice program (`tests/intake/accept`) passes the
 checks after linearisation (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a linearised unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
@@ -28,7 +28,7 @@ def overAligned (g : Cfg.Unit) : Cfg.Unit :=
   { g with funcs := g.funcs.map fun f => { f with slots := f.slots.map fun d => { d with align := 32 } } }
 
 def checkPipeline : IO PUnit := do
-  let dir : System.FilePath := "tests/slice1/accept"
+  let dir : System.FilePath := "tests/intake/accept"
   let cs := (← dir.readDir).filter (·.path.extension == some "c")
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut negatives := 0

@@ -298,14 +298,28 @@ letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
 invocations (`-c`). Within one invocation the tags are also made
 distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
 
-**Rejections.** A C input outside the first slice gets the intake's
-reasons (`file:line:col: error: … [slice1.…]`) and `lean-cc: FILE:
-outside the first slice (N reasons above)`, and the driver exits with
+**Rejections.** A C input outside the slice gets the intake's
+reasons (`file:line:col: error: … [slice.…]`) and `lean-cc: FILE:
+outside the slice (N reasons above)`, or `(1 reason above)` for one
+reason, and the driver exits with
 status 1; so does a unit `compileUnit` rejects (`CompileError.rejected`,
-such as `[bounds1.params]`: more than six parameters). An internal error
+such as `[bounds.params]`: more than six parameters). An internal error
 of the compiler (`CompileError.internal`, unreachable on units in the
 slice, docs/COMPLETENESS.md) is reported as a bug of lean-cc, with exit
 status 1. No output file is written for a rejected unit.
+
+**Stable ids.** The ids in brackets (`[slice.type]`, `[bounds.params]`,
+`[names.symbol]`, ...) and the summary line `lean-cc: FILE: outside the
+slice (N reasons above)`, singular for one (`(1 reason above)`; a script
+matches both, as `reasons? above`), are an interface: scripts may match
+them. An id
+keeps its spelling, and its meaning, from one release to the next; a new
+reason gets a new id rather than reusing one, and an id that goes away is
+not reused. The one rename so far (milestone 4: `slice1.*`, `bounds1.*`
+and `names1.*` to `slice.*`, `bounds.*` and `names.*`, and "outside the
+first slice" to "outside the slice") is accepted in both spellings by
+this repository's harnesses for one milestone, so that they can still run
+against an older lean-cc.
 
 **The link and the linked-image check.** A link that includes C
 compiled in the same invocation is checked, and the check must pass,
@@ -834,7 +848,7 @@ directory, clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that
 the replay writes no dependency file, in a link and under
 `--check-image=FILE`), and runs gcc; the driver's own directory does not
 change. The frontend's guard against those two variables
-(`frontendSlice1`, which refuses a compile and `--check-image --c-unit`
+(`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
 

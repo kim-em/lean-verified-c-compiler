@@ -19,7 +19,7 @@ exists, and otherwise the names the owning lane must use.
 
 ```
  CFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
-   │  Slice1.check, Bounds1           named, decidable source predicates
+   │  Slice.check, Bounds           named, decidable source predicates
    │  lower                ─────────  Compile/Lower.lean          (lane A)
    ▼
  Lc.Unit                              lowered C: one evaluation order, pure typed operands,
@@ -149,7 +149,7 @@ the target of its simulation).
 
 ### 3.1 Lowering (lane A): `lower : Ast.Program → Except CompileError Lc.Unit`
 
-* **What it does.** Decides `Slice1.check` and `Bounds1` (below) and
+* **What it does.** Decides `Slice.check` and `Bounds` (below) and
   rejects with every reason. Otherwise: picks one evaluation order per
   full expression (left to right, a call's arguments before the call);
   flattens each full expression into instructions on fresh temporaries;
@@ -191,36 +191,36 @@ the target of its simulation).
   corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
-  `SilentBad` disjunct. Also lane A: `C.progress1`, that an `InSlice1`
+  `SilentBad` disjunct. Also lane A: `C.progress`, that an `InSlice`
   program's C execution is never stuck, for the no-stuck theorem.
-  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed1` and
-  `Scoped1` (`Frontend/Scoped1.lean`) of each unit, not `InSlice1`:
-  neither `InSlice1` nor `Typed1` requires a local to be used inside a
+  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed` and
+  `Scoped` (`Frontend/Scoped.lean`) of each unit, not `InSlice`:
+  neither `InSlice` nor `Typed` requires a local to be used inside a
   block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
-  binding of `x`), and `Typed1` admits an integer conversion kind between
+  binding of `x`), and `Typed` admits an integer conversion kind between
   identical pointer types (stuck: `Conv.int` is for integers). The
-  frontend emits neither (`ScopeTests`), so `Scoped1` is to follow from
-  the frontend's `WellTyped`, as `Typed1` is.
+  frontend emits neither (`ScopeTests`), so `Scoped` is to follow from
+  the frontend's `WellTyped`, as `Typed` is.
 * **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
   .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
   (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
   typing predicate on the AST that states exactly the typing facts the
-  lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
-  `Typed1` is about the AST, never about the lowering's result.
+  lowering uses (`Frontend.Typed`), and later `WellTyped p → Typed p`;
+  `Typed` is about the AST, never about the lowering's result.
   The pinned frontend's `WellTyped` says nothing of alignments, so
   every global's alignment, declarations included, used or not, being a
   positive power of two (C17 6.2.8p4; the frontend's elaborator checks
   `_Alignas` and `aligned` with `isPow2`, and the natural alignments are
-  powers of two) is not a `Typed1` fact but the source restriction
-  `Bounds1.alignPow2` (`bounds1.align`, PR 21's fourth review: an unused
-  declaration of alignment 3 passed `checkWellTyped`, `Slice1`, `Bounds1`
-  and `Names1` and was an internal error); the startup memory needs it
+  powers of two) is not a `Typed` fact but the source restriction
+  `Bounds.alignPow2` (`bounds.align`, PR 21's fourth review: an unused
+  declaration of alignment 3 passed `checkWellTyped`, `Slice`, `Bounds`
+  and `Names` and was an internal error); the startup memory needs it
   (`C.InitBlock.objEnv`, `Main/StartMem.lean`). The totality theorem
   against the frontend's judgement is stated as
-  `Main.TotalWTStatement`, unproved: it owes `WellTyped ∧ InSlice1 ∧
-  Bounds1 ∧ Names1 → Typed1 ∧ Scoped1`.
+  `Main.TotalWTStatement`, unproved: it owes `WellTyped ∧ InSlice ∧
+  Bounds ∧ Names → Typed ∧ Scoped`.
 * **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
-  slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
+  slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed`'s
   slice types are `int` and pointers), so no `_Bool` load is emitted and
   the bridge's exclusion costs nothing now. When `_Bool` enters, a
   `_Bool` load is lowered as a `u8` load followed by an explicit check
@@ -236,7 +236,7 @@ the target of its simulation).
   does not work as it stands* (lane A3, see *Open points*): the C step
   chooses the load's reveal existentially, so the C program can have no
   undefined behaviour where the Lc code has some.
-* **`Bounds1`** (new, `Frontend/Bounds1.lean`): every function type the
+* **`Bounds`** (new, `Frontend/Bounds.lean`): every function type the
   unit defines or calls has at most six parameters. Justification: the
   first slice passes arguments in the six integer argument registers, and
   the target lifting's `extCall` reads exactly those (`Boundary.arity`).
@@ -581,11 +581,11 @@ initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
 whose static initialisers are undefined (`¬ C.StartupOK`) starts in
 undefined behaviour; the target keeps no trace. Theorem 2' assumes the
-intake predicate `Main.Intake` of each unit (`Slice1.InSlice1 ∧
-Frontend.Typed1 ∧ Proof.Progress.Scoped1`), under which lane A proves
-progress (`C.progress1_units`); the safe-program corollary assumes `Safe`
+intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
+Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
+progress (`C.progress_units`); the safe-program corollary assumes `Safe`
 from every initial state of `C.openInit`. The pipeline checks between
-passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`;
+passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
 `progExtra`), internal errors that correctness assumes and totality owes
 (`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
@@ -594,7 +594,7 @@ whole-program corollary is not stated yet: see *Open points*.
 In `VerifiedCCSpec/Correctness.lean` (lane G), stated over the trusted definitions
 only (`C.openLTS`, `C.closedLTS`, `C.InitMem`, `C.Linked.WF`,
 `C.EnvSpec`, `Open.lts`, `Link.link`, `Link.LinkLoaded`, `Sem.Refines`,
-`Sem.Behaves`, `Beh.Improves`, `Slice1.InSlice1`, `Bounds1`, the
+`Sem.Behaves`, `Beh.Improves`, `Slice.InSlice`, `Bounds`, the
 frontend's `WellTyped`) and the compiler (`compileUnit`). With
 
 ```lean
@@ -605,8 +605,8 @@ def srcOf (units : List Ast.Program) : C.Linked := { target := Target.x86_64_lin
 predicates, each decidable and independent of the compiler. -/
 structure Accepted (p : Ast.Program) : Prop where
   wellTyped : WellTyped p          -- lean-c-frontend, milestones 5 and 6
-  slice : Slice1.InSlice1 p
-  bounds : Bounds1 p
+  slice : Slice.InSlice p
+  bounds : Bounds p
 
 /-- A foreign component's functions take, in the target lifting, the
 number of arguments our units declare them with. -/
@@ -674,11 +674,11 @@ symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
 and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** Under the premises of
-Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
+Theorem 2 and `∀ p ∈ units, Slice.InSlice p`: the same `m₀`, and every
 target behaviour is permitted by a source behaviour that is not
 `.stuck` (the spike's `spike_no_stuck`), so a stuck target is possible
 only after a prefix at which the source is `BadAfter`. Uses lane A's
-`C.progress1`.
+`C.progress`.
 
 **Corollary (safe programs).** If moreover `Sem.Safe (C.openLTS (srcOf
 units) E) (.wait [] m₀)` for every `m₀` with `C.InitMem`, every target
@@ -714,7 +714,7 @@ Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (
 ```
 
 each a `Refines` from the related initial states, chained by
-`Sem.Refines.trans`. Theorem 2' adds `C.progress1` to the source end, as
+`Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`,
 `Select.ok` and `Emit.total`. The composition lives in `Main/Compose.lean`
 (lane G); each lemma's exact statement is fixed by the owning lane's
@@ -763,7 +763,7 @@ first PR and agreed with lane G before its proof starts.
   `Mx`), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, varargs and stack arguments (removing
-  `Bounds1`).
+  `Bounds`).
 
 ## 7. Work breakdown
 
@@ -779,10 +779,10 @@ Owns `VerifiedCC/IR/Types.lean`, `IR/Expr.lean`, `IR/Instr.lean`,
 `IR/Lc.lean`; new `IR/Expr/Sem.lean` (evaluation of `Expr` over `C.Val`),
 `IR/Instr/Sem.lean` (instruction rules over `C.Mem`, shared with lane B),
 `IR/Lc/Sem.lean`, `IR/Lc/SemTests.lean`; `Compile/Lower.lean`; new
-`Frontend/Bounds1.lean`, `Frontend/Typed1.lean`; new `Proof/Lower/*`,
+`Frontend/Bounds.lean`, `Frontend/Typed.lean`; new `Proof/Lower/*`,
 `Proof/Progress/*` and `Proof/CStep/*` (proofs only; no change to the C definitions).
 Delivers `Lc.lts`, `Lc.Ok`, `Lower.correct`, `Lower.total`,
-`C.progress1`.
+`C.progress`.
 
 **Lane B — The CFG language and linearisation.**
 Owns `IR/Cfg.lean`; new `IR/Cfg/Sem.lean`, `IR/Cfg/Check.lean`,
@@ -812,7 +812,7 @@ Owns `Backend/X64/Alloc.lean`, `Backend/X64/Emit.lean`,
 `Emit.data`, `emit_check`, `Emit.total`.
 
 **Lane F — Driver, output and the linked image.**
-Owns `Driver/*`, `tests/run.sh`, `tests/fixtures/`, `tests/slice1/`,
+Owns `Driver/*`, `tests/run.sh`, `tests/fixtures/`, `tests/intake/`,
 `tests/lean/DriverTests.lean`; new `Target/Elf.lean` (ELF reader to
 `RawImage`), `Target/Foreign.lean` (placement from start labels, foreign
 components from the image), `scripts/disasm-compare.sh`; extensions of
@@ -869,7 +869,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
    statements of Theorems 1 and 2 in `VerifiedCCSpec/Correctness.lean` follow when
    the lanes' top-level lemma statements are agreed.
 6. **Waiting on other repositories:** `WellTyped` (lean-c-frontend 5, 6)
-   for the final form of Theorem 1 (lane A's `Typed1` bridges the gap);
+   for the final form of Theorem 1 (lane A's `Typed` bridges the gap);
    the asm library's frames and calls (lean-x86-64-asm 5) for lane E's
    switch to its building blocks; neither blocks starting.
 
@@ -948,15 +948,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   each combined step undefined if some result of its `Load` has no
   completion, as `RedUB.ptrToIntRange` does for the conversion. Until
   then `Lower.correct` cannot be proved for these steps.
-* `Bounds1` is the only new source predicate; any further one needs a
-  stated reason here and in `docs/COMPLETENESS.md`. (`Typed1` and
-  `Scoped1` are not totality premises: they are facts of the frontend's
+* `Bounds` is the only new source predicate; any further one needs a
+  stated reason here and in `docs/COMPLETENESS.md`. (`Typed` and
+  `Scoped` are not totality premises: they are facts of the frontend's
   output, checked by the pipeline, which `WellTyped` is to imply.
-  `Typed1` asks a positive size only of the objects a unit defines or
+  `Typed` asks a positive size only of the objects a unit defines or
   declares and uses, the ones `Lower.unit` keeps: an unused declaration
   (not a definition) of an object of type `double` or `int[]` gets no
   startup block and is not lowered, so it does not stop compilation;
-  PR 21's first review, `tests/slice1/accept/unused-*.c`.)
+  PR 21's first review, `tests/intake/accept/unused-*.c`.)
 * The closed corollary must assume that the units define `int main(void)`
   with external linkage (the closed C semantics boots only that form,
   `C.MainDef`; otherwise it has no boot step), as the closed target does
@@ -986,7 +986,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Link.InitMem.mapped`. `DataImagePiece` is proved too
   (`Main/DataImage.lean`, `dataImagePiece`), so `Main/Theorems.lean`
   proves `compile_refines : RefinesStatement`, `compile_no_stuck :
-  NoStuckStatement` (with `C.progress1_units`) and `compile_safe :
+  NoStuckStatement` (with `C.progress_units`) and `compile_safe :
   SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are
   listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
   their statements stay tracked through `scripts/main-statements.txt`
@@ -1080,7 +1080,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Boundary.arity`. The call's own bound is emission's `callArgsOk`
     (at most six arguments per call), and `unitChecks` also bounds every
     declaration to six parameters; both are owed by `Emit.total'` from
-    `Bounds1` (slice 1 has no function pointers, so every used
+    `Bounds` (slice 1 has no function pointers, so every used
     declaration is called).
   - Where the owed chain fields can be proved (`prog_ok` and
     `syms_unique` are now proved, see above): `prog_ok`, `syms_unique`,
@@ -1093,7 +1093,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     passes. They are proved at integration, once those branches are
     merged and ported to main: `prog_ok` from `Lc.Ok` through
     `Linearise.ok` and the lowering's types; `syms_unique` from
-    `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
+    `C.Linked.WF.oneDef` and `Typed`, with `localLabel` keeping static
     symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
     `Main.layout_wf` proves the stack's bounds and the frames, and
     `Proof.Emit.LayoutGaps` the rest, the symbols' fields; since
@@ -1126,19 +1126,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   - **Totality is proved** (lane T): `Main.compile_total :
     TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
     hypothesis, standard axioms only. Its domain is `Intake p ∧
-    Bounds1 p ∧ Names1 p` (`VerifiedCCSpec/Correctness.lean`, trusted;
+    Bounds p ∧ Names p` (`VerifiedCCSpec/Correctness.lean`, trusted;
     docs/C-SEMANTICS.md, *Implementation limits of totality*). The
     debts: `CheckSpec` proved against the pinned checker
     (`Proof/Asm/CheckSpec.lean`, `checkSpec`); `lin_checks`
     (`Proof/Lower/LinChecks.lean`); `NamesOk'` of the selected unit
     from the source (`Proof/Emit/TotalUnit.lean`, `namesOk'_of`: names
-    from `Names1`, `names1_sound`; sizes from `Bounds1`; alignments from
-    `Bounds1.alignPow2` and `Slice1.checkAlign`; references from the
+    from `Names`, `names_sound`; sizes from `Bounds`; alignments from
+    `Bounds.alignPow2` and `Slice.checkAlign`; references from the
     lowered bodies, `Proof/Lower/EmitFacts.lean` and
     `Proof/Emit/TotalSource.lean`, `select_good`); `unitChecks`
-    (`unitChecks_of_lower`: parameter counts from `Bounds1`, which bounds
+    (`unitChecks_of_lower`: parameter counts from `Bounds`, which bounds
     every function the unit keeps; calls resolved and declared at their
-    widths from `Typed1.calleeCompat` and `Slice1.checkStaticDecl`, which
+    widths from `Typed.calleeCompat` and `Slice.checkStaticDecl`, which
     rejects every function without a body whose linkage is not external;
     `dirPlaceable` for every unit and assignment,
     `Proof/Emit/Placeable.lean`). `NamesOk.align` now concerns
@@ -1146,16 +1146,16 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     declaration of seven parameters reached only through an
     initialiser's `flat` item; a bodyless function with no linkage; a
     bodyless static whose `definition` field claims one) were closed in
-    the trusted `Bounds1` and `Slice1`.
+    the trusted `Bounds` and `Slice`.
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
   not build on m3-slice c38c71f (`IR/Cfg/Sem.lean`: `Contract.allowed`
   now takes the log), so lane G2 has not merged them; it carries lane
-  A's definitions that the statements and the pipeline use (`Typed1`,
-  `Bounds1`, `Scoped1`, `Lc.Ok`) verbatim. Each lane's lemma is to be
-  restated with the trace (for example `Main.Progress1Units`, the shape
-  of `C.progress1_units` from `(.wait [] m₀, [])`).
+  A's definitions that the statements and the pipeline use (`Typed`,
+  `Bounds`, `Scoped`, `Lc.Ok`) verbatim. Each lane's lemma is to be
+  restated with the trace (for example `Main.ProgressUnits`, the shape
+  of `C.progress_units` from `(.wait [] m₀, [])`).
 * **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
   temporary of an activation at zero (`FTemps.zero`), so the selected
   entry block zeroes the registers of all the function's temporaries,
