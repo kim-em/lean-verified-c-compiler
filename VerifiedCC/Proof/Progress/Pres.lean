@@ -612,9 +612,11 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     simp [SInv, GoodC] at hs
   | asmConflictUB => trivial
   | asmUB => trivial
+  | asmVolUB => trivial
   | asmS0UB => trivial
   | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmStoreUB => trivial
+  | asmRetVolUB => trivial
   | asmStep => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmIdle => exact hs
   | asmBad | asmTrap => trivial

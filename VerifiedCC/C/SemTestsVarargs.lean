@@ -92,7 +92,7 @@ def undefs : Nat → AByte := fun _ => .undef
 
 def blkOf (size align a : Nat) : Block :=
   { size, align, contents := undefs, alive := true, addr := some a, exposed := false, born := 0,
-    died := none, shared := false, kind := .object true, owner := .unit }
+    died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
 
 /-- `ap` (0) at 16, the second `va_list` (3) at 48, the register save
 area (1) at 128, the overflow area (2) at 512: placed, all indeterminate,
@@ -1500,7 +1500,7 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih => exact ih
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
-  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
+  | consAgg => assumption
 
 /-- **A variadic definition is entered with its frame, and only it:**
 every call step into a function body gives the activation a frame
@@ -1606,7 +1606,7 @@ def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .function (some 0) "f" }
+    died := none, volatile := [], kind := .function (some 0) "f" }
 
 def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -1645,10 +1645,10 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
 /-- `n` bound. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, kind := localKind intTy }
+    died := none, volatile := [], kind := localKind intTy }
 
 def mN : Mem :=
-  ((mF.alloc 4 4 (localKind intTy)).1.commit (.blk 1 0) true).update 1
+  ((mF.alloc 4 4 [] (localKind intTy)).1.commit (.blk 1 0) true).update 1
     (Mem.setBytes nBlk 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
 
 def layF : List VaSlot :=
@@ -1657,11 +1657,11 @@ def layF : List VaSlot :=
   | none => []
 
 /-- The memory once `f` is entered. -/
-def mE : Mem := ((mN.alloc vaRegSaveSize 16).1.alloc 1 16).1.vaInstall 2 3 layF
+def mE : Mem := ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 layF
 
 /-- `f`'s named `int n` bound to 1, in `mN`. -/
 theorem bind_n : ∃ a' bs, BindParams LV (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' mN bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1679,7 +1679,7 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
         (.stmt s k' a' stk' mE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16).1.alloc 1 16).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -1732,7 +1732,7 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1826,7 +1826,7 @@ theorem va_out_of_slice_aapcs64 (t : QualType) :
 def LVA : Linked := { target := Target.aarch64_linux, units := [unitV] }
 
 theorem bind_nA : ∃ a' m' bs, BindParams LVA (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb

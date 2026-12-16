@@ -1,0 +1,495 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsAsm
+import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.SemTestsStructAbi
+
+/-!
+# A non-volatile access to a volatile object: more accesses
+
+Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6) beyond those of
+`SemTestsVolatile`:
+
+* `intPtrAdd_vol_ub`: GNU `i += p` (`Red.intPtrAdd` reads and writes `i`)
+  through a non-volatile lvalue, on a volatile block;
+* `nullptr_vol_read_ub`, `nullptr_vol_write_ub`: a read or a write of a
+  `nullptr_t` lvalue (`Red.loadNullptr`, `Red.assignNullptr`), at a
+  pointer's size (`volAccessOf`);
+* `qual_void_trip_designation`: `*(const int *)(const void *)(void *)&u.i`
+  is `u.i`, and so is a copy from that pointer (`addrObj`);
+  `*(unsigned char *)(void *)&u.i` is its first byte (C17 6.3.2.3p1, p2,
+  p7): none touches `u.v`;
+* `char_trip_designation`: `*(int *)(unsigned char *)&u.i` is `u.i` (a
+  round trip through a character pointer);
+* `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
+  `uw.a` (compatible array types, `sameObjTy`), so a copy from it
+  touches no volatile object;
+* `enum_member_designation`: for `union { enum E e; volatile long v; } u`,
+  `*(unsigned char *)&u.e` is a byte of `u.e` (the enumerated type,
+  complete in the unit, has the size of its compatible type,
+  `nameSize`), and touches nothing; `((unsigned char *)&u.e)[5]`, past
+  `u.e`'s four bytes, is judged by the bytes, and touches `u.v`; and
+  `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
+  (`elemLoc` sizes the elements by `nameSize`), and
+  `*(unsigned char *)&u.a2[1][0]` one of row 1 of `enum E a2[2][2]`
+  (`nameSize` of `enum E [2]`);
+* `bf_vol_read_ub`, `bf_member_not_touch`, `bf_shared_byte`: a bit-field
+  access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
+  is undefined, by the bytes; `s.f` beside a volatile member `s.v`
+  touches nothing, even when the two share a byte (`BFTouch`: the field
+  is judged, not the byte);
+* `agg_vol_ub`: a whole read or assignment of a structure through a
+  non-volatile lvalue of volatile bytes (`RedUB.volAgg`);
+* `va_vol_ub`: `va_start`, `va_copy` from and `va_arg` on a `va_list`
+  whose bytes are volatile (`RedUB.volVa`);
+* `asm_vol_out_ub`, `asm_vol_rw_ub`: an `asm` register output through a
+  non-volatile lvalue of a volatile block is undefined: `"=r"` when it
+  is stored after the block (`Step.asmRetVolUB`; the block starts, and
+  a trap is not undefined), `"+r"` before the block, which reads it
+  (`Step.asmVolUB`); `asm_vol_out_entry_not_ub`: no rule makes the
+  `"=r"` block's entry undefined; `asm_vol_overlap_not_ub`: overlapping
+  register outputs of a volatile object stay a refusal
+  (`AsmOutsDisjoint`). The `SemTestsAsm` theorems that a block is stuck or
+  not undefined cover the plain blocks (`lv_no_touch`).
+-/
+
+namespace VerifiedCC.C.SemTestsVolCases
+
+open CFrontend CFrontend.Ast
+open VerifiedCC.C.SemTestsVolatile (T L intTy lv rv mem seven zeros resolve4 aligned0 ptrTy XU ui blk idxC ucharTy
+  ucPtrTy vdPtrTy)
+
+/-! ### GNU `i += p` -/
+
+def ipaR : RExpr :=
+  .op (.intPtrAddAssign (lv intTy) (rv ptrTy) 4 .pointerToInt) intTy [.loc (.blk 0 4) [], .val (.ptr (.blk 0 0)) []]
+
+theorem intPtrAdd_vol_ub (a : Act) : RedUB ⟨L, a⟩ ipaR (mem 8 seven) :=
+  .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
+    ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+
+/-! ### `nullptr_t` -/
+
+def nptrTy : QualType := .mk .nullptr {} none
+def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false) nptrTy [.loc (.blk 0 0) []]
+def nstore : RExpr := .op (.assign (lv nptrTy) (rv nptrTy)) nptrTy [.loc (.blk 0 0) [], .val (.int 0) []]
+
+theorem resolve8 : (mem 8 zeros).Resolve (.blk 0 0) 8 8 0 0 :=
+  .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
+
+theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+
+theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+
+/-! ### Round trips through qualified `void *` -/
+
+def cintTy : QualType := .mk (.int .int) { const := true } none
+def cptrIntTy : QualType := .mk (.pointer cintTy) {} none
+def cvdPtrTy : QualType := .mk (.pointer (.mk .void { const := true } none)) {} none
+
+def conv (e : Ast.Expr) (t : QualType) : Ast.Expr := .mk (.conv .pointerToPointer e true false) t .rvalue default
+def addrUi : Ast.Expr := .mk (.addrOf ui) ptrTy .rvalue default
+
+/-- `(const int *)(const void *)(void *)&u.i`. -/
+def qtrip : Ast.Expr := conv (conv (conv addrUi vdPtrTy) cvdPtrTy) cptrIntTy
+
+/-- `(unsigned char *)(void *)&u.i`. -/
+def ucVoid : Ast.Expr := conv (conv addrUi vdPtrTy) ucPtrTy
+
+theorem qual_void_trip_designation :
+    ¬ VolTouch XU (some (.mk (.deref qtrip true) cintTy .lvalue default)) (blk 16) 0 4 ∧
+      ¬ VolTouch XU (some (.mk (.deref ucVoid true) ucharTy .lvalue default)) (blk 16) 0 1 ∧
+      addrObj qtrip = some ui ∧ addrObj ucVoid = some ui := by
+  refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-- `(int *)(unsigned char *)&u.i`. -/
+def ctrip : Ast.Expr := conv (conv addrUi ucPtrTy) ptrTy
+
+/-- `(int *)((unsigned char *)&u.i + 0)`. -/
+def ctripAdd0 : Ast.Expr := conv (.mk (.ptrAdd (conv addrUi ucPtrTy) (idxC 0) 1 false) ucPtrTy .rvalue default) ptrTy
+
+/-- `(int *)&*(unsigned char *)&u.i`. -/
+def ctripAddr : Ast.Expr :=
+  conv (.mk (.addrOf (.mk (.deref (conv addrUi ucPtrTy) true) ucharTy .lvalue default)) ucPtrTy .rvalue default) ptrTy
+
+/-- **A round trip through a character pointer keeps the designation**
+(C17 6.3.2.3p7: converted back, the pointer points to `u.i` again):
+`*(int *)(unsigned char *)&u.i` is `u.i`, and so is a copy from it; so
+are they with a `+ 0` or a `&*` at the character pointer. -/
+theorem char_trip_designation :
+    ¬ VolTouch XU (some (.mk (.deref ctrip true) intTy .lvalue default)) (blk 16) 0 4 ∧ addrObj ctrip = some ui ∧
+      ¬ VolTouch XU (some (.mk (.deref ctripAdd0 true) intTy .lvalue default)) (blk 16) 0 4 ∧
+      addrObj ctripAdd0 = some ui ∧
+      ¬ VolTouch XU (some (.mk (.deref ctripAddr true) intTy .lvalue default)) (blk 16) 0 4 ∧
+      addrObj ctripAddr = some ui := by
+  refine ⟨fun h => ?_, rfl, fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-! ### Compatible array types -/
+
+def int2Ty : QualType := .mk (.array intTy (.fixed 2)) {} none
+def intUTy : QualType := .mk (.array intTy .incomplete) {} none
+
+/-- `uw.a`, for `union { int a[2]; volatile int v[2]; } uw`. -/
+def uwa : Ast.Expr :=
+  SemTestsVolatile.mem' (SemTestsVolatile.varU "uw" (.mk (.composite 6) {} none)) 6 0 int2Ty
+
+/-- `(int (*)[])&uw.a`. -/
+def uwaCast : Ast.Expr := conv (.mk (.addrOf uwa) (.mk (.pointer int2Ty) {} none) .rvalue default) (.mk (.pointer intUTy) {} none)
+
+/-- **A conversion between pointers to compatible array types keeps the
+designation** (`int [2]` and `int []`, C17 6.7.6.2p6; `samePointee`):
+a copy from `(int (*)[])&uw.a` copies `uw.a` (`addrObj`), whose bytes,
+though `uw.v`'s too, hold no volatile object of `uw.a`. -/
+theorem array_compat_designation : samePointee (.mk (.pointer int2Ty) {} none) (.mk (.pointer intUTy) {} none) = true ∧
+    addrObj uwaCast = some uwa ∧ ¬ VolTouch XU (some uwa) { blk 16 with volatile := [(0, 8)] } 0 8 := by
+  refine ⟨rfl, rfl, fun h => ?_⟩
+  rcases h with h | h
+  · cases h
+  · exact absurd h (by decide)
+
+/-! ### A member of an enumerated type -/
+
+def enumE : EnumInfo :=
+  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }
+
+def eTy : QualType := .mk (.enum 0) {} none
+def vlongTy : QualType := .mk (.int .long) { volatile := true } none
+
+/-- `union { enum E e; volatile long v; enum E ea[2]; enum E a2[2][2]; }`. -/
+def uevComp : Composite :=
+  { tag := none, isUnion := true, size := 16, align := 8, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "e", type := eTy, offset := 0, align := 4 },
+      { name := some "v", type := vlongTy, offset := 0, align := 8 },
+      { name := some "ea", type := .mk (.array eTy (.fixed 2)) {} none, offset := 0, align := 4 },
+      { name := some "a2", type := .mk (.array (.mk (.array eTy (.fixed 2)) {} none) (.fixed 2)) {} none, offset := 0,
+        align := 4 }] }
+
+def uevTy : QualType := .mk (.composite 0) {} none
+
+def unitE : Program where
+  target := "x86_64-linux"
+  composites := #[uevComp]
+  enums := #[enumE]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def XE : Ctx :=
+  ⟨{ target := T, units := [unitE] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := uevTy, align := 8, loc := default }] } }⟩
+
+/-- `(unsigned char *)&u.e`. -/
+def ucOfE : Ast.Expr :=
+  conv (.mk (.addrOf (.mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 0) eTy .lvalue default))
+    (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
+
+/-- `(unsigned char *)&u.ea[1]`. -/
+def ucOfEa1 : Ast.Expr :=
+  let ea : Ast.Expr := .mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 2) (.mk (.array eTy (.fixed 2)) {} none)
+    .lvalue default
+  let dec : Ast.Expr := .mk (.conv .arrayDecay ea false false) (.mk (.pointer eTy) {} none) .rvalue default
+  conv (.mk (.addrOf (.mk (.deref (.mk (.ptrAdd dec (idxC 1) 4 false) (.mk (.pointer eTy) {} none) .rvalue default) true)
+    eTy .lvalue default)) (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
+
+def eRowTy : QualType := .mk (.array eTy (.fixed 2)) {} none
+
+/-- `(unsigned char *)&u.a2[1][0]`. -/
+def ucOfA210 : Ast.Expr :=
+  let a2 : Ast.Expr := .mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 3)
+    (.mk (.array eRowTy (.fixed 2)) {} none) .lvalue default
+  let row : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay a2 false false) (.mk (.pointer eRowTy) {} none)
+    .rvalue default) (idxC 1) 8 false) (.mk (.pointer eRowTy) {} none) .rvalue default) true) eRowTy .lvalue default
+  let el : Ast.Expr := .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay row false false) (.mk (.pointer eTy) {} none)
+    .rvalue default) (idxC 0) 4 false) (.mk (.pointer eTy) {} none) .rvalue default) true) eTy .lvalue default
+  conv (.mk (.addrOf el) (.mk (.pointer eTy) {} none) .rvalue default) ucPtrTy
+
+theorem enum_member_designation :
+    ¬ VolTouch XE (some (.mk (.deref ucOfE true) ucharTy .lvalue default)) (blk 8) 0 1 ∧
+      ¬ VolTouch XE (some (.mk (.deref ucOfEa1 true) ucharTy .lvalue default)) (blk 8) 4 1 ∧
+      ¬ VolTouch XE (some (.mk (.deref ucOfA210 true) ucharTy .lvalue default)) (blk 16) 8 1 ∧
+      VolTouch XE (some (.mk (.deref (.mk (.ptrAdd ucOfE (idxC 5) 1 false) ucPtrTy .rvalue default) true) ucharTy
+        .lvalue default)) (blk 8) 5 1 := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide,
+    by decide, by decide⟩⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-! ### `asm` register outputs -/
+
+/-- `x` (block 0, at 16) with its four bytes volatile. -/
+def vxMem : Mem :=
+  { blocks := fun b => if b = 0 then some { SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) with volatile := [(0, 4)] }
+      else none,
+    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+def rwInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite] #[]
+
+theorem vx_resolve : vxMem.Resolve (.blk 0 0) 4 4 0 0 :=
+  .blk rfl rfl rfl (by decide) (SemTestsAsm.aligned rfl rfl (by decide))
+
+theorem vx_placed : vxMem.AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | b <;> simp [vxMem] at hb; subst hb; rfl
+
+/-- **`asm ("" : "=r"(*(int *)&x))` with `x` defined `volatile`** is
+undefined when its output is stored (`Step.asmRetVolUB`), not before: the
+block starts, a return, which stores to `x` through an `int` lvalue, is
+undefined, and a trap, which stores nothing, is not. -/
+theorem asm_vol_out_ub (log : List Event) (k : Cont) (a : Act) :
+    (∃ m', Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp SemTestsAsm.outInfo
+        #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a [] vxMem) (some (.asm SemTestsAsm.outInfo [none]))
+        (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] m')) ∧
+    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] vxMem)
+      (some (.asmRet [.mk 32 1] [] none)) .wrong ∧
+    Step SemTestsAsm.L .any log (.wait [.asm SemTestsAsm.outInfo [none] [] [] [(.blk 0 0, SemTestsAsm.intTy)] k a] vxMem)
+      none .trapped :=
+  ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl SemTestsAsm.outInfo_ok .refl vx_placed
+    (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl vx_resolve .nil)
+    (SemTestsAsm.nc_reads (by simp [asmFootprints, asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, RExpr.touched]))
+    (SemTestsAsm.disj_single _)
+    (SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.outInfo, SemTestsAsm.mkInfo])) trivial⟩,
+   .asmRetVolUB trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil) (List.mem_singleton_self _) rfl vx_resolve
+    rfl ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩,
+   .asmTrap trivial⟩
+
+/-- The register outputs of a block with one operand do not overlap. -/
+theorem asm_single_disjoint {m : Mem} {items : List AsmItem} (h : items.length = 1) : AsmOutsDisjoint T m items := by
+  intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hij hi hj
+  have hi' := (List.getElem?_eq_some_iff.1 hi).1
+  have hj' := (List.getElem?_eq_some_iff.1 hj).1
+  omega
+
+/-- **`"=r"` is not undefined before the block**: no rule makes the
+entry of `asm ("" : "=r"(*(int *)&x))`, `x` defined `volatile`, undefined
+(the block can start, `asm_vol_out_ub`; `Step.asmVolUB` is for a
+read-write output). -/
+theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp SemTestsAsm.outInfo
+      #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a [] vxMem) none .wrong := by
+  have hrs : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
+      rs = [.loc (.blk 0 0) []] := by
+    intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
+  intro h
+  cases h with
+  | asmVolUB _ hr _ hit _ hrw =>
+    obtain rfl := hrs hr
+    have hm := List.mem_of_getElem? hit
+    simp [asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hm
+    subst hm; exact absurd hrw (by decide)
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprConflictUB hp => cases hp
+  | callUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+  | asmUB _ hr _ hrm hpl _ hn =>
+    obtain rfl := hrs hr
+    have hb0 := SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl
+    exact hn ⟨_, _, _, _, _, _, _, _, _,
+      .outW (b := 0) (off := 0) rfl rfl rfl rfl rfl (.blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide)))
+        .nil,
+      SemTestsAsm.nc_reads (by simp [asmFootprints, asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, RExpr.touched]),
+      SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.outInfo, SemTestsAsm.mkInfo]), trivial⟩
+
+/-- **`"+r"` is undefined before the block**, which reads `x` first
+(`Step.asmVolUB`). -/
+theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) [])
+      (.asmOp rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a stk vxMem) none .wrong :=
+  .asmVolUB (j := 0) (rs := [.loc (.blk 0 0) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
+    (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+    (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo]))
+
+/-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)&x))`. -/
+def ovVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTestsAsm.oR .write] #[]
+
+/-- **Overlapping register outputs stay a refusal on a volatile object**:
+with both evaluated, the read-write output of the volatile `x` beside
+another output of `x` makes the block neither start nor undefined
+(`Step.asmVolUB` asks `AsmOutsDisjoint`, as `asmUB` does). -/
+theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 0 0) []) (.asmOp ovVInfo
+      #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
+      [some (.loc (.blk 0 0) []), none] 1) k a stk vxMem) none .wrong := by
+  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0) []), none].set 1 (some (.loc (.blk 0 0) [])) =
+      rs.map some → rs = [.loc (.blk 0 0) [], .loc (.blk 0 0) []] := by
+    intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
+    obtain ⟨rfl, rfl⟩ := hh; rfl
+  have hov : ∀ {m₀ : Mem}, m₀.blocks 0 = vxMem.blocks 0 →
+      ¬ AsmOutsDisjoint T m₀ (asmItems ovVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy] #[]
+        [.loc (.blk 0 0) [], .loc (.blk 0 0) []]) := by
+    intro m₀ hb0 hd
+    have hr0 : Mem.Resolve m₀ (.blk 0 0) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide))
+    have := hd 0 1 _ _ (.blk 0 0) [] (.blk 0 0) [] _ _ _ _ 0 0 0 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr0 hr0
+    simp [Chunk.size] at this; exact absurd this (by decide)
+  intro h
+  cases h with
+  | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd =>
+    obtain rfl := hrs2 hr; exact hov rfl hd
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprConflictUB hp => cases hp
+  | callUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+  | asmUB _ hr _ hrm _ hdis _ =>
+    obtain rfl := hrs2 hr
+    exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
+
+/-! ### Bit-fields -/
+
+def uintTy : QualType := .mk (.int .uint) {} none
+def bfF0 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, «signed» := false }
+
+/-- `struct sb { unsigned f : 3; volatile int v; }`. -/
+def sbComp : Composite :=
+  { tag := some "sb", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "f", type := uintTy, offset := 0, bitField := some bfF0, align := 4 },
+      { name := some "v", type := SemTestsVolatile.vintTy, offset := 4, align := 4 }] }
+
+def sbTy : QualType := .mk (.composite 0) {} none
+def sbPtrTy : QualType := .mk (.pointer sbTy) {} none
+
+def unitB : Program where
+  target := "x86_64-linux"
+  composites := #[sbComp]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def localsB : Array LocalVar :=
+  #[{ name := "s", type := sbTy, align := 4, loc := default }, { name := "p", type := sbPtrTy, align := 8, loc := default }]
+
+def XB : Ctx :=
+  ⟨{ target := T, units := [unitB] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "s" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := localsB } }⟩
+
+/-- The read of the bit-field `x.f`, `x` at block 0. -/
+def bfRead (x : Ast.Expr) : RExpr :=
+  .op (.conv .lvalue (.mk (.bitField x 0 0) uintTy .lvalue default) false false) uintTy
+    [.op (.bitField x 0 0) uintTy [.loc (.blk 0 0) []]]
+
+/-- `*p`, for `struct sb *p`: it names no object. -/
+def starP : Ast.Expr :=
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) sbPtrTy .lvalue default) false false) sbPtrTy .rvalue default)
+    false) sbTy .lvalue default
+
+/-- `s`. -/
+def varS : Ast.Expr := .mk (.var (.local "s")) sbTy .lvalue default
+
+/-- Block 0 with the volatile bytes `vol`. -/
+def memB (vol : List (Nat × Nat)) : Mem :=
+  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem bfAt0 (vol : List (Nat × Nat)) : BFAt (XB.L.comps XB.act.unit) (memB vol) 0 0 (.blk 0 0) bfF0 0 0 :=
+  ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
+
+/-- **A read of `(*p).f` for `p` pointing to a `volatile struct sb`** (all
+its bytes volatile) is undefined, by the bytes. -/
+theorem bf_vol_read_ub : RedUB XB (bfRead starP) (memB [(0, 8)]) :=
+  .volBitField rfl rfl (bfAt0 _) rfl (show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide,
+    by decide, by decide⟩)
+
+/-- **`s.f` beside the volatile member `s.v` touches nothing**: `s` is
+named, and the field is not declared `volatile` (`BFTouch`). -/
+theorem bf_member_not_touch : ¬ BFTouch XB varS 0 0 { blk 8 with volatile := [(4, 8)] } 0 1 := by
+  intro h
+  rcases h with h | h <;> cases h
+
+def vuintTy : QualType := .mk (.int .uint) { volatile := true } none
+def bfV3 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 3, width := 3, «signed» := false }
+
+/-- `struct sb2 { unsigned f : 3; volatile unsigned v : 3; }`: both fields
+in byte 0. -/
+def sb2Comp : Composite :=
+  { tag := some "sb2", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "f", type := uintTy, offset := 0, bitField := some bfF0, align := 4 },
+      { name := some "v", type := vuintTy, offset := 0, bitField := some bfV3, align := 4 }] }
+
+def XB2 : Ctx :=
+  ⟨{ target := T, units := [{ unitB with composites := #[sb2Comp] }] }, XB.act⟩
+
+/-- **`s.f` shares its byte with the volatile `s.v`, and touches
+nothing**: the access is of the field `f` (`BFTouch`, by designation),
+not of the byte; `s.v` is volatile. -/
+theorem bf_shared_byte : ¬ BFTouch XB2 varS 0 0 { blk 4 with volatile := [(0, 1)] } 0 1 ∧
+    BFTouch XB2 varS 0 1 { blk 4 with volatile := [(0, 1)] } 0 1 := by
+  refine ⟨fun h => ?_, Or.inr rfl⟩
+  rcases h with h | h <;> cases h
+
+/-! ### `va_list` -/
+
+/-- `ap` (block 0) with its 24 bytes volatile. -/
+def vapMem : Mem :=
+  { blocks := fun b => if b = 0 then some { SemTestsVarargs.blkOf 24 8 16 with volatile := [(0, 24)] } else none,
+    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **`va_start(*(va_list *)&ap, n)` for `volatile va_list ap`** writes
+the structure through a non-volatile lvalue, and is undefined
+(`RedUB.volVa`, by the bytes: the operand names no object here); so are
+a `va_copy` from it, a `va_arg` and a `va_end` on it, and a `va_copy` of
+an ordinary list into it. -/
+theorem va_vol_ub : RedUB SemTestsVarargs.X (SemTestsVarargs.startR SemTestsVarargs.ap) vapMem ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR (.blk 1 0) SemTestsVarargs.ap) vapMem ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy SemTestsVarargs.ap) vapMem ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.endR SemTestsVarargs.ap) vapMem ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.copyR SemTestsVarargs.ap (.blk 1 0)) vapMem := by
+  have hr : vapMem.Resolve (vapMem.norm SemTestsVarargs.ap) vaListSize 8 0 0 :=
+    SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+  have hv : VolHit [(0, 24)] 0 vaListSize := ⟨by decide, (0, 24), List.mem_singleton_self _, by decide, by decide, by decide⟩
+  exact ⟨.volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_cons_of_mem _ (List.mem_singleton_self _)) hr rfl hv,
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
+    .volVa (a := some SemTestsVarargs.apE) List.mem_cons_self hr rfl hv⟩
+
+/-! ### Whole structures and unions -/
+
+/-- A 24-byte object whose first 16 bytes are volatile: a `volatile
+struct pt` read through `struct pt`. -/
+def vAggMem : Mem :=
+  SemTests.mem1 { SemTestsStructAbi.objWith 24 (.object true) (.int 7) with volatile := [(0, 16)] }
+
+theorem vAgg_resolve : vAggMem.Resolve (vAggMem.norm (.blk 0 0)) 16 8 0 0 :=
+  .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of vAggMem 0 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))
+
+/-- **A whole read or assignment of a structure through a non-volatile
+lvalue of a volatile object is undefined** (`RedUB.volAgg`; the lvalue
+names nothing here, so by the bytes): `s = *(struct pt *)&vs` and
+`*(struct pt *)&vs = t`. -/
+theorem agg_vol_ub :
+    RedUB SemTestsStructAbi.X (.op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false)
+      SemTestsStructs.ptTy [.loc (.blk 0 0) []]) vAggMem ∧
+    RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy)
+      (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
+      [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
+  have hv : VolHit [(0, 16)] 0 16 := ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩
+  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve rfl hv,
+    .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve rfl hv⟩
+
+end VerifiedCC.C.SemTestsVolCases

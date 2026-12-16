@@ -41,7 +41,7 @@ def ret0 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 0⟩)
 
 /-- A one-block function returning `int`, with one 8-byte slot. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8 }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/

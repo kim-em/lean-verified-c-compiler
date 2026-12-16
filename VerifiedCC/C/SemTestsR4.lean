@@ -463,7 +463,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
   refine .allocBad (.inr (.inr fun blk hblk hv => ?_))
   have hsz : blk.size = n := by
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
-  have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by
+  have hb' : (m.alloc n 1 [] (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
 
@@ -481,7 +481,7 @@ def areaSpec : EnvSpec := { imageArea := fun x => (16 ≤ x ∧ x < 20) ∨ (409
 it, the object at `a₀` and the allocation at `a₁`. -/
 theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
-    Mem.Consistent (unrevUnitObj.alloc n 1 (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) := by
+    Mem.Consistent (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
     simp [unrevUnitObj, mem1, Mem.alloc, Mem.update] at hc⟩
   · by_cases e1 : b = 1
@@ -495,14 +495,14 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
           Option.some.injEq] at hb; subst hb
         exact ⟨h₀, h₀', h₀'', fun _ h => by cases h⟩
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
-  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
+  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
       fun c blk h => by
         by_cases e1 : c = 1
         · exact .inr e1
         · by_cases e0 : c = 0
           · exact .inl e0
           · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at h
-    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk →
+    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks c = some blk →
         blk.size = if c = 0 then 4 else n := fun c blk h => by
       rcases hb₀ c blk h with rfl | rfl
       · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,

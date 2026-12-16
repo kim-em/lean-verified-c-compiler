@@ -235,12 +235,12 @@ theorem str_links : LX.WF := by
 /-- `p`'s block: a writable pointer object holding the literal's address. -/
 def bP : Block :=
   { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit }
+    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
 
 /-- The literal's block, read-only. -/
 def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
-    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
+    addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
 def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -278,13 +278,13 @@ theorem str_startup_witness : InitMem LS mS := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl), rfl, rfl, rfl⟩
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mS.next = 2 := rfl
@@ -391,13 +391,13 @@ theorem str_exported_witness : InitMem LX mX := by
     match b, h with
     | 0, h =>
       cases h
-      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl), rfl, rfl, rfl⟩
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl) rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hst] at h
     match i, h with
     | 0, h =>
       cases h
-      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [hs, hst] at h₁
     have : mX.next = 2 := rfl
@@ -454,7 +454,7 @@ def LD : Linked := { target := T, units := [unitD] }
 /-- The literal `"x"`, unrevealed. -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
+    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
 def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -626,7 +626,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
 /-- An automatic object of 8 bytes at block 0, indeterminate. -/
 def blkL : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none }
+    died := none, volatile := [] }
 
 def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -742,7 +742,7 @@ def LC : Linked := { target := T, units := [{ unitS .internal with composites :=
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none }
+    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
 
 def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 

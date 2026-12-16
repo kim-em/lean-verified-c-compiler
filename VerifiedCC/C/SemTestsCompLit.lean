@@ -1069,7 +1069,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
-def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 (localKind intTy)).1
+def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 [] (localKind intTy)).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
 next iteration's entry into the body can place the literal's object, it
@@ -1224,7 +1224,7 @@ theorem stmt_expr_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
   .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 (localKind intTy)).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
@@ -1309,7 +1309,7 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
   all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
-    (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
+    (try simp [RedInSlice, VolRMWRedex, NullptrRedex, accessed, bfAccessed, vaAccessed] at *)
   all_goals simp_all [vLval, volIntTy, Expr.ty, QualType.quals]
 
 /-- An lvalue result whose pointer is still ambiguous between the end
@@ -1338,7 +1338,7 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
   all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
-    (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
+    (try simp [RedInSlice, VolRMWRedex, NullptrRedex, accessed, bfAccessed, vaAccessed] at *)
 
 /-- A statement expression with no value (the frontend's VLA bound,
 `(({ __vla_bound.0 = n; }), rest)`): after its statements it is `void`,

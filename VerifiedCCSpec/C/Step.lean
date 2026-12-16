@@ -482,15 +482,16 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). A `const` object's block is read-only (`localKind`); its
-alignment is `localAlign`'s. -/
+spike's rule). A `const` object's block is read-only (`localKind`), and
+records the bytes of its volatile-qualified subobjects (`volRanges`,
+`Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2)
-        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -534,17 +535,17 @@ def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
 them (C11 6.9.1p10: each parameter is an automatic object, assigned the
 value of its argument on entry, `entryVal`; the assignment initialises
 it, so a `const` parameter, read-only afterwards, `localKind`, is
-assigned too). -/
+assigned too; a `volatile` one's bytes are volatile, `volRanges`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
-      (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
-        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
+        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
   floating type its argument is passed as: a K&R `float` parameter, whose
   argument is a `double` (promoted by a call without a prototype,
@@ -559,14 +560,14 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   dialect has the default environment (docs/PROFILE.md). -/
   | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
       p.incoming.ty = .float fk₁ → p.var.type.ty = .float fk₂ → fk₁ ≠ fk₂ →
       fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
-      (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
-        v' (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
+        v' (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
   /-- A structure or union parameter (milestone 4, the ABI step): its
   object holds the argument's bytes, its padding bytes taking unspecified
   values (`PadStore`, 6.2.6.1p6; `Mem.InitAgg`). The parameter is
@@ -578,12 +579,12 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   | consAgg {a m p ps c bs ws vs n m₂ a' m' bs'} : p.var.type.ty = .composite c →
       ¬ VolIn (L.comps a.unit) p.var.type →
       objSize L.target (L.comps a.unit) p.var.type.ty = some n → 0 < n →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
       PadStore L.target (L.comps a.unit) p.var.type.ty bs ws →
-      (m.alloc n p.var.align (localKind p.var.type)).1.InitAgg n p.var.align
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0) ws (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs' →
-      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs')
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.InitAgg n p.var.align
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0) ws (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs' →
+      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs')
 
 /-- Every structure or union type among `ts` has a known padding layout
 (`LaidOut`, with the unit's table `cs`). A value of a structure or union
@@ -898,16 +899,16 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
         some (lay, osz) →
-      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1 pl) →
       L.target.vaList = .sysvX86_64 →
       CallStep log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
-          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)
-          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2, gp,
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2, gp,
               vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
-          (((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
-            ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2 lay))
+          (((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1.vaInstall (m'.alloc vaRegSaveSize 16 []).2
+            ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
@@ -1886,6 +1887,41 @@ inductive Step : State → Option Event → State → Prop
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) m₁ rt.ty r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
+  -- Milestone 4, volatile.
+  /-- A read-write register output of an `asm` statement through a
+  non-volatile lvalue that touches an object defined `volatile`
+  (`VolTouch`, as `RedUB.volObj` judges an access): `"+r"(*(int *)&v)`
+  for `volatile int v`. The semantics reads it before the block
+  (`AsmArgs.outRW`), as an ordinary lvalue of its type, so the program
+  accesses the object through a non-volatile lvalue (C17 6.7.3p6):
+  undefined once every operand is evaluated, at the bytes the read would
+  touch (`Mem.Resolve`, as `asmEnter`'s `AsmArgs` resolves them), whether
+  or not the block could start, when the register outputs do not overlap
+  (`AsmOutsDisjoint`; overlapping ones are a refusal, as for `asmUB`). A
+  write-only one (`"=r"`) is only stored
+  to after the block (`asmRetVolUB`); a memory operand is accessed by the
+  block itself, not by the program's C code. -/
+  | asmVolUB {r fp info outs ins res i k a stk m rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
+      res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
+      it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
+      accessOf L.target it.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      VolTouch ⟨L, a⟩ (some e) blk off c.size → AsmOutsDisjoint L.target m (asmItems info outs ins rs) →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- The block ends as `asmRet` would end it, and a register output's
+  store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
+  touches an object defined `volatile`: `"=r"(*(int *)&v)` for `volatile
+  int v` stores through a non-volatile lvalue (C17 6.7.3p6), undefined
+  after the block's end; a block that never ends stores nothing. The
+  destinations keep no lvalue, so this is judged by the bytes
+  (`VolHit`): an output `u.i` of `union { volatile int v; int i; } u`
+  is undefined here, though `VolTouch` by designation finds no volatile
+  object (stricter than C17; the compiler's intake refuses every `asm`
+  statement, docs/C-SEMANTICS.md, *Inline assembly*). -/
+  | asmRetVolUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs p ty c al b off blk} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target (L.comps a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (p, ty) ∈ ds → accessOf L.target ty = some (c, al) →
+      m₂.Resolve (m₂.norm p) c.size al b off → m₂.blocks b = some blk → VolHit blk.volatile off c.size →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
 
 end Semantics
 

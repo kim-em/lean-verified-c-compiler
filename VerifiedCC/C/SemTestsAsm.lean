@@ -47,7 +47,7 @@ def intBytes (v : Nat) : Nat → AByte := fun i => if i < 4 then .int ((BitVec.o
 def blkAt (addr : Nat) (contents : Nat → AByte) (shared : Bool := false) (alive : Bool := true)
     (kind : BlockKind := .object true) : Block :=
   { size := 4, align := 4, contents, alive, addr := some addr, exposed := shared, born := 0,
-    died := if alive then none else some 0, shared, kind, owner := .unit }
+    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [] }
 
 /-- `x` (block 0), `y` (block 1), `g` (block 2, shared). `x` may be dead
 or read-only for the undefined cases. -/
@@ -56,6 +56,16 @@ def mem (xAlive : Bool := true) (xKind : BlockKind := .object true) : Mem :=
       else if b = 1 then some (blkAt 32 (intBytes 5))
       else if b = 2 then some (blkAt 48 (intBytes 0) true) else none,
     next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- No block of `mem` holds a volatile byte, and an operand `lv t` names
+no object of `L` (no unit): no access touches a volatile object
+(`Step.asmVolUB`). -/
+theorem lv_no_touch {a : Act} {t : QualType} {x : Bool} {kd : BlockKind} {b : BlockId} {blk : Block} {off n : Nat}
+    (hb : (mem x kd).blocks b = some blk) : ¬ VolTouch ⟨L, a⟩ (some (lv t)) blk off n := by
+  intro hv
+  have hv' : VolHit blk.volatile off n := hv
+  have h0 : blk.volatile = [] := by rcases b with _ | _ | _ | b <;> simp [mem] at hb <;> (subst hb; rfl)
+  rw [h0] at hv'; obtain ⟨-, r, hr, -⟩ := hv'; simp at hr
 
 /-- Constraints and operands. -/
 def cR : AsmConstraint := { places := [.reg .r] }
@@ -279,6 +289,7 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
   cases h with
   | asmRet _ _ hv => exact (hno _ _ _ _ hv).elim
   | asmStoreUB _ _ hv => exact (hno _ _ _ _ hv).elim
+  | asmRetVolUB _ _ hv => exact (hno _ _ _ _ hv).elim
   | asmBad => rfl
   | envBad h => exact h.elim
 
@@ -445,9 +456,12 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.2.2 (by decide)
   cases h with
+  | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
+    have he' := Array.mem_of_getElem? he
+    simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -849,9 +863,12 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
+  | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
+    have he' := Array.mem_of_getElem? he
+    simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -910,8 +927,11 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
+  | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
+    have he' := Array.mem_of_getElem? he
+    simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
@@ -1377,8 +1397,11 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
+    have he' := Array.mem_of_getElem? he
+    simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
@@ -1676,9 +1699,12 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
+  | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ =>
+    have he' := Array.mem_of_getElem? he
+    simp at he' <;> first | (subst he'; exact lv_no_touch hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hb hv)
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -1764,6 +1790,7 @@ theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : 
   · cases h with
     | asmRet h => exact h.elim
     | asmStoreUB h => exact h.elim
+    | asmRetVolUB h => exact h.elim
     | asmBad | envBad => rfl
   · cases h with
     | asmStep h => exact h.elim

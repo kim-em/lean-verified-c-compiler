@@ -52,11 +52,11 @@ def incB : Cfg.Block :=
 
 def incF : Cfg.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
 
 def incMx : Mx.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(.b32, paramReg 0)], entry := 1,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(.b32, paramReg 0)], entry := 1,
     blocks := [
       (1, { params := [],
             body := [.mov .b32 (tempReg (ti 0)) (.imm 0), .mov .b32 (tempReg (ti 1)) (.imm 0),
@@ -189,7 +189,7 @@ def allB : Cfg.Block :=
 
 def allF : Cfg.Func :=
   { name := { name := "all" }, sig := { params := [.cint, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 4, align := 4 }, { id := 2, size := 8, align := 8 }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }, { id := 2, size := 8, align := 8, volatile := [] }],
     params := [(0, .cint), (2, .ptr)], entry := 1,
     blocks := [(0, allB), (1, { params := [], body := [], term := .jump ⟨0, [⟨.cint, .temp (ti 1)⟩]⟩ }),
       (2, { params := [], body := [], term := .ret (some ⟨.cint, .temp (ti 1)⟩) }),
