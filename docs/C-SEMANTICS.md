@@ -1370,15 +1370,20 @@ the operands of a byte swap, a bit count, an overflow-checking builtin or
 `Red.memcpy`, `Red.memcpyZero`, *Builtins*). Those settled by a call are
 marked so (`byCall`, `Footprint.settleCall`), which only the read of a
 compound assignment looks at (below). A call's return also marks, as
-settled by it, the first operand of every sequenced operator on the path
-from the root of the full expression to the call (`PlugRet`, in
-`Step.retInternal` and `Step.extRet`). The call is evaluated in the
-operator's remaining operand, after the sequence point that follows the
-first operand, so the first operand's accesses come before the execution
-of the call's body (5.1.2.3p3: sequenced before is transitive), as the
-call's own arguments' do. An operand of an unsequenced node on the path
-is not marked. It is not ordered with the call: in `x += (x = 3) + f()`
-the store to `x` may come after the call.
+settled by it, the evaluated first operand of every sequenced operator
+on the path from the root of the full expression to the call whose
+remaining operand is running (a `.seqd`; `PlugRet`, in
+`Step.retInternal` and `Step.extRet`). The call is evaluated in that
+remaining operand, after the sequence point that follows the first
+operand, so the first operand's accesses come before the execution of
+the call's body (5.1.2.3p3: sequenced before is transitive), as the
+call's own arguments' do. A sequenced operator whose first operand is
+still running, with the call in it (the outer comma of
+`((x = 3, f()), 0)`), has nothing to mark yet. An operand of an
+unsequenced node on the path is not marked either. It is only
+indeterminately sequenced with the call's body (6.5.2.2p10), not
+sequenced before it: in `x += (x = 3) + f()` the store to `x` may come
+after the call.
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -3312,15 +3317,17 @@ checked for compatibility (*Type compatibility*).
   and its `sub` and `mul` forms (`Red.overflow`), and
   `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
   `Red.memcpyZero` for `n` zero), with `&&`, `||` or `?:` in place of the
-  outer comma too. C17 defines them, because the builtins are sequenced as calls
-  are (*Builtins*): the sequence point orders the write before the
-  builtin (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound
-  assignment comes after it (6.5.16.2p3), so its read sees the write. A
+  outer comma too. They are defined under the profile's reading of GCC's
+  builtins as functions, so sequenced as calls are (*Builtins*; C17 does
+  not define these spellings). By C17's sequencing rules applied to that
+  reading, the sequence point orders the write before the builtin
+  (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound assignment
+  comes after it (6.5.2.2p10, 6.5.16.2p3), so its read sees the write. A
   builtin's value fills its position by `Plug` (`Step.exprStep`), not
   `PlugRet` as a call's return does. So the first operands of the
   sequenced operators on the path to the builtin are not marked, and
-  `CompoundNoConflict` does not exempt the write (`builtin_after_seq_pinned`,
-  `popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
+  `CompoundNoConflict` does not exempt the write
+  (`popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
   `memcpy_after_seq_ub_pinned`). The intake accepts these programs, and
   lean-cc compiles them as GCC does, so this is a spurious undefined
   behaviour. The theorems still constrain the trace up to it, but not the
