@@ -351,8 +351,17 @@ anyway; section 5.3 and 7.2 give the argument.
    frontend both make it a relaxed store (3.2). Reading it as one finds
    fewer races than C17, so it is more defined, and it restricts only
    the compiler, which compiles it as a relaxed store anyway. A program
-   that races with its own initialisation is then defined, its loads
-   reading the initial value or the stored one. Treating it as a
+   that races with its own initialisation then has no data race, its
+   loads reading the stored value or the entry before it. That removes
+   the race, not every undefined case: for an automatic atomic without
+   an initialiser the entry before it is the implicit one, holding
+   indeterminate bytes, and a load that reads it fails to decode (2.6,
+   3.2), as any read of an indeterminate atomic does. Regressions keep
+   the two apart: with a static object the racing load is defined,
+   reading 0 or the stored value; with an automatic object without an
+   initialiser the schedule in which the load reads the stored value is
+   defined, and the one in which it reads the implicit entry goes
+   `wrong` through decoding, not through a race. Treating it as a
    non-atomic store instead is decision D13 (b), which needs R10.
 13. **`libatomic` operations on an object whose placement mixes paths
    are undefined (restriction).** An object inside an aligned 16-byte
@@ -500,6 +509,18 @@ anyway; section 5.3 and 7.2 give the argument.
    are unaffected, since their locals have already ended in C17 too. A
    test passes a pointer to a local through TSS, calls `thrd_exit`, and
    expects `wrong`.
+22. **A stream's lock orders memory as a mutex does (strengthening).**
+   7.21.2p7–8 gives each stream a lock that prevents races on the
+   stream and restricts the interleaving of operations on it, but no
+   synchronises-with edge from one holder's release to the next
+   acquisition. The pinned glibc's lock (`lock cmpxchg` to take it,
+   `xchg` to release it) gives one, and the stream functions' contracts
+   follow it with a channel on the stream (2.2), so a plain write
+   before one thread's nonempty `fwrite` and a read after another
+   thread's later operation on the same stream do not race. It binds
+   only the runtime, which provides it. It is outside the C17
+   corollary (6.2). A test makes that pair and expects no race, and
+   the existing empty-`fwrite` test still expects one.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1061,7 +1082,27 @@ The contracts use them like this:
   reuses a subrange and leaves that release out. A `realloc` both
   releases the old region and acquires the new one, in place or not. A
   litmus test reuses a subrange of a freed region at a different base
-  address (3.7).
+  address (3.7). **The allocation contracts also check alignment**:
+  `EnvOps.alloc` creates blocks with alignment 1, while 7.22.3p1
+  makes a successful result suitably aligned for any object with a
+  fundamental alignment, so the contracts of `malloc`, `calloc` and
+  `realloc` (whether it moves or not) require a returned base that is
+  a multiple of `_Alignof(max_align_t)` (16 on the profile), and that of
+  `aligned_alloc` one that is also a multiple of its `alignment`
+  argument; a misaligned result is the environment's violation, which
+  a negative contract test checks. **The deallocation arguments are
+  the program's obligation**: 7.22.3.3p2 and 7.22.3.5p3 make `free` and
+  `realloc` of a pointer that is not null and was not returned by a
+  memory management function, or whose space was already deallocated,
+  undefined. The contracts check the argument before their operation
+  list, against the live allocations they returned: `free(NULL)` is a
+  no-op with no release, an argument that is neither null nor the base
+  of a live allocated block is `wrong` (the program's UB, not
+  `Mem.EnvBadOps.freeBad`, which charges a bad operation of the
+  environment's own), and only a valid argument reaches the lifetime
+  end and the release. Tests: `free(p + 1)`, a double `free`, and a
+  `realloc` of a freed pointer go `wrong`, and `free(NULL)` performs no
+  `syncRel`.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
   new object shall be the same as that of the old object prior to
@@ -1716,7 +1757,11 @@ gives:
   of `*p` on another race;
 - **stream locks.** Each stream has a reentrant lock that every
   function that reads, writes, positions or queries the position of the
-  stream takes while it accesses it (7.21.2p7–8). So the contract
+  stream takes while it accesses it (7.21.2p7–8). The pinned glibc's
+  lock is a lock word taken with `lock cmpxchg` and released with
+  `xchg`, so a release and the next acquisition order the threads'
+  other memory too, which C17 does not promise (strengthening 1.2.22,
+  outside the C17 corollary, 6.2). So the contract
   of each such function performs `syncAcq` on the stream's `obj` key
   (all its releases so far) before its accesses and `syncRel` after
   them, **on the paths that take the lock**. The pinned `fwrite`
@@ -1818,7 +1863,14 @@ The theorem is therefore stated for executions whose every channel
 acquire carries a witness: the release and the acquire are performed
 by contracts of C4c for C17 library functions, and the pair is one of
 the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
-7.26.2.1p2, 7.22.3p2, 7.21.2p7–8). **`spawn` needs the same witness**,
+7.26.2.1p2, 7.22.3p2). **The stream channel is not among them**:
+7.21.2p7–8 requires the stream lock to prevent races on the stream
+and to restrict the interleaving of stream operations, but does not
+say that releasing it synchronises with its next acquisition, as
+7.26.4 says of mutexes. The channel is a pinned-runtime guarantee
+(strengthening 1.2.22), kept by `ConcRefines`; in the C17 corollary a
+stream-channel acquire has no witness, so executions whose ordering
+of a conflict relies on one are outside it. **`spawn` needs the same witness**,
 since it copies the creator's snapshot into the child (2.2): it must be
 performed by C4c's `thrd_create` (or, under D10, `pthread_create`)
 contract, which is C17's thread-start edge (7.26.5.1p2). A `spawn` by a
@@ -2282,23 +2334,37 @@ below). The label `acc : AtomicAcc` is one of:
   (`some v` for a load, an RMW, an exchange and either outcome of a
   compare-exchange) and the value written (`some v` for a store, an RMW,
   an exchange and a successful compare-exchange);
-- `casOk o blk off size old new eblk eoff`: a successful
-  compare-exchange (the atomics PR at `c8314473`): the ordinary read of
-  `*expected` at `(eblk, eoff)`, then the atomic RMW of
-  `(blk, off, size)` with the success order `o`, reading `old` and
-  writing `new`;
-- `casFail o blk off size v eblk eoff`: a failed compare-exchange, in
-  one sequential step (the atomics PR at `a67d3e7d`), whose accesses are,
-  **in this order**: the ordinary read of `*expected` at `(eblk, eoff)`,
-  the atomic read of `(blk, off, size)` with failure order `o`, which
-  found `v`, and the ordinary write of `v` back to `*expected`
-  (7.17.7.4p3). A failure acquire orders the write-back but not the
-  earlier read of `*expected`;
+- `casOk o blk off size old new eblk eoff expected`: a successful
+  compare-exchange: the atomic RMW of `(blk, off, size)` with the
+  success order `o`, reading `old` and writing `new`, and the ordinary
+  read of `*expected` at `(eblk, eoff)`, which read `expected`;
+- `casFail o blk off size v eblk eoff expected`: a failed
+  compare-exchange, in one sequential step: the atomic read of
+  `(blk, off, size)` with failure order `o`, which found `v`, the
+  ordinary read of `*expected`, which read `expected`, and the
+  ordinary write of `v` back to `*expected` (7.17.7.4p3).
+
+  The sequential rules (`origin/sem-atomics` at `ddb75648`) make the
+  atomic read first and the `*expected` read after it, on both paths,
+  and their docstrings note that with one thread the order of the two
+  reads is not observable and C17 does not fix it. **The concurrent
+  machine fixes its own order, as a concurrency-layer rule** (below):
+  on the inline and exact-width paths the `*expected` read comes first,
+  checked with the pre-step clock, as GCC's `mov` of `*expected` comes
+  before the `lock cmpxchg`; on the `libatomic` lock path the atomic
+  read comes first (5.4). A failure acquire therefore orders the
+  write-back, and on the lock path the `*expected` read, but on the
+  other paths not the earlier read of `*expected`. The atomics branch
+  need not change: the concurrency layer proves a lemma that
+  `AtomicStep`'s memory transition equals that of the reordered list
+  (the two reads write nothing, so they commute), and the journal-split
+  proof (4.1, below) uses the reordered list;
 - `fence o`;
 - `signalFence o`.
 
 The concurrent machine refines `Step.atomic` by reading the label.
-- `casOk` is split into its two accesses, in one machine step: the
+- `casOk` is split into its two accesses, in one machine step, in the
+  concurrency layer's order, not the sequential rule's (above): the
   ordinary read of `*expected`, race-checked with `t`'s clock before the
   step, then the atomic RMW, with its acquire, if any, joined before its
   head is taken (3.3).
@@ -2325,7 +2391,9 @@ The concurrent machine refines `Step.atomic` by reading the label.
   signal fence does nothing.
 
 So the concurrent machine's atomic rules are one rule per label shape,
-over `Step.atomic` taken unchanged. This replaces requirements R1
+over `Step.atomic` taken unchanged; only the order in which the machine
+makes a compare-exchange's accesses is its own (the commuting lemma
+above). This replaces requirements R1
 and R4 of the first draft, and makes milestone 10 simpler: no atomic
 access has to be found in a journal. The history stores the entry's
 bytes (`List AByte`, with pointer fragments). A label's value is the
@@ -2417,9 +2485,10 @@ choices:
 - **R1 and R4** (one step per operation, fences their own rules): each
   atomic operation and each fence is one `AtomicStep`, not a `Red`
   constructor (4.1). A failed compare-exchange is one step with
-  the label `casFail` (since `a67d3e7d`; an earlier version had a
-  separate `writeBack` step): the non-atomic read of `expected`, the
-  atomic read, and the non-atomic store of `expected` after it, as
+  the label `casFail` (an earlier version had a separate `writeBack`
+  step): the atomic read, the non-atomic read of `expected`, and the
+  non-atomic store of `expected` after them (the concurrent machine's
+  order of the two reads is its own, 4.1), as
   7.17.7.4p3 describes the update of `expected`. The concurrent machine splits the
   label into its accesses (4.1).
 - **R6** (`consume`): the labels record `consume` as `acquire` (1.2.1).
@@ -2813,7 +2882,23 @@ Steps:
     on the bench. On it, `__atomic_load_16` is a plain `vmovdqa`
     with no drain, indivisible by that premise (5.4), and the
     read-modify-writes and compare-exchanges are `lock cmpxchg16b`,
-    which drains. **`__atomic_store_16` is `vmovdqa` followed by
+    which drains. **The 16-byte exchange and RMWs are loops, modeled
+    path-exactly as the partial-word ones are.** The pinned
+    `__atomic_exchange_16` (CPU-selected at `0x42f0`, or `0x4a10`
+    without AVX) is a `lock orq` (a drain), two 8-byte loads of the
+    object that sample it, then `lock cmpxchg16b` with the sample as
+    expected value, retrying with the value a failed attempt returned,
+    and a trailing `lock orq` (a drain). Its list is `drain`, an
+    `aobserve` for the sample (no clock effect, like the partial-word
+    snapshot; the two loads may tear, which only makes the attempt
+    fail), each failed attempt as no source step (it writes nothing,
+    and its read is covered by the successful one), the successful
+    attempt as the `armw` with the exchange's order, and `drain`; the
+    generic wrapper's write of `*ret` follows, buffered (`writeRep`),
+    as for the exact-width exchange. A contended test has a peer
+    change the object between the sample and the attempt, and checks
+    that the exchange returns the value its successful attempt
+    replaced, not the sample. **`__atomic_store_16` is `vmovdqa` followed by
     `mfence`.** The store can reach memory before the fence executes,
     so it is not a locked instruction. The model appends the write to
     the buffer and then drains the buffer, both within the helper's
@@ -2854,9 +2939,12 @@ Steps:
     (the environment maps and protects whole pages, as `mmap` and
     `mprotect` do), recorded in `docs/TRUST.md` with the kernel
     premises; an aligned word of at most 16 bytes never crosses a page,
-    so it has its object's permissions. A test checks that a layout
-    with a mapped three-byte object and an unmapped fourth byte of its
-    word is rejected by the invariant.
+    so it has its object's permissions. The invariant holds initially
+    by the statements' premise `Tso.PageMapped s₀` (6.2) and is
+    preserved by the environment operations. A test checks that an
+    initial state that satisfies `Open.LinkLoaded` with a mapped
+    three-byte object and an unmapped fourth byte of its word does not
+    satisfy `Tso.PageMapped`, so the statements' premises exclude it.
     **The supported placements are decided by containment, not by
     size** (restriction 1.2.13). An object is supported when every
     operation on it takes one indivisible family of paths: (i) it lies
@@ -3196,7 +3284,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
       Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls)
@@ -3206,7 +3294,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3223,7 +3311,7 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3334,6 +3422,17 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
+**`Tso.PageMapped s₀`** establishes 5.2's page-granularity invariant
+at the start: every 4096-byte page of the address space is either
+wholly unmapped in `s₀` or wholly mapped with one set of permissions.
+`Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
+only the bytes of each linked piece, so a mapped three-byte object can
+sit in a word whose fourth byte is unmapped, where a partial-word
+helper would fault on a defined access. The target's `alloc`, `free`
+and `mprotect`-like environment operations preserve it (5.2). It is a
+loader assumption (the kernel maps whole pages), listed in
+`docs/TRUST.md` with `Open.LinkLoaded`.
+
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`), so
 a contract written for one thread is used unchanged when no thread is
@@ -3360,12 +3459,12 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`: the operand in **bytes**, unscaled, 1.2.16) | `lock xaddq`/`lock addq` with the operand as given | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator on a floating or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, **including an integer object with a floating operand**, and any operator on a `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop. The row is chosen by the computation type, not the object's type: with `_Atomic int x = -1`, `x += 0.5` computes `-0.5` in `double` and stores its conversion, `0`, where converting the operand first and using `xadd` would leave `-1`; GCC 11.5.0 `-O2` emits `cvtsi2sd`, `cvttsd2si` and a `lock cmpxchg` loop (observed), and a regression checks both the stored value and the expression's value, `0`. For a floating computation type **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
@@ -3725,7 +3824,8 @@ each one costs, the recommendation, and where the document argues it.
   the generic exchange are undefined, `thrd_exit` ending the
   thread's automatic objects before its TSS destructors, and a
   test-and-set of an uninitialised automatic `atomic_flag` is
-  undefined. Each strengthening defines more than C17 and binds only
+  undefined. A further strengthening binds the runtime instead: a
+  stream's lock orders memory as a mutex does (1.2.22). Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
   (a) Accept all of them.
@@ -3734,7 +3834,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–21).
+  *Recommended: (a).* Section 1.2 (items 1–22).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
