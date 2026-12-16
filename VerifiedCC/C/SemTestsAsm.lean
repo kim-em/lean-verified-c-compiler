@@ -87,6 +87,11 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 theorem resolveX : (mem).Resolve (.blk 0 0) 4 4 0 0 := .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 theorem resolveY : (mem).Resolve (.blk 1 0) 4 4 1 0 := .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 
+/-- Every block of `mem` is placed. -/
+theorem mem_placed (x : Bool) (kd : BlockKind) : (mem x kd).AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | _ | _ | b <;> simp [mem] at hb <;> (subst hb; rfl)
+
 theorem bytesX : Mem.getBytes (blkAt 16 (intBytes 7)) 0 (Chunk.int 4 true).size =
     ([7, 0, 0, 0] : List (BitVec 8)).map .int := by decide
 
@@ -389,7 +394,7 @@ undefined when the block would start. -/
 theorem asm_dead_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a stk (mem false))
       none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl (disj_one (by decide)) ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl (mem_placed _ _) (disj_one (by decide)) ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW _ _ hres _ _ hr =>
@@ -414,7 +419,7 @@ theorem inInfo_ok (v : Val) : AsmItemsOK T #[] (asmItems inInfo #[] #[rv intTy] 
 (restriction 2, as for an argument). -/
 theorem asm_indet_input_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.val .undef []) (.asmOp inInfo #[] #[rv intTy] [none] 0) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.val .undef []]) rfl rfl (inInfo_ok _) .refl (disj_one (by decide)) ?_
+  refine .asmUB (rs := [.val .undef []]) rfl rfl (inInfo_ok _) .refl (mem_placed _ _) (disj_one (by decide)) ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW h => exact absurd h (by decide)
@@ -433,12 +438,12 @@ def neverSpec : EnvSpec := { asm := fun _ => { pre := fun _ _ _ => False } }
 behaviour of the units, also with operands that could be passed. -/
 theorem asm_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L neverSpec log (.expr (.val (.int 5) []) (.asmOp inInfo #[] #[rv intTy] [none] 0) k a stk mem) none .wrong :=
-  .asmUB (rs := [.val (.int 5) []]) rfl rfl (inInfo_ok _) .refl (disj_one (by decide)) fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, h⟩ => h
+  .asmUB (rs := [.val (.int 5) []]) rfl rfl (inInfo_ok _) .refl (mem_placed _ _) (disj_one (by decide)) fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, h⟩ => h
 
 /-- **The same block without operands**: undefined at once. -/
 theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L neverSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk mem) none .wrong :=
-  .asmS0UB rfl .refl fun ⟨_, _, h⟩ => h
+  .asmS0UB rfl .refl (mem_placed _ _) fun ⟨_, _, h⟩ => h
 
 /-- `asm ("" : "=m"(x))`. -/
 def memOutInfo : AsmInfo := mkInfo #[oM] #[]
@@ -448,7 +453,7 @@ def memOutInfo : AsmInfo := mkInfo #[oM] #[]
 theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memOutInfo #[lv intTy] #[] [none] 0) k a stk
       (mem true (.object false))) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl ?_ .refl (disj_one (by decide)) ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl ?_ .refl (mem_placed _ _) (disj_one (by decide)) ?_
   · intro it hit
     simp [asmItems, memOutInfo, mkInfo, oM] at hit
     subst hit
@@ -468,7 +473,7 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
 theorem asm_readonly_reg_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a stk
       (mem true (.object false))) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl (disj_one (by decide)) ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl (mem_placed _ _) (disj_one (by decide)) ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW _ _ hres _ _ hr hb hw =>
@@ -486,7 +491,7 @@ writing `x` unsequenced with the block's read of it. -/
 theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false⟩])
       (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (disj_one (by decide)) ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _) (disj_one (by decide)) ?_
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
     cases ha with
     | outW _ h => exact absurd h (by decide)
@@ -716,7 +721,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     | outMem _ h => exact absurd h (by decide)
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
-  | asmUB _ hrs _ hrm hdis _ =>
+  | asmUB _ hrs _ hrm _ hdis _ =>
     obtain rfl := hrs2 hrs
     have hb0 := revealMore_keep hrm (b := 0) rfl rfl
     have hr0 : Mem.Resolve _ (.blk 0 0) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (aligned hb0 rfl (by decide))
@@ -865,6 +870,14 @@ theorem pmem_valid : pmem.ValidAddr 0 { blkAt 0 (intBytes 0) with addr := none }
       · cases hb
     · simp only [pmem] at hb hb'; split at hb <;> split at hb' <;> simp_all
 
+/-- Once `z` is at `0x1008`, every block of `pmem` is placed. -/
+theorem pmem_placed : (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 }).AllPlaced := by
+  intro b blk hb _
+  simp only [Mem.update, pmem] at hb
+  by_cases h0 : b = 0
+  · simp only [h0, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+  · simp [h0] at hb
+
 /-- A block whose contract asks `z` not to be at `0x1008`. -/
 def notAtSpec : EnvSpec :=
   { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr ≠ some 0x1008 } }
@@ -879,7 +892,7 @@ theorem asm_pre_placement (log : List Event) (k : Cont) (a : Act) :
     Step L notAtSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) none .wrong := by
   have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
   refine ⟨.asmS0 rfl .refl (share_none h0) fun blk hb => ?_,
-    .asmS0UB rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) fun ⟨m₂, hs, hp⟩ => ?_⟩
+    .asmS0UB rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) pmem_placed fun ⟨m₂, hs, hp⟩ => ?_⟩
   · simp [pmem, Mem.envView] at hb; subst hb; simp
   · rw [h0] at hs; cases hs
     exact hp _ rfl rfl
@@ -918,6 +931,21 @@ theorem asm_frag_read_exposes :
       (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
     (.inl (by decide)) .none .nil, by decide⟩
 
+/-- A block whose contract asks that `z`, if live, have an address. -/
+def placedSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.alive = true → blk.addr.isSome = true } }
+
+/-- **No undefined behaviour from an unfixed address**: `z` has no
+address yet, but every execution places it, so the precondition holds in
+each, and the block is not undefined (`asmS0UB` checks it in a complete
+placement, `Mem.AllPlaced`). -/
+theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
+    ¬ Step L placedSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) none .wrong := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  intro h
+  cases h with
+  | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb hal => hpl 0 blk hb hal⟩
+
 /-- **A callback from a block runs above it**: its event goes to the
 block's history, and the block stays pending under the callee. -/
 theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk m f args ops s'}
@@ -951,5 +979,41 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
         [.asm addMemInfo ins [.callIn 64 [] []] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     .nil .nil rfl .nil
+
+/-- **A block may trap** (`asm volatile ("ud2")`): the process ends
+abnormally, as at `__builtin_trap()`, when the contract allows it
+(`AsmContract.any` does). -/
+theorem asm_trap (log : List Event) (ins : List (Option AbiVal)) (hist : List Event) (k : Cont) (a : Act) :
+    Step L .any log (.wait [.asm addInfo ins hist [] [] k a] mem) none .trapped :=
+  .asmTrap trivial
+
+/-- A block whose contract says it never traps. -/
+def noTrapSpec : EnvSpec := { asm := fun _ => { trap := fun _ _ _ => False } }
+
+/-- **A trap the contract rules out is a violation** of the environment. -/
+theorem asm_trap_bad (log : List Event) (ins : List (Option AbiVal)) (hist : List Event) (k : Cont) (a : Act) :
+    Step L noTrapSpec log (.wait [.asm addInfo ins hist [] [] k a] mem) none .envWrong :=
+  .asmTrapBad id
+
+/-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
+def hmem : Mem :=
+  { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap } else none,
+    next := 1, clock := 1 }
+
+/-- **An output freed during the block**: a `"memory"` block whose
+register output is the live heap object `h` frees it (`Mem.AsmOps.free`)
+and ends; the store of the output after the block is undefined
+(`Step.asmStoreUB`), with the block's end in the trace. -/
+theorem asm_free_output_ub (log : List Event) (ins : List (Option AbiVal)) (k : Cont) (a : Act) :
+    Step L .any log (.wait [.asm addMemInfo ins [] [] [(.blk 0 0, intTy)] k a] hmem)
+      (some (.asmRet [.mk 32 1] [.free 64] none)) .wrong := by
+  refine .asmStoreUB trivial (.free (by simp [asmMemory, addMemInfo, mkInfo]) (.free (b := 0) rfl rfl rfl rfl .nil) .nil)
+    (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil) ?_
+  rintro ⟨m₃, hs⟩
+  cases hs with
+  | cons _ hst =>
+    cases hst with
+    | mk hr => cases hr with
+      | blk hb hal => simp only [hmem, Mem.free, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp at hal
 
 end VerifiedCC.C.SemTestsAsm

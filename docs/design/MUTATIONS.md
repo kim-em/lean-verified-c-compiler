@@ -2763,7 +2763,7 @@ selection and one inside an inner list, which are.
 
 One mutation per new trusted rule of *Inline assembly* in
 docs/C-SEMANTICS.md: the steps of an `asm` block (`Step.asmS` to
-`Step.asmIdle`), its violations (`AsmViolation`), its history and
+`Step.asmTrapBad`), its violations (`AsmViolation`), its history and
 contract (`recordEv`, `ContractOK`), its memory permissions
 (`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
 receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
@@ -2810,6 +2810,10 @@ Each was run once with
 | `asm-kill-inputs` | C/Asm | asmKill: a write-only memory output's bytes are dead even where a memory input covers them | VerifiedCC/C/SemTestsAsm `asm_kill_spares_inputs` | not measured |
 | `asm-s0-reveal` | C/Step | Step.asmS0UB: the precondition is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement` | not measured |
 | `asm-s0-enter-reveal` | C/Step | Step.asmS0: a block starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_enter` | not measured |
+| `asm-s0ub-placed` | C/Step | Step.asmS0UB: a precondition is undefined where an address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_not_ub` | not measured |
+| `asm-trap` | C/Step | Step.asmTrap: a block may not trap | VerifiedCC/C/SemTestsAsm `asm_trap` | not measured |
+| `asm-trap-bad` | C/Step | Step.asmTrapBad: a trap the contract rules out is no violation | VerifiedCC/C/SemTestsAsm `asm_trap_bad` | not measured |
+| `asm-free` | C/Asm | Mem.AsmOps.free: a "memory" block may not free | VerifiedCC/C/SemTestsAsm `asm_free_output_ub` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |

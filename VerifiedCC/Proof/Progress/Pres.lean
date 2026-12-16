@@ -469,7 +469,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | asmStoreUB => trivial
   | asmStep => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmIdle => exact hs
-  | asmBad => trivial
+  | asmBad | asmTrap | asmTrapBad => trivial
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/

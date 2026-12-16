@@ -448,7 +448,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | asmNext | asmEnter => simp [Progress.SInv, Progress.GoodC] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad => trivial
+  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap | asmTrapBad => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

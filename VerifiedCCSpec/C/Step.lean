@@ -1238,9 +1238,12 @@ inductive Step : State → Option Event → State → Prop
   are a refusal, whatever the precondition). As for `volUB`, the addresses of more blocks may be
   fixed first (`Mem.RevealMore`), so that a precondition on a memory
   operand's address that one placement meets and another does not is
-  undefined in the executions with the other. -/
+  undefined in the executions with the other. The placement is then
+  complete (`Mem.AllPlaced`): a precondition is undefined only where it
+  fails in an execution's placement, not because an address is not fixed
+  yet. -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       (∀ m₁ args vals regs ds xs ws roots,
         AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
         AsmDisjoint ws) →
@@ -1250,10 +1253,10 @@ inductive Step : State → Option Event → State → Prop
         (E.asm info).pre log vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- A block without operands whose precondition fails, after the
-  addresses of more blocks may be fixed (`Mem.RevealMore`, as for
-  `asmUB`). -/
+  addresses of every live block are fixed (`Mem.RevealMore`,
+  `Mem.AllPlaced`, as for `asmUB`). -/
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
-      (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+      m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The block ends, after its operations, within its memory
   permissions (`Mem.AsmOps`), as its contract allows, falling through:
@@ -1283,6 +1286,15 @@ inductive Step : State → Option Event → State → Prop
   as `envIdle` (`AsmContract.diverge` is not checked). -/
   | asmIdle {info ins hist rs ds k a stk m} :
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) none (.wait (.asm info ins hist rs ds k a :: stk) m)
+  /-- The block traps (`ud2`): the process ends abnormally, as at
+  `__builtin_trap()` (`Step.trap`), which `Beh.trap` observes, as the
+  contract allows (`AsmContract.trap`). -/
+  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap log ins hist →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) none .trapped
+  /-- A trap the contract does not allow is the environment's contract
+  violation. -/
+  | asmTrapBad {info ins hist rs ds k a stk m} : ¬ (E.asm info).trap log ins hist →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) none .envWrong
   /-- The environment broke the contract or the permissions of a block. -/
   | asmBad {stk m ev} : AsmViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
 

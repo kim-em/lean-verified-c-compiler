@@ -1801,9 +1801,15 @@ do is fixed in two places. The semantics fixes what follows from the
 operands and clobbers (`Mem.AsmOps`, `AsmStores`). A trusted contract,
 `EnvSpec.asm info : AsmContract`, narrows the rest. It has the same
 format as an external function's `Contract`: `pre` is the units'
-obligation, and `allowed` and `diverge` are the environment's. A
-contract is given per block (`AsmInfo`, whose source position is part of
-it), so two blocks with the same text may have different contracts.
+obligation, and `allowed`, `diverge` and `trap` are the environment's.
+A contract is given per block (`AsmInfo`, whose source position, file,
+line, column and offset in the preprocessed unit, is part of it), so two
+blocks with the same text may have different contracts. The identity is
+the block's source, not its unit: a block in a header that two units
+include, at the same position in both (a `static inline` helper), is one
+block with one contract, and its events in the two units are alike. It
+is the same code, so one contract describes both; a contract that needs
+to tell them apart can look at the trace (`log`) or the operands.
 `AsmContract.any`, the default, allows every response within the
 block's permissions.
 
@@ -1926,9 +1932,12 @@ Undefined behaviour at the start, `Step.asmUB`:
 * an output's lvalue designates no live object, or one that is not
   writable or not aligned (6.3.2.1p1, 6.2.4p2, 6.7.3p6;
   `asm_dead_output_ub`, `asm_readonly_output_ub`);
-* a memory operand designates no such object (6.5.3.2p4);
-* an input, or a read-write output's value, is indeterminate or a
-  dangling pointer (restriction 2: the block receives it as an ABI value,
+* a memory input designates no live, aligned object of its type
+  (6.5.3.2p4). It need not be writable (a `const` object is a valid
+  `"m"` input), and its value is not read at the start: indeterminate
+  bytes are the block's to read (`Mem.AsmOps.read`);
+* a register or immediate input (an rvalue), or a read-write register
+  output's value, is indeterminate or a dangling pointer (restriction 2: the block receives it as an ABI value,
   `asm_indet_input_ub`);
 * the read of a read-write output conflicts with another operand's
   access (restriction 13);
@@ -1963,7 +1972,11 @@ Four kinds of block are refused, that is, stuck rather than undefined
 As for a volatile access (`volUB`), the start and the undefined cases
 are both checked, for blocks with operands and without (`asmEnter`,
 `asmS0`, `asmUB`, `asmS0UB`), after the addresses of more blocks may
-have been fixed (`Mem.RevealMore`). A contract whose precondition asks
+have been fixed (`Mem.RevealMore`). The undefined cases are checked in
+a complete placement (`Mem.AllPlaced`: every live block has an address),
+so a precondition that holds in every execution's placement is never
+undefined because an address is not fixed yet (`asm_unplaced_not_ub`:
+a contract asking that `z` have an address). A contract whose precondition asks
 a memory operand's address to be 16-byte aligned is undefined in the
 executions where the object, aligned to 4, is placed at another address,
 even if some placement would meet it (`asm_pre_placement`, for a block
@@ -1984,11 +1997,17 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   and execution falls through to the next statement. If an output's
   object died during the block (a `"memory"` block freed it), the store
   is undefined (6.2.4p2) after the block's end (`Step.asmStoreUB`,
-  `asm_store_ub`);
+  `asm_store_ub`; `asm_free_output_ub` frees a live heap output during
+  the block);
 * make operations and keep control (`Step.asmStep`, `asm_step_ops`);
 * compute silently, for a while or for ever (`Step.asmIdle`,
   `asm_idle`). As with `Contract.diverge`, `AsmContract.diverge` is not
   checked;
+* trap (`asm volatile ("ud2")`, `Step.asmTrap`, `asm_trap`): the process
+  ends abnormally, as at `__builtin_trap()`, which `Beh.trap` observes
+  and the target's invalid-opcode trap matches. `AsmContract.trap` says
+  whether the block may; a trap it rules out is a contract violation
+  (`Step.asmTrapBad`, `asm_trap_bad`);
 * call into the units (a callback), or terminate the process (`exit`,
   `abort`), as at the top level, within the block's permissions
   (`asmRespOK`, part of `ContractOK`). A callback is allowed only from a
@@ -2091,14 +2110,24 @@ initial bytes are constrained by the startup memory (`InitMem.envBytes`),
 as for any object a foreign unit defines.
 
 **Symbols named in a template.** A block can name an object in its
-template rather than through an operand: an `extern` object, which is
-shared like any external symbol, or a file-scope `static` one with an
-assembler name and `used`, which GCC emits and the frontend accepts.
-The latter's address never escaped, so it is not shared, and a
-`"memory"` block that accesses it breaks its permissions: the
-environment's contract violation, which no contract can permit.
-Restriction 14 lists this. TODO: the symbols the units' templates
-name, as roots of the memory a block may reach.
+template rather than through an operand. Two cases:
+
+* an `extern` object that the C code also uses: it is a symbol of the
+  link, shared like any external symbol, and a `"memory"` block may
+  access it. One that only the template names is not: the unit's
+  symbols are those its C code uses (`Program.usedSyms`), so the link
+  has no block for it, and its accesses are outside every object of the
+  semantics, the environment's violation. The C code must use it (an
+  operand naming it, or any other use);
+* a file-scope `static` object named by its assembler name. GCC needs
+  `used` to emit one the C code does not use, and an object with an
+  attribute is unlinkable here (`Linked.WF.noObjAttrs`). One the C code
+  uses is emitted, but its address need not escape: a `"memory"` block
+  that accesses it while it is private breaks its permissions, the
+  environment's contract violation, which no contract can permit.
+
+Restriction 14 lists both. TODO: the symbols the units' templates name,
+as symbols of the link and roots of the memory a block may reach.
 
 **Explicit register variables** (`register long r asm("r10")`, the
 frontend's `LocalVar.asmRegister`) only choose where an operand is
@@ -2532,9 +2561,10 @@ justified*):
 14. **Objects an `asm` template names without an operand** (restricting
    the guarantee; *Inline assembly*, *Symbols named in a template*). A
    block that accesses a private object of the units (one never shared,
-   a file-scope `static` named in the template) is the environment's
-   violation, so an execution that makes such a block access it is not
-   covered from that access on.
+   a file-scope `static` named in the template), or an `extern` object
+   that only templates name (it is no symbol of the link), is the
+   environment's violation, so an execution that makes such a block
+   access it is not covered from that access on.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,

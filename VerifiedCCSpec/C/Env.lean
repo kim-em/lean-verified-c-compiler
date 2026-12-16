@@ -284,7 +284,7 @@ opaque, knowing only its operands, clobbers and qualifiers. The semantics
 therefore treats each block as an interaction with the environment, an
 external event specified by a trusted contract of the same format as an
 external function's (`Contract`): `pre` is the units' obligation, and
-`allowed` and `diverge` the environment's. The memory the block may
+`allowed`, `diverge` and `trap` the environment's. The memory the block may
 access is fixed by the semantics, from the block's operands and its
 `"memory"` clobber (`Mem.AsmOps`), and so are its effects on its outputs
 (`Step.asmRet`): a contract can only narrow them. -/
@@ -311,6 +311,11 @@ structure AsmContract where
   /-- Whether the block may run for ever without responding, as
   `Contract.diverge`; not checked by the semantics (`Step.asmIdle`). -/
   diverge : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
+  /-- Whether the block may trap (`trap log ins hist`): end the process
+  abnormally by an instruction that traps (`ud2`, as `__builtin_trap()`
+  does, `Step.asmTrap`). A trap the contract does not allow is a
+  contract violation (`Step.asmTrapBad`). -/
+  trap : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
 
 /-- The contract of an `asm` block about which nothing is known beyond
 its operands and clobbers. -/
