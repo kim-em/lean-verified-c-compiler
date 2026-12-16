@@ -432,6 +432,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
   | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initString _ _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))

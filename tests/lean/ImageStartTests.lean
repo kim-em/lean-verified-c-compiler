@@ -91,16 +91,17 @@ theorem syms_U : (Main.srcOf unitsU).syms = [⟨none, "main"⟩] := unused_decl_
 
 theorem mU_init : InitMem (Main.srcOf unitsU) mU := by
   have hfd : (Main.srcOf unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨by rw [syms_U]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
+  have hst : (Main.srcOf unitsU).strs = [] := rfl
+  refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
-  · rw [syms_U] at h₁
+  · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
-    rw [this] at h₂; simp only [List.length_singleton] at h₁; omega
+    rw [this] at h₂; simp only [List.length_singleton, List.length_nil] at h₁; omega
   · show (if b = 0 then some bMain else none) = none
     rw [if_neg]; intro hb; subst hb; exact absurd h (by decide)
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ‹bMain.isObject = true›
@@ -366,7 +367,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
         { params := #[], locals := #[], body := .ret (some yRead) })] := rfl
   have hod : (Main.srcOf unitsY).objDecls ⟨none, "y"⟩ = [(0, gv "y" .external .declaration)] := rfl
   have hdf : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
-  refine ⟨by rw [syms_Y]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
+  have hst : (Main.srcOf unitsY).strs = [] := rfl
+  refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
+    fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_Y] at h
@@ -380,7 +383,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
     | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
-  · rw [syms_Y] at h₁
+  · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
     rw [this] at h₂; simp only [List.length_cons, List.length_nil] at h₁; omega
   · have h' : 2 ≤ b := h

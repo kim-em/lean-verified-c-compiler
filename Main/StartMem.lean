@@ -250,6 +250,8 @@ structure BlockFacts (S : Linked) : Prop where
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
   complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
     C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
+  /-- No string literals (the units lower: `Proof.Lower.strs_nil_of_lower`). -/
+  noStrs : S.strs = []
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →
     ∃ a ∈ l, f a = some b
@@ -487,7 +489,8 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     (hA : AddrFacts S FL f₀) : C.InitMem S (startMem S FL f₀) ∧ StartShape S FL f₀ (startMem S FL f₀) := by
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
-  refine ⟨⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+  refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
+    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
@@ -604,8 +607,9 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
-      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) : BlockFacts S where
+      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) (hst : S.strs = []) : BlockFacts S where
   wf := hwf
+  noStrs := hst
   pow2 s _ d hd := by
     obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
     exact hpow _ P hP _ hg
@@ -672,6 +676,7 @@ theorem startMemPiece_of
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
@@ -793,6 +798,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf

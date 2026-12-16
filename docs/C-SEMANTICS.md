@@ -25,13 +25,14 @@ summarised here, not re-argued.
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
+| `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -78,9 +79,10 @@ floating `%`), `cmp` on pointers,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
 also with a floating computation type: *Floating compound assignment and
 `++`/`--`*), `member` (of an lvalue),
-and `call` (direct, through a function pointer, internal or external).
+`stringLit` (*String literals*), and `call` (direct, through a function pointer, internal or external).
 Statements: `expr`, `init` (scalar stores into the object, an element or
-a member, at any depth, and zero steps), `block`, `ite`,
+a member, at any depth, zero steps, and arrays initialised from a string
+literal), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
 and `goto`*).
@@ -157,7 +159,9 @@ point*; the intake refuses it), variadic functions in the intake (the
 semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals, compound literals,
+those with a floating computation type have none yet), string literals in
+the intake (the semantics has their rules: *String literals*; the intake
+refuses them), compound literals,
 statement expressions, the builtins other than those of *Builtins*,
 TLS, atomics.
 
@@ -2439,6 +2443,190 @@ TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
 
+## String literals (`Strings.lean`, `Red.stringLit`, `Step.initString`)
+
+A string literal is an array object of static storage duration, of
+`char` (a character string literal and, in C17, a `u8` one), `wchar_t`
+(`L`, `int` on x86-64), `char16_t` (`u`, `unsigned short`) or `char32_t`
+(`U`, `unsigned int`), holding the literal's code units and a
+terminating null (C17 6.4.5p6). The frontend gives each unit's literals
+as `StringData` (a symbol `.str.N` of the unit, the element type and the
+code units, null included; adjacent literals already concatenated,
+6.4.5p5), and an occurrence of a literal as `stringLit` of its symbol.
+
+**The objects** (`Linked.strs`, `InitMem.strs`, `StrBlock`). Each
+`StringData` of each unit has one block of the startup memory, live
+from time 0 to the end (6.2.4p3, 5.1.2p1). The literals are not symbols:
+they have no linkage, the units never declare them and the linking
+checks (`Linked.WF`) say nothing of them. Their blocks follow the
+symbols': block `L.syms.length + i` is the `i`-th literal of
+`Linked.strs` (the units' literals in unit order, each unit's in the
+frontend's), and the environment's own static storage (`EnvStatic`)
+follows them. A literal's block has the size of its units
+(`units.size * sizeof(element)`), the element type's alignment, the
+units' little-endian bytes (`unitBytes`, every byte an integer byte),
+is owned by the units (`Owner.unit`) and is read-only
+(`.object false`), like a `const` object (`str_startup_block`,
+`wide_block`, `char16_block`). It is shared with the environment,
+exposed and revealed exactly when the environment can reach it
+(`ExportReach`, as for any block): `const char *p = "hi";` with `p`
+external shares the literal (`str_exported_shared`,
+`str_exported_witness`), and a literal that no exported pointer reaches
+stays private (`str_startup_witness`). `InitMem` fixes no particular
+address. The statements' initial states (`Main.ImageMem`) are unchanged.
+They count only the symbols' blocks (`m.next = syms.length`), which is
+exact for every unit the intake accepts, since such a unit has no
+literals (`InSlice.strings`, so `Linked.strs = []`). For a unit with
+literals no startup memory matches an image, so the statements say
+nothing of it. Placing literals in the image (at their units' labels
+`tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
+the intake, together with the compiler's emission of them.
+
+**Evaluation** (`Red.stringLit`). A literal designates its array, an
+lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
+converts to a pointer to the first element (6.3.2.1p3;
+`str_lit_designates`, `str_read`). In a static initialiser,
+`const char *s = "hi";` gives the flattened item `addr ".str.0" 0`:
+`Linked.resolve` falls back from the unit's globals and functions to its
+literals, so the address resolves to the literal's block
+(`str_resolves`, `str_ptr_init`) and the program links (`str_links`).
+
+**Modifying a literal is undefined** (6.4.5p7): the block is read-only,
+so a store into it through any lvalue has no `Mem.Store`. Through a
+non-volatile lvalue (`"hi"[0] = 'x'`, or a `char *` pointing into it)
+the store is a redex of the slice without a rule, so `RedWrong`
+(`str_modify_ub`). Through a volatile one (`volatile char *p = "hi";
+*p = 'x';`), the assignment is no node of `RedWrong`'s slice: it is a
+volatile access, and a volatile store with no `Mem.Store` is undefined by
+`Step.volUB` (*Volatile accesses*). Reading the literal is defined. The
+semantics also counts the pointer arithmetic of a static initialiser on a
+literal: `static const char *p = ("hi" + 4) - 4;` is undefined from
+startup, although its flattened relocation is within the literal
+(`str_static_arith_ub`, as `static_init_ops_ub` for a named array).
+
+**Model choice: distinct storage.** Whether two literals with the same
+elements are distinct arrays is unspecified (6.4.5p7). The semantics
+fixes the choice: every `StringData` is its own object, so `"x" == "x"`
+is 0 (two live blocks of positive size are at different addresses in
+every placement, `Mem.PtrEq.unknownNe`; `distinct_blocks`), and literals
+of different units are never merged by linking. The reasons:
+
+* the frontend already gives every occurrence its own `StringData` (two
+  `"x"` in one function are `.str.0` and `.str.1`), so the AST has no
+  sharing to model;
+* a nondeterministic choice would let one block stand for several
+  `StringData` (or, for a literal that is a suffix of another, a block
+  inside another's), which the memory model has no notion of: blocks are
+  disjoint objects, and pointer comparison, provenance and the
+  placements (`Mem.Consistent`) all rely on it;
+* the fixed choice is a behaviour C allows, so a program correct for
+  every choice is correct for this one. It restricts the compiler, not
+  the programs: it must give every literal its own storage (no
+  `SHF_MERGE` string sections, no tail merging), which costs only bytes.
+  GCC makes the other choice where it can (identical literals of a
+  unit share one array, and `-fmerge-constants`, its default when
+  optimising, merges them across units: GCC manual, *Optimize
+  Options*), so `"x" == "x"` is 1 under GCC and 0 here; both are C17
+  behaviours, and a program whose output depends on the choice depends on
+  unspecified behaviour.
+
+**Arrays initialised from a literal** (`Step.initString`, 6.7.9p14 for
+an array of character type and a character or UTF-8 literal, 6.7.9p15
+for an array of `wchar_t`, `char16_t` or `char32_t` and a wide literal of
+the corresponding prefix; the frontend checks that the element type and
+the literal agree).
+The frontend gives `char s[N] = "..."` (and `char s[] = "..."`, whose `N`
+it completes from the literal, 6.7.9p22) with automatic storage duration
+as
+`InitStep.string path units count`, with no `StringData`. C17 6.4.5p6
+still gives the literal its own static array, but here it is only the
+initialiser's source of values: no expression designates it, so its
+identity cannot be observed, and the elaborated program leaves it out
+(an omission of the representation, not a difference in meaning). The rule writes the
+`N` elements of the (sub)object at `path` in one step, as `initZero`
+does: the first `count` units, then zeros to the end (6.7.9p21, the
+elements left over are initialised as for static storage, 6.7.9p10).
+Like `Step.initStore`, the step may be taken before or after the other
+steps of the declaration's list (*Statements*, the semantics' reading of
+6.7.9p23). An initialiser that itself writes into a later subobject
+(`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
+or not. That is the existing treatment of every initialisation step, not
+one particular to strings, and it admits more than C17 does. 6.7.9p19
+puts the initialisations in list order, and only the evaluations of the
+initialiser expressions are indeterminately sequenced (p23, footnote
+152). So
+`{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
+int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
+semantics allows (*Known imprecisions*).
+`count` is `min N units.size`: all the units, null included
+(`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
+literal without its null fills the array, in which case the null is
+dropped, "if there is room" (`init_string_drop_null`, `char s[3] =
+"abc"`; no byte beyond the array is written). A shorter literal is
+zero-filled (`init_string_zero_fill`, `char s[5] = "ab"`). Each unit
+takes the width of the element type (`init_string_wide`, `wchar_t w[2]
+= L"ab"`). A literal longer than the array by more than its null
+violates 6.7.9p2 (no initialiser may provide a value for an object
+outside the entity). By default the frontend rejects it
+(`init.string-too-long`, `frontend_too_long`). The rule has no case for
+such a step (`init_string_too_long_stuck`), which the frontend never
+emits. With `-fpermissive` the frontend instead warns and keeps the first
+`N` units, as GCC does (lean-c-frontend #45), and emits the truncated
+step (`units.size = N`). The rule runs that step: the semantics is then
+that of the program GCC's extension makes of the constraint violation,
+not of C17, which gives it none. For an array with static storage
+duration (at file scope, or `static` at block scope) the frontend
+flattens the same initialiser to bytes (`StaticInit.string`), and the
+startup memory holds them like any other static initialiser.
+
+**Refusals.**
+
+* An array with a volatile part, or inside a volatile object (`volAbove`:
+  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
+  has volatile type, 6.5.2.3p3), initialised from a literal
+  (`volatile char s[3] = "ab"`) has no rule
+  (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
+  The pending step still counts as a volatile one (`volStep`,
+  `vol_string_step_pending`), so a volatile store after it among the
+  frontend's steps cannot be made before it: in `struct { volatile char
+  s[3]; volatile int n; } x = { "ab", 1 };` the write of `n` never
+  happens. The guard orders the elaborated steps, which are in layout
+  order, not the source list's order (6.7.9p19): with designators
+  (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
+  first. This is the existing designator limitation of *Volatile
+  accesses* (issues #79, #123), which `lean-cc` refuses.
+  The refusal is because the elements' writes are volatile accesses
+  (5.1.2.3p6), events of the trace in order, which one bulk write does
+  not make, and `VolStep` has no case for a string step. Stuck, not
+  undefined. A non-volatile store of the same list may still be made
+  before the stuck step, including one to a member that is volatile only
+  through its enclosing object (`volatile struct { char s[3]; int n; } x
+  = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
+  everywhere in the semantics, where the events of a volatile structure
+  object are not modelled yet, *Volatile accesses*). That store itself
+  makes no event, and the list gets stuck at the string step whatever the
+  order. Evaluating the store's initialiser may still make events before
+  the declaration gets stuck (`{ "ab", external() }` calls `external`), as
+  it may for any refused construct reached after an effect.
+* An array of an enumerated type initialised from a wide literal (C17
+  6.7.9p15 allows one whose element type is compatible with `char32_t`,
+  say, and the frontend gives its `InitStep.string`) has no rule:
+  `Step.initString` asks for an integer element type, and an object of
+  enumerated type has no access anywhere in the semantics (`chunkOf`);
+  enumerated types are not types of the slice.
+* The intake refuses every unit with a string literal (`slice.string`,
+  `InSlice.strings`), as it refuses their uses (`slice.expr`,
+  `slice.init`): the compiler emits no literal objects yet. The check is
+  on the unit's `strings`, after `prune` has removed the literals that no
+  definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
+  those of the unused header definitions it removes, and those the
+  frontend records but folds away (`sizeof "abc"`), so such units are
+  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
+  literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
+  semantics, which is larger than the intake, has the rules above.
+* `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
+  frontend's making; the semantics treats it the same.
+
 ## Linking (`Program.lean`, `Closed.lean`)
 
 The semantics is defined for a list of translation units (`Linked`); one
@@ -2446,7 +2634,9 @@ unit is the list of length one. Every symbol (`Sym`) with external
 linkage is one entity in the whole program (6.2.2p2) and has one block;
 one with internal or no linkage is its unit's own (6.2.2p3, p6), so two
 units' `static int s` are two blocks (`resolve_static_distinct`). Block
-`i` of the startup memory is symbol `i` of `Linked.syms`.
+`i` of the startup memory is symbol `i` of `Linked.syms`; the string
+literals' blocks follow (*String literals*): each unit's literals are its
+own objects, which linking concatenates and never merges.
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
@@ -2597,7 +2787,10 @@ static storage duration are initialised before program startup):
   or its own storage): a foreign `int (*p)(void) = f;` holds a pointer to
   `f`'s block, which `ExportReach` shares and `p()` in the units calls
   (`foreign_fnptr_bytes`; PLAN.md's provenance model);
-* after the symbols' blocks, any number of blocks of the environment's
+* after the symbols' blocks, one block per string literal of the units
+  (`InitMem.strs`, *String literals*): read-only, of the literal's units
+  and its terminating null;
+* after those, any number of blocks of the environment's
   own static storage that no symbol of the units names (`EnvStatic`): the
   private static objects of a foreign component, reachable through the
   external objects (an `extern int *p` it defines to point to its private
@@ -2951,6 +3144,18 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* **The order of an initialiser's writes.** The semantics takes a
+  declaration's initialisation steps (`Step.initStore`, `initZero`,
+  `initString`) in any order among those remaining, except for volatile
+  ones. C17 6.7.9p19 puts the initialisations in list order, and only the
+  evaluations of the initialiser expressions are indeterminately
+  sequenced (p23 and its footnote). An initialiser expression that writes
+  into another subobject of the object it initialises can therefore end
+  with values C17 excludes (*String literals*). The fix is to order the
+  writes of all steps, while still evaluating the expressions in any
+  order. It changes the existing rules, so it is a follow-up for all of
+  them together.
+
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined
   in the semantics. C17 defines it: the compound assignment is a single
@@ -3127,6 +3332,16 @@ outside the domain, and the variadic mismatch of a call's type;
 structure, the macros' nodes, the default argument promotions, the
 rejection of `va_start` outside a variadic function, and that the intake
 refuses variadic definitions.
+`VerifiedCC/C/SemTestsStrings.lean` covers string literals (*String
+literals*; *The strings slice* in `docs/design/MUTATIONS.md`): the
+frontend's literals (narrow, wide, `u8`, concatenated, one object per
+occurrence, the too-long initialiser refused), the literal's startup
+block (size, alignment, bytes, read-only, sharing through an exported
+pointer), static initialisers taking its address and linking, distinct
+storage for equal literals and for the same symbol in two units,
+designation, reads, the undefined store, and automatic arrays initialised
+from a literal (full, null dropped, zero fill, wide, a member at an
+offset; stuck when too long, volatile, or inside a volatile structure).
 `VerifiedCC/C/SemTestsVolRMW.lean` covers multi-event steps and
 volatile read-modify-write (*Multi-event steps and volatile
 read-modify-write* in `docs/design/MUTATIONS.md`): the drain of pending
