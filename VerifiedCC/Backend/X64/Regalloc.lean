@@ -126,14 +126,15 @@ materialise them. It folds each instruction's pairs into the graph as
 the backward scan produces them (`scanIG`, `funcIG`), and adds an edge
 only the first time its two registers meet (`IG.seen`): a scratch
 register redefined `N` times while `K` registers stay live gives `K`
-edges, not `N × K` pairs. `IG.verts` lists every register with an edge,
-for the colouring order. -/
+edges, not `N × K` pairs. The colouring order is the function's
+registers, then the keys of the adjacency (`adjKeys`), which cover every
+register with an edge (`mem_adjKeys`) without listing each once per
+edge. -/
 
 /-- The graph under construction. -/
 structure IG where
   adj : Std.HashMap Nat (List VReg) := {}
   seen : Std.HashSet (Nat × Nat) := {}
-  verts : List VReg := []
 
 /-- The key of an unordered pair of registers. -/
 def key (a b : VReg) : Nat × Nat := if a.id ≤ b.id then (a.id, b.id) else (b.id, a.id)
@@ -153,19 +154,17 @@ theorem key_eq {a b c d : VReg} (h : key a b = key c d) : (a = c ∧ b = d) ∨ 
 /-- Add the edge `a`–`b`, unless it is there. -/
 def IG.add (g : IG) (a b : VReg) : IG :=
   if g.seen.contains (key a b) then g
-  else { adj := addEdge g.adj a b, seen := g.seen.insert (key a b), verts := a :: b :: g.verts }
+  else { adj := addEdge g.adj a b, seen := g.seen.insert (key a b) }
 
-/-- What the construction keeps: the adjacency is symmetric, a seen pair
-is an edge, and an edge's ends are listed. -/
+/-- What the construction keeps: the adjacency is symmetric and a seen
+pair is an edge. -/
 structure IG.Inv (g : IG) : Prop where
   symm : Symm g.adj
   seen : ∀ a b, g.seen.contains (key a b) = true → b ∈ nbrs g.adj a
-  verts : ∀ a b, b ∈ nbrs g.adj a → a ∈ g.verts ∧ b ∈ g.verts
 
 theorem IG.inv_empty : IG.Inv {} where
   symm a b h := by simp [nbrs] at h
   seen a b h := by simp at h
-  verts a b h := by simp [nbrs] at h
 
 theorem IG.add_mono {g : IG} {a b v w : VReg} (h : w ∈ nbrs g.adj v) : w ∈ nbrs (g.add a b).adj v := by
   unfold IG.add; split
@@ -175,18 +174,13 @@ theorem IG.add_mono {g : IG} {a b v w : VReg} (h : w ∈ nbrs g.adj v) : w ∈ n
 theorem IG.add_inv {g : IG} (hg : g.Inv) (a b : VReg) : (g.add a b).Inv := by
   unfold IG.add; split
   · exact hg
-  · refine ⟨symm_addEdge hg.symm a b, fun x y hxy => ?_, fun x y hxy => ?_⟩
+  · refine ⟨symm_addEdge hg.symm a b, fun x y hxy => ?_⟩
     · simp only [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq] at hxy
       rcases hxy with e | e
       · rcases key_eq e.symm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
         · exact mem_nbrs_addEdge.mpr (.inl ⟨rfl, rfl⟩)
         · exact mem_nbrs_addEdge.mpr (.inr (.inl ⟨rfl, rfl⟩))
       · exact nbrs_addEdge_mono (hg.seen x y e)
-    · simp only [List.mem_cons]
-      rcases mem_nbrs_addEdge.mp hxy with ⟨h, rfl⟩ | ⟨h, rfl⟩ | h
-      · exact ⟨.inl (VReg.eq_of_id h), .inr (.inl rfl)⟩
-      · exact ⟨.inr (.inl (VReg.eq_of_id h)), .inl rfl⟩
-      · exact ⟨.inr (.inr (hg.verts x y h).1), .inr (.inr (hg.verts x y h).2)⟩
 
 theorem IG.add_mem {g : IG} (hg : g.Inv) (a b : VReg) : b ∈ nbrs (g.add a b).adj a := by
   unfold IG.add; split
@@ -383,6 +377,20 @@ def prefOf (f : Func) (bk : Mx.Blocks) : Std.HashMap Nat (List VReg) :=
   rel.foldl (fun m p => addEdge m p.1 p.2) {}
 
 
+/-- The registers with an entry in an adjacency. -/
+def adjKeys (adj : Std.HashMap Nat (List VReg)) : List VReg := adj.keys.map VReg.mk
+
+/-- A register with a neighbour has an entry. -/
+theorem mem_adjKeys {adj : Std.HashMap Nat (List VReg)} {a b : VReg} (h : b ∈ nbrs adj a) :
+    a ∈ adjKeys adj := by
+  unfold adjKeys
+  refine List.mem_map.mpr ⟨a.id, Std.HashMap.mem_keys.mpr ?_, rfl⟩
+  apply Classical.byContradiction
+  intro hn
+  unfold nbrs at h
+  rw [Std.HashMap.getD_eq_fallback hn] at h
+  simp at h
+
 /-- The colouring: each register's id to its colour. -/
 def colouring (f : Func) : Std.HashMap Nat Nat :=
   -- Solve once: `liveIn f` would solve again at every lookup.
@@ -391,7 +399,7 @@ def colouring (f : Func) : Std.HashMap Nat Nat :=
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
   let g := funcIG f bk fun l => sol.get l
-  colourAll g.adj (prefOf f bk) (f.vregs ++ g.verts)
+  colourAll g.adj (prefOf f bk) (f.vregs ++ adjKeys g.adj)
 
 /-- The colour of every register: register `v` becomes register `σ v`. -/
 def colour (f : Func) : VReg → VReg := fun v => ⟨(colouring f).getD v.id 0⟩
@@ -440,9 +448,9 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
 
 theorem colour_eq (f : Func) : colour f = fun v =>
     ⟨(colourAll (funcIG f f.block (liveIn f)).adj (prefOf f f.block)
-      (f.vregs ++ (funcIG f f.block (liveIn f)).verts)).getD v.id 0⟩ := by
+      (f.vregs ++ adjKeys (funcIG f f.block (liveIn f)).adj)).getD v.id 0⟩ := by
   show (fun v : VReg => (⟨(colourAll (funcIG f (fun l => f.index[l]?) (liveIn f)).adj (prefOf f (fun l => f.index[l]?))
-      (f.vregs ++ (funcIG f (fun l => f.index[l]?) (liveIn f)).verts)).getD v.id 0⟩ : VReg)) = _
+      (f.vregs ++ adjKeys (funcIG f (fun l => f.index[l]?) (liveIn f)).adj)).getD v.id 0⟩ : VReg)) = _
   rw [f.index_lookup]
 
 theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block (liveIn f)) (hne : p.2 ≠ p.1) :
@@ -450,9 +458,9 @@ theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block
   obtain ⟨hinv, hmem⟩ := funcIG_spec f f.block (liveIn f)
   have hadj := hmem p hp
   obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f f.block) hinv.symm
-    (f.vregs ++ (funcIG f f.block (liveIn f)).verts)
-  have c1 := hall p.1 (List.mem_append_right _ (hinv.verts _ _ hadj).1)
-  have c2 := hall p.2 (List.mem_append_right _ (hinv.verts _ _ hadj).2)
+    (f.vregs ++ adjKeys (funcIG f f.block (liveIn f)).adj)
+  have c1 := hall p.1 (List.mem_append_right _ (mem_adjKeys hadj))
+  have c2 := hall p.2 (List.mem_append_right _ (mem_adjKeys (hinv.symm _ _ hadj)))
   rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at c1 c2
   obtain ⟨a, ha⟩ := c1
   obtain ⟨b, hb⟩ := c2

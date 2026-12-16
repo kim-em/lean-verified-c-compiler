@@ -41,7 +41,7 @@ def main (args : List String) : IO Unit := do
   | .error e => throw (IO.userError s!"RegallocTests.mxUnit: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/mx.s" s
   -- The preprocessing cases, each compiled in its mode (run below).
-  for (name, mode, path) in [("pp-gnu", load, "tests/regalloc/pp-gnu.c"),
+  for (name, mode, path) in [("pp-gnu", load, "tests/regalloc/pp-gnu.c"), ("pp-gnu-c17", c17, "tests/regalloc/pp-gnu.c"),
       ("pp-iso", load, "tests/regalloc/iso/pp-iso.c"), ("pp-iso-c17", c17, "tests/regalloc/iso/pp-iso.c"),
       ("tri", c17, "tests/regalloc/c17/trigraph.c"),
       ("tri2-gnu", load, "tests/regalloc/tri2.c"), ("tri2-c17", c17, "tests/regalloc/tri2.c")] do
@@ -55,14 +55,17 @@ TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 as --fatal-warnings "$work/call.s" -o "$work/call.o"
 as --fatal-warnings "$work/mx.s" -o "$work/mx.o"
 gcc -no-pie -o "$work/call" tests/regalloc/host/call-main.c "$work/call.o" "$work/mx.o"
-gcc -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.c tests/regalloc/host/mx-ref.c
+gcc -std=gnu17 -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.c tests/regalloc/host/mx-ref.c
 # Bounded: a clobbered loop counter must fail the test, not hang it.
 timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the allocated program failed or timed out (exit $?)" >&2; exit 1; }
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"
-# The preprocessing cases, each in its mode, run against GCC in the same
-# mode (gnu17 by default: trigraphs ignored; -std=c17: trigraphs on),
-# and against the expected g() and __LINE__ (the presumed line number).
+# The preprocessing cases, each in its mode, run against the expected
+# g() and __LINE__ (the presumed line number; the values follow from
+# C17 and the frontend's documented choices, see each fixture), and
+# cross-checked against GCC in the same mode, named explicitly (the
+# driver's default is gnu17, and GCC's own default differs between
+# versions): gnu17, trigraphs ignored; c17, trigraphs on.
 while IFS='|' read -r name std src want; do
   as --fatal-warnings "$work/$name.s" -o "$work/$name.o"
   gcc -no-pie -o "$work/$name" tests/regalloc/host/tri-main.c "$work/$name.o"
@@ -72,11 +75,12 @@ while IFS='|' read -r name std src want; do
   diff -u "$work/$name-ref.out" "$work/$name.out"
   [ "$(cat "$work/$name.out")" = "$want" ] || { echo "regalloc corpus: $name: expected '$want', got '$(cat "$work/$name.out")'" >&2; exit 1; }
 done <<'CASES'
-pp-gnu||tests/regalloc/pp-gnu.c|2 16
-pp-iso||tests/regalloc/iso/pp-iso.c|2 15
+pp-gnu|-std=gnu17|tests/regalloc/pp-gnu.c|2 20
+pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20
+pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15
 pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15
 tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15
-tri2-gnu||tests/regalloc/tri2.c|2 17
+tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17
 tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17
 CASES
-echo "regalloc corpus: tests/regalloc/call.c, the six preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

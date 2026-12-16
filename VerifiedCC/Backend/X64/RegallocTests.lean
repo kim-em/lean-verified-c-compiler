@@ -202,6 +202,11 @@ def loop : Mx.Func :=
 
 #guard σ loop (r 5) != σ loop (r 1)
 
+/- `r1` is live into the loop's body (block 2) only through the back
+edge to block 1, which a single round in postorder (block 2 before
+block 1) does not see: the solver must iterate to the fixpoint. -/
+#guard (liveIn loop 2).contains (r 1)
+
 /-- A chain of `n` diamonds, `r1` and `r2` live through both arms of
 each: block `3k` branches on `r1` to `3k+1` and `3k+2`, both of which
 jump to `3k+3`, and the last block returns `r1 + r2`. -/
@@ -355,11 +360,14 @@ def redefs (n k : Nat) : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := redefsBody n k, term := .ret (some (.b32, r (2 * k))) })]
 
-/- The graph keeps each edge once: its vertex list (two per edge added)
-stays within the pairs' distinct edges, not the `n × k` pairs. -/
+/- The graph keeps each edge once: its seen pairs, and its adjacency
+lists (each edge in two), stay within the pairs' distinct edges, not the
+`n × k` pairs. -/
 #guard let f := redefs 5000 40
   let g := Regalloc.funcIG f f.block (liveIn f)
-  g.verts.length ≤ 2 * (40 * 40 + 2 * 40 + 1) && regCount (Regalloc.func f) == 41
+  g.seen.size ≤ 40 * 40 + 2 * 40 + 1 &&
+    g.adj.fold (fun n _ l => n + l.length) 0 ≤ 2 * (40 * 40 + 2 * 40 + 1) &&
+    regCount (Regalloc.func f) == 41
 
 /-- A loop whose back edge swaps two block parameters: `swapper(n, a, b)`
 swaps `a` and `b` `n` times, then returns `a - 3 * b`. -/
