@@ -427,7 +427,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨(stmt_for hc).2.2, hc, h⟩, hs.2⟩
     · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | forStepV => exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc, h⟩, hs.2⟩
-  | condUB | retMissingUB | initUB | initVolUB => trivial
+  | condUB | retMissingUB | initUB | initVolUB | initVolCplxUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩

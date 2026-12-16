@@ -1045,14 +1045,22 @@ results are those of a GCC-compiled program in the profile's dialect.
   start of another) is committed to the object after it, the one that
   holds the whole complex object (`complexPart_amb_commits`). The
   frontend gives `__real__ e` of a real operand as `e` itself, and
-  `__imag__ e` as `(void)e, 0` (a comma expression: `e` is still
-  evaluated, so `__imag__ f()` calls `f`), with no `complexPart`.
+  `__imag__ e` as `(void)e, 0` when `e` has side effects (a comma
+  expression: `e` is still evaluated, so `__imag__ f()` calls `f`), and
+  as `0` alone otherwise, with no `complexPart`: `__imag__ (*p)` with a
+  `double *p` has no dereference in the elaborated AST, so it is `0`
+  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`;
+  undefined behaviour the semantics does not see, the safe direction,
+  and the compiled code does not dereference either).
 * **`__builtin_complex(x, y)`** (GCC's manual, *Other Builtins*): the
   complex value with parts `x` and `y`, of one real type, without
   arithmetic (`Red.builtinComplex`, `builtinComplex_pair`). Its operands
   are unsequenced, so a conflict between them is undefined (6.5p2,
   `builtinComplex_conflict_ub`). `creal` and `cimag` are library
-  functions here, not builtins: calls to the environment.
+  functions here, not builtins: calls to the environment, which pass a
+  complex argument, so they are outside the domain (`FltCallOut`, the
+  environment boundary below) and no program of the domain calls them;
+  `__real__` and `__imag__` are the slice's way to a part.
 * **Conversions** (6.3.1.6, 6.3.1.7): an integer of at most 64 bits or a
   real floating value converts to a complex type as to the corresponding
   real type, with an imaginary part of `+0` (`Conv.intToCplx`,
@@ -1193,8 +1201,11 @@ defined:
   (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
   `*(volatile double _Complex *)0`, `vol_cplx_null_ub`); a read of an
   indeterminate value and a store of one, as for a volatile scalar
-  (restriction 2: no ABI value; `vol_cplx_indet_ub`); and an
-  initialisation that cannot be stored (`Step.initUB`). A valid one is
+  (restriction 2: no ABI value; `vol_cplx_indet_ub`); an
+  initialisation that cannot be stored (`Step.initUB`); and an
+  initialisation with an indeterminate value, as for a volatile scalar
+  (`Step.initVolCplxUB`; `double _Complex x; volatile double _Complex y
+  = *&x;`, `vol_cplx_init_indet_ub`). A valid one is
   stuck, with no step to `.wrong` (`vol_cplx_valid_stuck`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`). A
@@ -1429,8 +1440,9 @@ access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
 load or store of a whole complex object (`cplx_load_touch`) and `part`
 for an access through `__real__` or `__imag__` (`cplx_part_touch`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
-is `plain`. A `whole` access and an overlapping `part` access are to
-the same object: `z + (__real__ z = 3.0)` and `(z = w) + __real__ z` are
+is `plain`. A `whole` access and a `part` access at one of its parts'
+places (half its size, at its start or its middle) are to the same
+object: `z + (__real__ z = 3.0)` and `(z = w) + __real__ z` are
 undefined (`SemTestsComplex.part_conflicts`,
 `carith_part_conflict_ub`, `carith_whole_part_ub`). Other accesses that
 do not cover the same bytes are to different objects: distinct elements
@@ -1439,7 +1451,17 @@ of a complex object (`elements_independent`), and overlapping union
 members of other types (6.5.2.3p3). So `((u.l = 0x100000000L) != 0) +
 u.a[1]`, for `union { long l; int a[2]; } u`, is defined, and so is
 `((u.z = 2.0) == 2.0) + (u.bits != 0)`, for `union { double _Complex z;
-unsigned long bits; } u` (`union_members_defined`).
+unsigned long bits; } u` (`union_members_defined`), and
+`((u.d = 2.0) != 0.0) + (__imag__ u.f != 0.0f)`, for `union { double
+_Complex d; float _Complex f; } u`: a part of `u.f` is 4 bytes, not
+one of `u.d`'s parts (`union_cplx_members_defined`). Model choice:
+as for the other accesses, a scalar object is identified by its bytes,
+so a part at the place of one of a whole access's parts is that part,
+even when it belongs to another union member: for `union { double
+_Complex d; struct { double x; double _Complex z; } s; } u`, `(u.d =
+1.0) + __real__ u.s.z` is undefined (that part is at the place of
+`u.d`'s imaginary part), as two `double` members at one place are one
+object here (`(u.a = 1.0) + u.b`).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces

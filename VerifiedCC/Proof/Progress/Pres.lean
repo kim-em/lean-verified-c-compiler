@@ -414,7 +414,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
     rw [hc.2] at hv; cases hv
   | initUB => trivial
-  | initVolUB => trivial
+  | initVolUB | initVolCplxUB => trivial
   -- Returns.
   | retInternal _ hp =>
     obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs

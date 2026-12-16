@@ -1037,11 +1037,18 @@ inductive Step : State → Option Event → State → Prop
   ABI value (an indeterminate value, a pointer to a dead object) is
   undefined, as storing it by assignment is (`VolStep.store`). A volatile
   complex object has no event yet: its initialisation is outside the
-  domain (no rule), as its accesses are (`VolRedex`). -/
+  domain (no rule), as its accesses are (`VolRedex`), ... -/
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
       ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
         VolAbi L.target m₂ ty.ty v m₃ av) →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
+  /-- ... except that initialising a volatile complex object with an
+  indeterminate value is undefined, as storing one by assignment is
+  (`RedUB.volCplxStore`; restriction 2, docs/C-SEMANTICS.md, *Volatile
+  accesses*): `double _Complex x; volatile double _Complex y = *&x;`. -/
+  | initVolCplxUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
+      ty.quals.volatile = true → IsCplx L.target ty.ty → v.Indet →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Returns.
   /-- Returning into a caller of the units: the value is checked while

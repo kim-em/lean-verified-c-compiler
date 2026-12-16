@@ -735,6 +735,15 @@ theorem results_widen :
   rintro ⟨x, hx, rfl⟩
   exact absurd hx (by decide +kernel)
 
+/-- A narrowing of `1.0` gives `1.0f` exactly, and not `+0.0f`
+(binary32 division's intermediate results, `cdiv32`). -/
+theorem results_narrow :
+    (FComp.narrow one64 .ret).Results (0x3F800000 : BitVec 32) ∧
+      ¬ (FComp.narrow one64 .ret).Results (0 : BitVec 32) := by
+  refine ⟨⟨_, by decide +kernel, rfl⟩, ?_⟩
+  rintro ⟨x, hx, rfl⟩
+  exact absurd hx (by decide +kernel)
+
 /-- The scaling of `double _Complex` division keeps a NaN part's sign
 (`cscale`), and the recovery reads it: `(-0 + 1i)/(∞ + NaN i)` is `+0 +
 0i` for a positive NaN and `-0 + 0i` for a negative one; the scaling
@@ -845,8 +854,10 @@ parts do not conflict with each other. -/
 theorem part_conflicts :
     Conflict [⟨false, 0, 0, 16, false, .whole⟩] [⟨true, 0, 0, 8, false, .part⟩] ∧
       Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 8, 8, false, .part⟩] ∧
+      Conflict [⟨true, 0, 8, 8, false, .part⟩] [⟨false, 0, 0, 16, false, .whole⟩] ∧
       ¬ Conflict [⟨true, 0, 0, 8, false, .part⟩] [⟨true, 0, 8, 8, false, .part⟩] := by
   refine ⟨⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩, ?_⟩
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_singleton] at hx hy; subst hx; subst hy
@@ -908,6 +919,24 @@ theorem union_members_defined (m : Mem) :
   · obtain ⟨x, hx, y, hy, hs, -⟩ := hc
     simp only [List.mem_singleton] at hx hy; subst hx; subst hy
     exact absurd hs (by unfold Touch.Same; decide)
+
+/-- Two complex members of a union, `union { double _Complex d; float
+_Complex f; } u;`: `u.d` (16 bytes at 0) and a part of `u.f` (4 bytes at
+0 or 4) are different scalar objects (6.5.2.3p3), so `((u.d = 2.0) !=
+0.0) + (__imag__ u.f != 0.0f)` has no conflict: only a part at one of
+`u.d`'s own parts' places (8 bytes at 0 or 8) is one of its parts. -/
+theorem union_cplx_members_defined :
+    (¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 4, 4, false, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 4, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 0, 4, false, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩) ∧
+      ¬ Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 4, 4, false, .part⟩] ∧
+      Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 8, 8, false, .part⟩] := by
+  refine ⟨by simp [Touch.Same], ?_,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩⟩
+  rintro ⟨x, hx, y, hy, hs, -⟩
+  simp only [List.mem_singleton] at hx hy; subst hx; subst hy
+  exact absurd hs (by unfold Touch.Same; decide)
 
 /-- A memory of two adjacent live objects, block 0 of 16 bytes and block
 1 of 16, and an ambiguous pointer `amb 0 1 0` (one past block 0, or the
@@ -1171,18 +1200,32 @@ theorem isFltTy_complex : isFltTy (.complex .double) = true ∧ isFltTy (.comple
 /-- The initialisation of a volatile `double _Complex` is not undefined
 for want of an event (`Step.initVolUB` does not apply: outside the
 domain): its only undefined behaviour is a value that cannot be stored
-(`Step.initUB`). -/
+(`Step.initUB`) or an indeterminate one (`Step.initVolCplxUB`). -/
 theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
     {v fp b off k a stk m} (h : Step L E log (.expr (.val v fp) (.init b off vcdTy) k a stk m) none .wrong) :
-    ¬ ∃ m', m.Initialise (.cplx .f64) 8 (.blk b off) v b off m' := by
+    (¬ ∃ m', m.Initialise (.cplx .f64) 8 (.blk b off) v b off m') ∨ v.Indet := by
   have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   cases h with
-  | initUB ha hi => rw [hacc] at ha; cases ha; exact hi
+  | initUB ha hi => rw [hacc] at ha; cases ha; exact .inl hi
   | initVolUB _ _ hc _ => exact absurd (by rw [hT]; exact rfl) hc
+  | initVolCplxUB _ _ _ hi => exact .inr hi
   | _ => first
     | (simp_all; done)
     | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice])))
     | cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
+
+/-- `double _Complex x; volatile double _Complex y = *&x;`: initialising a
+volatile complex object with an indeterminate value (`.undef`, or the
+`.mixed` bytes of an uninitialised object) is undefined
+(`Step.initVolCplxUB`), as a volatile complex store of one is
+(`vol_cplx_indet_ub`). -/
+theorem vol_cplx_init_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    {fp b off k a stk m bs} :
+    Step L E log (.expr (.val .undef fp) (.init b off vcdTy) k a stk m) none .wrong ∧
+      Step L E log (.expr (.val (.mixed bs) fp) (.init b off vcdTy) k a stk m) none .wrong :=
+  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
+  ⟨.initVolCplxUB hacc rfl hc trivial, .initVolCplxUB hacc rfl hc trivial⟩
 
 /-- The implicit zero of a volatile `double _Complex` (`volatile double
 _Complex z = {};`'s) has no event (`Step.initZeroVol` does not apply). -/

@@ -2731,6 +2731,15 @@ determinate-value premises of `RedUB.volCplxLoad` and `volCplxStore`.
 These, the footprint hunks again, `cx-volub-load`, `cx-volub-store`
 and `cx-volub-valid` (fifteen) were run once, each killed in its named
 test.
+After Codex round 6 a whole access conflicts only with a part access
+at one of its own parts' places (half its size, at its start or
+middle), so a part of a narrower complex union member is a different
+object; `cx-same-part-place` restores the overlap condition, and
+`cx-same-overlap` and `cx-same-any` moved to the new lines.
+`cx-results-narrow` lets a narrowing give any result, and
+`cx-initvol-indet` disables the new `Step.initVolCplxUB`. These five,
+and `cx-initvolub` (whose test changed), were run once, each killed in
+its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2756,6 +2765,7 @@ test.
 | `cx-operand-real` | C/Complex | COperand.of: a real operand takes part as a complex value with a zero imaginary part | C/SemTestsComplex `mixed_table` | not measured |
 | `cx-results-bin` | C/Complex | FComp.Results: an operation may give any result | C/SemTestsComplex `results_nan` | not measured |
 | `cx-results-widen` | C/Complex | FComp.Results: a widening may give any result | C/SemTestsComplex `results_widen` | not measured |
+| `cx-results-narrow` | C/Complex | FComp.Results: a narrowing may give any result | C/SemTestsComplex `results_narrow` | not measured |
 | `cx-arith-parts` | C/Complex | CplxArith: the result's parts are the computation's in reverse order | C/SemTestsComplex `carith_add_only` | not measured |
 | `cx-encode-order` | C/Mem | Mem.encode: a double _Complex is stored imaginary part first | C/SemTestsComplex `encode_parts` | not measured |
 | `cx-decode-order` | C/Mem | cplxOfBytes: a double _Complex is read imaginary part first | C/SemTestsComplex `decode_parts` | not measured |
@@ -2794,12 +2804,14 @@ test.
 | `cx-kids-builtin` | C/Expr | builtinKids: the operands of __builtin_complex are not evaluated | C/SemTestsComplex `kids` | not measured |
 | `cx-vol-redex` | C/Step | VolRedex: a volatile complex read is a volatile access (so undefined, having no event) | C/SemTestsComplex `vol_cplx_outside` | not measured |
 | `cx-initvolub` | C/Step | Step.initVolUB: the initialisation of a volatile complex object is undefined | C/SemTestsComplex `initVol_cplx_not_ub` | not measured |
+| `cx-initvol-indet` | C/Step | Step.initVolCplxUB: initialising a volatile complex object with an indeterminate value is not undefined | C/SemTestsComplex `vol_cplx_init_indet_ub` | not measured |
 | `cx-initzerovol` | C/Step | Step.initZeroVol: the implicit zero of a volatile complex object is a volatile write | C/SemTestsComplex `initZeroVol_cplx_none` | not measured |
 | `cx-volub-load` | C/Expr | RedUB.volCplxLoad: an invalid volatile complex read is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
 | `cx-volub-store` | C/Expr | RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
 | `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
 | `cx-same-overlap` | C/Expr | Touch.Same: an access of a whole complex object is not to the same location as one of its parts | C/SemTestsComplex `part_conflicts` | not measured |
 | `cx-same-any` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping one are to the same location, so a complex union member conflicts with another member | C/SemTestsComplex `union_members_defined` | not measured |
+| `cx-same-part-place` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping part access are to the same location, so a part of a narrower complex union member conflicts with a wider one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
 | `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
