@@ -1365,7 +1365,8 @@ theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true)
   · rename_i heq
     cases heq
     simp only [Bool.and_eq_true] at h
-    simpa [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty, QualType.quals] using h.1
+    rw [plain_iff.1 h.1]
+    rfl
   · cases h
 
 /-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a

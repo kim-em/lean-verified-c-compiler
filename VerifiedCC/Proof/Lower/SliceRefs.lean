@@ -96,7 +96,7 @@ theorem memcpy_rc {nm : String} {fe : Bool} {loc : SrcPos} {ty : QualType} {a b 
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? k).isSome = true then ok else
       reject "slice.expr" loc
-        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096; other constant expressions, such as 1 + 1, are refused")
+        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an unqualified integer type of the slice (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk

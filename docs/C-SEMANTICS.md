@@ -2295,12 +2295,17 @@ enumerated, `__int128` or qualified one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
 enumeration constant type `int`, 6.7.2.2p3; but a constant of a C23
 enumeration with a fixed underlying type has the enumerated type (C23,
-*Enumeration specifiers*), so `enum count : unsigned int { N = 1 };` and
+*Enumeration specifiers*), and so have all the constants of one without
+a fixed type once one of them is outside the range of `int` (C23; the
+frontend does this in GNU17 too, with a warning), so
+`enum count : unsigned int { N = 1 };` or
+`enum count { N = 1, WIDE = 4294967296UL };` and
 `__builtin_memcpy(d, s, N)` is refused from source too, and the
 restriction stays until the slice has enumerated types), and a
 `__builtin_memcpy` whose own type is not `void *` (`slice.expr`; the
 judgement asks only that it be `d`'s type up to typedef names, so
-`void * const` and `const void *` are admitted, against C17 7.24.2.1p1). TODO: lean-c-frontend#138 makes the judgement ask these,
+`void * const`, an aligned `void *` and `const void *` are admitted,
+against C17 7.24.2.1p1). TODO: lean-c-frontend#138 makes the judgement ask these,
 then a repin lifts them;
 constructs outside the slice.
 

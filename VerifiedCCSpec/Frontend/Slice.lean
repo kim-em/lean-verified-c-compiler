@@ -499,10 +499,10 @@ def isVoidPtrTy : QualType → Bool
   | .mk (.pointer (.mk .void _ _)) q _ => q.isNone
   | _ => false
 
-/-- `void *`, with no qualifier on the pointer or on `void`: the type of
-`__builtin_memcpy` (C17 7.24.2.1p1). -/
+/-- `void *`, with no qualifier or alignment on the pointer or on `void`:
+the type of `__builtin_memcpy` (C17 7.24.2.1p1). -/
 def isPlainVoidPtrTy : QualType → Bool
-  | .mk (.pointer (.mk .void pq _)) q _ => q.isNone && pq.isNone
+  | .mk (.pointer (.mk .void pq _)) q _ => plainQuals q && plainQuals pq
   | _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
@@ -634,7 +634,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
     checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
       (if (memcpyLen? n).isSome then ok else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096; other constant expressions, such as 1 + 1, are refused")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an unqualified integer type of the slice (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .. => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins
