@@ -2811,6 +2811,7 @@ Each was run once with
 | `asm-respok-ops` | C/Asm | asmRespOK: a callback during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_callIn_mem_ops_bad` | not measured |
 | `asm-contract-respok` | C/Step | ContractOK: the responses during a block are not checked against its permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
 | `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
+| `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
 | `asm-items-abi` | C/Asm | AsmItemsOK: a floating register output has a meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
 | `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
 | `asm-disjoint-bytes` | C/Asm | AsmDisjoint: outputs at different offsets never overlap, whatever their widths | VerifiedCC/C/SemTestsAsm `asm_disjoint_widths` | not measured |
@@ -2818,6 +2819,7 @@ Each was run once with
 | `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
 | `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
 | `asm-outmem-dead` | C/Step | Step.asmEnter: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
+| `asm-outmem-rw-dead` | C/Asm | AsmArgs.outMem: a read-write memory output's previous value is dead | VerifiedCC/C/SemTestsAsm `asm_mem_rw_keeps` | not measured |
 | `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_frag_read_exposes` | not measured |
 | `asm-kill-inputs` | C/Asm | asmKill: a write-only memory output's bytes are dead even where a memory input covers them | VerifiedCC/C/SemTestsAsm `asm_kill_spares_inputs` | not measured |
 | `asm-s0-reveal` | C/Step | Step.asmS0UB: the precondition is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement` | not measured |

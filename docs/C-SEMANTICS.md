@@ -2325,6 +2325,13 @@ These kinds of block are refused, that is, stuck rather than undefined
   `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
   (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
   so every end of the block would be a violation;
+* a register output that is a bit-field (`"=r"(p->a)` or `"+r"(p->a)`
+  for `unsigned a : 3`, which GCC accepts): the frontend's lvalue is a
+  `.bitField`, which has no address, and the semantics has no rule that
+  evaluates it as an operand, so the block is stuck before its operands
+  are prepared (`SemTestsAsmFrontend.frontend_bitfield_operand`; GCC refuses a bit-field
+  memory operand). A bit-field as a register input is its value, an
+  ordinary rvalue, and is not refused;
 * a memory operand of a type without a layout in the semantics
   (`objSize`, `objAlign`): an incomplete type, which has no extent the
   block may access, and also complete types the layout functions do not
@@ -2395,8 +2402,9 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   `abort`), as at the top level, within the block's permissions
   (`asmRespOK`, part of `ContractOK`). A callback is allowed only from a
   block that may access memory beyond its operands (`"memory"`, or a
-  basic `asm`): the function called may read and write any shared
-  memory, which a block without `"memory"` says it does not touch. A
+  basic `asm` with a non-empty template): the function called may read
+  and write any shared memory, which a block without `"memory"` says it
+  does not touch. A
   callback, `exit` or `abort` from a block carries no memory operations,
   only input and output: the block makes its memory operations in its
   own responses (`asmStep`), where they are checked against its
@@ -2417,9 +2425,13 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
   `callIn` and `retOut` and the volatile accesses made outside B, but
   not B's operations (`Event.asmStep`, in B's own history only), and the
-  external call's history gets none of them. A contract that needs the events
-  hidden by a nearer pending frame finds them in the global trace
-  (`log`).
+  external call's history gets none of them. An external call made in a
+  callback is not recorded in the block's history either: neither its
+  start (`Event.extCall`, `CallStep.external`) nor its return
+  (`Event.extRet`, `Step.extRet`) is, as for an external call made
+  during another external call's callback. A contract that needs the
+  events hidden by a nearer pending frame, or those external calls,
+  finds them in the global trace (`log`).
 
 **Memory permissions** (`Mem.AsmAccess`, `Mem.AsmOps`,
 `Mem.AsmBadOps`, `asmMemory`). Without a `"memory"` clobber, a block may access only
@@ -2440,9 +2452,14 @@ reach is shared first, as an external call's arguments are (`AsmShare`,
 `asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
 a pointer to a private object passed in a register makes the object
 shared only with `"memory"`). A basic `asm` (no operands, no clobbers)
-has the permissions of a `"memory"` block: GCC's manual (*Basic Asm*)
-lets it read and write globally accessible objects
-(`asm_basic_memory`). Observable input and
+with a non-empty template has the permissions of a `"memory"` block:
+GCC's manual (*Basic Asm*) lets a basic `asm` "with non-empty assembler
+string" read and write globally accessible objects
+(`asm_basic_memory`). An empty basic `asm ("")` has the permissions of
+a block without `"memory"`, and so none beyond its (absent) operands
+(`asm_basic_empty_no_memory`, `SemTestsAsmFrontend.frontend_basic_empty`): GCC 11.5 and 14 at `-O2` keep a global's
+value in a register across `asm ("")`, but reload it across `asm (" ")`
+and `asm ("nop")`, so only the exactly empty template is excluded. Observable input and
 output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
 are always permitted (`asm_output_io_ok`). A read that disagrees with
 memory makes the response impossible, not a violation, even when a

@@ -33,9 +33,13 @@ open CFrontend CFrontend.Ast
 /-- The block may access memory beyond its operands': it has a
 `"memory"` clobber (GCC manual, *Clobbers and Scratch Registers*: the
 block reads or writes memory other than that of its operands), or it is
-a basic `asm`, which has no clobbers and may read and write globally
-accessible objects (GCC manual, *Basic Asm*). -/
-def asmMemory (info : AsmInfo) : Bool := info.basic || info.clobbers.contains "memory"
+a basic `asm` with a non-empty template, which has no clobbers and may
+read and write globally accessible objects (GCC manual, *Basic Asm*: "For
+basic `asm` with non-empty assembler string"). An empty basic `asm ("")`
+may not: GCC 11.5 and 14 at `-O2` fold a load of a global across it, and
+reload it across `asm (" ")` or `asm ("nop")`. -/
+def asmMemory (info : AsmInfo) : Bool :=
+  (info.basic && !info.template.isEmpty) || info.clobbers.contains "memory"
 
 /-- An operation of the environment that touches no memory of the units:
 observable input or output. -/

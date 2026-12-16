@@ -675,6 +675,19 @@ theorem asm_basic_memory :
       [.write 48 1] m' :=
   ⟨_, .write (.inr ⟨rfl, sharedG, fun _ => rfl⟩) .nil⟩
 
+/-- **An empty basic `asm ("")` may not access shared memory**: GCC's
+manual (*Basic Asm*) gives the permission to a non-empty template only,
+and GCC folds loads across `asm ("")`. Its write to `g` is a violation,
+and a callback from it is too. -/
+theorem asm_basic_empty_no_memory (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+    Mem.AsmBadOps (fun _ => False) (asmMemory { template := "", basic := true, volatile := true }) [] mem
+      [.write 48 1] ∧
+    ¬ ContractOK EnvSpec.any log [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
+      (.callIn f [] []) :=
+  ⟨(show asmMemory { template := "", basic := true, volatile := true } = false by simp [asmMemory]) ▸
+      asm_nomem_write_shared_bad,
+    fun h => absurd h.2.1 (by simp [asmMemory, asmRespOK])⟩
+
 /-- After `ExposeClosure`, everything reachable is shared. -/
 theorem exposeClosure_shared {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') :
     ∀ b blk, Mem.Reachable m' roots b → m'.blocks b = some blk → blk.shared = true := by
@@ -901,6 +914,29 @@ theorem asm_mem_out_dead (log : List Event) (k : Cont) (a : Act) :
       resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
+
+def memRWInfo : AsmInfo := mkInfo #[{ mode := .readWrite, constraint := cM }] #[]
+
+theorem memRWInfo_ok : AsmItemsOK T #[] (asmItems memRWInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
+  intro it hit
+  simp [asmItems, memRWInfo, mkInfo] at hit
+  subst hit
+  exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
+
+/-- **A read-write memory output keeps its value**: `asm ("" : "+m"(x))`
+gives the block a writable region of `x` that is not dead, and `x`'s
+bytes at entry are those before it (GCC manual, *Extended Asm*, `+`:
+the operand is both read and written). -/
+theorem asm_mem_rw_keeps (log : List Event) (k : Cont) (a : Act) :
+    ∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memRWInfo #[lv intTy] #[] [none] 0) k a [] mem)
+      (some (.asm memRWInfo [some (.mk 64 16)]))
+      (.wait [.asm memRWInfo [some (.mk 64 16)] [] [⟨0, 0, 4, true, false⟩] [] k a] m') ∧
+      (m'.blocks 0).map (fun b => b.contents 0) = (mem.blocks 0).map (fun b => b.contents 0) :=
+  ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl memRWInfo_ok .refl (mem_placed _ _)
+    (.outMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
+      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, memRWInfo, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, memRWInfo, mkInfo])) trivial, by decide⟩
 
 /-- **A memory operand needs a layout**: `"m"(*p)` for `int (*p)[2][2]`,
 which the frontend accepts, is of a complete type that `objSize` does

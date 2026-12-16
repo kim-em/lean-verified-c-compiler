@@ -135,6 +135,33 @@ theorem frontend_basic : True := by
         asmMemory info) "basic"
   trivial
 
+/-- **An empty basic `asm ("")`** has no shared-memory permissions
+(`asmMemory`: GCC manual, *Basic Asm*, "non-empty assembler string"); a
+template of one space has them. -/
+theorem frontend_basic_empty : True := by
+  run_tac do
+    match asmOf "void f(void) { asm(\"\"); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, _, _) => check (info.basic && !asmMemory info) "empty"
+    match asmOf "void f(void) { asm(\" \"); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, _, _) => check (info.basic && asmMemory info) "space"
+  trivial
+
+/-- **A bit-field register output** (`"=r"(p->a)`, which GCC accepts) is
+a `.bitField` lvalue, which the semantics does not evaluate as an
+operand: the block is stuck (docs/C-SEMANTICS.md, *Inline assembly*). As
+an input, the bit-field's value is an ordinary rvalue. -/
+theorem frontend_bitfield_operand : True := by
+  run_tac do
+    let src := "struct S { unsigned a : 3; unsigned b; } *p; void f(void) { asm(\"\" : \"=r\"(p->a) : \"r\"(p->a)); }"
+    match asmOf src with
+    | .error e => throwError m!"{e}"
+    | .ok (_, outs, ins) =>
+      check (outs.size == 1 && (match outs[0]! with | .mk (.bitField ..) _ _ _ => true | _ => false)) "output"
+      check (ins.size == 1 && ins[0]!.cat == .rvalue) "input"
+  trivial
+
 /-- **`asm goto` is refused** by the frontend (`unsupported.asm-goto`):
 the semantics gives no block a label. -/
 theorem frontend_asm_goto_refused : True := by
