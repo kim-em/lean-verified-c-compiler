@@ -68,7 +68,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
-  `asm_bound_refused`, `inline_unused_not_kept`,
+  `asm_bound_refused`, `asm_macro_bound_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -1679,15 +1679,27 @@ def asmBoundUnit (t : String) : Program :=
   unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } }]
     #[mainFd { mainRet0 with body := .asm { template := t, volatile := true, clobbers := #["eax"] } #[] #[] }]
 
-/-- **An `asm` template naming a bound of the units' sections is
-refused** (`asmBounds`), unless a unit defines the name; one that names
-another symbol is not affected. -/
+/-- **A non-empty `asm` template is refused when the units' sections
+have linker bounds** (`asmBounds`): one naming `__start_my_sec`, one
+forming it in a GNU assembler macro (`__start_\s`), and any other, since
+the template's text cannot show which symbols it reaches. -/
 theorem asm_bound_refused :
     (¬ ∃ ch, (LOf [asmBoundUnit "movl __start_my_sec(%rip), %eax"]).ResolveOK LinkEnv.plain ch) ∧
-      (mentions "movl other(%rip), %eax" "__start_my_sec") = false := by
-  refine ⟨?_, by decide⟩
+      ¬ ∃ ch, (LOf [asmBoundUnit "nop"]).ResolveOK LinkEnv.plain ch := by
+  refine ⟨?_, ?_⟩ <;> rintro ⟨ch, h⟩
+  · exact absurd (h.asmBounds _ List.mem_cons_self "movl __start_my_sec(%rip), %eax" (by decide) _
+      List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
+  · exact absurd (h.asmBounds _ List.mem_cons_self "nop" (by decide) _
+      List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
+
+/-- The macro case of `asm_bound_refused`: GNU as expands `__start_\s`
+with the argument `my_sec` to `__start_my_sec`. -/
+def macroTpl : String := ".macro sz s\n.quad __stop_\\s - __start_\\s\n.endm\nsz my_sec"
+
+theorem asm_macro_bound_refused :
+    ¬ ∃ ch, (LOf [asmBoundUnit macroTpl]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.asmBounds _ List.mem_cons_self "movl __start_my_sec(%rip), %eax" (by decide) _
+  exact absurd (h.asmBounds _ List.mem_cons_self macroTpl (by decide) _
     List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
 
 /-- `int t(void) { return 4; }` and `_Noreturn int a(void)
@@ -1866,7 +1878,11 @@ theorem mP_init : InitMem LP' mP := by
 `int *p = &w;` with `w` weak and undefined resolve (`weak_p_ok`), the
 resolution links, `mP` is a startup memory of it (so the open semantics
 has an initial state, `openInitA`), and `p` loads there as the null
-pointer (C17 6.3.2.3p3). -/
+pointer (C17 6.3.2.3p3). The initial state is `.wait` when the typed
+initialiser is defined (`StartupOK`) and `.wrong` otherwise; which one
+is not shown here (it needs every evaluation of the typed initialiser,
+which belongs with the executable stepper), only that the memory is
+built and holds the null pointer. -/
 theorem weak_p_starts_null :
     (∃ c, openInitA (undefEnv "w") LP c ∧ c.1 = LP') ∧ LP'.blockOf ⟨none, "p"⟩ = some 0 ∧
       ∃ m', mP.Load .ptr 8 (.blk 0 0) 0 0 m' (.ptr (.addr 0)) := by

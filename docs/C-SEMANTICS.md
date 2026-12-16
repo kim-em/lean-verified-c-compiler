@@ -4784,12 +4784,15 @@ resolution drops them.
   `int __start_S = 7;`, or the environment's definition
   (`LinkEnv.overrides`, an object file of the link), for which GNU ld
   makes no bound, `bound_defined_not_ref`), in code or in a typed static initialiser
-  (`typed_bounds_refused`), or in the template of an `asm` block,
-  file-scope or in a body (`ResolveOK.asmBounds`, `asmTemplates`;
-  `asm_bound_refused`, `frontend_asm_bound`): the block is foreign code
-  (*Inline assembly*) that would reach the section's contents. The
-  template is matched as text, so one naming a longer symbol with the
-  bound as a prefix is refused too (**model restriction**). One section of a unit holds one kind of
+  (`typed_bounds_refused`). An `asm` block is foreign code (*Inline
+  assembly*) whose template may name the bound too, and its text does not
+  show which symbols it reaches: a GNU assembler macro forms
+  `__start_\s` from its argument, and `.include` reads another file. So
+  while the units' sections have a bound that neither a unit nor the
+  environment defines, every non-empty template, file-scope or in a
+  body, is refused (**model restriction**; `ResolveOK.asmBounds`,
+  `asmTemplates`; `asm_bound_refused`, `asm_macro_bound_refused`,
+  `frontend_asm_bound`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
   `const volatile` object is modifiable data; `section_uses_defs`; an
@@ -4990,9 +4993,12 @@ of `ResolveOK` looks at `isInline` on a declaration, except that a
 referenced weak one is refused, `ResolveOK.weakInline`,
 `weak_inline_decl_refused`).
 
-An inline-only *definition* with an assembler name, on the other hand, is
-refused (`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
-`inline_asm_refused`; an ordinary declaration with one is not): the frontend keys a call by symbol, so a direct
+An inline-only *definition* whose assembler name changes its symbol, on
+the other hand, is refused (`inline int f(void) __asm__("g"); inline int
+f(void) { return 1; }`, `ResolveOK.inlineAsm`, `inline_asm_refused`; an
+ordinary declaration with one is not). The check compares the symbol
+with the C name, so a label that repeats the name (`__asm__("f")` on
+`f`) changes nothing and is accepted: the frontend keys a call by symbol, so a direct
 call of another declaration of that symbol would look like a call of
 the inline definition. That check sees only the merged entry: the pinned
 frontend merges `int g(void) __asm__("f");` into a later inline-only
@@ -5073,7 +5079,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
-| an `asm` template of the units naming such a bound | `asmBounds` (`asmTemplates`, `mentions`) | `asm_bound_refused` |
+| a non-empty `asm` template of the units when their sections have such a bound | `asmBounds` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |

@@ -310,13 +310,13 @@ theorem frontend_asm_noreturn_merge : True := by
   trivial
 
 /-- An `asm` template that names a section's bound: the frontend keeps
-the template (`asmTemplates`), which mentions `__start_my_sec`, and no
+the template (`asmTemplates`), non-empty, and no
 reference to it (`usedSyms`), so only `ResolveOK.asmBounds` refuses it. -/
 theorem frontend_asm_bound : True := by
   run_tac do
     let a ← parseOk ("int c __attribute__((section(\"my_sec\"))) = 42;\n" ++
       "int main(void) { int r; __asm__ volatile(\"movl __start_my_sec(%%rip), %0\" : \"=r\"(r)); return r; }")
-    check "template mentions the bound" ((asmTemplates a).any (mentions · "__start_my_sec"))
+    check "non-empty template" ((asmTemplates a).any (· != ""))
     check "bound is a bound of the unit" ((boundSyms a).contains "__start_my_sec")
     check "no C reference to it" (!(usedSyms a).contains "__start_my_sec")
   trivial

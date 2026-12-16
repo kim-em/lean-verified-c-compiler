@@ -632,10 +632,6 @@ def asmTemplates (P : Program) : List String :=
       | some b => stmtAsms b.body
       | none => []
 
-/-- The text `t` contains `s`. -/
-def mentions (t s : String) : Bool :=
-  (List.range (t.length + 1)).any fun i => s.toList.isPrefixOf (t.toList.drop i)
-
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2). -/
 def Linked.usedExt (L : Linked) (s : String) : Bool :=
@@ -776,16 +772,17 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
   noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef LE P s = false
-  /-- No assembler template of the units (`asmTemplates`) mentions a
-  bound the linker makes for a section of the units (one that neither a
-  unit nor the environment defines): an `asm` block is foreign code
-  (*Inline assembly*), and one that names `__start_S` reaches the
-  section's contents, whose placement the semantics does not model, as
-  `envBounds` excludes for the environment. The match is on the text,
-  so a template naming a longer symbol of that prefix is refused too
-  (**model restriction**). -/
+  /-- When the linker makes a bound for a section of the units (one that
+  neither a unit nor the environment defines), the units have no
+  non-empty assembler template (`asmTemplates`): an `asm` block is
+  foreign code (*Inline assembly*), and one that names `__start_S`
+  reaches the section's contents, whose placement the semantics does not
+  model, as `envBounds` excludes for the environment. The template
+  cannot be searched for the name: an assembler macro forms it from
+  pieces (`__start_\s`), and `.include` from another file, so every
+  non-empty one is refused (**model restriction**). -/
   asmBounds : ∀ P ∈ L.units, ∀ t ∈ asmTemplates P, ∀ Q ∈ L.units, ∀ s ∈ boundSyms Q,
-    L.anyDef s = false → LE.overrides s = false → mentions t s = false
+    L.anyDef s = false → LE.overrides s = false → t = ""
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -909,9 +906,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- An inline-only definition has no symbol attributes and keeps
   6.7.4p3 (`InlineRefsOK`). -/
   inlineAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.attrs = {}
-  /-- An inline-only definition has no assembler name (`__asm__("f")`):
-  the frontend keys entries by symbol, so a direct call of another
-  declaration of that symbol would look like a call of it. -/
+  /-- An inline-only definition has no assembler name that changes its
+  symbol (`__asm__("g")` on `f`; one repeating the C name changes
+  nothing): the frontend keys entries by symbol, so a direct call of
+  another declaration of that symbol would look like a call of it. -/
   inlineAsm : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.name = f.symbol
   inlineRefs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → ∀ b, f.body = some b →
     InlineRefsOK P f.symbol b
