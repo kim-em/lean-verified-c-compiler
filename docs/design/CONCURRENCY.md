@@ -576,7 +576,17 @@ call into the units at `start` with argument `arg`. So:
   acknowledgement, which must arrive, before the terminal event; no
   `threadEnd` is emitted for the initial thread; and a callback called
   in by the startup code before `main` returns normally, without
-  starting exit processing;
+  starting exit processing. **Exit processing is tracked at process
+  scope**, whichever way it starts: an `exit` call, the return from the
+  hosted `main`, or the end of the last thread. The existing `exit`
+  precondition finds a repeated call from the trace
+  (`VerifiedCCSpec/C/Env.lean`, the `exit` contract), which has no
+  `extCall "exit"` for the two implicit entries. So the machine keeps an
+  `exiting` flag, set by all three, and 7.22.4.4p2 (calling `exit` more
+  than once is undefined) is checked against it: an `exit` call while
+  the flag is set is the program's undefined behaviour (`wrong`). Tests
+  call `exit` from a worker and from an `atexit` handler while an
+  implicit exit's handlers run, and expect `wrong`;
 - **a thread the environment runs on its own** (a foreign worker, or any
   thread with nothing pending, between call-ins) can act on shared
   memory without a pending call. The sequential `envStep` needs a
@@ -643,7 +653,18 @@ C17 does not do. A litmus row keeps that payload read a race (3.7). **The barrie
 the path the call takes, not to the function's name**, so a contract
 can give one function several operation lists. glibc's (the build pinned in `docs/SOURCES.md`) mutex lock and
 unlock take a locked compare-exchange or an exchange on first
-acquisition and final release, and their lists have the barrier. A
+acquisition and final release, and their lists have the barrier,
+**once the process has more than one thread**. Before the first thread
+creation, an uncontended process-private default mutex is locked and
+unlocked with plain stores (`pthread_mutex_lock` at `0x8e5f8`,
+`__pthread_mutex_unlock_usercnt` at `0x90084`, on glibc's
+single-threaded flag, which the first `pthread_create` clears for
+good). The contract keeps that flag (set until the first `spawn`) and
+its lists have no `drain` while it is set. That holds for
+`libatomic`'s internal locks too (5.2). Nothing is lost: there is no
+other thread to observe the buffer, and `spawn` drains the creator.
+Tests run a lock and an unlock before and after the first thread
+creation and check the buffer at the return. A
 recursive mutex already owned by the caller is locked again by
 incrementing its count with a plain store, and that list has no
 barrier and no acquire (the thread's own releases add nothing). `call_once` on a
@@ -673,16 +694,27 @@ and the model allows it. The TSO tests include this case (8).
   `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
   are atomic accesses of the whole object for race detection (7.26.4p1:
   "For purposes of determining the existence of a data race, lock and
-  unlock operations behave as atomic operations"), recorded as race
-  records only, with no history entry, since the bytes are the
-  library's. So a mutex initialised by `mtx_init` and published with a
+  unlock operations behave as atomic operations"). **They change the
+  object's bytes**, which the program can inspect through `unsigned
+  char` (on the pinned glibc a read after `mtx_lock` sees the changed
+  lock word). So each is an atomic RMW of the whole object by the
+  environment, relaxed (the ordering is the channels'), whose new
+  bytes the contract leaves to the environment, as the library's
+  representation, and the object has a history like any atomic object.
+  The target's environment performs the same operation with the bytes
+  glibc writes. A program's own non-atomic read of the bytes is then
+  an ordinary access, racing with an unordered lock or unlock and
+  seeing the bytes of the last one ordered before it. A test reads a
+  mutex's bytes after `mtx_lock` on one thread and checks that the
+  source allows the bytes the target shows. So a mutex initialised by `mtx_init` and published with a
   relaxed store races with another thread's first lock, and does not
   with a release/acquire hand-off. A test checks both. **Once flags
   likewise**: initialising a `once_flag` with `ONCE_FLAG_INIT` is an
   ordinary write, and `call_once`'s accesses to the flag are atomic
   accesses of the whole flag for race detection (C17 does not say so
   in words, but concurrent `call_once` calls on one flag must not race,
-  7.26.2.1p2), as race records only. An automatic `once_flag`
+  7.26.2.1p2), atomic RMWs with environment-chosen bytes, as for the
+  mutexes. An automatic `once_flag`
   published with a relaxed store races with another thread's
   `call_once` through the pointer, and with a release/acquire hand-off
   does not; a test checks both;
@@ -757,7 +789,13 @@ The contracts use them like this:
   one `envStep` that performs the mutex's `syncRel` (the unlock) and
   registers the thread as a waiter in the contract's history, with no
   step of another thread between them. The second, after a wake-up, is
-  the `syncAcq` on the mutex (the lock) before the return. A
+  the `syncAcq` on the mutex (the lock) before the return. **Both steps
+  access the mutex object**: the first is the unlock's atomic RMW of
+  the `mtx_t` (above), the second the relock's, and the timed wait's
+  timeout branch has the relock too. A regression has a waiter lock the
+  mutex, publish a release flag, and enter `cnd_wait`; a second thread
+  acquires the flag and reads the mutex's bytes, which races with the
+  wait's unlock (it is ordered after the original lock only). A
   `cnd_signal` made after the waiter was registered wakes it (or
   another waiter), so a signaler that takes the mutex just released and
   signals at once cannot lose the wake-up. A contract test checks this
@@ -910,12 +948,17 @@ thread is started". So:
   expects `ERANGE` and no race. **Writes made before the slot is
   shared keep their race records**: sharing the address supplies no
   happens-before edge. The contract keeps, for each `errno` slot, the
-  owning thread's clock at the library's last write to it, and
-  `tlsShare` creates the block with the slot's bytes and with that
-  write record (origin `prog`). So if A overflows `strtol` before it
+  owning thread's clocks at the library's last write to it and at its
+  reads since, and `tlsShare` creates the block with the slot's bytes
+  and with those write and read records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
   store, B's read races with the library's write; with a
-  release/acquire hand-off it does not. Tests check both;
+  release/acquire hand-off it does not. The read records matter in
+  the other direction: if A's earlier `errno` write is ordered before
+  B by a release flag, A's `perror` then reads the still-private slot,
+  and A finally publishes `&errno` with a relaxed store, B's write
+  through the pointer races with `perror`'s read. Tests check all
+  three;
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
@@ -1065,7 +1108,17 @@ its whole location:
 - `EnvOp.aload a n bs o` and `EnvOp.astore a n bs o`;
 - `EnvOp.armw a n old new o`, for exchange, fetch-and-op and a
   successful compare-exchange;
-- `EnvOp.afence o`.
+- `EnvOp.afence o`;
+- **copy-register forms for the `libatomic` helpers**:
+  `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
+  `EnvOp.armwR a n rOld rNew o`, whose labels carry the address, the
+  length, the register numbers and the order, and no bytes. The atomic
+  part of a helper reads into or writes from a copy register, as its
+  buffer accesses do (`readRep`, `writeRep`), so the label exposes
+  nothing and a pointer stored through the helper keeps its fragments.
+  The byte-valued `aload`, `astore` and `armw` remain for foreign code,
+  which observes the representation and, for `aload`, shares the
+  pointees it reads (2.6). `acas` is already register-based.
 
 Here `o` is one of the C orders, and `n` is the size of the object. For
 an object that is lock-free, `n` is 1, 2, 4 or 8, as for the units'
@@ -1089,13 +1142,26 @@ is `AByte.undef`, and its value is unspecified (6.2.6.1p6), while the
 pinned helper compares whatever bits the target holds there. The
 comparison **resolves** each such byte it meets, on either side: the
 source chooses concrete bits for it, and the chosen bits replace the
-`AByte.undef` in the history entry and in `*pe` from then on. **Every
-atomic read of an entry resolves it the same way**, before any copy:
-a generic load, an RMW's read, an `aobserve`, a failed
-compare-exchange's read. So a `readRep` of an entry copies concrete
-bits, and a load that copies the object's representation into
-`expected` gives it the entry's own padding bits; a later comparison
-of the unchanged object with it compares equal bits. That is
+`AByte.undef` in the history entry and in `*pe` from then on.
+**Only the comparison resolves.** `AByte.undef` also stands for
+uninitialised value bytes (`VerifiedCCSpec/C/Mem.lean`), so a load,
+an RMW's read or an `aobserve` copies such bytes as they are, as
+`Red.memcpy` does, and an uninitialised `_Atomic int` read by a
+generic load keeps the sequential indeterminate-value rule. The
+comparison reads both sides as arrays of `unsigned char` (NOTE 1 of
+7.17.7.4: `memcmp`), which have no trap representations, so choosing
+bits there is the choice of an unspecified value; for value bytes it
+also makes later uses of the entry defined, a strengthening of the
+same kind as 1.2.12 that binds only the compiler, whose target bits
+are fixed. A consequence: after a generic load copies an entry with
+undefined bytes into `expected`, the next strong compare-exchange
+resolves the two copies independently and **may fail once**, which
+the pinned helper never does. That is an over-approximation: the
+target's behaviour is among the source's, so refinement holds, and it
+only weakens what a program may rely on about one strong
+compare-exchange over never-written bytes. After that failure the
+bits are resolved and written back, and the next attempt compares
+equal bits. That is
 the choice of an unspecified value, which 6.2.6.1p6 allows and which
 the target's concrete padding has already made, not a modification:
 it adds no entry to the modification order and is not an access for
@@ -1104,12 +1170,18 @@ race detection beyond the read of `*pe` the call already makes. So
 writes the entry's resolved bytes to `*pe`, and a second strong
 compare-exchange on the unchanged object compares equal bits and
 succeeds, as the pinned helper does. It needs no change to `AByte`.
-Tests: a heap structure whose members are all assigned and whose
-padding was never written allows both outcomes of a first
-comparison; two strong compare-exchanges in a row on the unchanged
-object, the second with the `expected` the first wrote back, must
-not both fail; and a generic load into `expected` followed by a strong
-compare-exchange on the unchanged object must succeed. `ok` must be the result: true exactly when the bits are equal.
+Tests, each on a schedule in which the object's history has a single
+eligible entry (one thread, or a thread that has seen the latest
+entry), so that no older entry can explain a mismatch: a heap
+structure whose members are all assigned and whose padding was never
+written allows both outcomes of a first comparison; two strong
+compare-exchanges in a row on the unchanged object, the second with
+the `expected` the first wrote back, must not both fail; a generic
+load into `expected` followed by strong compare-exchanges on the
+unchanged object succeeds by the second attempt; and a generic load
+of an uninitialised `_Atomic int` copies its undefined bytes, so a
+later arithmetic use of the copy is what the sequential rule makes
+it. `ok` must be the result: true exactly when the bits are equal.
 **The generic helper is strong**: its ABI has no `weak` argument, the
 frontend sends weak and strong fallbacks to the same entry point, and
 the pinned helper does not fail spuriously, so the contract rejects a
@@ -2236,7 +2308,19 @@ Steps:
     compare-exchange is two environment steps of the thread (2.6): the
     drain, the plain load of the word and the comparison, then, after
     a match and any steps of other threads, the `*pd` read and the
-    locked attempt. So they drain, unlike
+    locked attempt. **The partial-word store and exchange loop the same
+    way**: the generic `__atomic_store` and `__atomic_exchange` read
+    `*val`, load the word, and attempt a `lock cmpxchg` of the word with
+    the object's bytes replaced; when another thread has changed a
+    neighbouring byte, the attempt fails and they read `*val` again and
+    retry (the 8-byte loops branch back at `0x255a` and `0x2e08` in the
+    pinned binary). So their contracts on this path are also steps with
+    other threads between them: each attempt reads `*val` (an ordinary
+    access) and makes an `aobserve`; a failed attempt changes nothing
+    and continues the call; the successful one is the `astoreR` or
+    `armwR`. A fixed-schedule test for each helper changes a
+    neighbouring byte between the attempts and checks the access list
+    (`*val`, attempt, `*val`, attempt) and the result. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -2279,10 +2363,13 @@ Steps:
     copies the observed value into `*pe` and then calls
     `pthread_mutex_unlock`, which for the default mutex type is an
     `xchg` on the lock word in the pinned glibc (`libc.so.6` of
-    `glibc-2.34-231.amzn2023.0.8.x86_64`). So the lock path's list ends
-    with a `drain` after its last write, and the helper never returns
-    with its result copy buffered. A test checks that the thread's
-    buffer is empty at the helper's return.
+    `glibc-2.34-231.amzn2023.0.8.x86_64`) once the process has more
+    than one thread; before the first thread creation it is a plain
+    store (2.2). So the lock path's list ends with a `drain` after its
+    last write when the process is multi-threaded, and then the helper
+    never returns with its result copy buffered. Tests check the
+    thread's buffer at the helper's return before and after the first
+    thread creation.
     **The supported placements are decided by containment, not by
     size** (restriction 1.2.13). An object is supported when every
     operation on it takes one indivisible family of paths: (i) it lies
@@ -2673,8 +2760,10 @@ alignment is only a minimum, so a 3-byte `_Atomic` structure can sit at
 offset 0 of an aligned word (word path, lock-free) or at offset 15
 (lock path, not lock-free), and the pinned runtime answers true and
 false for elements 0 and 5 of a 16-byte-aligned array of them. **For
-sizes other than 1, 2, 4, 8 and 16 the runtime does not meet
-7.17.5.1p3**, and the semantics follows the runtime: the contract
+sizes up to 8 other than 1, 2, 4 and 8 the runtime does not meet
+7.17.5.1p3** (for sizes above 8 the pinned query returns false
+unconditionally, the branch at `0x2f18`, so a 9-, 16- or 24-byte type
+is consistent), and the semantics follows the runtime: the contract
 returns its address-sensitive answer. That is a documented departure
 of the environment, recorded in `docs/TRUST.md`, and a program that
 relies on C17's consistency for such a type is outside what the
@@ -2697,7 +2786,8 @@ runtime's two answers, query an `_Atomic int` twice, and call
 `__atomic_is_lock_free(4, p)` with `p` at offsets 1, 7 and 15 of a
 16-byte-aligned buffer, expecting true, false and false; only the
 offset-15 object is then also used with the lock-path operations, and
-the offset-7 one only with the query. Without it,
+the offset-7 one only with the query; and queries 9- and 24-byte
+objects at several offsets, expecting false each time. Without it,
 `E` could give those entry points `Contract.any`.
 
 **`Tso.MainTls L st s₀ tls`** is the initial thread's counterpart of the
@@ -2751,7 +2841,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator on a floating or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types the loop does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator on a floating or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
@@ -3033,7 +3123,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
