@@ -167,6 +167,26 @@ anyway; section 5.3 and 7.2 give the argument.
    "writes are not reordered with older reads"), so compiled code has no
    such outcomes either. The compiler must not move an atomic or shared
    store above an earlier atomic load.
+   **The machine enforces the acyclicity reading of p13, not its literal
+   one** (decision D15). Read literally, p13 asks for one finite
+   sequence of evaluations, each observing the last prior assignment in
+   it, that computes the stored value. That excludes more than
+   out-of-thin-air values: with `x` and `y` initially 0 and stored `1`
+   by two threads, a reader that loads `x` and then, depending on the
+   value, loads `y` (else a dummy atomic), storing the difference in
+   `a`, a mirror reader from `y` to `x` storing into `b`, and a fifth
+   thread storing `a + b`, both readers can see `(1, 0)` in the machine
+   (relaxed or acquire loads, as in C17's other rules), so the fifth
+   thread can store `2`, but no single sequence justifies `2`: each
+   dependent second load would have to come before the other writer's
+   store. The machine allows that execution; x86-TSO does not (its
+   stores become visible to all other threads at once), so the target
+   never shows it. It is **a restriction** where the literal reading
+   would define less (the machine has an execution, and possibly a
+   race, that the literal reading rules out), and the C17 corollary's
+   claim about p13 is narrowed to the acyclicity reading. A litmus row
+   (3.7) records the outcome as allowed by the machine and checks
+   that the hardware run never shows it.
 3. **A store is placed in the modification order after every entry
    another thread has already read.** The machine inserts each store
    into the location's modification order when the store executes. The
@@ -940,9 +960,16 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   writes and bookkeeping are not modelled: the whole-object access
   covers them, and the coordinator's ruling D14 settles findings about
   them;
-- `byte a`, for the allocator, by address (below). Ordering across
-  lifetimes is the allocator's purpose (7.22.3p2), so these keys
-  survive the objects.
+- `byte a g`, for the allocator, by address and **deallocation
+  generation** (below). Ordering across lifetimes is the allocator's
+  purpose (7.22.3p2), so these keys survive the objects. Each
+  deallocation of byte `a` releases a fresh generation `g`, and an
+  allocation acquires the key of the byte's last deallocation only, so
+  every allocator key has exactly one release, and an acquire takes
+  only what 7.22.3p2 gives: the last deallocation, not older ones,
+  which need not happen before it (a region freed by A, allocated by B,
+  passed to C with relaxed atomics only and freed by C, orders C's free
+  before D's allocation but not A's).
 
 The contracts use them like this:
 - `thrd_create`'s **completion** synchronizes with the start of the new
@@ -1004,7 +1031,19 @@ The contracts use them like this:
   A validation test (8) checks such an early-start trace on both sides.
   `pthread_create` gets a contract of the same shape. Its
   synchronisation rule comes from POSIX, which is not a recorded source
-  (decision D10);
+  (decision D10). **Its `attr` argument seeds the handle's state**:
+  attribute objects are opaque contract objects as in D14
+  (`pthread_attr_init` makes one with the default, joinable detach
+  state, `pthread_attr_setdetachstate` records `PTHREAD_CREATE_JOINABLE`
+  or `PTHREAD_CREATE_DETACHED`, `pthread_attr_destroy` ends it), and a
+  thread created with `PTHREAD_CREATE_DETACHED` starts detached, as
+  after a `pthread_detach`: a join of it is undefined, and its handle
+  may be reused once it ends. A null `attr` is the default. The other
+  attribute setters (stack size, scheduling, and the rest) are outside
+  the profile and refused by `Intake`, as the cancellation calls are. A
+  test creates a worker detached with no later detach call, checks
+  that a join of it goes `wrong`, and that its handle can be reused
+  after it ends;
 - `threadEnd` performs `syncRel` on `thread t`, and `thrd_join`
   performs `syncAcq` on it, including that release, before a
   successful return. **A failed join** (`thrd_error`, as for a
@@ -1154,9 +1193,13 @@ The contracts use them like this:
   the new one is at the same address), perform `syncRel` on the channel
   of every byte of the old region. `malloc`, `calloc`, `realloc` and
   `aligned_alloc`, when they return a region, perform `syncAcq` on the
-  channel of every byte of it. **The acquire must include, for each
-  byte, the release of that byte's last deallocation**: a reuse
-  without it is the environment's violation. A negative contract test
+  channel of every byte of it. **The acquire is, for each byte, the
+  release of that byte's last deallocation** (its generation's key,
+  above): a reuse without it is the environment's violation, and one
+  that acquires an older generation as well is not allowed either. A
+  regression has A write a payload and free a region, B allocate it and
+  pass the pointer to C with relaxed atomics, C free it, and D allocate
+  it and read A's payload, which must race. A negative contract test
   reuses a subrange and leaves that release out. A `realloc` both
   releases the old region and acquires the new one, in place or not. A
   litmus test reuses a subrange of a freed region at a different base
@@ -2005,13 +2048,13 @@ the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
 7.26.2.1p2, 7.22.3p2). **The witness may be transitive**: a channel
 acquire takes every release on its key so far (2.2), and only the
 latest of them need be a direct C17 edge; each earlier release it takes
-must happen before that one (in C17's happens-before, through
-sequencing or synchronisation), so taking it adds nothing C17 does
-not already order. If A frees a byte, allocates it again, and frees it
-again, B's allocation of it has a direct edge from the second free
-only (7.22.3p2), and the first is ordered before it on A. A
-regression reuses one address three times across two threads and
-checks that the execution is in the corollary's scope. **The stream channel is not among them**:
+must happen before that one (in C17's happens-before), so taking it
+adds nothing C17 does not already order. That holds for a mutex's
+key, whose unlocks are ordered by the lock chain, and for a once flag's
+single completion; an allocator key has one release (its generation,
+2.2), so its witness is always direct. A regression reuses one address
+three times across two threads and checks that the execution is in the
+corollary's scope. **The stream channel is not among them**:
 7.21.2p7–8 requires the stream lock to prevent races on the stream
 and to restrict the interleaving of stream operations, but does not
 say that releasing it synchronises with its next acquisition, as
@@ -2048,7 +2091,7 @@ executions that access a zero-size allocation's result (1.2.19), and
 executions in which a strong generic compare-exchange fails only
 because the comparison resolved undefined bytes of a representation
 copy independently (2.6: the over-approximation that lets the first
-such attempt fail, which 7.17.7.4p3 does not). And they use **byte-level memory locations**
+such attempt fail, which 7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading (1.2.2, D15), not its literal one. And they use **byte-level memory locations**
 (1.2.11): the transcription `C17Exec.Consistent` takes as memory
 locations the bytes, and the runs of adjacent bit-fields (3.14's
 second case), not C17's scalar objects. The validation theorem states
@@ -3687,6 +3730,17 @@ misaligned address does not either.
 **`Tso.PageMapped s₀`** establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
+**The permissions are the effective ones the target interpreter
+checks**, not only `s₀`'s mapping: `Open.image` supplies write
+permission separately, from the byte-exact hull of the linked image's
+`.rodata`, so the premise is stated over the image as well
+(`Tso.PageMapped (Open.image L st (ifaceOf units)) s₀` in the
+statements' final form), and a page that holds both writable data and
+a read-only byte fails it. Otherwise a writable three-byte object whose
+containing word touches a read-only byte would pass the object-level
+check while the helper's whole-word `lock cmpxchg` fails the target's
+write check. Tests: a fully mapped page with a permission boundary
+inside such a word fails the premise, as the unmapped-byte case does.
 `Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
 only the bytes of each linked piece, so a mapped three-byte object can
 sit in a word whose fourth byte is unmapped, where a partial-word
@@ -4157,7 +4211,8 @@ each one costs, the recommendation, and where the document argues it.
   the generic exchange are undefined, `thrd_exit` and `pthread_exit` ending the
   thread's automatic objects before its TSS destructors, and a
   test-and-set of an uninitialised automatic `atomic_flag` is
-  undefined. A further strengthening binds the runtime instead: a
+  undefined, and 7.17.3p13 is enforced in its acyclicity reading only
+  (D15). A further strengthening binds the runtime instead: a
   stream's lock orders memory as a mutex does (1.2.22). Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
@@ -4306,6 +4361,24 @@ each one costs, the recommendation, and where the document argues it.
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` stays path-exact. Section 2.2.
+
+- **D15. Which reading of 7.17.3p13 does the machine enforce?** The
+  literal "finite sequence of evaluations, each observing the last
+  prior assignment" also excludes a dependent independent-reads
+  outcome (1.2.2), which the machine allows and x86-TSO never shows.
+  (a) The acyclicity reading (sequenced-before ∪ reads-from acyclic),
+  as now: the literal reading's extra exclusions become a restriction,
+  and the C17 corollary's p13 claim is narrowed to that reading.
+  (b) Strengthen the machine to forbid the outcome, for example by
+  making stores visible to all other threads at once (multi-copy
+  atomicity, as TSO is), at a large cost: relaxed loads could no
+  longer read different entries in different threads, which changes
+  3.4 throughout.
+  (c) Transcribe the literal reading in `C17Exec` and exclude the
+  executions it rules out from the corollary by hypothesis.
+  *Recommended: (a).* Nothing in the target can produce the outcome,
+  and (a) keeps 3.4 as it is. Section
+  1.2 item 2.
 
 ## 11. Cross-repository requests (drafts, not filed)
 
