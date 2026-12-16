@@ -1017,7 +1017,11 @@ first, without canonicalising (`Chunk.cplx`, `Decode.cplx`,
 `decode_parts`). `long double _Complex` has no values here, as `long
 double` has none (no size or chunk: the frontend refuses it as a value).
 The operations follow Annex G as GCC applies it by default (`-O0`, no
-`-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), as
+`-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), where GCC
+departs from Annex G too (**model choice**, GCC compatibility:
+`(FLT_MAX + FLT_MAX i)/(∞ + ∞i)` is `NaN + 0i` as GCC 14 computes it,
+the binary32 recovery's sum overflowing before its product with zero,
+though G.5.1p4 asks for a complex zero; `annexG_f32_overflow`), as
 lean-c-frontend's `docs/AST.md` (*Complex arithmetic*) and `docs/INTERP.md`
 (*Complex multiplication and division*, the agreed profile entry,
 lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
@@ -1458,7 +1462,10 @@ u.a[1]`, for `union { long l; int a[2]; } u`, is defined, and so is
 unsigned long bits; } u` (`union_members_defined`), and
 `((u.d = 2.0) != 0.0) + (__imag__ u.f != 0.0f)`, for `union { double
 _Complex d; float _Complex f; } u`: a part of `u.f` is 4 bytes, not
-one of `u.d`'s parts (`union_cplx_members_defined`). Model choice:
+one of `u.d`'s parts; nor is `__real__ u.d` the object `u.f`, though
+it has the same 8 bytes, so `(u.f = 1.0f) + __real__ u.d` is defined
+too: a whole access and a part access are related only by the part's
+place (`union_cplx_members_defined`). Model choice:
 as for the other accesses, a scalar object is identified by its bytes,
 so a part at the place of one of a whole access's parts is that part,
 even when it belongs to another union member: for `union { double

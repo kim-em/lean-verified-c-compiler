@@ -539,7 +539,7 @@ def confE : RExpr := .op plusN intTy [.val (.int 4) [wr], vinc false true]
 
 theorem confE_read_conflicts (v : Val) : ExprConflict (.op plusN intTy [.val (.int 4) [wr], .val v [rd]]) :=
   ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩⟩
+    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
 
 /-- The redexes of `v++`: itself, or its lvalue's location. -/
 theorem plug_vinc {r r' e' : RExpr} (h : Plug (vinc false true) r r' e') :
@@ -608,7 +608,7 @@ def sharedE : RExpr := .op plusN intTy [.seqd commaN intTy [wrS] (vinc false tru
 theorem shared_right_conflicts (v : Val) :
     ExprConflict (.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v [rd]]) :=
   ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wrS, by simp [RExpr.touched, vinc, touchedList], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩⟩
+    ⟨wrS, by simp [RExpr.touched, vinc, touchedList], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
 
 /-- **The right increment's write is not made.** -/
 theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (evs : List Event)
@@ -686,7 +686,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
   .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩
+    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
 
 /-! ### The lvalue is evaluated once: `*p++ += 3`
 

@@ -2740,6 +2740,10 @@ object; `cx-same-part-place` restores the overlap condition, and
 `cx-initvol-indet` disables the new `Step.initVolCplxUB`. These five,
 and `cx-initvolub` (whose test changed), were run once, each killed in
 its named test.
+After Codex round 7 a whole access and a part access of the same bytes
+are no longer the same location (`cx-same-bytes-kind` restores it), and
+`cx-store-touch` makes `Red.assign` record a plain access; both were
+run once, each killed in its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2812,6 +2816,8 @@ its named test.
 | `cx-same-overlap` | C/Expr | Touch.Same: an access of a whole complex object is not to the same location as one of its parts | C/SemTestsComplex `part_conflicts` | not measured |
 | `cx-same-any` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping one are to the same location, so a complex union member conflicts with another member | C/SemTestsComplex `union_members_defined` | not measured |
 | `cx-same-part-place` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping part access are to the same location, so a part of a narrower complex union member conflicts with a wider one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-same-bytes-kind` | C/Expr | Touch.Same: a whole complex access and a part access of the same bytes are to the same location, so a float _Complex union member conflicts with a part of a double _Complex one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
 | `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |

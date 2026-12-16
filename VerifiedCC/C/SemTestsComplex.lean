@@ -692,6 +692,18 @@ theorem muldiv :
       cplxArithRun .f32 .div (.c32 0x7F7FFFFF 0x7F7FFFFF) (.c32 0x7F7FFFFF 0x7F7FFFFF) = some (.c32 one32 0) := by
   decide +kernel
 
+/-- Where GCC's `float _Complex` division differs from Annex G:
+`(FLT_MAX + FLT_MAX i)/(∞ + ∞i)` is `NaN + 0i`, as GCC 14 computes it
+(`-nan 0x0p+0` at `-O0` on x86-64), though G.5.1p4 asks for a complex
+zero for a finite dividend over a complex infinity: with the infinite
+parts boxed to `1`, the recovery's real part is `0·(FLT_MAX + FLT_MAX)`
+in binary32, whose sum overflows to `∞` first (`cdivRecover`). The
+`double _Complex` quotient of the same values is `0 + 0i`. -/
+theorem annexG_f32_overflow :
+    cplxArithRun .f32 .div (.c32 0x7F7FFFFF 0x7F7FFFFF) (.c32 0x7F800000 0x7F800000) = some (.c32 0xFFC00000 0) ∧
+      cplxArithRun .f64 .div (.c64 0x7FEFFFFFFFFFFFFF 0x7FEFFFFFFFFFFFFF) (.c64 inf64 inf64) = some (.c64 z64 z64) := by
+  decide +kernel
+
 /-- `double _Complex` division at the boundaries where lean-c-frontend's
 profile entry is not GCC's, with the bits GCC 14 gives at `-O0` on
 x86-64 (`tests/complex-gcc/profile.c` checks the whole profile against
@@ -924,12 +936,16 @@ theorem union_members_defined (m : Mem) :
 _Complex f; } u;`: `u.d` (16 bytes at 0) and a part of `u.f` (4 bytes at
 0 or 4) are different scalar objects (6.5.2.3p3), so `((u.d = 2.0) !=
 0.0) + (__imag__ u.f != 0.0f)` has no conflict: only a part at one of
-`u.d`'s own parts' places (8 bytes at 0 or 8) is one of its parts. -/
+`u.d`'s own parts' places (8 bytes at 0 or 8) is one of its parts. So
+are `u.f` (8 bytes at 0) and `__real__ u.d` (the same 8 bytes): `(u.f =
+1.0f) + __real__ u.d` has no conflict either. -/
 theorem union_cplx_members_defined :
     (¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 4, 4, false, .part⟩ ∧
       ¬ Touch.Same ⟨false, 0, 4, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩ ∧
       ¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 0, 4, false, .part⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 0, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩) ∧
+      ¬ Touch.Same ⟨false, 0, 0, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 8, false, .whole⟩ ⟨false, 0, 0, 8, false, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 8, false, .part⟩ ⟨true, 0, 0, 8, false, .whole⟩) ∧
       ¬ Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 4, 4, false, .part⟩] ∧
       Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 8, 8, false, .part⟩] := by
   refine ⟨by simp [Touch.Same], ?_,
@@ -1144,6 +1160,28 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
   exact ⟨_, _, .load rfl ha (.mk hres rfl (.flt (hx (List.range 8)) rfl))⟩
+
+/-- A store to a whole `double _Complex` records a write of the whole
+object, and a store to `__real__ z` a write of a part: the footprints
+`carith_whole_part_ub` and `carith_part_conflict_ub` start from are the
+assignments' own, so `(z = w) + __real__ z` and `z + (__real__ z = 3.0)`
+are undefined. -/
+theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
+    (∃ m', Red X (.op (.assign zLv r) cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (cObj 16)
+      (.val (.c64 one64 two64) ([] ++ [] ++ [⟨true, 0, 0, 16, false, .whole⟩])) m') ∧
+    ∃ m', Red X (.op (.assign (ex (.complexPart false zLv) dblTy) r) dblTy [.loc (.blk 0 0) [], .val (.f64 three64) []])
+      (cObj 16) (.val (.f64 three64) ([] ++ [] ++ [⟨true, 0, 0, 8, false, .part⟩])) m' := by
+  have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
+  have hp : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
+  have nc : ∀ t : Touch, ¬ WriteClash ([] ++ []) t := by rintro t ⟨x, hx, -⟩; simp at hx
+  obtain ⟨m', hs⟩ := (cplx_access_one none).2
+  have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
+    .blk rfl rfl rfl (by decide) fun pl hc => by
+      have h := (hc.1 0 _ rfl).1
+      simp only [Mem.locOf, Nat.add_zero]
+      simpa [blk0] using h
+  exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
+    ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl rfl rfl) (nc _)⟩⟩
 
 /-- At the environment boundary a complex value is as a floating one
 (`isFltTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
