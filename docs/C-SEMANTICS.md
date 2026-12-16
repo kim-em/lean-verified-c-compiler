@@ -1014,7 +1014,10 @@ The operations follow Annex G as GCC applies it by default (`-O0`, no
 lean-c-frontend's `docs/AST.md` (*Complex arithmetic*) and `docs/INTERP.md`
 (*Complex multiplication and division*, the agreed profile entry,
 lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
-x86-64 (the frontend's tests); older GCCs differ: GCC 11's libgcc divides
+x86-64 (the frontend's tests), except at three boundaries of `double
+_Complex` division, where the semantics follows GCC (**model choice**:
+GCC 14's results, measured black-box, not the profile entry's; below,
+and lean-c-frontend issue #145); older GCCs differ: GCC 11's libgcc divides
 `double _Complex` without the scaling, so `(DBL_MAX + DBL_MAX i)/(DBL_MAX
 + DBL_MAX i)` is `NaN + 0i` there and `1 + 0i` here. The semantics does not claim
 Annex G conformance (docs/PROFILE.md); like the floats' operations, its
@@ -1082,19 +1085,34 @@ results are those of a GCC-compiled program in the profile's dialect.
   quotient, and a real value divided by a complex one are GCC's
   algorithms (**model choice**, GCC's: `x / z` is computed as `(x +
   0i)/z`, by the complex division) (`cmul`, `cdiv`), exactly as
-  lean-c-frontend's `docs/INTERP.md` specifies them for x86-64: for `*`,
+  lean-c-frontend's `docs/INTERP.md` specifies them for x86-64, except
+  as said for `double _Complex` `/`: for `*`,
   the products and sums of the textbook formula, then, when both parts
   are NaN, G.5.1 Example 1's recovery of infinite factors and of an
   overflowed product (`(∞ + NaN i)(1 + 0i)` is infinite, `muldiv`); for
   `float _Complex` `/`, the formula in binary64 with each part narrowed,
   then G.5.1 Example 2's recovery in binary32 on the original parts; for
-  `double _Complex` `/`, GCC's scaling (all four parts halved when the
-  divisor's larger part is at least `DBL_MAX/2`; multiplied by `2^52`
-  when it is below `2^-52` or both operands' larger parts are below
-  `DBL_MAX/2/2^52`), Smith's algorithm with GCC's alternative formula
-  when the ratio is below `DBL_MIN`, each `p·q + s` a product and then a
-  sum (no fused multiply-add), and then the recovery on the scaled values
-  (`(DBL_MAX + DBL_MAX i)/(DBL_MAX + DBL_MAX i)` is `1 + 0i`, `muldiv`).
+  `double _Complex` `/`, GCC's scaling by the divisor's larger part as
+  Smith's branch picks it (`|d|` if `|c| < |d|`, else `|c|`, a NaN `c`
+  included): all four parts halved when it is at least `DBL_MAX/2`;
+  multiplied by `2^52` when it is below `2^-52`, or when it is below
+  `DBL_MAX/2/2^52` and one dividend part is below `DBL_MIN` while the
+  other is below `DBL_MAX/2/2^52`. Then Smith's algorithm, with GCC's
+  alternative formula unless the ratio's magnitude is above `DBL_MIN`,
+  each `p·q + s` a product and then a sum (no fused multiply-add), and
+  then the recovery on the scaled values (`(DBL_MAX + DBL_MAX i)/(DBL_MAX
+  + DBL_MAX i)` is `1 + 0i`, `muldiv`). The profile entry differs from GCC
+  in three places, and the semantics follows GCC: it scales by
+  `max(|c|, |d|)`, it scales up whenever both operands' larger parts are
+  below `DBL_MAX/2/2^52`, and it takes the alternative only below
+  `DBL_MIN`. `gcc_boundaries` has one quotient for each, with GCC 14's
+  bits: `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
+  `tests/complex-gcc/profile.c` restates the whole profile, both formats'
+  `*` and `/`, in C and compares it with the compiler's results. With
+  GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
+  quadruples (special values, the ends of the range, these boundaries,
+  random bit patterns and random powers of two). The profile entry as
+  written has 2245 mismatches on the same quadruples.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
   is not a NaN, any quiet NaN where it is, any result for a signalling
@@ -1118,7 +1136,8 @@ results are those of a GCC-compiled program in the profile's dialect.
   (`CFrontend.Float.Complex`, validated against GCC 13 and 15) on every
   combination of special parts, the ends of the range and pseudo-random
   operands of the frontend's `tests/interp/progs/complex_muldiv.c`
-  (`differential`).
+  (`differential`). None of these reaches the three boundaries, where
+  the interpreter follows the profile entry.
 * **Unary minus** (6.5.3.3p3): both parts' signs flipped, NaNs included
   (`cplxNeg`, `Red.cneg`): `-(0 + 0i)` is `-0 - 0i` (`neg`, `cneg_zero`).
 * **Equality** (6.5.9p4; `Red.cmpCplx`, `cplxEq`): two complex
@@ -1132,7 +1151,9 @@ results are those of a GCC-compiled program in the profile's dialect.
   `truth_values`), so `!z`, `if (z)`, `z && w` take it.
 * **Calls within the units**: a complex parameter is bound and a complex
   value passed and returned as any scalar is (`bind_complex_param`;
-  its bytes read back as the value, `cplx_round_trip`).
+  bound, read back from the parameter and returned to an internal
+  caller, `cplx_param_call`; its bytes read back as the value,
+  `cplx_round_trip`).
 * **Static initialisers**: the frontend gives a complex object's
   initialiser as its two parts' items, real first (`frontend_static`,
   `init_complex_bytes`).
@@ -1152,10 +1173,15 @@ defined:
   indeterminate value stays undefined; `cplx_boundary`). The SysV ABI passes a `float
   _Complex` in one SSE register and a `double _Complex` in two; that
   comes with the floats' ABI values, in a later PR;
-* volatile accesses of a complex object, and the initialisation of a
-  volatile one (implicit zeros included): they have no event yet
-  (`VolRedex`, `Step.initVolUB`, `Step.initZeroVol`;
-  `vol_cplx_outside`, `initVol_cplx_not_ub`, `initZeroVol_cplx_none`).
+* volatile accesses of a complex object, and the run-time
+  initialisation of a volatile one with automatic storage duration
+  (implicit zeros included): they have no event yet (`VolRedex`,
+  `Step.initVolUB`, `Step.initZeroVol`; `vol_cplx_outside`,
+  `initVol_cplx_not_ub`, `initZeroVol_cplx_none`). A volatile complex
+  object with static storage duration is initialised before program
+  startup with its initialiser's bytes, as every static object is
+  (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
+  `static volatile double _Complex z = 1.0;` is in the domain.
   An access that would be undefined without the volatile qualifier
   stays undefined: a read that no load can make, or a store that no
   store can make or whose operands conflict, for some placement

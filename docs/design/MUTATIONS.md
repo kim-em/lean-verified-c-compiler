@@ -2704,7 +2704,13 @@ once, all killed in their named tests: `c-truth-indet` (the fallback of
 `truth`, now after the complex case), `m4v-ub-none` (`VolRedex`'s read
 case, now on two lines), `flt-isflt-double` (`isFltTy`, now with a
 complex case), and `cx-div64-halve` and `cx-div64-up` (the scaling, now
-`cscale`).
+`cscale`). After Codex round 3, `double _Complex` division follows GCC
+where lean-c-frontend's profile entry does not (`gcc_boundaries`). The
+three new mutants (`cx-div64-larger`, `cx-div64-tiny`,
+`cx-div64-min-eq`) each restore one of the entry's conditions. The hunks
+of `cx-div64-halve`, `cx-div64-up` and `cx-div64-alt` were moved to the
+new conditions. All six were run once (`-j 6`), and each was killed in
+its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2777,6 +2783,9 @@ complex case), and `cx-div64-halve` and `cx-div64-up` (the scaling, now
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
 | `cx-volub-valid` | C/Expr | RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too | C/SemTestsComplex `vol_cplx_valid_stuck` | not measured |
+| `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(|c|, |d|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-tiny` | C/Complex | cdiv64: small operands are scaled up without a dividend part below DBL_MIN | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (|c| < |d|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
 ## The CFrontend repin (lean-c-frontend's current AST)
 

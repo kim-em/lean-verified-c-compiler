@@ -1,0 +1,228 @@
+/* Copyright (c) 2026 Lean FRO, LLC.
+   Released under the Apache License 2.0; see LICENSE and NOTICE.
+
+   Black-box check of the complex multiplication and division profile of
+   the C semantics (VerifiedCCSpec/C/Complex.lean: cmul, cdivRecover,
+   cdiv32, cdiv64; docs/C-SEMANTICS.md, *Complex types*) against the
+   compiler that builds this file. Each function below restates the
+   profile as the Lean definitions give it; main draws operand
+   quadruples (special values, the ends of the range, the boundaries of
+   the scaling and of Smith's alternative, random bit patterns and
+   random powers of two) and compares the compiler's `*` and `/` with
+   the profile, bit for bit, every NaN counting as one value (payloads
+   and NaN signs are left to the NaN choice rule).
+
+   Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
+   GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BIG (DBL_MAX / 2)
+#define UP 0x1p52
+#define DOWN 0x1p-52
+#define BIG_UP (BIG / UP)
+
+/* A volatile round trip keeps each operation rounded on its own. */
+static double r64(double x) { volatile double v = x; return v; }
+static float r32(float x) { volatile float v = x; return v; }
+
+static double box(double x) { return copysign(isinf(x) ? 1.0 : 0.0, x); }
+
+/* The recovery of C11 G.5.1 Example 2 (cdivRecover), in double. */
+static void recover64(double a, double b, double c, double d, double *x, double *y) {
+  if (!(isnan(*x) && isnan(*y))) return;
+  if (c == 0.0 && d == 0.0 && (!isnan(a) || !isnan(b))) {
+    *x = r64(copysign(INFINITY, c) * a); *y = r64(copysign(INFINITY, c) * b);
+  } else if ((isinf(a) || isinf(b)) && isfinite(c) && isfinite(d)) {
+    a = box(a); b = box(b);
+    *x = r64(INFINITY * r64(r64(a * c) + r64(b * d)));
+    *y = r64(INFINITY * r64(r64(b * c) - r64(a * d)));
+  } else if ((isinf(c) || isinf(d)) && isfinite(a) && isfinite(b)) {
+    c = box(c); d = box(d);
+    *x = r64(0.0 * r64(r64(a * c) + r64(b * d)));
+    *y = r64(0.0 * r64(r64(b * c) - r64(a * d)));
+  }
+}
+
+static void recover32(float a, float b, float c, float d, float *x, float *y) {
+  if (!(isnan(*x) && isnan(*y))) return;
+  if (c == 0.0f && d == 0.0f && (!isnan(a) || !isnan(b))) {
+    *x = r32(copysignf(INFINITY, c) * a); *y = r32(copysignf(INFINITY, c) * b);
+  } else if ((isinf(a) || isinf(b)) && isfinite(c) && isfinite(d)) {
+    a = copysignf(isinf(a) ? 1.0f : 0.0f, a); b = copysignf(isinf(b) ? 1.0f : 0.0f, b);
+    *x = r32(INFINITY * r32(r32(a * c) + r32(b * d)));
+    *y = r32(INFINITY * r32(r32(b * c) - r32(a * d)));
+  } else if ((isinf(c) || isinf(d)) && isfinite(a) && isfinite(b)) {
+    c = copysignf(isinf(c) ? 1.0f : 0.0f, c); d = copysignf(isinf(d) ? 1.0f : 0.0f, d);
+    *x = r32(0.0f * r32(r32(a * c) + r32(b * d)));
+    *y = r32(0.0f * r32(r32(b * c) - r32(a * d)));
+  }
+}
+
+/* cdiv64. The divisor's larger part `e` is |d| when |c| < |d|, else |c|
+   (a NaN `c` is the larger part). All four parts are halved when
+   e >= BIG; else multiplied by 2^52 when e < 2^-52, or when e < BIG/2^52
+   and one dividend part is below DBL_MIN with the other below BIG/2^52.
+   Smith's formula follows, with the alternative unless |r| > DBL_MIN. */
+static void cdiv64(double a, double b, double c, double d, double *x, double *y) {
+  int lt = fabs(c) < fabs(d);
+  double e = lt ? fabs(d) : fabs(c);
+  int small = e < BIG_UP && ((fabs(a) < DBL_MIN && fabs(b) < BIG_UP) || (fabs(b) < DBL_MIN && fabs(a) < BIG_UP));
+  double k = e >= BIG ? 0.5 : (e < DOWN || small) ? UP : 1.0;
+  if (k != 1.0) {
+    a = isnan(a) ? a : r64(a * k); b = isnan(b) ? b : r64(b * k);
+    c = isnan(c) ? c : r64(c * k); d = isnan(d) ? d : r64(d * k);
+  }
+  if (fabs(c) < fabs(d)) {
+    double r = r64(c / d), den = r64(r64(c * r) + d);
+    if (fabs(r) > DBL_MIN) {
+      *x = r64(r64(r64(a * r) + b) / den); *y = r64(r64(r64(b * r) - a) / den);
+    } else {
+      *x = r64(r64(r64(c * r64(a / d)) + b) / den); *y = r64(r64(r64(c * r64(b / d)) - a) / den);
+    }
+  } else {
+    double r = r64(d / c), den = r64(r64(d * r) + c);
+    if (fabs(r) > DBL_MIN) {
+      *x = r64(r64(r64(b * r) + a) / den); *y = r64(r64(b - r64(a * r)) / den);
+    } else {
+      *x = r64(r64(a + r64(d * r64(b / c))) / den); *y = r64(r64(b - r64(d * r64(a / c))) / den);
+    }
+  }
+  recover64(a, b, c, d, x, y);
+}
+
+/* cdiv32: the textbook formula in double, each part rounded to float,
+   then the recovery in float on the original parts. */
+static void cdiv32(float a, float b, float c, float d, float *x, float *y) {
+  double A = a, B = b, C = c, D = d;
+  double den = r64(r64(C * C) + r64(D * D));
+  *x = (float)r64(r64(r64(A * C) + r64(B * D)) / den);
+  *y = (float)r64(r64(r64(B * C) - r64(A * D)) / den);
+  recover32(a, b, c, d, x, y);
+}
+
+/* cmul, double: the products, then G.5.1 Example 1's recovery. */
+static void cmul64(double a, double b, double c, double d, double *x, double *y) {
+  double ac = r64(a * c), bd = r64(b * d), ad = r64(a * d), bc = r64(b * c);
+  *x = r64(ac - bd); *y = r64(ad + bc);
+  if (!(isnan(*x) && isnan(*y))) return;
+  int rec = 0;
+  if (isinf(a) || isinf(b)) {
+    a = copysign(isinf(a) ? 1.0 : 0.0, a); b = copysign(isinf(b) ? 1.0 : 0.0, b);
+    if (isnan(c)) c = copysign(0.0, c);
+    if (isnan(d)) d = copysign(0.0, d);
+    rec = 1;
+  }
+  if (isinf(c) || isinf(d)) {
+    c = copysign(isinf(c) ? 1.0 : 0.0, c); d = copysign(isinf(d) ? 1.0 : 0.0, d);
+    if (isnan(a)) a = copysign(0.0, a);
+    if (isnan(b)) b = copysign(0.0, b);
+    rec = 1;
+  }
+  if (!rec && (isinf(ac) || isinf(bd) || isinf(ad) || isinf(bc))) {
+    if (isnan(a)) a = copysign(0.0, a);
+    if (isnan(b)) b = copysign(0.0, b);
+    if (isnan(c)) c = copysign(0.0, c);
+    if (isnan(d)) d = copysign(0.0, d);
+    rec = 1;
+  }
+  if (rec) {
+    *x = r64(INFINITY * r64(r64(a * c) - r64(b * d)));
+    *y = r64(INFINITY * r64(r64(a * d) + r64(b * c)));
+  }
+}
+
+/* cmul, float: the same in float. */
+static void cmul32(float a, float b, float c, float d, float *x, float *y) {
+  float ac = r32(a * c), bd = r32(b * d), ad = r32(a * d), bc = r32(b * c);
+  *x = r32(ac - bd); *y = r32(ad + bc);
+  if (!(isnan(*x) && isnan(*y))) return;
+  int rec = 0;
+  if (isinf(a) || isinf(b)) {
+    a = copysignf(isinf(a) ? 1.0f : 0.0f, a); b = copysignf(isinf(b) ? 1.0f : 0.0f, b);
+    if (isnan(c)) c = copysignf(0.0f, c);
+    if (isnan(d)) d = copysignf(0.0f, d);
+    rec = 1;
+  }
+  if (isinf(c) || isinf(d)) {
+    c = copysignf(isinf(c) ? 1.0f : 0.0f, c); d = copysignf(isinf(d) ? 1.0f : 0.0f, d);
+    if (isnan(a)) a = copysignf(0.0f, a);
+    if (isnan(b)) b = copysignf(0.0f, b);
+    rec = 1;
+  }
+  if (!rec && (isinf(ac) || isinf(bd) || isinf(ad) || isinf(bc))) {
+    if (isnan(a)) a = copysignf(0.0f, a);
+    if (isnan(b)) b = copysignf(0.0f, b);
+    if (isnan(c)) c = copysignf(0.0f, c);
+    if (isnan(d)) d = copysignf(0.0f, d);
+    rec = 1;
+  }
+  if (rec) {
+    *x = r32(INFINITY * r32(r32(a * c) - r32(b * d)));
+    *y = r32(INFINITY * r32(r32(a * d) + r32(b * c)));
+  }
+}
+
+static int same64(double p, double q) {
+  if (isnan(p) && isnan(q)) return 1;
+  uint64_t u, v; memcpy(&u, &p, 8); memcpy(&v, &q, 8); return u == v;
+}
+static int same32(float p, float q) {
+  if (isnan(p) && isnan(q)) return 1;
+  uint32_t u, v; memcpy(&u, &p, 4); memcpy(&v, &q, 4); return u == v;
+}
+
+static uint64_t st = 88172645463325252ull;
+static uint64_t rnd(void) { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; }
+
+static double pick(void) {
+  static const double sp[] = {0.0, -0.0, 1.0, -1.0, 3.0, DBL_MIN, -DBL_MIN, DBL_MAX, -DBL_MAX,
+    DBL_TRUE_MIN, DBL_EPSILON, 0x1p-1, 0x1.0000000000001p-2, BIG, BIG_UP, DOWN, UP, INFINITY,
+    -INFINITY, NAN, 0x1p-1023, 0x1.fffffffffffffp-1023, 0x1p-970, 0x1p+970, 0x1.fffffffffffffp+1022};
+  uint64_t r = rnd();
+  switch (r % 4) {
+  case 0: return sp[(r >> 8) % (sizeof sp / sizeof sp[0])];
+  case 1: { uint64_t u = rnd(); double v; memcpy(&v, &u, 8); return v; }
+  case 2: return ldexp(1.0 + (double)(rnd() % 1000) / 1000.0, (int)(rnd() % 2150) - 1075) * ((rnd() & 1) ? 1 : -1);
+  default: return ldexp(1.0, (int)(rnd() % 2150) - 1075);
+  }
+}
+
+int main(int argc, char **argv) {
+  long n = argc > 1 ? atol(argv[1]) : 20000000;
+  long bad[4] = {0};
+  const char *name[4] = {"double /", "double *", "float /", "float *"};
+  for (long i = 0; i < n; i++) {
+    volatile double a = pick(), b = pick(), c = pick(), d = pick();
+    double _Complex p = __builtin_complex((double)a, (double)b), q = __builtin_complex((double)c, (double)d);
+    double _Complex z = p / q, w = p * q;
+    double x, y;
+    cdiv64(a, b, c, d, &x, &y);
+    if (!same64(x, __real__ z) || !same64(y, __imag__ z)) {
+      if (bad[0]++ < 5) printf("double / %a %a / %a %a: compiler %a %a, profile %a %a\n", a, b, c, d, __real__ z, __imag__ z, x, y);
+    }
+    cmul64(a, b, c, d, &x, &y);
+    if (!same64(x, __real__ w) || !same64(y, __imag__ w)) {
+      if (bad[1]++ < 5) printf("double * %a %a * %a %a: compiler %a %a, profile %a %a\n", a, b, c, d, __real__ w, __imag__ w, x, y);
+    }
+    volatile float fa = (float)ldexp(a, -(int)(rnd() % 900)), fb = (float)b, fc = (float)c, fd = (float)ldexp(d, -(int)(rnd() % 900));
+    float _Complex fp = __builtin_complex((float)fa, (float)fb), fq = __builtin_complex((float)fc, (float)fd);
+    float _Complex fz = fp / fq, fw = fp * fq;
+    float fx, fy;
+    cmul32(fa, fb, fc, fd, &fx, &fy);
+    if (!same32(fx, __real__ fw) || !same32(fy, __imag__ fw)) {
+      if (bad[3]++ < 5) printf("float * %a %a * %a %a: compiler %a %a, profile %a %a\n", fa, fb, fc, fd, __real__ fw, __imag__ fw, fx, fy);
+    }
+    cdiv32(fa, fb, fc, fd, &fx, &fy);
+    if (!same32(fx, __real__ fz) || !same32(fy, __imag__ fz)) {
+      if (bad[2]++ < 5) printf("float / %a %a / %a %a: compiler %a %a, profile %a %a\n", fa, fb, fc, fd, __real__ fz, __imag__ fz, fx, fy);
+    }
+  }
+  int fail = 0;
+  for (int m = 0; m < 4; m++) { printf("%s: %ld mismatches of %ld\n", name[m], bad[m], n); fail |= bad[m] != 0; }
+  return fail;
+}

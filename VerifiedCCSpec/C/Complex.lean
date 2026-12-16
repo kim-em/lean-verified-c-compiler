@@ -214,10 +214,6 @@ def clt (x y : f.Bits) : Bool := (IEEEFloat.Spec.lt IEEEFloat.C.refPolicy f.form
 /-- `x ≥ y`, false when unordered. -/
 def cge (x y : f.Bits) : Bool := (IEEEFloat.Spec.le IEEEFloat.C.refPolicy f.format y x).1
 
-/-- C's `fmax`: a NaN operand is ignored when the other is a number. -/
-def cmax (x y : f.Bits) : f.Bits :=
-  if x.isNaN then y else if y.isNaN then x else if clt f x y then y else x
-
 /-- C11 G.5.1's "box": `copysign(isinf(v) ? 1 : 0, v)`. -/
 def box (v : f.Bits) : f.Bits := csign f (if v.isInf then f.one else f.zero) v
 
@@ -314,14 +310,17 @@ def cscale (k a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits �
     if v.isNaN then pure (IEEEFloat.Bits.quiet (f := FFmt.f64.format) v) else op .f64 .mul v k
   return (← s a, ← s b, ← s c, ← s d)
 
-/-- `double _Complex` division on x86-64: the scaling (`cscale`: all four
-parts halved if `max(|c|, |d|) ≥ BIG`, else multiplied by `2^52` if it is
-`< 2^-52` or both maxima are `< BIG/2^52`; a NaN part stays that NaN,
-quietened, its sign and payload kept, as on x86 and in the profile
-entry: the recovery's `box` reads its sign, so `(-0 + 1i)/(∞ + NaN i)`
+/-- `double _Complex` division on x86-64, as GCC 14 at `-O0` computes it
+(measured black-box, `tests/complex-gcc/profile.c`). The scaling first
+(`cscale`), by the divisor's larger part `e`: `|d|` if `|c| < |d|`,
+else `|c|` (so a NaN `c`). All four parts are halved if `e ≥ BIG`;
+else they are multiplied by `2^52` if `e < 2^-52`, or if `e < BIG/2^52`
+and one dividend part is `< DBL_MIN` while the other is `< BIG/2^52`.
+A NaN part stays that NaN, quietened, its sign and payload kept, as on
+x86: the recovery's `box` reads its sign, so `(-0 + 1i)/(∞ + NaN i)`
 has the real part `+0` for a positive NaN, and would have `-0` if the
-scaling could flip it),
-Smith's algorithm with GCC's alternative for `|r| < DBL_MIN`, each `p·q +
+scaling could flip it. Then Smith's algorithm, with GCC's alternative
+formula unless `|r| > DBL_MIN` (also for `|r| = DBL_MIN`), each `p·q +
 s` a product then a sum, and the recovery on the scaled values. -/
 def cdiv64 (a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits) := do
   let f := FFmt.f64
@@ -329,24 +328,24 @@ def cdiv64 (a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits) :=
   let dv := op f .div
   let ma (p q s : f.Bits) : FComp f.Bits := do op f .add (← m p q) s
   let ms (p q s : f.Bits) : FComp f.Bits := do op f .sub s (← m p q)
-  let ab := cmax f (cabs f a) (cabs f b)
-  let cd := cmax f (cabs f c) (cabs f d)
+  let e := cabs f (if clt f (cabs f c) (cabs f d) then d else c)
+  let tiny (p q : f.Bits) : Bool := clt f (cabs f p) dMin && clt f (cabs f q) dBigDivS
   let (a, b, c, d) ←
-    if cge f cd dBig then cscale dHalf a b c d
-    else if clt f cd dScaleDown || (clt f ab dBigDivS && clt f cd dBigDivS) then cscale dScaleUp a b c d
+    if cge f e dBig then cscale dHalf a b c d
+    else if clt f e dScaleDown || (clt f e dBigDivS && (tiny a b || tiny b a)) then cscale dScaleUp a b c d
     else pure (a, b, c, d)
   let (x, y) ← do
     if clt f (cabs f c) (cabs f d) then
       let r ← dv c d
       let den ← ma c r d
-      if cge f (cabs f r) dMin then
+      if clt f dMin (cabs f r) then
         pure (← dv (← ma a r b) den, ← dv (← ma b r (cneg f a)) den)
       else
         pure (← dv (← ma c (← dv a d) b) den, ← dv (← ma c (← dv b d) (cneg f a)) den)
     else
       let r ← dv d c
       let den ← ma d r c
-      if cge f (cabs f r) dMin then
+      if clt f dMin (cabs f r) then
         pure (← dv (← ma b r a) den, ← dv (← ms a r b) den)
       else
         pure (← dv (← ma d (← dv b c) a) den, ← dv (← ms d (← dv a c) b) den)

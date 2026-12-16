@@ -200,7 +200,9 @@ def expectNone (l : List String) : TacticM Unit :=
 /-- **The x86 run of `cmul` and `cdiv` is the interpreter's**, on every
 combination of special parts in both formats (including a real dividend),
 at the ends of the range, and on 300 pseudo-random operands of each
-format. -/
+format. None of these operands reaches the boundaries where the
+interpreter, following lean-c-frontend's profile entry, is not GCC
+(`gcc_boundaries`). -/
 theorem differential : True := by
   run_tac do
     expectNone specialChecks
@@ -687,6 +689,24 @@ theorem muldiv :
       cplxArithRun .f64 .div (.c64 0x7FEFFFFFFFFFFFFF 0x7FEFFFFFFFFFFFFF) (.c64 0x7FEFFFFFFFFFFFFF 0x7FEFFFFFFFFFFFFF) =
         some (.c64 one64 z64) ∧
       cplxArithRun .f32 .div (.c32 0x7F7FFFFF 0x7F7FFFFF) (.c32 0x7F7FFFFF 0x7F7FFFFF) = some (.c32 one32 0) := by
+  decide +kernel
+
+/-- `double _Complex` division at the boundaries where lean-c-frontend's
+profile entry is not GCC's, with the bits GCC 14 gives at `-O0` on
+x86-64 (`tests/complex-gcc/profile.c` checks the whole profile against
+the compiler):
+* `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`: the ratio
+  is exactly `DBL_MIN`, which takes the alternative formula;
+* `(DBL_MIN + DBL_MIN i)/(0.5 + 0x1.0000000000001p-2 i)` is not scaled
+  (no dividend part is below `DBL_MIN`);
+* `(DBL_TRUE_MIN + 2^-52 i)/(NaN + ∞i)` is `+0 - 0i`: with `|c| < |d|`
+  false, the NaN `c` is the divisor's larger part, so nothing is
+  halved. -/
+theorem gcc_boundaries :
+    cplxArithRun .f64 .div (.c64 0 0x7FEFFFFFFFFFFFFF) (.c64 1 0x3CB0000000000000) = some (.c64 inf64 inf64) ∧
+      cplxArithRun .f64 .div (.c64 0x0010000000000000 0x0010000000000000) (.c64 0x3FE0000000000000 0x3FD0000000000001) =
+        some (.c64 0x0023333333333333 0x000CCCCCCCCCCCCD) ∧
+      cplxArithRun .f64 .div (.c64 1 0x3CB0000000000000) (.c64 qnan64 inf64) = some (.c64 z64 nz64) := by
   decide +kernel
 
 /-! ### The NaN choice rule in a computation -/
@@ -1254,5 +1274,48 @@ theorem bind_complex_param (v : Val) :
       entryVal T cdTy.ty cdTy.ty v = v := by
   refine ⟨rfl, rfl, ?_⟩
   cases v <;> rfl
+
+def Lx : Linked := { target := T, units := [] }
+
+def pCd : Param := { var := { name := "z", type := cdTy, align := 8, loc := default }, incoming := cdTy }
+
+/-- **A complex argument through an internal call**: binding `double
+_Complex z` of a callee to `1 + 2i` (`BindParams`, as `CallStep.internal`
+does) allocates its object (block 0) and stores both parts; reading `z`
+there (`Mem.Load`) gives `1 + 2i` back, each part where it was; and
+returning `1 + 2i` to an internal caller (`Step.retInternal`) plugs it
+into the caller's hole unchanged. -/
+theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (log : List Event)
+    (k : Cont) (a : Act) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
+    (∃ a₁ m₁, BindParams Lx (Act.start 0 d body) Mem.empty [pCd] [.c64 one64 two64] a₁ m₁ [0] ∧
+      m₁.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m₁ (.c64 one64 two64)) ∧
+      Step Lx E log (.ret (.c64 one64 two64) k a (.internal (.hole []) c k' a' :: stk) m) none
+        (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) := by
+  refine ⟨?_, .retInternal (by simp [Passable, Val.Indet]) .here⟩
+  have hc : Mem.Consistent (Mem.empty.alloc 16 8 (localKind cdTy)).1 (fun _ => 16) := by
+    refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
+      simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
+    · by_cases h0 : b = 0
+      · subst h0
+        simp only [Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
+      · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
+    · by_cases h0 : b = 0
+      · by_cases h1 : b' = 0
+        · exact absurd (h0.trans h1.symm) hne
+        · simp [Mem.alloc, Mem.update, Mem.empty, h1] at hb'
+      · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
+  refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) ?al) rfl rfl) .nil, ?_⟩
+  case al => intro pl hc; exact (hc.1 0 _ rfl).1
+  have hx : ∀ (m : Mem) (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
+    intro m ns
+    induction ns with
+    | nil => exact .nil
+    | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
+  have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat) = .c64 one64 two64 := by
+    decide
+  refine .mk (.blk rfl rfl rfl (by decide) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
+  rw [← hv]
+  exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
 
 end VerifiedCC.C.SemTestsComplex
