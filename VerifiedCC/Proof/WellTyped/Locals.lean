@@ -45,7 +45,7 @@ theorem args_wt {Γ : Env} (hin : Γ.inlineOnly = false) {fn : Expr} {args : Arr
           intro h0
           have he : args = #[] := Array.eq_empty_of_size_eq_zero h0
           subst he; simp at hb
-        rw [if_pos hb, Array.size_pop] at hs; omega
+        rw [ite_eq_left hb, Array.size_pop] at hs; omega
       · simp [VaArgPackOK, hin] at hs
     · rfl
   intro a ha

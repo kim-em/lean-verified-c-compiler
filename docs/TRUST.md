@@ -260,22 +260,32 @@ InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
 from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
 nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
-far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
-`WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
-symbols, positive sizes of the objects it defines or uses, the prototypes
-and slice signatures of the declarations it uses), whose premise is
-that each function definition has the facts of `Typed.func`; and the
-facts of each well-typed expression (`ExprWT`) of a function of the unit
-that passes the slice's checks and refers only to the unit's used
-symbols (`Proof.WellTyped.SOk`): `Typed.expr` of a value, `Typed.lvalue`
-of a designator (`Proof.WellTyped.res_expr`), and `Typed.expr` of one
-whose value is discarded (`res_disc`; `__builtin_memcpy` is admitted
-only there). A call's direct callee, which is not an expression the
-slice checks on its own (`Slice.checkCallee`), is a case of the call's:
-it is compatible with the unit's declaration, `C.funCompat`, from the
-judgement's `Compatible` (`res_call`). What is left is
-`Typed.func` from these (statements, initialisation steps, labels and
-jumps), and `Scoped`. On the notion of "used" (part 2 of
+far (issue #28): `WellTyped ∧ InSlice → Typed`
+(`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
+a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
+objects it defines or uses, the prototypes and slice signatures of the
+declarations it uses) come from `WellTyped` and `InSlice`; the facts of
+each function definition (`Typed.func`, `func_of`) from its
+`FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
+and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
+(`local_ok`), each parameter's slice type, its prototype's, from the
+judgement's `ParamsOK` (`param_slice`; the slice refuses K&R
+definitions, where the passed type is the promoted one), the body's
+statements (`stmt_of`), the objects they name being in scope
+(`scoped_of`), `break` and `continue` inside their loops and `switch`es
+(`jumps_of`), and the labels and `goto`s (`labelsOk_of`). The facts of an
+expression (`ExprWT`) of a function of the unit that passes the slice's
+checks and refers only to the unit's used symbols (`Proof.WellTyped.SOk`)
+are `Typed.expr` of a value, `Typed.lvalue` of a designator
+(`Proof.WellTyped.res_expr`), and `Typed.expr` of one whose value is
+discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
+call's direct callee, which is not an expression the slice checks on its
+own (`Slice.checkCallee`), is a case of the call's: it is compatible
+with the unit's declaration, `C.funCompat`, from the judgement's
+`Compatible` (`res_call`). An initialisation step's subobject
+(`C.subobject`) is the one the judgement types (`pathType`), and has no
+volatile part, as no structure or union of the slice has one at any
+depth (`initStep_of`). What is left is `Scoped`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an

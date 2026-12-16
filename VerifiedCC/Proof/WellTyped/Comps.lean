@@ -44,7 +44,7 @@ theorem seen_set {seen : Array Bool} {c x : Nat} (hc : c < seen.size) :
   rw [Array.getElem?_setIfInBounds]
   by_cases h : c = x
   · subst h; simp [hc]
-  · simp only [h, if_false]
+  · simp only [h, ite_false]
     constructor
     · exact .inr
     · rintro (rfl | h'); exact absurd rfl h; exact h'

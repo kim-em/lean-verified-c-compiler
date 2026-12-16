@@ -118,7 +118,7 @@ theorem subobject_pathType {P : Program} :
         simp only [pathType, QualType.ty] at h'
         split at h
         · rename_i hi
-          rw [if_pos hi] at h'
+          rw [ite_eq_left hi] at h'
           split at h
           · rename_i sz o t' _ hsub
             simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -136,7 +136,7 @@ theorem subobject_pathType {P : Program} :
       split at h
       · rename_i hcc
         subst hcc
-        rw [if_pos rfl] at h'
+        rw [ite_eq_left rfl] at h'
         split at h
         · rename_i mb hmb
           split at h
