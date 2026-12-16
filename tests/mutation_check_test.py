@@ -698,7 +698,16 @@ try:
         # A pin that is no full object ID is refused before Git resolves it.
         oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
                                source=mc.pinned_source(dict(pins, R="HEAD:Dir"), osk, set()))
-        pin_refused = any(e.startswith("old-pin:") and "not a full object ID" in e for e in oerrs) and not osk
+        pin_refused = any(e.startswith("old-pin:") and "not a full sha1 object ID" in e for e in oerrs) and not osk
+        # A 64-digit pin in a SHA-1 checkout (Git would take it for a ref).
+        oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
+                               source=mc.pinned_source(dict(pins, R="a" * 64), osk, set()))
+        pin_refused = pin_refused and any("not a full sha1 object ID" in e for e in oerrs) and not osk
+        # Upper-case digits are a full object ID.
+        mc.hunk_errors(hdir, [pm("old-r", ".lake/packages/R/A.lean")],
+                       source=mc.pinned_source(dict(pins, R=rev.upper()), osk, set()))
+        pin_refused = pin_refused and "Git older" in osk.get(".lake/packages/R/A.lean", "")
+        osk.clear()
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
                                       pm("old-broken", ".lake/packages/E/X.lean"),
                                       pm("old-refs", ".lake/packages/PR/X.lean"),
@@ -706,7 +715,8 @@ try:
                                source=mc.pinned_source(dict(pins, E=rev, PR=prrev), osk, set()))
     finally:
         mc.git_no_fetch_ok = real_ok
-    check("pinned_source: with an old Git, a pin that is no full object ID is refused", pin_refused)
+    check("pinned_source: with an old Git, a pin that is no full object ID of the checkout's format is refused "
+          "(upper-case digits accepted)", pin_refused)
     check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
           and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
@@ -844,8 +854,16 @@ try:
         ext_stops = False
     except SystemExit:
         pass
+    # GIT_WORK_TREE alone, naming the enclosing checkout: no archive.
+    plain = os.path.join(outer, "plain")
+    os.makedirs(plain)
+    try:
+        mc.copied_files(plain, env=dict(genv, GIT_WORK_TREE=outer))
+        ext_stops = False
+    except SystemExit:
+        pass
     check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE whose Git directory is malformed, "
-          "or an empty GIT_DIR, stops the check", ext_stops)
+          "an empty GIT_DIR, or GIT_WORK_TREE naming another tree, stops the check", ext_stops)
     # A checkout whose directory name ends in a newline is a checkout.
     nl = os.path.join(work, "nl\n")
     subprocess.run(["git", "init", "-q", nl], check=True, env=genv)

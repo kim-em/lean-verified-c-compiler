@@ -6065,12 +6065,23 @@ def pinned_source(pins, skipped, unpinned, copied=None):
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
-        # A broken .git, or ref metadata Git rejects (a corrupt packed-refs),
-        # fails here: resolving a full object ID reads the refs (to warn of a
-        # ref by that name, forced on) but no object. Anything else as a pin
-        # could make Git resolve, and so fetch, objects first.
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rev):
-            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full object ID")
+        # The pin must be a full object ID in the checkout's object format
+        # (read from its configuration, no object): anything else could make
+        # Git resolve, and so fetch, objects, or name a ref that moves. A Git
+        # without --show-object-format (older than 2.25) echoes the option
+        # and is refused.
+        fmt = git(gitdir, "rev-parse", "--show-object-format").decode("utf-8", "replace").strip()
+        hexlen = {"sha1": 40, "sha256": 64}.get(fmt)
+        if hexlen is None:
+            raise SourceError(f"{repo}: Git reports no known object format ({fmt!r})")
+        if not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
+            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full {fmt} object ID")
+        # Some ref-store failures (a corrupt packed-refs) fail here, as they
+        # would fail ls-tree: resolving a full object ID looks up the refs
+        # that could collide with it (ambiguity warnings forced on), and no
+        # object. This is no general validation of the refs: a ref no
+        # lookup touches (a corrupt loose branch) goes unnoticed, as it does
+        # for ls-tree.
         git(gitdir, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify", rev)
         if not fetch_safe:
             skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
