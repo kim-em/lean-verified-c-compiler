@@ -1157,9 +1157,12 @@ theorem cplx_access_one (o : Option Nat) :
 of a volatile `double _Complex` object, and a store of `1 + 2i` to it,
 have no step to `.wrong` (no event yet: outside the domain,
 `vol_cplx_outside`; not `RedUB.volCplxLoad`, `volCplxStore`, as a load
-and a store exist once any addresses are revealed). -/
+and a store exist once any addresses are revealed), outside an `asm`
+operand, whose conflicts with the operands evaluated before are
+undefined (`Step.asmConflictUB`). -/
 theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
+    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
+    (stk : List Frame) (r : Ast.Expr) :
     ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
       [.loc (.blk 0 0) []]) c k a stk (cObj 16)) none .wrong ∧
       ¬ Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
@@ -1186,9 +1189,9 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have sub2 : ∀ q ∈ ks, q ∈ ks := fun _ h => h
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
-  refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) (fun r r' e' hp => ?_)
+  refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
       (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_),
-    SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) (fun r r' e' hp => ?_)
+    SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
       (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_)⟩
   · cases hp with
     | here =>
@@ -1230,7 +1233,8 @@ no step at all, with or without an event (no event yet: `VolAbi` has
 no complex case, and `Red.load`, `Red.assign` take non-volatile
 lvalues); with `vol_cplx_valid_stuck`, they are stuck. -/
 theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
+    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
+    (stk : List Frame) (r : Ast.Expr) :
     (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
       [.loc (.blk 0 0) []]) c k a stk (cObj 16)) ev s) ∧
       ¬ ∃ ev s, Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
@@ -1244,7 +1248,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
   have hl2 : ∀ x ∈ [RExpr.loc (.blk 0 0) [], .val (.c64 one64 two64) []],
       ∃ p fp, x = .loc p fp ∨ ∃ v, x = .val v fp := by simp
   refine ⟨?_, ?_⟩ <;> rintro ⟨ev, s, h⟩
-  · have hw := (vol_cplx_valid_stuck L E log hT c k a stk r).1
+  · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).1
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
     · exact hw h
     cases h with
@@ -1275,8 +1279,9 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> exact hv
+    | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
     | _ => exact hne ⟨rfl, rfl⟩
-  · have hw := (vol_cplx_valid_stuck L E log hT c k a stk r).2
+  · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).2
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
     · exact hw h
     cases h with
@@ -1307,6 +1312,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> exact hv
+    | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
     | _ => exact hne ⟨rfl, rfl⟩
 /-- A read of a whole `double _Complex` object records an access of the
 whole object (`TouchKind.whole`), which conflicts with an access of a part
