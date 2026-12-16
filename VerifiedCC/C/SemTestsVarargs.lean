@@ -1585,7 +1585,8 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨compS 0, compS 0, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
-      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; decide⟩,
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
