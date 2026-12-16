@@ -192,7 +192,14 @@ theorem fits_none {dst : Option ATemp} {fret : Option Sty} {v : Option C.AbiVal}
     (hf : resultFits (selDst dst) v = false) :
     Cfg.ofAbiRet fret v = none := by
   cases dst with
-  | none => simp [selDst, resultFits] at hf
+  | none =>
+    cases v with
+    | none => simp [selDst, resultFits] at hf
+    | some av =>
+      cases av with
+      | agg => cases fret <;> simp [Cfg.ofAbiRet, Cfg.ofAbi]
+      | mk => simp [selDst, resultFits] at hf
+      | sse => simp [selDst, resultFits] at hf
   | some d =>
     obtain ⟨t, x⟩ := d
     have hfr := hdst _ rfl; simp only at hfr; subst hfr
@@ -204,6 +211,7 @@ theorem fits_none {dst : Option ATemp} {fret : Option Sty} {v : Option C.AbiVal}
       | sse => cases t with
         | flt => cases hnf
         | _ => rfl
+      | agg => simp [Cfg.ofAbiRet, Cfg.ofAbi]
       | mk n y =>
       simp only [selDst, resultFits, beq_eq_false_iff_ne, ne_eq] at hf
       cases t with
