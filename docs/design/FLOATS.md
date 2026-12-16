@@ -887,7 +887,7 @@ The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
 `Instr.fconv`. Landed:
 - the floats slice, behind a flag of the trusted intake:
   `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats : Bool)`,
-  with the predicates `Slice.InSliceAt floats` and `Typed.TypedAt floats`.
+  with the predicates `Slice.InSliceAt floats` and `Frontend.TypedAt floats`.
   `Slice.check`, `Typed.check`, `InSlice` and `Typed` name the language
   the compiler accepts, the `false` instance; that is the one place the
   pin lives, and `Correctness.lean`'s statements are unchanged. The pin
@@ -906,7 +906,13 @@ The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
   (both need a floating `Ty` in the lowering's object types),
   qualified floating types, `long double` and `_Complex` (the frontend
   or the slice), the floating builtins (`fabs`, `sqrt`), compound
-  assignment to a `_Bool`, and `FENV_ACCESS` (as before);
+  assignment to a `_Bool`, and every file-scope `#pragma STDC
+  FENV_ACCESS` (`Slice.fenvPragmas`: the frontend flags the floating
+  operations in the scope of `FENV_ACCESS ON`, but not an implicit truth
+  test such as `!x`). A structure's array member may be of a floating
+  type: its elements are initialised by stores at their offsets, but no
+  expression reaches them, since that takes a pointer to a floating
+  type;
 - `Lower.styOf?` maps `float` and `double` to `.flt f`, and the lowering
   of the floats slice's expressions: arithmetic is `farith`, comparison
   `fcmp`, negation `fneg`, truth `ftruth`, the integer conversions

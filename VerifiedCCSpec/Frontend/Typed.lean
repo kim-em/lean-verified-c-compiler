@@ -303,12 +303,32 @@ or the same floating type. -/
 def sameVal (a b : QualType) : Bool :=
   QualType.slice? a == QualType.slice? b && QualType.flt? a == QualType.flt? b
 
+/-- With `floats`, the node is one of the floats slice's (`nodeF`): a
+floating constant, or a node with a floating type or a floating operand
+of its own (not its operands' operands). `nodeF` and `node'` admit no
+node in common, and `node'` none of these but a cast to `void`, so
+`expr` takes the one the node is for (and checks each operand once). -/
+def fltNode (ty : QualType) : ExprNode → Bool
+  | .floatConst _ => true
+  | .conv .toVoid _ _ _ => false
+  | .conv _ e _ _ => isFlt e || (QualType.flt? ty).isSome
+  | .unary _ _ e | .logNot e => isFlt e
+  | .arith _ _ a _ _ | .cmp _ _ a _ _ => isFlt a
+  | .logAnd a b | .logOr a b => isFlt a || isFlt b
+  | .cond c _ _ => isFlt c || (QualType.flt? ty).isSome
+  | .comma _ _ => (QualType.flt? ty).isSome
+  | .assign l _ => isFlt l
+  | .compoundAssign _ _ _ _ ct _ _ _ => (QualType.flt? ct).isSome
+  | .incDec _ _ l _ _ _ => isFlt l
+  | _ => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). With
-`floats`, also those of the floats slice (`nodeF`). -/
+`floats`, those of the floats slice (`nodeF`) for its nodes
+(`fltNode`). -/
 def expr (X : Ctx) : Expr → (floats : Bool := false) → Bool
   | .mk node ty _ _, false => node' X ty node false
-  | .mk node ty _ _, true => node' X ty node true || nodeF X ty node
+  | .mk node ty _ _, true => if fltNode ty node then nodeF X ty node else node' X ty node true
 
 /-- The typing facts of the floats slice, for its floating operands and
 results (`floats := true`; their operands are checked with `floats`):

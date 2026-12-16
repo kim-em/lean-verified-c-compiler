@@ -3586,3 +3586,12 @@ slice's flag*). Run once: killed in its named test.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `fl3b-slice-pin` | Frontend/Slice | check: the intake admits the floats slice (`checkAt true`), so a `double` local is accepted | tests/lean/IntakeTests `float_unit_rejected` | the `floatsOnly` `#guard`s |
+| `fl3b-fenv-pragma` | Frontend/Slice | fenvPragmas: with floats, a file-scope `#pragma STDC FENV_ACCESS` is not refused | tests/lean/IntakeTests `fenv_pragma_floats_rejected` | the `slice.fenv` `#guard`s |
+| `fl3b-fltnode-comma` | Frontend/Typed | fltNode: a floating comma is taken for `node'`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+| `fl3b-fltnode-tovoid` | Frontend/Typed | fltNode: a cast of a floating value to `void` is taken for `nodeF`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+
+The last three come from Codex's first review of PR #200: the file-scope
+`FENV_ACCESS` pragmas with floats (an implicit truth test in their scope
+has no `fenvAccess` flag), and `Typed.expr`'s choice between `nodeF` and
+`node'` by the node (`fltNode`), which checks each operand once instead
+of twice. Run once: all killed in their named tests.

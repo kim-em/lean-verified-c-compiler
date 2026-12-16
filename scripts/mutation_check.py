@@ -8713,6 +8713,23 @@ MUTATIONS += [
          hunks=[("def check (p : Program) : Array Rejection := checkAt false p",
                  "def check (p : Program) : Array Rejection := checkAt true p")],
          test=(INTAKE_TESTS, "float_unit_rejected")),
+    # Codex round 1 on PR #200.
+    dict(id="fl3b-fenv-pragma",
+         what="Slice.fenvPragmas: with floats, a file-scope #pragma STDC FENV_ACCESS is not refused",
+         file=SLICE,
+         hunks=[('      if d.text.startsWith "STDC FENV_ACCESS" then acc ++ reject "slice.fenv" d.loc',
+                 '      if d.text.startsWith "STDC FENV_ACCESS_" then acc ++ reject "slice.fenv" d.loc')],
+         test=(INTAKE_TESTS, "fenv_pragma_floats_rejected")),
+    dict(id="fl3b-fltnode-comma",
+         what="Typed.fltNode: a floating comma is taken for node', which refuses it",
+         file=TYPED,
+         hunks=[("  | .comma _ _ => (QualType.flt? ty).isSome\n", "  | .comma _ _ => false\n")],
+         test=(LOWER_TESTS, "typed_flt_nodes")),
+    dict(id="fl3b-fltnode-tovoid",
+         what="Typed.fltNode: a cast of a floating value to void is taken for nodeF, which refuses it",
+         file=TYPED,
+         hunks=[("  | .conv .toVoid _ _ _ => false\n", "")],
+         test=(LOWER_TESTS, "typed_flt_nodes")),
 ]
 
 # Milestone 4, structures and unions as values (the ABI step): whole

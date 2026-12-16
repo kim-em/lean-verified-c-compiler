@@ -256,7 +256,7 @@ calls too and which accepts exactly the units of
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
-Bool)`, with `Slice.InSliceAt` and `Typed.TypedAt`. With it they also
+Bool)`, with `Slice.InSliceAt` and `Frontend.TypedAt` (beside `Frontend.Typed`). With it they also
 admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
 3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
 `InSlice` and `Typed`, are the language the compiler accepts, defined as

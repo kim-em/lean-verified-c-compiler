@@ -129,7 +129,10 @@ docs/design/SLICES.md).
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
   floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins. `check`, the intake of the
+  qualified ones, the floating builtins, `#pragma STDC FENV_ACCESS`
+  (`fenvPragmas`). A structure's array member may be of a floating
+  type: its elements are initialised by stores at their offsets, but no
+  expression reaches them (that takes a pointer to a floating type). `check`, the intake of the
   language the compiler accepts, is `checkAt false`: floats are not in
   it yet.
 
@@ -1745,6 +1748,23 @@ def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) :
 /-- The target the slice is compiled for, by the frontend's name. -/
 def targetName : String := "x86_64-linux"
 
+/-- With `floats`, the file-scope `#pragma STDC FENV_ACCESS` directives
+(in any state) are refused: the frontend flags the floating operations
+in the scope of `FENV_ACCESS ON` (`ExprNode.fenvAccess`), but not the
+implicit truth tests of a floating value (`!x`, `if (x)`, `x && y`,
+C17 6.5.3.3p5, 6.8.4.1p2), which compare with 0 and so raise the invalid
+exception for a signalling NaN in the dynamic environment. Without
+`floats` no floating value exists, and the flags suffice. (A pragma in
+a function body is refused anyway, `slice.pragma`.) -/
+def fenvPragmas : Bool → Program → Result
+  | false, _ => ok
+  -- The text's pp-tokens are separated by single spaces (`Pragma.text`);
+  -- any pragma it begins (`FENV_ACCESS_X`, say) is refused too.
+  | true, p => p.pragmas.foldl (fun acc d =>
+      if d.text.startsWith "STDC FENV_ACCESS" then acc ++ reject "slice.fenv" d.loc
+          "#pragma STDC FENV_ACCESS with floating types is outside the slice"
+      else acc) ok
+
 /-- Every reason the translation unit is outside the slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
@@ -1754,7 +1774,8 @@ operations, *The floats slice behind its flag*), which is not yet the
 language the compiler accepts (`check`). -/
 def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
-  let tgt : Result := if p.target == targetName then ok else
+  -- The target, and with `floats` the floating environment's pragmas.
+  let tgt : Result := if p.target == targetName then fenvPragmas floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
   let defs : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++

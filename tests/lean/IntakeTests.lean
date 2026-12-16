@@ -953,6 +953,19 @@ private def floatsOnly (src : String) : Bool :=
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
 #guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
+-- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
+-- any state (`fenvPragmas`): the frontend does not flag an implicit truth
+-- test (`!x`) in its scope. Without floats the flags suffice.
+#guard (idsAt? true "#pragma STDC FENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? true "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }" == some ["slice.fenv"]
+#guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
+-- An array member of a structure may be of a floating type, and its
+-- elements initialised (stores at their offsets); an expression on
+-- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
+#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
+  (· != []) == some true
 
 /-- **The pin** (`check` is `checkAt false`): a function with a `double`
 local is refused by the intake of the language the compiler accepts,
@@ -962,4 +975,12 @@ theorem float_unit_rejected :
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
       idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
+is refused (`fenvPragmas`); without them it is not. -/
+theorem fenv_pragma_floats_rejected :
+    (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
+      idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
+      (["slice.fenv"], []) := by
   decide +kernel

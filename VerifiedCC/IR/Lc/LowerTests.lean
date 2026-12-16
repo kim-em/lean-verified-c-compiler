@@ -135,6 +135,42 @@ def bodyTagsF (src : String) (f : String) : List String :=
       | none => ["no function"]
     | .error e => [reprStr e]
 
+/-- The shape of an expression: its operators and operands, with each
+temporary `t` and each integer constant `c`. -/
+def eShape {t : Sty} : Expr t → String
+  | .temp _ => "t"
+  | .const _ => "c"
+  | .fconst b => s!"fconst {b.toNat}"
+  | .ftruth a => s!"ftruth({eShape a})"
+  | .lnot a => s!"lnot({eShape a})"
+  | .conv a => s!"conv({eShape a})"
+  | .cmp _ a b => s!"cmp({eShape a}, {eShape b})"
+  | .fcmp _ a b => s!"fcmp({eShape a}, {eShape b})"
+  | .fneg a => s!"fneg({eShape a})"
+  | .itof a => s!"itof({eShape a})"
+  | .ftoi a => s!"ftoi({eShape a})"
+  | _ => "e"
+
+/-- The conditions of a statement's branches and the values of its
+`set`s, in order. -/
+def shapes : Lc.Stmt → List String
+  | .instr (.set _ e) => [s!"set {eShape e}"]
+  | .ite c a b => [s!"ite {eShape c}"] ++ shapes a ++ shapes b
+  | .seq a b => shapes a ++ shapes b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => shapes b
+  | _ => []
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def bodyShapesF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => shapes fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
 /-- The `whole` hints of the `ptrAdd`s of a statement, in order. -/
 def wholes : Lc.Stmt → List (Option Nat)
   | .instr (.ptrAdd _ _ _ _ w) => [w]
@@ -1420,6 +1456,15 @@ conversion to `_Bool`), negation `fneg`. -/
 #guard bodyTagsF "int f(double x) { return x && 1; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "set VerifiedCC.IR.Cmp.ne", "else", "set",
    "fi", "ret value", "end"]
+/- The operands: the truth value of a floating operand is `ftruth` of it
+(never an `ftoi`, which would take `0.5` to `0`), in a branch's
+condition, under `!`, before the conversion to `_Bool`, and as either
+operand of `&&` and `||`. -/
+#guard bodyShapesF "int f(double x) { if (x) return 1; return !x; }" "f" = ["ite ftruth(t)", "set lnot(ftruth(t))"]
+#guard bodyShapesF "_Bool f(double x) { return x; }" "f" = ["set conv(cmp(ftruth(t), c))"]
+#guard bodyShapesF "int f(double x, float y) { return x && y; }" "f" = ["ite ftruth(t)", "set ftruth(t)", "set c"]
+#guard bodyShapesF "int f(double x, float y) { return x || y; }" "f" = ["ite ftruth(t)", "set c", "set ftruth(t)"]
+#guard bodyShapesF "int f(void) { double h = 0.5; return !h; }" "f" = ["set lnot(ftruth(t))"]
 #guard bodyTagsF "double f(double x) { return -x; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set fneg", "ret value", "end"]
 /- Compound assignment at the floating computation type, converting the
@@ -1455,5 +1500,22 @@ with it (`Typed.checkAt true`). -/
   some (false, true)
 #guard typedAt "double g(double); double f(float x) { return g(x); }" = some (false, true)
 #guard typedAt "int f(double *p) { return 0; }" = some (false, false)
+/-- `double`, and the constant `1.0`. -/
+def dblTy : Ast.QualType := .mk (.float .double) {} none
+def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0
+
+/-- With floats, `(p, 1.0)` of type `double` is a node of the floats slice
+(`Typed.fltNode`), and `(void)1.0` one of `node'`; without them the
+comma is refused. -/
+theorem typed_flt_nodes :
+    (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
+      Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
+    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+  decide
+
+/- Each operand is checked once (`Typed.fltNode`): 40 nested floating
+conditionals check in linear time. -/
+#guard typedAt ("double f(int c) { return " ++ String.join (List.replicate 40 "c ? 0.0 : (") ++ "1.0" ++
+  String.join (List.replicate 40 ")") ++ "; }") = some (false, true)
 
 end VerifiedCC.IR.Lc.LowerTests
