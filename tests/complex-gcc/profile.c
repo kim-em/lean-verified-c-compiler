@@ -14,8 +14,11 @@
    quotients of `gcc_boundaries`, `nan_sign_scaled` (the signed zeros a
    NaN part's sign gives), `annexG_f32_overflow` and `mixed_vs_complex`
    are checked against the bits those tests expect, so a short run
-   checks them too. The mixed real/complex operations are checked on the
-   random operands as well (a real operand taking part as a real value).
+   checks them too, and so is `sub_copy_table` (the imaginary part that
+   z + x, z - x and x - z copy or negate, bit for bit, NaN payloads
+   included). The mixed real/complex operations are checked on the
+   random operands as well (a real operand taking part as a real value;
+   a copied or negated part bit for bit).
 
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
    GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
@@ -182,6 +185,10 @@ static int same32(float p, float q) {
   uint32_t u, v; memcpy(&u, &p, 4); memcpy(&v, &q, 4); return u == v;
 }
 
+/* Bit for bit, NaNs included: for a part that is copied or negated, not computed. */
+static int raw64(double p, double q) { uint64_t u, v; memcpy(&u, &p, 8); memcpy(&v, &q, 8); return u == v; }
+static int raw32(float p, float q) { uint32_t u, v; memcpy(&u, &p, 4); memcpy(&v, &q, 4); return u == v; }
+
 static uint64_t st = 88172645463325252ull;
 static uint64_t rnd(void) { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; }
 
@@ -270,7 +277,30 @@ static long check_fixed(void) {
       bad++;
     }
   }
-  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0] + sizeof fixed32 / sizeof fixed32[0] + 1);
+  /* `sub_copy_table`: the imaginary part of z + x and z - x (x real) is z's own, bit for
+     bit, and that of x - z its negation, for a signalling and a quiet NaN with a payload
+     in both formats. */
+  {
+    static const uint64_t nan64[2] = {0x7FF0000000000123ull, 0xFFF8000000000456ull};
+    static const uint32_t nan32[2] = {0x7F800123u, 0xFFC00456u};
+    for (int j = 0; j < 2; j++) {
+      volatile double a = 1.0, x = 1.0, b = bits64(nan64[j]), nb = bits64(nan64[j] ^ 0x8000000000000000ull);
+      double _Complex p = __builtin_complex((double)a, (double)b);
+      double _Complex r1 = p + (double)x, r2 = p - (double)x, r3 = (double)x - p;
+      if (!raw64(__imag__ r1, b) || !raw64(__imag__ r2, b) || !raw64(__imag__ r3, nb)) {
+        printf("fixed copy64 %d: compiler %a %a %a\n", j, __imag__ r1, __imag__ r2, __imag__ r3);
+        bad++;
+      }
+      volatile float fa = 1.0f, fx = 1.0f, fb = bits32(nan32[j]), fnb = bits32(nan32[j] ^ 0x80000000u);
+      float _Complex fp = __builtin_complex((float)fa, (float)fb);
+      float _Complex f1 = fp + (float)fx, f2 = fp - (float)fx, f3 = (float)fx - fp;
+      if (!raw32(__imag__ f1, fb) || !raw32(__imag__ f2, fb) || !raw32(__imag__ f3, fnb)) {
+        printf("fixed copy32 %d: compiler %a %a %a\n", j, __imag__ f1, __imag__ f2, __imag__ f3);
+        bad++;
+      }
+    }
+  }
+  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0] + sizeof fixed32 / sizeof fixed32[0] + 1 + 4);
   return bad;
 }
 
@@ -316,7 +346,7 @@ int main(int argc, char **argv) {
       double got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
                         __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
       for (int k = 0; k < 12; k += 2)
-        if (!same64(ex[k], got[k]) || !same64(ex[k + 1], got[k + 1])) {
+        if (!same64(ex[k], got[k]) || !(k >= 8 ? raw64(ex[k + 1], got[k + 1]) : same64(ex[k + 1], got[k + 1]))) {
           if (bad[4]++ < 5) printf("double mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, a, b, (double)xr,
                                    got[k], got[k + 1], ex[k], ex[k + 1]);
         }
@@ -344,7 +374,7 @@ int main(int argc, char **argv) {
       float got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
                        __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
       for (int k = 0; k < 12; k += 2)
-        if (!same32(ex[k], got[k]) || !same32(ex[k + 1], got[k + 1])) {
+        if (!same32(ex[k], got[k]) || !(k >= 8 ? raw32(ex[k + 1], got[k + 1]) : same32(ex[k + 1], got[k + 1]))) {
           if (bad[5]++ < 5) printf("float mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, fa, fb, (float)xr,
                                    got[k], got[k + 1], ex[k], ex[k + 1]);
         }

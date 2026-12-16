@@ -1247,8 +1247,9 @@ system headers too, but for GCC's `max_align_t` exactly as printed
 program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
-so (`Driver.AlignHit`, issue #91). `C.Linked.WF` also compares enumerated types by table index, not
-by definition: the gate refuses any declaration of a linked symbol, used
+so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated types by their tags and
+constants (C17 6.2.7p1), but the semantics has no enumerated objects, so
+as a restriction of the slice the gate refuses any declaration of a linked symbol, used
 or not, whose type reaches a structure or union with an enumerated member
 (`Driver.CLinkCheck.enumUnitsOK`, one walk of each unit's table;
 `enumOK` names the symbol at fault; the intake refuses those of the

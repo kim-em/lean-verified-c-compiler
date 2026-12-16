@@ -428,6 +428,8 @@ theorem compound_placement_ub :
             | intToFlt _ _ _ hdst => cases hdst
             | fltToInt _ hsrc => cases hsrc
             | fltToFlt _ hsrc => cases hsrc
+            | wideToFlt _ _ _ hdst => cases hdst
+            | fltToWide _ hsrc => cases hsrc
             | _ => contradiction
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi

@@ -140,8 +140,10 @@ theorem init_agg_steps (E : EnvSpec) (steps : Array InitStep) (k : Cont) (stk : 
   .initAgg (lv := sLv) (n := 32) (blk := blk0 32 16 (.object true) .unit none false (.int 7)) rfl rfl rfl rfl rfl rfl
     (by decide)
 
-/-- Every step of that declaration is `init_agg_steps`'s. -/
-theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (k : Cont) (stk : List Frame)
+/-- Every step of that declaration with an initialiser (some steps) is
+`init_agg_steps`'s. (Without one, `init s #[]`, `Step.initIndet` is an
+alternative: the object becomes indeterminate, C17 6.8p3.) -/
+theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (hne : steps.size ≠ 0) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 smat steps.toList k) sAct stk
       (sMem.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0)))) := by
@@ -155,6 +157,7 @@ theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (k : Cont) 
     simp only [sAct, ↓reduceIte, Option.some.injEq] at hb; subst hb
     simp only [sMem, mem1, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
     exact ⟨rfl, rfl⟩
+  | initIndet => exact absurd rfl hne
 
 /-! ### Entering the block of `int a[2][3]` -/
 
@@ -384,7 +387,7 @@ into the `int` 20 bytes in (`Step.initStore`, `subobject`). -/
 theorem init_store_path (E : EnvSpec) (e : Ast.Expr) (k : Cont) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.store #[.element 1, .element 2] e] k) actA0 [] m) none
       (.expr (.src e) (.init 0 20 intTy) (.initRest 0 mat [] k) actA0 [] m) :=
-  .initStore (i := 0) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
+  .initStore (i := 0) rfl rfl (fun h => by simp [hasVolatile, intTy] at h) (fun _ h => by simp at h)
 
 /-- **A zero step of the row `[1]`** zeroes its 12 bytes, 12 to 23
 (`Step.initZero`, C11 6.7.9p10, p21). -/
@@ -500,7 +503,7 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
   .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
     (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl (fun h => h) (by simp) rfl rfl rfl
-    (by decide) rfl (.known rfl rfl rfl)
+    (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
 /-- **And the second only after it** (C11 6.7.9p19, `Step.initZeroVol`
 asks that no step before it write anything volatile): from the split
@@ -517,9 +520,9 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
   refine ⟨?_, .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
     (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
-    rfl rfl rfl (fun h => h) (by simp) rfl rfl rfl (by decide) rfl (.known rfl rfl rfl)⟩
+    rfl rfl rfl (fun h => h) (by simp) rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
   cases h with
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs hsub hvol _ hord _ hb _ _ hw hrev =>
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs hsub hvol _ hord _ hb _ _ hw hrev _ =>
     rcases i with _ | _ | _ | i
     · simp only [splitSteps, List.getElem?_cons_zero, Option.some.injEq, InitStep.zero.injEq] at hs
       subst hs

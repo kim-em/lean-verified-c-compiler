@@ -227,6 +227,7 @@ import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -332,6 +333,8 @@ import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsComplex
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
+import VerifiedCC.C.SemTestsSmallGaps
+import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

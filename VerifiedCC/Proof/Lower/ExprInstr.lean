@@ -231,6 +231,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
           | cmpCplx _ hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpCplxOf] at hf
+          | cmpNullptr => simp [C.cmpIsInt] at hck
       | _ => simp [IR.asInt] at he
     | _ => simp [IR.asInt] at he
 
@@ -263,6 +264,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
       | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
+      | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
   | ptrRel hop' =>
     exfalso
     rcases hop with rfl | rfl <;> simp [cmpOf] at hop'
@@ -296,6 +298,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
       | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
+      | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
 
 /-! ### Integer to pointer -/
 
@@ -340,6 +343,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
         exact hc ⟨hnc', hwc'⟩
+      | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
@@ -460,7 +464,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | complexConst | complexPartVal | builtinComplex | carith | cneg | cmpCplx => exact .val
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
-  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec =>
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec
+  | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back

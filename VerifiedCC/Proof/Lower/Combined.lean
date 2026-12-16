@@ -59,6 +59,10 @@ theorem conv_int_inv {T : Target} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : Int
   | intToFlt _ _ _ h => cases h
   | fltToInt _ h => cases h
   | fltToFlt _ h => cases h
+  | castPtr h => cases h
+  | castComp h => cases h
+  | wideToFlt _ _ _ h => cases h
+  | fltToWide _ h => cases h
   | _ => first | contradiction | (rcases hk with h | h | h | h | h <;> cases h)
 
 theorem conv_int {T : Target} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :

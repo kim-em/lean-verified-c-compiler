@@ -29,9 +29,10 @@ the frontend's nodes for the same expressions.
 * the slice: `fcompound_inSlice`, `fincDec_inSlice` (so that no step is
   undefined), `fcompound_bool_step` (`_Bool b = 0; b += 0.5` stores `1`),
   and the nodes outside it: `fcompound_back_out`, `fcompound_tc_out`,
-  `fcompound_int128_out`, `fcompound_rem_out`,
+  `fcompound_rem_out`,
   `fcompound_volatile_out`, and a volatile node has no step
-  (`fcompound_volatile_stuck`);
+  (`fcompound_volatile_stuck`); `fcompound_int128_inSlice` (an
+  `__int128` left operand, whose conversions the small constructs added);
 * the kind decides the format: `fcompound_kind_mismatch`;
 * rounding at the edges of `++`/`--`: `fincDec_edges`, `fincDec_dblMax`;
   a signalling NaN: `fincDec_snan`;
@@ -306,13 +307,16 @@ theorem fcompound_back_out : ¬ NodeInSlice T (caN .add .double intTy dQT .usual
   rintro ⟨-, -, ⟨-, -, kc, hkc⟩ | ⟨-, -, -, hfc⟩⟩
   · cases hkc
   · simp only [fltBack, caN, lvx, intTy, ConvInSlice] at hfc
-    rcases hfc with ⟨⟨_, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    rcases hfc with ⟨⟨_, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
     · cases h
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
     · rcases h with h | h | h | h <;> cases h
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
+    · cases h
+    · revert h; decide
+    · revert h; decide
 
 /-- Nor is one whose conversion to the computation type is not one of the
 slice (`intPromotion` from `int` to `double`), though its conversion back
@@ -321,13 +325,16 @@ theorem fcompound_tc_out : ¬ NodeInSlice T (caN .add .double intTy dQT .intProm
   rintro ⟨-, -, ⟨-, -, kc, hkc⟩ | ⟨-, -, htc, -⟩⟩
   · cases hkc
   · simp only [ConvInSlice] at htc
-    rcases htc with ⟨-, _, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    rcases htc with ⟨-, _, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
     · cases h
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
     · rcases h with h | h | h | h <;> cases h
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
+    · cases h
+    · revert h; decide
+    · revert h; decide
 
 /-- `_Bool b = 0; b += 0.5;`: the sum `0.5` converts back to `_Bool` by a
 comparison with 0 (6.3.1.2, `fltBack`: the frontend tags it `assign`),
@@ -338,7 +345,7 @@ theorem fcompound_bool_step :
         (.val (.int 1) ([] ++ [] ++ [⟨false, 0, 0, 1, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, .plain⟩])) m' := by
   have hb : IsInt64 T (.int .bool) := by unfold IsInt64; decide
   have hs : ConvInSlice T .toBool (.float .double) (.int .bool) := by
-    show IsScalar T (.float .double); unfold IsScalar; decide
+    exact .inl (by unfold IsScalar; decide)
   refine ⟨⟨rfl, rfl, .inr ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, hb, flt_dbl⟩), hs⟩⟩, ?_⟩
   exact ⟨_, .fcompound (a := .f64 0) (z := .f64 0x3FE0000000000000) rfl rfl (compoundNC_nil _ _)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (by decide) (Nat.dvd_zero 1))) rfl
@@ -348,19 +355,13 @@ theorem fcompound_bool_step :
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (by decide) (Nat.dvd_zero 1))) rfl rfl rfl)
     (noClash _)⟩
 
-/-- `__int128 x; x += 1.0` is outside the slice (no floating conversion
-of `__int128`). -/
-theorem fcompound_int128_out : ¬ NodeInSlice T (caN .add .double i128QT dQT) i128QT := by
-  rintro ⟨-, -, ⟨-, -, kc, hkc⟩ | ⟨-, -, htc, -⟩⟩
-  · cases hkc
-  · simp only [ConvInSlice] at htc
-    rcases htc with ⟨-, _, h⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ | ⟨-, h, -⟩ | ⟨-, -, h⟩ | ⟨-, h, -⟩
-    · cases h
-    · change T.intWidth .int128 ≤ 64 at h; exact absurd h (by decide)
-    · exact h
-    · exact h
-    · exact h
-    · exact h
+/-- `__int128 x; x += 1.0` is in the slice: `__int128` converts to and
+from the floating types (`Conv.wideToFlt`, `Conv.fltToWide`; *Small
+constructs*), so such a node with no step is undefined. -/
+theorem fcompound_int128_inSlice : NodeInSlice T (caN .add .double i128QT dQT) i128QT := by
+  have hw : IsWideInt T (.int .int128) := by unfold IsWideInt; decide
+  exact ⟨rfl, rfl, .inr ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, hw, flt_dbl⟩)))),
+    .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, flt_dbl, hw⟩)))))⟩⟩
 
 /-- A floating `%=` is no node of the slice (6.5.5p2, a constraint). -/
 theorem fcompound_rem_out : ¬ NodeInSlice T (caN .rem .double dQT dQT) dQT := by
@@ -392,7 +393,10 @@ theorem fcompound_int_parts {y : BitVec 64} {r' : RExpr} {m' : Mem}
     | int _ _ hd => cases hd
     | fltToFlt _ hs => cases hs
     | fltToInt hk' => rcases hk' with h | h <;> cases h
-    | intToCplx _ _ _ h | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+    | wideToFlt _ hs hw => cases hs; exact absurd hw (by decide)
+    | fltToWide _ hs => cases hs
+    | intToCplx _ _ _ h | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | wideToCplx _ _ _ h
+      | cplxToWide _ h => cases h
 
 /-- `i += 3e9` with `i` at `0`: the `double` sum `3e9` is out of the range
 of `int`, so converting it back is undefined (6.3.1.4p1): the node is in
@@ -418,7 +422,8 @@ theorem fcompound_int_range_ub :
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .int .f64 (.f64 three9) = none by decide +kernel] at hr; cases hr
     | fltToFlt _ _ _ hd => cases hd
-    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+    | fltToWide _ _ _ hd hw => cases hd; revert hw; decide
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 def inf64' : BitVec 64 := 0x7FF0000000000000
 
@@ -441,7 +446,8 @@ theorem fcompound_int_inf_ub :
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .int .f64 (.f64 inf64') = none by decide +kernel] at hr; cases hr
     | fltToFlt _ _ _ hd => cases hd
-    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+    | fltToWide _ _ _ hd hw => cases hd; revert hw; decide
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `d += (d = 3.0, 4.0)`: the right operand's write of `d` is settled by
 its comma, but the read of `d` that `+=` makes is unsequenced with it
@@ -604,7 +610,8 @@ theorem qnan_no_int (m m₃ : Mem) (z' : Val) :
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
     rw [show fltToInt T .int .f64 (.f64 qnan64') = none by decide +kernel] at hr; cases hr
   | fltToFlt _ _ _ hd => cases hd
-  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+  | fltToWide _ _ _ hd hw => cases hd; revert hw; decide
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `int i = 0; i += x;` with `x` a signalling NaN: the sum may be `0.0`,
 and the step converting it back exists, but it may also be a quiet NaN,
@@ -632,6 +639,7 @@ theorem fcompound_back_out_no_ub :
   cases h with
   | placed _ hin _ => exact fcompound_back_out hin.2
   | fcompoundBack hs => exact fcompound_back_out ⟨rfl, rfl, .inr hs⟩
+  | nullptrAccess h => exact h.elim
 
 /-- `x += 4.0` on `SemTestsR3`'s `int x` whose low byte is the low byte of
 a pointer to block 1: the read exposes block 1, and in the executions
@@ -688,11 +696,15 @@ theorem fcompound_placement_ub :
                   rw [show fltToInt ctxA.L.target .int .f64 (.f64 0x41E0000000000000) = none by decide +kernel] at hr
                   cases hr
                 | fltToFlt _ _ _ hd => cases hd
-                | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+                | fltToWide _ _ _ hd hw => cases hd; revert hw; decide
+                | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
             | int _ _ hd => cases hd
+            | wideToFlt _ hs hw => cases hs; exact absurd hw (by decide)
+            | fltToWide _ hs => cases hs
             | fltToFlt _ hs => cases hs
             | fltToInt hk' => rcases hk' with h | h <;> cases h
-            | intToCplx _ _ _ h | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h => cases h
+            | intToCplx _ _ _ h | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | wideToCplx _ _ _ h
+      | cplxToWide _ h => cases h
           | indet _ _ he hi =>
             rw [SemTestsR3.frag_expose _ he] at hi
             rw [SemTestsR3.frag_bytes] at hi; exact absurd hi (by decide)
@@ -733,6 +745,7 @@ theorem fcompound_bool_back_total
       (.op (caN .add .double bQT dQT) bQT [.loc (.blk 0 0) [], .val (.f64 snan64') []]) m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | nullptrAccess h => exact h.elim
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
     | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn

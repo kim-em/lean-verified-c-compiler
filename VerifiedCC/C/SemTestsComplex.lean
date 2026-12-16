@@ -364,14 +364,55 @@ theorem int_to_cplx (m : Mem) :
   ⟨.intToCplx (.inl rfl) rfl (by decide) rfl rfl rfl (by decide +kernel),
    .intToCplx (.inr (.inr rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel)⟩
 
-/-- A `unsigned __int128` has no conversion to a complex type here (as to
-a real floating type: the slice's integers are of at most 64 bits). -/
-theorem int128_to_cplx_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.int .uint128) (.complex .double) (.int 1) m' v := by
+/-- An integer of more than 64 bits converts as to the real type
+(6.3.1.7p1, `wideIntToFlt`), with an imaginary part of `+0`:
+`(double _Complex)(__int128)2^100` is `2^100 + 0i`, and `(float
+_Complex)UINT128_MAX` is `+inf + 0i` (rounded to nearest, F.3, as GCC's
+`__floatuntisf`). -/
+theorem wide_to_cplx (m : Mem) :
+    Conv T m .cast (.int .int128) (.complex .double) (.int (2 ^ 100)) m (.c64 0x4630000000000000 z64) ∧
+      Conv T m .assign (.int .uint128) (.complex .float) (.int (2 ^ 128 - 1)) m
+        (.c32 SemTestsFloat.inf32 0) :=
+  ⟨.wideToCplx (re := .f64 0x4630000000000000) (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel) rfl,
+   .wideToCplx (re := .f32 SemTestsFloat.inf32) (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel) rfl⟩
+
+/-- ... by `wideToCplx`, not by the 64-bit conversion (`intToCplx`):
+`(double _Complex)(__int128)2^64` is never `0 + 0i` (its low 64 bits). -/
+theorem int128_toCplx_not_low64 (m m' : Mem) :
+    ¬ Conv T m .cast (.int .int128) (.complex .double) (.int (2 ^ 64)) m' (.c64 0 0) := by
   intro h
   cases h with
   | intToCplx _ hs hw => cases hs; exact absurd hw (by decide)
+  | wideToCplx _ hs _ hd hf hre hr =>
+    cases hs; cases hd
+    have e : cplxFmt T .double = some .f64 := rfl
+    rw [e] at hf; cases hf; subst hre
+    exact absurd hr (by decide +kernel)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- A complex value converts to an integer of more than 64 bits by its
+real part (6.3.1.7p2, 6.3.1.4p1): `(unsigned __int128)(0x1p127 + 1i)` is
+`2^127`, and `(__int128)(1e300 + 0i)` is out of range, so it has no
+conversion: undefined. -/
+theorem cplx_to_wide (m m' : Mem) (r : Val) :
+    Conv T m .cast (.complex .double) (.int .uint128) (.c64 0x47E0000000000000 one64) m (.int (2 ^ 127)) ∧
+      ¬ Conv T m .cast (.complex .double) (.int .int128) (.c64 SemTestsFloat.e300 z64) m' r := by
+  refine ⟨.cplxToWide (.inr rfl) rfl rfl rfl (by decide) rfl (by decide +kernel), fun h => ?_⟩
+  cases h with
+  | cplxToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
+  | cplxToWide _ hs hf hd _ hr hi =>
+    cases hs; cases hd
+    have e : cplxFmt T .double = some .f64 := rfl
+    rw [e] at hf; cases hf
+    simp only [cplxRe, Option.some.injEq] at hr; subst hr
+    rw [show fltToInt T .int128 .f64 (.f64 SemTestsFloat.e300) = none by decide +kernel] at hi; cases hi
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- Both directions are in the slice, as for the real floating types. -/
+theorem wide_cplx_inSlice :
+    ConvInSlice T .usualArith (.int .int128) (.complex .float) ∧
+      ConvInSlice T .assign (.complex .double) (.int .uint128) := by
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt] <;> decide
 
 /-- A real floating value converts with an imaginary part of `+0`:
 `(double _Complex)1.0f` is `1 + 0i`, and `-0.0` stays `-0 + 0i`. -/
@@ -408,6 +449,7 @@ theorem cplx_to_int_ub (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     simp only [cplxRe, Option.some.injEq] at hr; subst hr
     rw [show fltToInt T .int .f64 (.f64 threeE9) = none by decide +kernel] at hi; cases hi
+  | cplxToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- To `_Bool` a complex value is not truncated: `(_Bool)(0 + 1i)` is not
@@ -419,6 +461,7 @@ theorem cplx_to_bool (m m' : Mem) :
   refine ⟨fun h => ?_, .toBool (t := true) (by simp only [truth]; decide +kernel)⟩
   cases h with
   | cplxToInt _ _ _ hd hb => cases hd; exact hb rfl
+  | cplxToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The usual arithmetic conversions keep the domain (6.3.1.8p1): they
@@ -444,7 +487,7 @@ theorem slice_convs :
       ¬ ConvInSlice T .cast (.complex .double) (.int .bool) ∧
       ¬ ConvInSlice T .usualArith (.complex .double) (.float .double) ∧
       ¬ ConvInSlice T .cast (.complex .longDouble) (.complex .double) := by
-  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsScalar, fltFmt] <;> decide
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, IsScalar, fltFmt] <;> decide
 
 /-! ### Evaluation -/
 
@@ -672,6 +715,23 @@ theorem mixed_table :
       cplxArithRun .f64 .div (.f64 one64) (.c64 z64 z64) = some (.c64 inf64 negQnan64) ∧
       cplxArithRun .f64 .add (.f64 one64) (.f64 two64) = none ∧
       cplxArithRun .f64 .rem (.c64 one64 z64) (.c64 one64 z64) = none := by
+  decide +kernel
+
+/-- A signalling NaN with a payload, and its negation. -/
+def snan64 : BitVec 64 := 0x7FF0000000000123
+def negSnan64 : BitVec 64 := 0xFFF0000000000123
+
+/-- Two complex operands subtract part by part: `(4 + 6i) - (1 + 2i)` is
+`3 + 4i`. The imaginary part of `z + x` and `z - x` (`x` real) is `z`'s
+own, bit for bit, and that of `x - z` is its negation (the sign bit
+flipped, 6.5.3.3p3, F.3), so a signalling NaN keeps its payload and is not
+quieted: `(1 + sNaN i) + 1.0` is `2 + sNaN i`, `(1 + sNaN i) - 1.0` is
+`0 + sNaN i`, and `1.0 - (1 + sNaN i)` is `0 - sNaN i`. -/
+theorem sub_copy_table :
+    cplxArithRun .f64 .sub (.c64 four64 six64) (.c64 one64 two64) = some (.c64 three64 four64) ∧
+      cplxArithRun .f64 .add (.c64 one64 snan64) (.f64 one64) = some (.c64 two64 snan64) ∧
+      cplxArithRun .f64 .sub (.c64 one64 snan64) (.f64 one64) = some (.c64 z64 snan64) ∧
+      cplxArithRun .f64 .sub (.f64 one64) (.c64 one64 snan64) = some (.c64 z64 negSnan64) := by
   decide +kernel
 
 /-- The product and quotient of two complex values (GCC's algorithms,
@@ -1112,7 +1172,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
     intro q r r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl <;> cases hp <;>
-      exact ⟨id, fun h => by cases h with | placed _ hin _ => exact hin, id⟩
+      exact ⟨id, fun h => by cases h with | placed _ hin _ => exact hin | nullptrAccess hn => exact hn, id⟩
   have kidOp : ∀ (q : RExpr) n ty kids r' e', q ∈ ks → ¬ Plug q (.op n ty kids) r' e' := by
     intro q n ty kids r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
@@ -1135,6 +1195,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | nullptrAccess hn => exact absurd hn.1 (by decide)
       | volCplxLoad _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1150,6 +1211,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | nullptrAccess hn => exact absurd hn.1 (by decide)
       | volCplxStore _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1188,7 +1250,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     cases h with
     | exprStep _ hp hr =>
       cases hp with
-      | here => cases hr with | load hv => exact absurd hv (by decide)
+      | here => cases hr with | load hv | loadNullptr hv => exact absurd hv (by decide)
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
     | vol _ hp hv =>
       cases hp with
@@ -1333,7 +1395,7 @@ cannot be passed (an indeterminate complex value, which stays
 undefined). -/
 theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (x : Ast.Expr)
     (hx : x.ty.ty = .complex .double) (fty : FunType) (k : Cont) (a : Act)
-    (ha : a.fn.type.ret.ty = .complex .float)
+    (ha : a.fn.type.ret.ty = .complex .float) (hnr : ¬ L.NoreturnFn a.fn)
     {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
@@ -1343,7 +1405,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧
       ¬ FltCallOut L E log u₀ m #[x] fty kids' :=
-  ⟨SemTestsFloat.retOut_flt_no_ub L E log (by rw [ha]; rfl) (by simp [Passable, Val.Indet]),
+  ⟨SemTestsFloat.retOut_flt_no_ub L E log (by rw [ha]; rfl) (by simp [Passable, Val.Indet]) hnr,
     SemTestsFloat.fltCallOut_ext_arg L E log u₀ m x (by rw [hx]; rfl) fty hk hnc hn hb hal hpass hkd hok hpre,
     SemTestsFloat.not_fltCallOut_indet L E log u₀ m #[x] fty hk' ⟨_, List.mem_singleton_self _, by
       simp [Passable, Val.Indet]⟩⟩
@@ -1392,9 +1454,15 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
   | initUB ha hi => rw [hacc] at ha; cases ha; exact .inl hi
   | initVolUB _ _ hc _ => exact absurd (by rw [hT]; exact rfl) hc
   | initVolCplxUB _ _ _ hi => exact .inr hi
+  | initNullptrUB _ h _ => exact absurd h (by decide)
+  | exprUBSome hp hu =>
+    cases hp
+    cases hu with
+    | placed _ hin _ => simp [RedInSlice] at hin
+    | nullptrAccess hn => exact hn.elim
   | _ => first
     | (simp_all; done)
-    | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice])))
+    | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> first | exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice]) | exact ‹NullptrRedex _›))
     | cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
 
 /-- `double _Complex x; volatile double _Complex y = *&x;`: initialising a

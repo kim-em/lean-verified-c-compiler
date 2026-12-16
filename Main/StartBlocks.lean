@@ -40,9 +40,9 @@ theorem const_of_quals_beq {qa qb : Quals} (h : (qa == qb) = true) : qa.const = 
 /-- Compatible types under qualifiers that are `const` together are
 `const` together, through arrays of arrays at any depth (C11 6.7.3p9: an
 array's qualifiers are its elements'; `C.qtCompatIn` compares them). -/
-theorem constObj_compat_ty {R : Nat → Nat → Bool} :
+theorem constObj_compat_ty {R E : Nat → Nat → Bool} :
     ∀ (t t' : CType) (q q' : Quals) (w w' : Option String), q.const = q'.const →
-      C.tyCompatIn R t t' = true → C.constObj (.mk t q w) = C.constObj (.mk t' q' w')
+      C.tyCompatIn R E t t' = true → C.constObj (.mk t q w) = C.constObj (.mk t' q' w')
   | .array (.mk ta qa wa) n, t', q, q', w, w', hq, hc => by
     cases t' with
     | array e' n' =>
@@ -59,8 +59,8 @@ theorem constObj_compat_ty {R : Nat → Nat → Bool} :
     cases t' <;> simp_all [C.tyCompatIn, C.constObj]
 
 /-- Compatible types with the same qualifiers are `const` together. -/
-theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.quals = b.quals)
-    (hc : C.tyCompatIn R a.ty b.ty = true) :
+theorem constObj_compat {R E : Nat → Nat → Bool} {a b : QualType} (hq : a.quals = b.quals)
+    (hc : C.tyCompatIn R E a.ty b.ty = true) :
     C.constObj a = C.constObj b := by
   obtain ⟨t, q, w⟩ := a
   obtain ⟨t', q', w'⟩ := b

@@ -39,8 +39,9 @@ computation type `ct` (C11 6.5.16.2): `op` is `+ - * /` (p2: the others
 need integer operands), the kind is the format of `ct`, and both
 conversions, `tc` of `l`'s value to `ct` and `fltBack fc lt` of the
 result back to `l`'s type `lt`, are conversions of the slice. So
-`__int128 x; x += 1.0` (no floating conversion of `__int128`) is outside
-the slice. -/
+`__int128 x; x += 1.0` is in the semantics' slice, through
+`Conv.wideToFlt` and `Conv.fltToWide` (`fcompound_int128_inSlice`); the
+compiler's intake still refuses `__int128` (`slice.type`). -/
 def FltCompoundInSlice (T : Target) (o : ArithOp) (k : ArithKind) (lt ct : CType) (tc fc : ConvKind) : Prop :=
   (fltBinOp o).isSome ∧ (∃ fk f, ct = .float fk ∧ fltFmt T fk = some f ∧ arithFltOf T k = some f) ∧
     ConvInSlice T tc lt ct ∧ ConvInSlice T (fltBack fc lt) ct lt
