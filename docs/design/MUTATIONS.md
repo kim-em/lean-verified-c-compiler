@@ -2841,7 +2841,7 @@ not look at other declarations).
 | `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
 | `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
-| `la-typed-dropped` | C/LinkAttrs | ResolveOK.typedDropped: a typed initialiser may refer to a weak definition the environment overrides | C/SemTestsLinkAttrs `typed_dropped_refused` | not measured |
+| `la-alias-strings` | C/LinkAttrs | ResolveOK.aliasStrings: an alias's target may be the symbol of a string literal | C/SemTestsLinkAttrs `alias_string_refused` | not measured |
 | `la-main-override` | C/LinkAttrs | closedInitA: the environment may override main | C/SemTestsLinkAttrs `main_overridden_no_closed_start` | not measured |
 | `la-null-tls` | C/LinkAttrs | ResolveOK.nullTls: an undefined weak thread-local reference may be null | C/SemTestsLinkAttrs `weak_tls_refused` | not measured |
 | `la-inline-env-decl` | C/LinkAttrs | ResolveOK.inlineEnvDecl: another unit may declare an inline-only function the environment defines | C/SemTestsLinkAttrs `inline_env_decl_refused` | not measured |
@@ -2852,10 +2852,10 @@ not look at other declarations).
 | `la-survives` | C/LinkAttrs | Linked.survives: a weak definition the environment overrides survives | C/SemTestsLinkAttrs `inline_env_weak_refused` | not measured |
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
-| `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: resolution may make a reference typed-only | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
-| `la-null-decls` | C/LinkAttrs | ResolveOK.nullDecls: the declarations of a null object may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
+| `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
+| `la-gone-decls` | C/LinkAttrs | ResolveOK.goneDecls: the declarations of a symbol resolution removes may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
 | `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
-| `la-null-kind` | C/LinkAttrs | ResolveOK.nullKind: a null symbol may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
+| `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
 | `la-weak-ext` | C/LinkAttrs | ResolveOK.weakExt: a weak object may have no linkage | C/SemTestsLinkAttrs `weak_static_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)

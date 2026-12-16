@@ -601,14 +601,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   inlineEnvDecl : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
     L.survives LE f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
       declLinkage Q f.symbol ≠ some .external
-  /-- A symbol that a unit defines (weakly) and the environment
-  overrides is referred to by no typed initialiser. Every definition of
-  it in the units is dropped, so after resolution it is a symbol of the
-  link only if a surviving reference counts in `usedSyms`
-  (`unitSyms`), which a typed-only reference does not, and the typed
-  initialiser could not be evaluated at startup. -/
-  typedDropped : ∀ s, LE.overrides s = true → L.anyDef s = true → ∀ Q ∈ L.units, s ∈ typedRefs Q →
-    declLinkage Q s ≠ some .external
+  /-- An alias's target is not the symbol of a string literal of any
+  unit (`.str.0` as an assembler name): resolution renames the alias's
+  declarations in every unit to the target, and a unit's relocation to
+  its own literal would then resolve to the target. -/
+  aliasStrings : ∀ P ∈ L.units,
+    (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → ∀ Q ∈ L.units, ∀ d ∈ Q.strings.toList, d.symbol ≠ t) ∧
+    (∀ f ∈ P.functions.toList, ∀ t, f.attrs.aliasOf = some t → ∀ Q ∈ L.units, ∀ d ∈ Q.strings.toList,
+      d.symbol ≠ t)
   /-- A null symbol (`Linked.nullSym`) is in a static initialiser only
   with offset 0 (`&w`). With another offset the address would be
   pointer arithmetic on a null pointer (6.5.6p8), whose undefinedness
@@ -619,20 +619,22 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   of the units: it could reach the section's contents through them,
   which the semantics does not model. -/
   envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
-  /-- Resolution makes no reference typed-only (`typedRefs` but not
-  `usedSyms`) that was not before, unless the reference still resolves
-  in the resolved link (another unit defines the symbol, say):
-  `unitSyms` counts `usedSyms`, so the symbol could lose its block (a
-  dropped weak body was its only other reference, say), and the typed
-  initialiser could not be evaluated at startup. -/
-  typedKept : ∀ (u : Nat) P P', L.units[u]? = some P → (L.resolveWith LE ch).units[u]? = some P' →
-    ∀ s ∈ typedRefs P', s ∈ usedSyms P → s ∈ usedSyms P' ∨ (L.resolveWith LE ch).resolve u s ≠ none
-  /-- The external declarations of a null symbol (`Linked.nullSym`)
-  meet `Linked.WF`'s checks of one kind and compatible types (6.2.7p2),
-  through the units' composite tables: resolution removes the symbol,
-  so `Linked.WF` of the resolved link no longer makes them. -/
-  nullKind : ∀ s, L.nullSym LE s = true → L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
-  nullDecls : ∀ s, L.nullSym LE s = true →
+  /-- A reference of a typed initialiser that resolves in the units
+  still resolves after resolution. `unitSyms` counts `usedSyms`, which
+  a typed-only reference is not in, so the symbol could lose its block
+  (its definitions dropped for the environment's, or its only other
+  reference in a dropped weak body), and the typed initialiser could
+  not be evaluated at startup. -/
+  typedKept : ∀ (u : Nat) P', (L.resolveWith LE ch).units[u]? = some P' → ∀ s ∈ typedRefs P',
+    L.resolve u s ≠ none → (L.resolveWith LE ch).resolve u s ≠ none
+  /-- The external declarations of a symbol of the units that is no
+  symbol after resolution (a null symbol, or one referred to only in
+  dropped weak bodies) meet `Linked.WF`'s checks of one kind and
+  compatible types (6.2.7p2), through the units' composite tables:
+  `Linked.WF` of the resolved link no longer makes them. -/
+  goneKind : ∀ s, ⟨none, s⟩ ∈ L.syms → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
+    L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
+  goneDecls : ∀ s, ⟨none, s⟩ ∈ L.syms → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     (∀ d ∈ L.objDecls ⟨none, s⟩, ∀ d' ∈ L.objDecls ⟨none, s⟩,
       d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
     (∀ d ∈ L.funDecls ⟨none, s⟩, ∀ d' ∈ L.funDecls ⟨none, s⟩,
@@ -724,6 +726,7 @@ def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
 
 theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
   have h0 := h
+  have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, if_true]
   simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     decide_eq_true_eq] at h
   have h' : ∀ (u : Nat) P, L.units[u]? = some P →
@@ -812,14 +815,19 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
   · intro P _ g _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
-  · intro s hs; exact absurd hs Bool.false_ne_true
+  · intro P hP
+    refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩
+    · rcases (hg P hP g hg').1 with e | ⟨-, e⟩
+      · rw [e] at ht; cases ht
+      · rw [ht] at e; cases e
+    · rcases (hf P hP f hf').1 with e | ⟨-, e⟩
+      · rw [e] at ht; cases ht
+      · rw [ht] at e; cases e
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
-  · intro u P P' hP hP' s _ hs
-    simp only [Linked.resolveWith, h0, if_true, hP, Option.some.injEq] at hP'
-    subst hP'; first | exact .inl hs | trivial
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P' _ s _ hr; first | (rw [hres]; exact hr) | trivial
+  · intro s h1 h2; rw [hres] at h2; exact absurd h1 h2
+  · intro s h1 h2; rw [hres] at h2; exact absurd h1 h2
   · intro u P hP
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩

@@ -60,7 +60,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
   `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
-  `null_kind_refused`, `weak_static_refused`, and `noop_attrs_dropped`
+  `null_kind_refused`, `weak_static_refused`, `alias_string_refused`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
 
@@ -326,12 +326,16 @@ another is refused: resolution removes `w`, so `Linked.WF` would no
 longer compare the declarations (6.2.7p2). -/
 def wLong : GlobalVar := { wDecl with type := .mk (.int .long) {} none }
 
-def LNullDecls : Linked := LOf [unitOf #[wDecl] #[], unitOf #[wLong] #[]]
+/-- A function `g` evaluating `w` (only for its use of `w`). -/
+def useWg : FunctionDecl := { fd "g" .external .external (some { mainRet0 with body := .expr (ex (.var (.global "w"))) }) with
+  type := mainTy }
+
+def LNullDecls : Linked := LOf [unitOf #[wDecl] #[useW], unitOf #[wLong] #[useWg]]
 
 theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
   have hd : LNullDecls.objDecls ⟨none, "w"⟩ = [(0, wDecl), (1, wLong)] := rfl
-  have := (h.nullDecls "w" (by decide)).1 (0, wDecl) (by rw [hd]; simp) (1, wLong) (by rw [hd]; simp)
+  have := (h.goneDecls "w" (by decide) (of_decide_eq_true rfl)).1 (0, wDecl) (by rw [hd]; simp) (1, wLong) (by rw [hd]; simp)
   obtain ⟨R, -, -, h⟩ := this.2
   change tyCompatIn R (.int .int) (.int .long) = true at h
   simp only [tyCompatIn] at h
@@ -340,10 +344,11 @@ theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch :
 /-- An undefined weak `w` declared an object in one unit and a function
 in another is refused (`Linked.WF.oneKind` would no longer see it). -/
 theorem null_kind_refused :
-    ¬ ∃ ch, (LOf [unitOf #[wDecl] #[], unitOf #[] #[{ fd "w" .external .none none with type := mainTy, attrs := weakA }]]).ResolveOK
+    ¬ ∃ ch, (LOf [unitOf #[wDecl] #[useW],
+      unitOf #[] #[{ fd "w" .external .none none with type := mainTy, attrs := weakA }, useWg]]).ResolveOK
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  rcases h.nullKind "w" (by decide) with e | e
+  rcases h.goneKind "w" (by decide) (of_decide_eq_true rfl) with e | e
   · exact absurd (congrArg List.length e) (by decide)
   · exact absurd (congrArg List.length e) (by decide)
 
@@ -480,7 +485,7 @@ no typed initialiser: after resolution it could be no symbol of the
 link. -/
 theorem typed_dropped_refused : ¬ ∃ ch, (LOf [unitOf #[aWeakDef, bTypedA] #[]]).ResolveOK (overEnv "a") ch := by
   rintro ⟨ch, h⟩
-  exact h.typedDropped "a" rfl (by decide) _ List.mem_cons_self (by decide) (by decide)
+  exact absurd (h.typedKept 0 _ rfl "a" (of_decide_eq_true rfl) (by decide)) (of_decide_eq_true rfl)
 
 /-- `int f(void) { return a; }`, weak. -/
 def fWeakA : FunctionDecl :=
@@ -497,7 +502,7 @@ def LTypedKept : Linked :=
 `usedSyms` counts, leaving `b`'s typed one: refused. -/
 theorem typed_kept_refused : ¬ LTypedKept.ResolveOK LinkEnv.plain noInl := by
   intro h
-  exact absurd (h.typedKept 0 _ _ rfl rfl "a" (by decide) (by decide)) (by decide)
+  exact absurd (h.typedKept 0 _ rfl "a" (by decide) (by decide)) (by decide)
 
 /-- A foreign `main` overriding the units' weak one: the closed semantics
 has no initial state (the program's entry would be the environment's). -/
@@ -580,6 +585,19 @@ theorem alias_main_refused :
       LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd ((h.funAlias 0 _ rfl _ List.mem_cons_self "g" rfl).2.2 (by decide)).2.2.2.2.2.1 (by decide)
+
+/-- An alias whose target's assembler name is `.str.0`, declared in a
+unit with a string literal of that symbol, is refused: renaming the
+alias would make that unit's relocation to its literal resolve to the
+target. -/
+theorem alias_string_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ aAlias with attrs := { aliasOf := some ".str.0" } },
+        { tDef with symbol := ".str.0" }] #[],
+      { unitOf #[aDecl] #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[120, 0] }] }]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.aliasStrings _ List.mem_cons_self).1 _ List.mem_cons_self ".str.0" rfl _
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self) (by decide)
 
 /-! ### Inline-only definitions -/
 
@@ -772,15 +790,21 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro u P hP f hf hi hd; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl
     · exact absurd hd (by decide)
     all_goals cases hi
-  · intro s hs; cases hs
+  · intro P hP
+    exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => by
+      rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht⟩
   · intro P hP g hg; exact (mix_glob (mix_unit hP) hg).elim
   · intro Q hQ n hn; rcases mix_unit hQ with rfl | rfl <;> revert n <;> decide
-  · intro u P P' _ hP' s hs _
+  · intro u P' hP' s hs _
     have : ∀ Q ∈ (LMix.resolveWith LinkEnv.plain ch).units, typedRefs Q = [] := by
       rcases hch with rfl | rfl <;> decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · have : ∀ x ∈ LMix.syms, x ∈ (LMix.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 h2; exact absurd (this _ h1) h2
+  · have : ∀ x ∈ LMix.syms, x ∈ (LMix.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 h2; exact absurd (this _ h1) h2
   · intro u P hP
     exact ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hw => by
       rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hw (by decide)⟩
@@ -979,14 +1003,17 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
   · intro P hP g h _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f h; exact (hf (hu hP) h).elim
-  · intro s hs; cases hs
+  · intro P hP
+    exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; obtain rfl := hidden_unit hQ; revert n; decide
-  · intro u P P' _ hP' s hs _
+  · intro u P' hP' s hs _
     have : ∀ Q ∈ (LHidden.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 h2; exact absurd (this _ h1) h2
+  · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 h2; exact absurd (this _ h1) h2
   · intro u P hP
     exact ⟨fun g hg' _ hw => absurd hw (by obtain rfl := hg (hu hP) hg'; decide), fun f h => (hf (hu hP) h).elim⟩
 
@@ -1076,14 +1103,18 @@ theorem noop_attrs_dropped :
       fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
   · intro P hP g hg _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
-  · intro s hs; cases hs
+  · intro P hP; obtain rfl := noop_unit hP
+    exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
+      fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; obtain rfl := noop_unit hQ; revert n; decide
-  · intro u P P' _ hP' s hs _
+  · intro u P' hP' s hs _
     have : ∀ Q ∈ (LNoop.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 h2; exact absurd (this _ h1) h2
+  · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 h2; exact absurd (this _ h1) h2
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ hw => absurd hw (by obtain rfl := noop_glob hg; decide),
       fun f hf _ hw => absurd hw (by obtain rfl := noop_fun hf; decide)⟩

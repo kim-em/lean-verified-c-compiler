@@ -4512,7 +4512,12 @@ with the units' external symbols, as far as resolution sees it.
 that no unit defines after resolution, is defined by the environment as
 before (`InitBlock.objEnv`, `fnEnv`), and its contract applies. A unit's
 definition that resolution keeps (a strong one, or a weak one nothing
-overrides: `weak_alone_kept`) is the unit's, not the environment's. A statement for attributed units would derive
+overrides: `weak_alone_kept`) is the unit's, not the environment's. As
+without attributes, a symbol of the environment is in the startup memory
+only if a unit still names it: a weak `f` that the environment
+overrides, and that no unit names after resolution, has no block, and a
+foreign pointer to the environment's `f` is the environment's business
+(`EnvSpec`), as for any foreign function the units do not name. A statement for attributed units would derive
 `LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
 refused, not modelled. A *weak* definition in a foreign object meeting a
 weak definition of the units is chosen by link order, which `LinkEnv`
@@ -4561,9 +4566,12 @@ meets.
   entity; `weak_null_offset_refused`). Resolution removes a null
   symbol, so `Linked.WF` of the resolved units no longer checks its
   declarations; `ResolveOK` makes the same checks of them first: one
-  kind, object or function (`ResolveOK.nullKind`, `null_kind_refused`),
+  kind, object or function (`ResolveOK.goneKind`, `null_kind_refused`),
   and compatible types, through the units' composite tables (6.2.7p2;
-  `ResolveOK.nullDecls`, `null_decls_refused`). The symbol is then no symbol of the
+  `ResolveOK.goneDecls`, `null_decls_refused`). The same checks
+  are made of every external symbol of the units that resolution
+  removes: a foreign object that only dropped weak bodies refer to is
+  removed too. The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
@@ -4584,11 +4592,17 @@ reference to `a`, and every declaration of it, in every unit, to `t`
 declaration of `t` with the alias's own type and alignment. `Linked.WF`
 then checks these against the target's: compatible types (6.2.7p2, as
 all declarations of one entity; `alias_type_mismatch_unlinkable`), and
-an alignment that divides the definition's. GCC accepts mismatched types
+for an object alias, an alignment that divides the definition's
+(`Linked.WF.alignDef`; a function's alignment is not modelled, and
+every function block has alignment 1). GCC accepts mismatched types
 with a warning (`-Wattribute-alias`); the semantics does not link them.
 The renamed entries come after the unit's own entries, so that a lookup
 by symbol (`declLinkage`, `Linked.funDefIn`) finds the target's
-definition (`alias_fun_order`). A weak alias (glibc's `weak_alias`) is a
+definition (`alias_fun_order`). The target must not be the symbol of a
+string literal of any unit (an assembler name `.str.0`;
+`ResolveOK.aliasStrings`, `alias_string_refused`): a unit declaring the
+alias would then have its relocation to its own literal resolve to the
+target. A weak alias (glibc's `weak_alias`) is a
 weak definition and may be dropped. References to it then resolve to
 the definition that prevails, not to its target
 (`alias_weak_overridden`). Only this case is modelled (`Linked.AliasOK`):
@@ -4777,23 +4791,30 @@ defines it, the units are refused (`ResolveOK.weakRefs`,
 `inline_no_external_refused`). The use may also be a reference that
 only a typed static initialiser keeps (`_Bool b = f;`, whose flat form
 is the byte 1). `weakRefs` and `noBounds` look at typed initialisers
-too (`typedRefs`, `typed_ref_undef_refused`). A symbol that a unit defines weakly and the environment
-overrides must not be referred to by a typed initialiser of a unit
-where it has external linkage (`ResolveOK.typedDropped`; a unit's own
-`static` of that name is another entity). Every definition of it in the units is
-dropped, and a typed-only reference does not make it a symbol of the
-link (`unitSyms` counts `usedSyms`). This holds even for a GNU `gnu_inline`,
+too (`typedRefs`, `typed_ref_undef_refused`). This holds even for a GNU `gnu_inline`,
 `always_inline` function whose every call GCC inlines, which links with
-GCC without an external definition (**model restriction**). For the same
-reason resolution must not make a reference typed-only that was not
-(`ResolveOK.typedKept`, `typed_kept_refused`): if a dropped weak body
-was a unit's only `usedSyms` reference to an environment's `a` that a
-typed initialiser `_Bool b = a + 1;` also refers to, `a` would lose
-its block and the initialiser could not be evaluated at startup. A
-reference that still resolves in the resolved units is allowed: with
-`_Bool b = sq;` beside an inline-only `sq` whose external definition is
-in another unit, calling the copy leaves `b`'s reference typed-only,
-but `sq` keeps its block (`typed_kept_inline_resolves`).
+GCC without an external definition (**model restriction**).
+
+A reference of a typed initialiser that resolves in the units must
+still resolve after resolution (`ResolveOK.typedKept`). A typed-only
+reference does not make its symbol a symbol of the link (`unitSyms`
+counts `usedSyms`), so resolution could take the symbol's block away:
+when every definition of it in the units is dropped for the
+environment's (`typed_dropped_refused`: a weak `a` overridden, and
+`_Bool b = a;`), or when a dropped weak body was the unit's only other
+reference to it (`typed_kept_refused`). A reference that still resolves
+is allowed. `int *p = &w;` for an overridden weak `w` is, since the
+flat relocation keeps `w` a symbol. So is `_Bool b = sq;` beside an
+inline-only `sq` whose external definition is in another unit, where
+calling the copy leaves `b`'s reference typed-only but `sq` keeps its
+block (`typed_kept_inline_resolves`). When the external definition is
+the environment's instead, the choice of the copy is refused, and only
+the call of the external definition remains (**model restriction**:
+the semantics then has fewer inline behaviours than 6.7.4p7 allows).
+This restriction, and the rule, would go if `unitSyms` counted typed
+references, a change to a shared definition that is left open (the
+semantics without attributes has the same gap: `extern int a[2];
+_Bool b = a;` alone gives `a` no block).
 
 A unit declaring `main` `inline` or `_Noreturn` has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
@@ -4859,13 +4880,13 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
 | an inline-only function defined only by the environment and declared in another unit | `inlineEnvDecl` | `inline_env_decl_refused` |
-| a typed initialiser referring to a symbol that a unit defines weakly and the environment overrides | `typedDropped` | `typed_dropped_refused` |
+| an alias whose target is the symbol of a string literal of a unit | `aliasStrings` | `alias_string_refused` |
 | an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
 | an inline-only definition with an assembler name | `inlineAsm` | `inline_asm_refused` |
-| external declarations of a null symbol with incompatible types | `nullDecls` | `null_decls_refused` |
-| a null symbol declared both an object and a function | `nullKind` | `null_kind_refused` |
+| incompatible external declarations of a symbol that resolution removes | `goneDecls` | `null_decls_refused` |
+| a symbol that resolution removes declared both an object and a function | `goneKind` | `null_kind_refused` |
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
-| a reference made typed-only by resolution | `typedKept` | `typed_kept_refused` |
+| a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
 Also outside the semantics: GCC's other symbol-related attributes, which
