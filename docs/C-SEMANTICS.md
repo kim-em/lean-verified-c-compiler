@@ -4741,6 +4741,19 @@ not assemble. Every entity of that symbol in the unit is refused, used
 or not (**model restriction**).
 
 In a unit with attributes or inline-only definitions, no entity may
+have a symbol that GNU ld's default script assigns over any definition
+(`ldAssigned`: `__bss_start`, `_edata`, `_end`; `ResolveOK.ldAssign`,
+`ld_assign_refused`): with `extern int _end __attribute__((alias("t")));`
+in a unit defining `t`, ld gives `_end` the end of `.bss`, so another
+unit's `&_end` is not `&t` as resolution would make it (**model
+restriction**; a C program cannot otherwise declare these, 7.1.3p2
+makes it undefined). The environment may not leave undefined a symbol
+GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
+symbols such as `end`, `etext` and `__init_array_start`, and
+`__ehdr_start`; `ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to
+`end` is not null with GNU ld.
+
+In a unit with attributes or inline-only definitions, no entity may
 have a symbol that begins with `.` (`ResolveOK.dotSyms`,
 `dot_sym_refused`): GNU as predefines the section symbols `.text`,
 `.data` and `.bss` and keeps `.L` names local, so `int h(void)
@@ -4846,9 +4859,13 @@ section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
 `env_bounds_refused`). It could reach the section's contents through
 them, which the semantics does not model.
 
-**`common`**: the `common` attribute, which the frontend records
-(`GlobalVar.common`), is refused (`ResolveOK.noCommon`,
-`common_refused`). The `-fcommon` compiler flag is not in the AST: an
+**`common`**: a common symbol is refused (`ResolveOK.noCommon`,
+`common_refused`): a tentative definition that the frontend marks
+`GlobalVar.common`, as it does for one with the `common` attribute. The
+attribute on a definition with an initialiser (`int x
+__attribute__((common)) = 1;`) makes no common symbol (GCC emits an
+ordinary definition); the frontend records `common = false`, and it is
+an ordinary definition. The `-fcommon` compiler flag is not in the AST: an
 ordinary `int x;` looks the same whichever flag its object file was
 built with. The semantics assumes `-fno-common` (GCC 10 and later's
 default), under which a tentative definition is an ordinary
@@ -5054,7 +5071,13 @@ definition of `f`, losing `g`'s declaration, so the call `g()`, which
 GCC makes of the external `f`, may use the copy in the semantics.
 This is a known imprecision (*Known imprecisions*; frontend issue
 kim-em/lean-c-frontend#153). `frontend_asm_inline_merge` records the
-merge, and the intake refuses inline-only definitions.
+merge, and the intake refuses inline-only definitions. Conversely, with
+`int g(void) __asm__("f"); int g(void) { return 2; }` and a later
+`inline int f(void) { return 1; }`, the frontend keeps only `g`'s
+external definition and drops the inline-only body of `f`, so the units
+are plain, and neither `inlineAsm` nor the intake's refusal sees the
+discarded body, which GCC 11 at `-O2` uses for `f()` (exit 1; 2 at
+`-O0`). `frontend_asm_inline_body_erased` records it.
 
 An inline-only definition declared `_Noreturn` is refused, and so is
 one whose external function any unit declares `_Noreturn`, directly or
@@ -5103,7 +5126,9 @@ strong, so resolution would drop a definition that the linker keeps,
 and accept a duplicate definition the linker rejects. An inline-only
 definition emits no symbol at all (GCC 11 leaves `f` undefined at
 `-O0`, and may inline every call at `-O2`): `weak` does not supply the
-external definition 6.7.4p7 requires. The refusal is conservative: with `weak` on a separate
+external definition that 6.9p5 requires of a function used in an
+expression (other than in a `sizeof` or `_Alignof` operand), which by
+6.7.4p7 an inline-only definition is not. The refusal is conservative: with `weak` on a separate
 declaration that is not `inline` (`int f(void) __attribute__((weak));
 inline int f(void) { ... }`), GCC does emit a weak `f`, but the frontend
 merges the two declarations' flags, so the AST cannot tell the cases
@@ -5127,6 +5152,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
 | an entity whose symbol begins with `.`, in a unit that is not plain | `dotSyms` | `dot_sym_refused` |
+| an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`), in a unit that is not plain | `ldAssign` | `ld_assign_refused` |
+| an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
@@ -6073,7 +6100,12 @@ checked for compatibility (*Type compatibility*).
   AST can tell the program apart from a plain call of `f`
   (`frontend_asm_inline_merge`, *Linkage attributes and inline
   definitions*). The compiler's intake refuses inline-only definitions,
-  so no compiled program reaches this. TODO: the frontend to keep the
+  so no compiled program reaches this. Conversely, an inline-only
+  definition of `f` after `int g(void) __asm__("f");` and a definition of
+  `g` is dropped: the units are plain, with `g`'s body for `f()`, where
+  GCC at `-O2` may use the inline one (`frontend_asm_inline_body_erased`).
+  An intake that accepts the units compiles `g`'s body, a choice GCC
+  makes at `-O0`. TODO: the frontend to keep the
   declaration apart (kim-em/lean-c-frontend#153), then `ResolveOK` to
   refuse the collision.
 

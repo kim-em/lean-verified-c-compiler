@@ -68,9 +68,9 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
-  `variadic_inline_not_caller`,
+  `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `ld_assign_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -851,9 +851,12 @@ theorem inline_external_called :
 /-- `return __builtin_va_arg_pack_len();`. -/
 def packBody : Stmt := .ret (some (ex (.builtin .vaArgPackLen #[] "" false)))
 
+/-- `int (int, ...)`. -/
+def varTy : FunType := .mk intTy [intTy] true true
+
 /-- A variadic inline-only `sq(int, ...)`, using `__builtin_va_arg_pack_len()` or not. -/
 def sqVar (pack : Bool) : FunctionDecl :=
-  { sqInl (if pack then packBody else .ret (some (ex (.intConst 3)))) with type := .mk intTy [] true true }
+  { sqInl (if pack then packBody else .ret (some (ex (.intConst 3)))) with type := varTy }
 
 /-- C17 6.7.4p3: an inline definition referring to an identifier with
 internal linkage is refused. -/
@@ -981,17 +984,32 @@ def mainSq : FunctionDecl := mainFd { mainRet0 with body := .ret (some callSq) }
 def U0 : Program := unitOf #[] #[sqInl, mainSq]
 def U1 : Program := unitOf #[] #[sqExt]
 
+/-- `sq(1, 2)`, a direct call of `int sq(int, ...)`. -/
+def callSqVar : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function varTy) {} none) .lvalue default)
+    false false) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
+    #[ex (.intConst 1), ex (.intConst 2)] varTy)
+
+/-- `int sq(int n, ...) { return 4; }` -/
+def sqExtVar : FunctionDecl := { sqExt with type := varTy }
+
+/-- A unit with a variadic inline-only `sq(int, ...)` (without the pack
+builtins) and `main` calling `sq(1, 2)`, and a unit with the external
+definition `int sq(int, ...)`. -/
+def LVar : Linked :=
+  LOf [unitOf #[] #[sqVar false, mainFd { mainRet0 with body := .ret (some callSqVar) }], unitOf #[] #[sqExtVar]]
+
 /-- **An inline-only definition using `__builtin_va_arg_pack_len()` is
 never called**: every call is the external definition's. A variadic one
-without it is called as any other (6.7.4p7 makes no exception): the
-choice of the copy calls `sq@inline`, which returns 3 where another
-unit's `sq` returns 4. -/
+without it is called as any other (6.7.4p7 makes no exception): in
+`LVar` the choice of the copy calls `sq@inline`, which returns 3 where
+the other unit's `sq` returns 4, and the copy is variadic, as the
+call `sq(1, 2)` is. -/
 theorem inline_variadic_never :
     refsOf ((((LInl (sqVar true)).resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧
-      refsOf ((((LOf [unitOf #[] #[sqVar false, mainSq], U1]).resolveWith LinkEnv.plain allInl).funDefIn 0
-        "main").map (·.2.body)) = ["sq@inline"] ∧
-      refsOf ((((LOf [unitOf #[] #[sqVar false, mainSq], U1]).resolveWith LinkEnv.plain noInl).funDefIn 0
-        "main").map (·.2.body)) = ["sq"] := by
+      refsOf (((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] ∧
+      refsOf (((LVar.resolveWith LinkEnv.plain noInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧
+      ((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.1.type.variadic) = some true := by
   decide
 def LMix : Linked := LOf [U0, U1]
 
@@ -1020,7 +1038,8 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1098,6 +1117,8 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> (try cases hi) <;>
       rcases mix_fun (mix_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
+  · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
+  · intro _ _; rfl
 
 /-- An inline-only function whose external definition is the
 environment's, declared (unused) in another unit: the choice of the copy
@@ -1170,6 +1191,38 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
       rcases hch with rfl | rfl <;> decide
     exact fun s hs d hd d' hd' => Linked.compatTy_none (this s hs d hd d' hd')
   · have : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, ∀ d ∈ (LMix.resolveWith LinkEnv.plain ch).funDefs s,
+        (d.2.2.knr = false ∧ d.2.1.type.prototyped = true) := by
+      rcases hch with rfl | rfl <;> decide
+    intro s hs d hd h; have := this s hs d hd; rcases h with h | h <;> simp [h] at this
+  · rcases hch with rfl | rfl <;> decide
+  all_goals first
+    | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
+    | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
+    | (rcases hch with rfl | rfl <;> decide)
+
+/-- Both resolutions of `LVar` link (`Linked.WF`): the variadic copy and
+the external `int sq(int, ...)` are compatible with every declaration.
+Running the call `sq(1, 2)` through the copy (`CallStep.internalVa`) is
+for the executable stepper. -/
+theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.resolveWith LinkEnv.plain ch).WF := by
+  have ho : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDecls s = [] := by
+    have : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms,
+        ((LVar.resolveWith LinkEnv.plain ch).objDecls s).isEmpty = true := by
+      rcases hch with rfl | rfl <;> decide
+    exact fun s hs => List.isEmpty_iff.1 (this s hs)
+  have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rcases hch with rfl | rfl <;> decide
+  · rcases hch with rfl | rfl <;> decide
+  · intro s hs d hd; rw [ho s hs] at hd; cases hd
+  · have : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, ∀ d ∈ (LVar.resolveWith LinkEnv.plain ch).funDecls s,
+        ∀ d' ∈ (LVar.resolveWith LinkEnv.plain ch).funDecls s,
+        tyCompatIn (fun _ _ => false) ((LVar.resolveWith LinkEnv.plain ch).enumRel d.1 d'.1) (.function d.2.type)
+          (.function d'.2.type) = true := by
+      rcases hch with rfl | rfl <;> decide
+    exact fun s hs d hd d' hd' => Linked.compatTy_none (this s hs d hd d' hd')
+  · have : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, ∀ d ∈ (LVar.resolveWith LinkEnv.plain ch).funDefs s,
         (d.2.2.knr = false ∧ d.2.1.type.prototyped = true) := by
       rcases hch with rfl | rfl <;> decide
     intro s hs d hd h; have := this s hs d hd; rcases h with h | h <;> simp [h] at this
@@ -1332,7 +1385,8 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
-    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩⟩
+    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
+    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, fun _ _ => rfl⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1438,7 +1492,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1501,6 +1555,8 @@ theorem noop_attrs_dropped :
   · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro u P hP f hf _ _ hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro _ P hP; obtain rfl := noop_unit hP; decide
+  · intro _ P hP; obtain rfl := noop_unit hP; decide
+  · intro _ _; rfl
 
 /-! ### Unit-local alias checks, external references, bounds, and the
 resolution the state carries -/
@@ -1774,6 +1830,23 @@ theorem dot_sym_refused : ¬ ∃ ch, LDotSym.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd ((h.dotSyms (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self) (by decide)
 
+/-- **An alias named like a symbol GNU ld assigns is refused**
+(`ldAssign`): with `extern int _end __attribute__((alias("t")));` ld
+gives `_end` the end of `.bss`, so another unit's `&_end` is not `&t`. -/
+def LLdAssign : Linked := LOf [unitOf #[{ aAlias with symbol := "_end" }, tDef] #[]]
+
+/-- `LLdAssign` is refused (`ldAssign`). -/
+theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.ldAssign (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
+
+/-- **An environment leaving `end` undefined is refused** (`ldEnv`): GNU
+ld defines it (`PROVIDE (end = .)`), so a weak reference to it is not
+null. -/
+theorem ld_env_refused : ¬ ∃ ch, LP.ResolveOK (undefEnv "end") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.ldEnv "end" (by decide)) (by decide)
+
 /-- A block-scope declaration (storage class as written: none recorded
 here, `default`). -/
 def blkLoc : DeclLoc := { loc := default, scope := .block, status := .declaration, storage := default }
@@ -1862,7 +1935,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (intro _ P hP; obtain rfl := lp_unit hP; decide; done)

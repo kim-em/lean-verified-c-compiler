@@ -313,6 +313,22 @@ theorem frontend_asm_noreturn_merge : True := by
       (fun f => (f.name, f.noreturn)) == [("other", false)])
   trivial
 
+/-- The converse merge erases the inline-only body: with `int g(void)
+__asm__("f"); int g(void) { return 2; }` and a later `inline int f(void) { return 1;
+}`, the frontend keeps one entry of symbol `f`, `g`'s external
+definition, and drops the inline-only body of `f`, so the units are
+plain: neither `ResolveOK.inlineAsm` nor the intake's refusal of
+inline-only definitions sees the discarded body, which GCC at `-O2` may
+still use for `f()`. This is the same known imprecision (*Known
+imprecisions*; kim-em/lean-c-frontend#153); this test records it. -/
+theorem frontend_asm_inline_body_erased : True := by
+  run_tac do
+    let a ← parseOk "int g(void) __asm__(\"f\");\nint g(void) { return 2; }\ninline int f(void) { return 1; }\nint main(void) { return f(); }"
+    check "one entry of symbol f, g's external definition" ((a.functions.toList.filter (·.symbol == "f")).map
+      (fun f => (f.name, f.definition == .external)) == [("g", true)])
+    check "plain" ((linked [a]).plain)
+  trivial
+
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)
 or rejects (`section`): the frontend merges them into the entity, which
 has a block-scope declaration (`blockDecl`), so `ResolveOK.blockAttrs`

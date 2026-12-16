@@ -813,6 +813,18 @@ def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
     ∀ i, g.init = some i → (∀ s off, DataItem.addr s off ∈ i.flat.toList → declLinkage P s ≠ some .internal) ∧
       ∀ e ∈ staticScalars i.typed, ∀ s ∈ exprRefs e, declLinkage P s ≠ some .internal
 
+/-- The symbols GNU ld's default x86-64 ELF script (`ld --verbose`)
+assigns unconditionally, over any definition in an object file. -/
+def ldAssigned : List String := ["__bss_start", "_edata", "_end"]
+
+/-- The symbols GNU ld defines when a reference leaves them undefined:
+the default script's `PROVIDE` and `PROVIDE_HIDDEN` symbols, and
+`__ehdr_start`. -/
+def ldProvided : List String :=
+  ["__ehdr_start", "__etext", "__executable_start", "__fini_array_end", "__fini_array_start",
+    "__init_array_end", "__init_array_start", "__preinit_array_end", "__preinit_array_start",
+    "__rela_iplt_end", "__rela_iplt_start", "__tdata_start", "_etext", "edata", "end", "etext"]
+
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 *Refusals*). Units that fail it have no semantics. -/
@@ -1046,6 +1058,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   nothing to resolve are as without attributes). -/
   dotSyms : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, (g.symbol.front == '.') = false) ∧
     ∀ f ∈ P.functions.toList, (f.symbol.front == '.') = false
+  /-- No entity has a symbol GNU ld's script assigns over any definition
+  (`ldAssigned`): ld would give `_end` its own value, so the unit's
+  references to it would not bind to the unit's entity, nor an alias's to
+  its target (**model restriction**; units with nothing to resolve are
+  as without attributes). -/
+  ldAssign : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, ldAssigned.contains g.symbol = false) ∧
+    ∀ f ∈ P.functions.toList, ldAssigned.contains f.symbol = false
+  /-- The environment does not leave undefined a symbol GNU ld defines
+  (`ldAssigned`, `ldProvided`): a weak reference to `end` is not null. -/
+  ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1248,6 +1270,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro u P hP f hf' _ _ hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro hn; rw [h0] at hn; cases hn
+  · intro hn; rw [h0] at hn; cases hn
+  · intro _ _; rfl
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

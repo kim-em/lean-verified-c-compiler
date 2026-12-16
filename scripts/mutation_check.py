@@ -9356,6 +9356,16 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[("    ∀ f ∈ P.functions.toList, (f.symbol.front == '.') = false", "    ∀ f ∈ P.functions.toList, True")],
          test=(C_TESTS_LA, "dot_sym_refused")),
+    dict(id="la-ld-assign",
+         what="ldAssigned: _end is not among the symbols GNU ld assigns",
+         file=C_LINK_ATTRS,
+         hunks=[('def ldAssigned : List String := ["__bss_start", "_edata", "_end"]', 'def ldAssigned : List String := ["__bss_start", "_edata"]')],
+         test=(C_TESTS_LA, "ld_assign_refused")),
+    dict(id="la-ld-env",
+         what="ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined",
+         file=C_LINK_ATTRS,
+         hunks=[("  ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false", "  ldEnv : ∀ s ∈ ldAssigned, LE.undefined s = false")],
+         test=(C_TESTS_LA, "ld_env_refused")),
 ]
 
 if __name__ == "__main__":
