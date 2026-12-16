@@ -10,10 +10,13 @@
    the scaling and of Smith's alternative, random bit patterns and
    random powers of two) and compares the compiler's `*` and `/` with
    the profile, bit for bit, every NaN counting as one value (payloads
-   and NaN signs are left to the NaN choice rule).
+   and NaN signs are left to the NaN choice rule). First, the fixed
+   quotients of `gcc_boundaries` are checked against the bits that test
+   expects, so a short run checks them too.
 
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
    GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
+#include <errno.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -192,16 +195,52 @@ static double pick(void) {
   }
 }
 
+static double bits64(uint64_t u) { double v; memcpy(&v, &u, 8); return v; }
+
+/* The quotients of `gcc_boundaries` (VerifiedCC/C/SemTestsComplex.lean),
+   with the bits the Lean test expects: checked against the compiler and
+   the profile before the random quadruples. */
+static const uint64_t fixed[][6] = {
+  {0x0000000000000000ull, 0x7fefffffffffffffull, 0x0000000000000001ull, 0x3cb0000000000000ull,
+   0x7ff0000000000000ull, 0x7ff0000000000000ull},
+  {0x7fefffffffffffffull, 0x0000000000000000ull, 0x3cb0000000000000ull, 0x0000000000000001ull,
+   0x7ff0000000000000ull, 0xfff0000000000000ull},
+  {0x0010000000000000ull, 0x0010000000000000ull, 0x3fe0000000000000ull, 0x3fd0000000000001ull,
+   0x0023333333333333ull, 0x000ccccccccccccdull},
+  {0x0000000000000001ull, 0x3cb0000000000000ull, 0x7ff8000000000000ull, 0x7ff0000000000000ull,
+   0x0000000000000000ull, 0x8000000000000000ull},
+};
+
+static long check_fixed(void) {
+  long bad = 0;
+  for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++) {
+    volatile double a = bits64(fixed[i][0]), b = bits64(fixed[i][1]), c = bits64(fixed[i][2]), d = bits64(fixed[i][3]);
+    double ex = bits64(fixed[i][4]), ey = bits64(fixed[i][5]);
+    double _Complex z = __builtin_complex((double)a, (double)b) / __builtin_complex((double)c, (double)d);
+    double x, y;
+    cdiv64(a, b, c, d, &x, &y);
+    if (!same64(__real__ z, ex) || !same64(__imag__ z, ey) || !same64(x, ex) || !same64(y, ey)) {
+      printf("fixed %zu: %a %a / %a %a: compiler %a %a, profile %a %a, expected %a %a\n", i, a, b, c, d,
+             __real__ z, __imag__ z, x, y, ex, ey);
+      bad++;
+    }
+  }
+  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0]);
+  return bad;
+}
+
 int main(int argc, char **argv) {
   long n = 20000000;
   if (argc > 1) {
     char *end;
+    errno = 0;
     n = strtol(argv[1], &end, 10);
-    if (*argv[1] == '\0' || *end != '\0' || n <= 0) {
+    if (*argv[1] == '\0' || *end != '\0' || errno == ERANGE || n <= 0) {
       fprintf(stderr, "profile: the count must be a positive integer, not '%s'\n", argv[1]);
       return 2;
     }
   }
+  long fixed_bad = check_fixed();
   long bad[4] = {0};
   const char *name[4] = {"double /", "double *", "float /", "float *"};
   for (long i = 0; i < n; i++) {
@@ -230,7 +269,7 @@ int main(int argc, char **argv) {
       if (bad[2]++ < 5) printf("float / %a %a / %a %a: compiler %a %a, profile %a %a\n", fa, fb, fc, fd, __real__ fz, __imag__ fz, fx, fy);
     }
   }
-  int fail = 0;
+  int fail = fixed_bad != 0;
   for (int m = 0; m < 4; m++) { printf("%s: %ld mismatches of %ld\n", name[m], bad[m], n); fail |= bad[m] != 0; }
   return fail;
 }

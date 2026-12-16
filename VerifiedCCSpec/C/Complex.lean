@@ -315,7 +315,8 @@ def cscale (k a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits �
 (`cscale`), by the divisor's larger part `e`: `|d|` if `|c| < |d|`,
 else `|c|` (so a NaN `c`). All four parts are halved if `e ≥ BIG`;
 else they are multiplied by `2^52` if `e < 2^-52`, or if `e < BIG/2^52`
-and one dividend part is `< DBL_MIN` while the other is `< BIG/2^52`.
+and one dividend part's magnitude is `< DBL_MIN` while the other's is
+`< BIG/2^52`.
 A NaN part stays that NaN, quietened, its sign and payload kept, as on
 x86: the recovery's `box` reads its sign, so `(-0 + 1i)/(∞ + NaN i)`
 has the real part `+0` for a positive NaN, and would have `-0` if the

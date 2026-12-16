@@ -2721,7 +2721,16 @@ lines. The hunks naming a footprint entry (`c-r1-incdec-clash`,
 `c-r1-ptrincdec-clash`, `c-r2-compound-read`, `c-r2-ptrcompound-read`,
 `m4v-store-clash`, `me-rmw-ptrcompound-value`, `cx-volub-store`) now
 carry the new field. All thirteen were run once, each killed in its
-named test.
+named test. After Codex round 5 the field is `Touch.kind` (`plain`,
+`whole`, `part`; `touchKind`), and a whole access conflicts only with
+an overlapping part access, so a complex union member and another
+member are different objects. `cx-same-overlap` and `cx-same-any` moved
+to the new case; `cx-touch-part` makes an access through `__real__`
+plain; `cx-volub-indet` and `cx-volub-indet-store` drop the new
+determinate-value premises of `RedUB.volCplxLoad` and `volCplxStore`.
+These, the footprint hunks again, `cx-volub-load`, `cx-volub-store`
+and `cx-volub-valid` (fifteen) were run once, each killed in its named
+test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2790,7 +2799,10 @@ named test.
 | `cx-volub-store` | C/Expr | RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
 | `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
 | `cx-same-overlap` | C/Expr | Touch.Same: an access of a whole complex object is not to the same location as one of its parts | C/SemTestsComplex `part_conflicts` | not measured |
-| `cx-same-any` | C/Expr | Touch.Same: any overlapping accesses are to the same location, so overlapping union members conflict | C/SemTestsComplex `union_members_defined` | not measured |
+| `cx-same-any` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping one are to the same location, so a complex union member conflicts with another member | C/SemTestsComplex `union_members_defined` | not measured |
+| `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
+| `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
+| `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
 | `cx-fltty` | C/Float | isFltTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `isFltTy_complex` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |

@@ -1096,7 +1096,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   Smith's branch picks it (`|d|` if `|c| < |d|`, else `|c|`, a NaN `c`
   included): all four parts halved when it is at least `DBL_MAX/2`;
   multiplied by `2^52` when it is below `2^-52`, or when it is below
-  `DBL_MAX/2/2^52` and one dividend part is below `DBL_MIN` while the
+  `DBL_MAX/2/2^52` and one dividend part's magnitude is below `DBL_MIN` while the
   other is below `DBL_MAX/2/2^52`. Then Smith's algorithm, with GCC's
   alternative formula unless the ratio's magnitude is above `DBL_MIN`,
   each `p·q + s` a product and then a sum (no fused multiply-add), and
@@ -1188,7 +1188,9 @@ defined:
   stays undefined: a read that no load can make, or a store that no
   store can make or whose operands conflict, for some placement
   (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
-  `*(volatile double _Complex *)0`, `vol_cplx_null_ub`), and an
+  `*(volatile double _Complex *)0`, `vol_cplx_null_ub`); a read of an
+  indeterminate value and a store of one, as for a volatile scalar
+  (restriction 2: no ABI value; `vol_cplx_indet_ub`); and an
   initialisation that cannot be stored (`Step.initUB`). A valid one is
   stuck, with no step to `.wrong` (`vol_cplx_valid_stuck`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
@@ -1273,18 +1275,22 @@ full expression the footprint is dropped (6.8p4: a sequence point).
 the same object. A byte access (through a character type, which 6.5p7
 permits, or `_Bool`) to one of the bytes of a scalar reads or modifies
 the representation of that scalar, so `(x = 1) + (*(unsigned char *)&x
-= 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review). An
-access of a whole complex object (`Touch.cplx`, set by the loads and
-stores of a complex chunk, `cplx_load_touch`) is an access of each of
-its parts, the elements of the complex object (6.2.5p13), so it is to
-the same object as any access overlapping it: `z + (__real__ z = 3.0)`
-is undefined (`SemTestsComplex.part_conflicts`,
-`carith_part_conflict_ub`). Other accesses that do not cover the same
-bytes are to different objects: distinct elements of an array, a byte
-of one element and another element, the two parts of a complex object
-(`elements_independent`), and overlapping union members of other types
-(6.5.2.3p3): `((u.l = 0x100000000L) != 0) + u.a[1]`, for `union { long
-l; int a[2]; } u`, is defined (`union_members_defined`).
+= 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review). Each
+access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
+load or store of a whole complex object (`cplx_load_touch`) and `part`
+for an access through `__real__` or `__imag__` (`cplx_part_touch`), the
+parts being the elements of the complex object (6.2.5p13). Otherwise it
+is `plain`. A `whole` access and an overlapping `part` access are to
+the same object: `z + (__real__ z = 3.0)` and `(z = w) + __real__ z` are
+undefined (`SemTestsComplex.part_conflicts`,
+`carith_part_conflict_ub`, `carith_whole_part_ub`). Other accesses that
+do not cover the same bytes are to different objects: distinct elements
+of an array, a byte of one element and another element, the two parts
+of a complex object (`elements_independent`), and overlapping union
+members of other types (6.5.2.3p3). So `((u.l = 0x100000000L) != 0) +
+u.a[1]`, for `union { long l; int a[2]; } u`, is defined, and so is
+`((u.z = 2.0) == 2.0) + (u.bits != 0)`, for `union { double _Complex z;
+unsigned long bits; } u` (`union_members_defined`).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -2767,6 +2773,14 @@ checked for compatibility (*Type compatibility*).
   types and belongs to the volatile semantics: the fix is for the
   initialisation to carry the qualifiers of the object being
   initialised down to its subobjects.
+* A part of a complex object accessed other than through `__real__` or
+  `__imag__` (through a pointer to it, as `*&__real__ z`, or `((double
+  *)&z)[0]`) is a `plain` access (`touchKind`), not a `part`. Its
+  conflict with an unsequenced access of the whole object is not seen:
+  `(z = w) + *&__real__ z` is defined here, though the read is of an
+  element of `z` (C17 6.2.5p13, 6.5p2). This leaves out undefined
+  behaviour; it adds none. The fix is for the pointer to carry the
+  fact that it designates a part.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

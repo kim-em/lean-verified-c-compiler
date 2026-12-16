@@ -63,16 +63,16 @@ def orNode : ExprNode := .logOr (ex (.intConst 1)) (ex (.intConst 1))
 point after the left one (C11 6.5.13p4) still settles its accesses, so
 the assignment to `x` does not clash with the increment. -/
 theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .val (.int 0) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩] := by
+    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]]) m r m' →
+      r = .val (.int 0) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩] := by
   intro h
   cases h with
   | logAndL ht => simp [truth] at ht; subst ht; rfl
 
 /-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
 theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .val (.int 1) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩] := by
+    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]]) m r m' →
+      r = .val (.int 1) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩] := by
   intro h
   cases h with
   | logOrL ht => simp [truth] at ht; subst ht; rfl
@@ -87,7 +87,7 @@ def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0
 read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
 6.5.16.2p3): undefined. -/
 theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, .plain⟩]]) intObj r' m' := by
   intro h
   cases h with
   | compound _ hacc hnc hl =>
@@ -104,7 +104,7 @@ def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
 
 /-- The same for `p += (p = q, 1)` on a pointer. -/
 theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, .plain⟩]]) intObj r' m' := by
   intro h
   cases h with
   | ptrCompound _ _ hnc hl =>

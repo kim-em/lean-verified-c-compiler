@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsFloat
+import VerifiedCC.C.SemTestsR1
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -541,7 +542,7 @@ theorem builtinComplex_pair (X : Ctx) (args : Array Ast.Expr) (nm : String) (m :
 undefined (6.5p2). -/
 theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.builtin .complex args nm false) cdTy
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | builtinComplex hnc _ =>
@@ -635,7 +636,7 @@ theorem carith_mismatch (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
 complex `*` are undefined (6.5p2). -/
 theorem carith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .mul .complexDouble a b false) cdTy
-      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, true⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false, true⟩]]) m r' m' := by
+      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, .whole⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false, .whole⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ =>
@@ -842,9 +843,9 @@ write of its real part (8 bytes at its start), as in `z + (__real__ z =
 so do a write of the whole and a read of the imaginary part; the two
 parts do not conflict with each other. -/
 theorem part_conflicts :
-    Conflict [⟨false, 0, 0, 16, false, true⟩] [⟨true, 0, 0, 8, false, false⟩] ∧
-      Conflict [⟨true, 0, 0, 16, false, true⟩] [⟨false, 0, 8, 8, false, false⟩] ∧
-      ¬ Conflict [⟨true, 0, 0, 8, false, false⟩] [⟨true, 0, 8, 8, false, false⟩] := by
+    Conflict [⟨false, 0, 0, 16, false, .whole⟩] [⟨true, 0, 0, 8, false, .part⟩] ∧
+      Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 8, 8, false, .part⟩] ∧
+      ¬ Conflict [⟨true, 0, 0, 8, false, .part⟩] [⟨true, 0, 8, 8, false, .part⟩] := by
   refine ⟨⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩, ?_⟩
   rintro ⟨x, hx, y, hy, hs, -⟩
@@ -855,29 +856,51 @@ theorem part_conflicts :
 conflict. -/
 theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .complexDouble a b false) cdTy
-      [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false, true⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false, false⟩]]) m r' m' := by
+      [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false, .whole⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false, .part⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- And `(z = w) + __real__ z` has none: the write of the whole `z` and
+the read of its real part conflict (`whole` and `part`). -/
+theorem carith_whole_part_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.arith .add .complexDouble a b false) cdTy
+      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, .whole⟩], .val (.f64 three64) [⟨false, 0, 0, 8, false, .part⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | carith _ hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl
+      ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- Overlapping union members of other types are different objects for
 6.5p2: in `((u.l = 0x100000000L) != 0) + u.a[1]`, for `union { long l;
 int a[2]; } u`, the write of `u.l` (8 bytes) and the unsequenced read
 of `u.a[1]` (4 bytes at offset 4) do not conflict, and the sum is
-computed. A write of a whole `float _Complex` object with the same
-bytes (`cplx`) and a read of its imaginary part do conflict. -/
+computed. So are a `double _Complex` member and an overlapping one of
+another type: in `((u.z = 2.0) == 2.0) + (u.bits != 0)`, for `union {
+double _Complex z; unsigned long bits; } u`, the write of the whole
+`u.z` (16 bytes) and the read of `u.bits` (8 bytes at offset 0) do not
+conflict, nor do it and a read of a `double d` member. A write of a
+whole `float _Complex` object with the bytes of `u.l` and a read of its
+imaginary part, `__imag__` (`part`), do conflict. -/
 theorem union_members_defined (m : Mem) :
-    ¬ Conflict [⟨true, 0, 0, 8, false, false⟩] [⟨false, 0, 4, 4, false, false⟩] ∧
+    ¬ Conflict [⟨true, 0, 0, 8, false, .plain⟩] [⟨false, 0, 4, 4, false, .plain⟩] ∧
       Red SemTests.ctxA (.op SemTests.plusNode SemTests.intTy
-          [.val (.int 1) [⟨true, 0, 0, 8, false, false⟩], .val (.int 2) [⟨false, 0, 4, 4, false, false⟩]]) m
-        (.val (.int 3) [⟨true, 0, 0, 8, false, false⟩, ⟨false, 0, 4, 4, false, false⟩]) m ∧
-      Conflict [⟨true, 0, 0, 8, false, true⟩] [⟨false, 0, 4, 4, false, false⟩] := by
-  have hn : ¬ Conflict [⟨true, 0, 0, 8, false, false⟩] [⟨false, 0, 4, 4, false, false⟩] := by
+          [.val (.int 1) [⟨true, 0, 0, 8, false, .plain⟩], .val (.int 2) [⟨false, 0, 4, 4, false, .plain⟩]]) m
+        (.val (.int 3) [⟨true, 0, 0, 8, false, .plain⟩, ⟨false, 0, 4, 4, false, .plain⟩]) m ∧
+      ¬ Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 0, 8, false, .plain⟩] ∧
+      Conflict [⟨true, 0, 0, 8, false, .whole⟩] [⟨false, 0, 4, 4, false, .part⟩] := by
+  have hn : ¬ Conflict [⟨true, 0, 0, 8, false, .plain⟩] [⟨false, 0, 4, 4, false, .plain⟩] := by
     rintro ⟨x, hx, y, hy, hs, -⟩
     simp only [List.mem_singleton] at hx hy; subst hx; subst hy
     exact absurd hs (by unfold Touch.Same; decide)
-  refine ⟨hn, .arith rfl ?_ (by decide),
+  have hz : ¬ Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 0, 8, false, .plain⟩] := by
+    rintro ⟨x, hx, y, hy, hs, -⟩
+    simp only [List.mem_singleton] at hx hy; subst hx; subst hy
+    exact absurd hs (by unfold Touch.Same; decide)
+  refine ⟨hn, .arith rfl ?_ (by decide), hz,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩⟩
   rintro i j f g hij hf hg hc
   rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf <;> subst hg
@@ -922,8 +945,37 @@ theorem vol_cplx_null_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
   have hacc : accessOf L.target (ex (.var (.local "z")) vcdTy).ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
     .exprUBSome (r' := .hole []) .here (.volCplxStore rfl hc hacc .refl ?_)⟩
-  · rintro ⟨_, _, _, _, ⟨hr, _, _⟩⟩; cases hr
-  · rintro ⟨_, _, _, _, ⟨hr, _, _, _⟩, _⟩; cases hr
+  · rintro ⟨_, _, _, _, ⟨hr, _, _⟩, -⟩; cases hr
+  · rintro ⟨_, _, _, -, -, ⟨hr, _, _, _⟩, -⟩; cases hr
+
+def vzLv : Ast.Expr := ex (.var (.local "z")) vcdTy
+
+/-- A volatile `double _Complex` read of an indeterminate value (an
+uninitialised object, C11 6.3.2.1p2), and a volatile store of an
+indeterminate value to a valid object, are undefined
+(`RedUB.volCplxLoad`, `volCplxStore`), as a volatile scalar's are. -/
+theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
+    Step L E log (.expr (.op (.conv .lvalue vzLv false false) cdTy [.loc (.blk 0 0) []]) c k a stk
+      (mem1 (blk0 16 8 (.object true) .unit none false .undef))) none .wrong ∧
+      Step L E log (.expr (.op (.assign vzLv r) cdTy [.loc (.blk 0 0) [], .val (.mixed (List.replicate 16 .undef)) []])
+        c k a stk (cObj 16)) none .wrong := by
+  have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
+  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
+    .exprUBSome (r' := .hole []) .here (.volCplxStore rfl hc hacc .refl ?_)⟩
+  · rintro ⟨_, _, _, v, ⟨_, hb, hd⟩, hni⟩
+    simp only [mem1, Mem.commit] at hb hd
+    split at hb
+    · cases hb
+      cases hd with
+      | cplx _ hi =>
+        rw [show (Chunk.cplx FFmt.f64).size = 16 from rfl] at hi
+        simp [Mem.getBytes, List.range_succ_eq_map, Mem.intBytes, Mem.intByte, blk0] at hi
+      | indet => exact hni (by simp [Val.Indet, Chunk.isByte, Chunk.size, FFmt.bytes])
+    · cases hb
+  · rintro ⟨_, _, _, h, -⟩
+    exact h trivial
 
 /-- Revealing addresses in a one-block memory only fixes that block's
 address. -/
@@ -950,7 +1002,7 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
 _Complex`. -/
 theorem cplx_access_one (o : Option Nat) :
     let m := mem1 { blk0 16 8 (.object true) .unit none false with addr := o }
-    (∃ m' v, m.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m' v) ∧
+    (∃ m' v, m.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m' v ∧ ¬ v.Indet) ∧
       ∃ m', m.Store (.cplx .f64) 8 (.blk 0 0) (.c64 one64 two64) 0 0 m' := by
   intro m
   have hres : Mem.Resolve m (m.norm (.blk 0 0)) (Chunk.cplx .f64).size 8 0 0 :=
@@ -963,7 +1015,8 @@ theorem cplx_access_one (o : Option Nat) :
     induction l with
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
-  exact ⟨⟨_, _, .mk hres rfl (.cplx (hx (List.range 16)) rfl)⟩, ⟨_, .mk hres rfl rfl rfl⟩⟩
+  exact ⟨⟨_, _, .mk hres rfl (.cplx (hx (List.range 16)) rfl), by simp [cplxOfBytes, Val.Indet]⟩,
+    ⟨_, .mk hres rfl rfl rfl⟩⟩
 
 /-- **A valid volatile complex access is stuck, not undefined**: a read
 of a volatile `double _Complex` object, and a store of `1 + 2i` to it,
@@ -1026,7 +1079,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
         obtain ⟨m', hs⟩ := (cplx_access_one o).2
-        exact hno ⟨0, 0, m', noConflict_nil, hs, fun ⟨_, h, _⟩ => by cases h⟩
+        exact hno ⟨0, 0, m', by simp [Val.Indet], noConflict_nil, hs, fun ⟨_, h, _⟩ => by cases h⟩
     | kid hi hp => exact kid _ _ _ _ (mem hi) hp
   · cases hp with
     | here => exact nc _ sub2
@@ -1035,14 +1088,33 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
     | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (mem hi))
 
 /-- A read of a whole `double _Complex` object records an access of the
-whole object (`Touch.cplx`), which conflicts with an access of a part
+whole object (`TouchKind.whole`), which conflicts with an access of a part
 (`part_conflicts`). -/
 theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue zLv false false) cdTy [.loc (.blk 0 0) []]) (cObj 16)
-      (.val v [⟨false, 0, 0, 16, false, true⟩]) m' := by
+      (.val v [⟨false, 0, 0, 16, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
-  obtain ⟨m', v, hl⟩ := (cplx_access_one none).1
+  obtain ⟨m', v, hl, -⟩ := (cplx_access_one none).1
   exact ⟨v, m', .load rfl ha hl⟩
+
+/-- A read of `__real__ z` records an access of a part (`part`), which
+conflicts with an access of the whole object (`part_conflicts`) and not
+with one of another union member (`union_members_defined`). -/
+theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
+    ∃ v m', Red X (.op (.conv .lvalue (ex (.complexPart false zLv) dblTy) false false) dblTy
+      [.loc (.blk 0 0) []]) (cObj 16) (.val v [⟨false, 0, 0, 8, false, .part⟩]) m' := by
+  have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
+  have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
+    .blk rfl rfl rfl (by decide) fun pl hc => by
+      have h := (hc.1 0 _ rfl).1
+      simp only [Mem.locOf, Nat.add_zero]
+      simpa [blk0] using h
+  have hx : ∀ (l : List Nat), Mem.ExposeFrags (cObj 16) (l.map fun _ => .int 0) (cObj 16) := by
+    intro l
+    induction l with
+    | nil => exact .nil
+    | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
+  exact ⟨_, _, .load rfl ha (.mk hres rfl (.flt (hx (List.range 8)) rfl))⟩
 
 /-- At the environment boundary a complex value is as a floating one
 (`isFltTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
@@ -1348,5 +1420,83 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
   refine .mk (.blk rfl rfl rfl (by decide) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
   rw [← hv]
   exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
+
+/-- `double _Complex cid(double _Complex z) { ... }`, the only function
+of the only unit, as block 0. -/
+def cdFnTy : FunType := .mk cdTy [cdTy] false true
+
+def cidBody : FunctionBody := { params := #[pCd], locals := #[], body := .ret none }
+
+def cidFd : FunctionDecl :=
+  { name := "cid", symbol := "cid", type := cdFnTy, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := some cidBody, loc := default }
+
+def unitC : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[cidFd]
+
+def LC : Linked := { target := T, units := [unitC] }
+
+def actC : Act := Act.start 0 cidFd cidBody
+
+def mF : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cid") .unit none false) else none,
+    next := 1, clock := 1 }
+
+def callC : ExprNode :=
+  .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy
+
+/-- **An internal call with a complex signature**: `cid(w)`, with `w`
+equal to `1 + 2i`, steps silently into `cid`'s body (`CallStep.internal`):
+the call's type is compatible with the definition's (`Linked.CompatTy`,
+`tyCompatIn` on `double _Complex`), the argument with the parameter's
+type (`ArgsOK`), and the parameter `z` is allocated (block 1) and bound
+to `1 + 2i`. -/
+theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ a' m', Step LC E log (.expr (.op callC cdTy [.val (.ptr (.blk 0 0)) [], .val (.c64 one64 two64) []])
+        c k actC stk mF) none (.stmt cidBody.body (.endBlock [1] .stop) a' (.internal (.hole []) c k actC :: stk) m') ∧
+      a'.locals "z" = some 1 := by
+  have hc : Mem.Consistent (mF.alloc 16 8 (localKind cdTy)).1 (fun b => if b = 0 then 8 else 16) := by
+    refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
+      simp [Mem.alloc, Mem.update, mF] at hc⟩
+    · by_cases h0 : b = 0
+      · subst h0
+        simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
+      · by_cases h1 : b = 1
+        · subst h1
+          simp only [Mem.alloc, Mem.update, mF, ↓reduceIte, Option.some.injEq] at hb
+          subst hb
+          exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
+        · simp [Mem.alloc, Mem.update, mF, h0, h1] at hb
+    · have hb0 : ∀ x bk, (mF.alloc 16 8 (localKind cdTy)).1.blocks x = some bk → x = 0 ∨ x = 1 := by
+        intro x bk h
+        by_cases h0 : x = 0
+        · exact .inl h0
+        · by_cases h1 : x = 1
+          · exact .inr h1
+          · simp [Mem.alloc, Mem.update, mF, h0, h1] at h
+      rcases hb0 _ _ hb with rfl | rfl <;> rcases hb0 _ _ hb' with rfl | rfl
+      · exact absurd rfl hne
+      · left
+        simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb
+        subst hb; decide
+      · right
+        simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb'
+        subst hb'; decide
+      · exact absurd rfl hne
+  have hal : ((mF.alloc 16 8 (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
+    have h := (hc'.1 1 _ rfl).1
+    simpa [Mem.locOf] using h
+  refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
+    (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl
+      (Linked.compatTy_none (by decide))
+      (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
+      (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil)), rfl⟩
 
 end VerifiedCC.C.SemTestsComplex
