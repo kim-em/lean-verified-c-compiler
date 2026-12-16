@@ -739,7 +739,11 @@ this.
 
 Deferred:
 - to the C side's PR: the C semantics' `ToAbi`/`OfAbi` cases. Until
-  then no source event carries an `AbiVal.sse`;
+  then no successful transfer of the C semantics encodes or decodes a
+  floating value as an `AbiVal.sse` (a rejected environment event,
+  `Step.envBad`, and the event of a callback `Step.callInFltUB` makes
+  undefined, whose floating arguments `ArgsReadable` does not decode,
+  may carry one);
 - to the compiler's ABI PR, which first passes a floating value:
   `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
   link check's per-class bound, and emission's per-class caps. The

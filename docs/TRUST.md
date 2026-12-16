@@ -745,6 +745,13 @@ its boundary assumes of the other code in the process:
     on them by this premise: an execution where it does is outside what
     the theorems cover (a restriction of the model, as for a foreign
     component that reads flags the unit raised).
+    These premises are about the hardware only. They do not make the
+    unit's calls of the `<fenv.h>` functions defined C: under
+    `FENV_ACCESS` off, setting a control mode (`fesetround`, even to the
+    mode already in force) or testing a flag is undefined (C17 7.6.1p2),
+    and the unit-side checks that would refuse such calls
+    (docs/design/FLOATS.md, section 3) are deferred. The intake and the
+    C semantics treat them as ordinary calls of external functions.
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.

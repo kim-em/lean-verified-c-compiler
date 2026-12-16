@@ -25,7 +25,8 @@ emitter still places arguments with its own register list,
   (`AbiSig.fitsRegs`), the classifier places each argument whole, in the
   register the lifting's rule names (`slotLoc`), as one piece at offset
   0 of the type's size;
-* `retLocOf_agree`: it returns the result in `%rax` or `%xmm0`;
+* `retLocOf_agree`, `retVal_agree`: it returns the result in `%rax` or
+  `%xmm0`, the register `retVal` reads;
 * `argValsIn_agree`, `argVals_agree`: the lifting reads each argument
   from that register, at the slot's width; the register is read by name
   (`gprVal`, `xmmReg` and Kraken's `RegZmms.get512`), so the agreement
@@ -236,5 +237,12 @@ theorem argVals_agree (d : MachineData) (sig : AbiSig) (hfit : sig.fitsRegs = tr
   simp only [AbiSig.fitsRegs, Bool.and_eq_true, decide_eq_true_eq] at hfit
   have := argValsIn_agree d sig.args 0 0 (by omega) (by omega)
   simpa [argVals] using this
+
+/-- **The result the lifting reads is the one in the classifier's
+return register**: `retVal` reads a result of slot `s` from the register
+`classify_scalar_agrees` gives it (`retReg s`), read by name. -/
+theorem retVal_agree (d : MachineData) (s : AbiSlot) (n : Nat) :
+    retVal (some s) d = readPiece d s (.regs [⟨retReg s, 0, n⟩]) := by
+  cases s <;> rfl
 
 end VerifiedCC.Target.Open

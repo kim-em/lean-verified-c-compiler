@@ -42,6 +42,10 @@ target*).
   and `%xmm0`..`%xmm7` in order (`argVals_full`);
 * `iface_entries_fit`: the interface lists a definition with eight
   `double` parameters as an entry, not one with nine;
+* `callIn_sse_ret`: a call in to an entry with an SSE result records
+  the SSE slot in its frame;
+* `iface_knr_float`: an old-style `float` parameter's entry slot is the
+  promoted `double`'s;
 * `iface_variadic`: the interface neither intercepts a used variadic
   declaration nor lists a variadic definition as an entry (their `%al`
   count and the arguments past the fixed ones are not modelled).
@@ -114,6 +118,18 @@ theorem callIn_sse_args (I : Image) (s : MachineState) (ctl : List Ctl) (h : Hea
     rw [hI, List.mem_singleton] at he
     subst he
     exact ⟨_, rfl, _, _, _, rfl⟩
+
+/-- A call in to an entry with an SSE result records the SSE slot in its
+frame, so its return reads `%xmm0` (`retOut_sse_value`). -/
+theorem callIn_sse_ret (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (f : Nat)
+    (args : List AbiVal) (ops : List EnvOp) (t : OState) (hI : I.entries = [⟨"cb", "cb", ⟨[.int 32], some (.sse 64)⟩⟩])
+    (hs : Open.Step I (.wait s ctl h) (some (.callIn f args ops)) t) :
+    ∃ s' sv ra h', t = .run s' (.env sv ra (some (.sse 64)) :: ctl) h' := by
+  cases hs with
+  | callIn he =>
+    rw [hI, List.mem_singleton] at he
+    subst he
+    exact ⟨_, _, _, _, rfl⟩
 
 theorem retOut_sse_value (I : Image) (s : MachineState) (sv : Saved) (ra : BitVec 64) (ctl : List Ctl) (h : Heap)
     (hpc : s.pc.toBitVec = ra) (hsv : sv.Holds s.data.regs) (hdf : s.data.df = false) :
@@ -267,6 +283,26 @@ entry, and not one with nine, which no call in can call
 theorem iface_entries_fit :
     (ifaceOf { target := Target.x86_64_linux, units := [OpenTests.prog #[dblDef "e8" 8, dblDef "e9" 9]] }
       ["t0"]).entries = [⟨"e8", "e8", ⟨List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
+  decide +kernel
+
+def fltTy : QualType := .mk (.float .float) {} none
+
+/-- An old-style definition `int kf(x) float x; { ... }`: its parameter is
+declared `float`, and passed promoted, as a `double` (C17 6.5.2.2p6). -/
+def knrBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := fltTy, align := 4, loc := default }, dblTy, false⟩], locals := #[],
+    body := .ret none, knr := true }
+
+def knrDecl : FunctionDecl := OpenTests.fd "kf" .external .external (some knrBody)
+
+def knrUnits : C.Linked :=
+  { target := Target.x86_64_linux,
+    units := [OpenTests.prog #[{ knrDecl with type := .mk OpenTests.intTy [] false false }]] }
+
+/-- Its entry's slot is the promoted argument's, `double` (`sse 64`), not
+the declared `float`'s. -/
+theorem iface_knr_float :
+    (ifaceOf knrUnits ["t0"]).entries = [⟨"kf", "kf", ⟨[.sse 64], some (.int 32)⟩⟩] := by
   decide +kernel
 
 theorem iface_nine_doubles :

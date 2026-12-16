@@ -2779,7 +2779,7 @@ which OpenTests' patterns name, and was rewritten as a conjunction). Its
 second review added `fabi-entries-fit` and `fabi-agree-xmm-order`, both
 killed: the second is `fabi-xmm-order`'s change, which the agreement
 proof now rejects too, since it reads the registers by name
-(`xmmReg_read`), not through `xmmArgs`.
+(`xmmReg_read`), not through `xmmArgs`. The third review added the last three, all killed.
 `retVal`'s choice of `%xmm0` and the caller-saved xmm registers have no
 separate mutation: `fabi-ret-rax` covers the first, and the second is the
 absence of any premise on `zmms` across `extRet`, which a mutation would
@@ -2809,3 +2809,6 @@ have to add.
 | `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
 | `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
 | `fabi-agree-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/ClassifyAgree `xmmReg_read` | not measured |
+| `fabi-retval-xmm1` | Target/X64/Open | retVal: an SSE result read from %xmm1 | Target/ClassifyAgree `retVal_agree` | not measured |
+| `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
+| `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |

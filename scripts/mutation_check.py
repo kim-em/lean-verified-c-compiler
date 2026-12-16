@@ -1946,6 +1946,23 @@ MUTATIONS += [
          file=OPEN,
          hunks=[("[z.zmm0, z.zmm1, z.zmm2,", "[z.zmm1, z.zmm0, z.zmm2,")],
          test=("VerifiedCC/Target/ClassifyAgree.lean", "xmmReg_read")),
+    # Codex round 3 on PR #151.
+    dict(id="fabi-retval-xmm1",
+         what="retVal: an SSE result is read from %xmm1",
+         file=OPEN,
+         hunks=[("| .sse w => sseOf w d.zmms.zmm0", "| .sse w => sseOf w d.zmms.zmm1")],
+         test=("VerifiedCC/Target/ClassifyAgree.lean", "retVal_agree")),
+    dict(id="fabi-entries-declared",
+         what="entriesOf: an entry's slots are the parameters' declared types, not the types passed",
+         file=OPEN,
+         hunks=[("      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).bind fun sig =>",
+                 "      (abiSig S.target (b.params.toList.map (·.var.type.ty)) f.type.ret.ty).bind fun sig =>")],
+         test=(OPEN_FLT_TESTS, "iface_knr_float")),
+    dict(id="fabi-callin-ret-int",
+         what="Step.callIn: the frame records an INTEGER result slot whatever the entry's",
+         file=OPEN,
+         hunks=[("ra e.sig.ret :: ctl) h')", "ra (e.sig.ret.map fun s => .int s.width) :: ctl) h')")],
+         test=(OPEN_FLT_TESTS, "callIn_sse_ret")),
 ]
 
 # --- Milestone 3, lane G3 (Open after PR 10 review 4, lane E's findings) ---
