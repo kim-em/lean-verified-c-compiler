@@ -7,9 +7,15 @@
 # they are now (the
 # build does not track them, so the check is not part of the build).
 # The sources are preprocessed and taken in by the driver's own path
-# (Driver.frontendSlice), so the check sees what lean-cc compiles. Then two programs
-# compiled with the allocator are run against the host compiler's
-# builds: tests/regalloc/call.c and RegallocTests.mxUnit. The build
+# (Driver.frontendSlice), so the check sees what lean-cc compiles. Then
+# programs compiled with the allocator are run against the host
+# compiler's builds: tests/regalloc/call.c through Compile.compileUnit
+# (RegallocTests.allocAsm, the production path), the preprocessing
+# cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
+# the same assembly) and RegallocTests.mxUnit allocated directly, and
+# tri2.c and cond-div.c through the lean-cc executable. It prints the
+# corpus totals of the spill slots before allocation, the distinct
+# registers and the colours after (RegallocTests.FuncCounts). The build
 # restores the artifacts from Lake's cache into .lake/build, where
 # `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays
 # in use).
@@ -35,11 +41,17 @@ def loadWith (o : Driver.Options) (p : System.FilePath) : IO (Except String CFro
 def load := loadWith {}
 def main (args : List String) : IO Unit := do
   let dir := args.headD "."
-  let checked ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
+  let (checked, counts) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
   -- The ISO splice, in strict C17 mode too.
   let c17 := loadWith { std := some "c17" }
-  let iso ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso", "tests/regalloc/c17"] (saves := false)
-  IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver; {iso.length} also with -std=c17)"
+  let (iso, _) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso"] (saves := false)
+  -- tests/regalloc/c17 is compiled in C17 mode only, so its counts join
+  -- the totals (the ISO fixtures' are already in, from the default mode).
+  let (only, onlyCounts) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/c17"] (saves := false)
+  IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver; {iso.length} also with -std=c17; {only.length} with -std=c17 only)"
+  -- The spill-slot savings (SSA.md section 5.6), summed over the
+  -- functions of every source, each counted once.
+  IO.println s!"regalloc corpus: {VerifiedCC.Backend.X64.RegallocTests.countTotals (counts ++ onlyCounts)}"
   match (← load "tests/regalloc/call.c").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
   | .error e => throw (IO.userError s!"tests/regalloc/call.c: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/call.s" s
@@ -102,9 +114,15 @@ CASES
 # the bytes are checked for that directly.
 for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
   gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
-  if grep -nE '\\[[:blank:]]+$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
+  # The checks read the source with every CR made a line end: the
+  # preprocessors take LF, CRLF and a lone CR as line endings, grep only
+  # LF.
+  if grep -nE '\\[[:blank:]]+$' <<<"$(tr '\r' '\n' < "$src")" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
+  # And the trigraph `??/`, which phase 1 makes a backslash: a phase-2
+  # splice needs the newline right after it too (C17 5.1.1.2).
+  if grep -nE '\?\?/[[:blank:]]+$' <<<"$(tr '\r' '\n' < "$src")" >&2; then echo "regalloc corpus: $src has ??/ followed by blanks (the GNU splice)" >&2; exit 1; fi
 done
-grep -qE '\\[[:blank:]]+$' tests/regalloc/pp-gnu.c || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
+grep -qE '\\[[:blank:]]+$' <<<"$(tr '\r' '\n' < tests/regalloc/pp-gnu.c)" || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
 # tri2.c through the lean-cc executable, whose -std option selects the
 # mode (above, the Lean main sets Driver.Options.std itself): with
 # -std=c17 its trigraph is replaced and g() returns 1; in the default
@@ -119,4 +137,11 @@ done <<'CASES'
 lcc-tri2-gnu||2 18 35
 lcc-tri2-c17|-std=c17|1 18 34
 CASES
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes"
+# A conditional whose unselected arm would divide by zero, at d = 0 and
+# d = 5 (cond-div.c; SSA.md section 10), through the lean-cc executable:
+# only the selected arm may be evaluated (C17 6.5.15p4).
+.lake/build/bin/lean-cc -c tests/regalloc/cond-div.c -o "$work/cond-div.o"
+gcc -no-pie -o "$work/cond-div" tests/regalloc/host/cond-main.c "$work/cond-div.o"
+timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: cond-div failed or timed out (exit $?)" >&2; exit 1; }
+[ "$(cat "$work/cond-div.out")" = "42 20" ] || { echo "regalloc corpus: cond-div: expected '42 20', got '$(cat "$work/cond-div.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c through lean-cc (42 20)"
