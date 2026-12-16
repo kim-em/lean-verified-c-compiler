@@ -73,6 +73,11 @@ import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Alloc
+import VerifiedCC.IR.Live
+import VerifiedCC.Backend.X64.Mx.Rename
+import VerifiedCC.Backend.X64.Mx.Live
+import VerifiedCC.Backend.X64.Regalloc
+import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
@@ -328,3 +333,10 @@ import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
+import VerifiedCC.Proof.Alloc.Lookup
+import VerifiedCC.Proof.Alloc.Exec
+import VerifiedCC.Proof.Alloc.Rel
+import VerifiedCC.Proof.Alloc.Steps
+import VerifiedCC.Proof.Alloc.Back
+import VerifiedCC.Proof.Alloc.Fwd
+import VerifiedCC.Proof.Alloc.Correct

@@ -1,0 +1,287 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Alloc.Lookup
+
+/-!
+# Renamed instructions compute what the originals compute
+
+docs/design/SSA.md, section 5.5 (A3). For activations `a'` (running the
+renamed function) and `a` (the original) that agree on every field but
+the registers (`Same`), and register files with `a'.regs (σ v) = a.regs v`
+for every register an instruction reads, the renamed instruction has the
+original's outcome (`ExecRel`): undefined or stuck alike, or the same
+memory and the same values written, to `σ d` for each definition `d`.
+Likewise for the parameters of a call (`ArgsIn`) and of an edge
+(`assignParams`).
+-/
+
+namespace VerifiedCC.Proof.Alloc
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Mx
+
+/-- Two activations that differ at most in their function's registers. -/
+structure Same (a' a : Act) : Prop where
+  unit : a'.unit = a.unit
+  base : a'.base = a.base
+  frame : a'.frame = a.frame
+  outSP : a'.outSP = a.outSP
+  heap : a'.heap = a.heap
+  slots : a'.fn.slots = a.fn.slots
+  sig : a'.fn.sig = a.fn.sig
+
+theorem Same.sp {a' a : Act} (h : Same a' a) : a'.sp = a.sp := by
+  unfold Act.sp; rw [h.base, h.frame]
+
+theorem Same.reserved {a' a : Act} (h : Same a' a) : a'.reserved = a.reserved := by
+  funext x
+  unfold Act.reserved Act.inSlot
+  rw [h.sp, h.base, h.slots, h.frame]
+
+variable {σ : VReg → VReg}
+
+/-! ### Operands -/
+
+theorem baseVal_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) (b : Base)
+    (hu : ∀ r, b = .reg r → a'.regs (σ r) = a.regs r) : baseVal FL a' (b.rename σ) = baseVal FL a b := by
+  cases b with
+  | reg r => simp [Base.rename, baseVal, hu r rfl]
+  | slot s => simp [Base.rename, baseVal, hs.frame, hs.base]
+  | sym g => simp [Base.rename, baseVal, hs.unit]
+
+theorem addrOf_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) (x : Addr)
+    (hu : ∀ v ∈ x.vregs, a'.regs (σ v) = a.regs v) : addrOf FL a' (x.rename σ) = addrOf FL a x := by
+  rcases x with ⟨b, i, d⟩
+  have hb : baseVal FL a' (b.rename σ) = baseVal FL a b :=
+    baseVal_rename FL hs b fun r hr => hu r (by subst hr; simp [Addr.vregs])
+  unfold addrOf Addr.rename
+  simp only [hb]
+  cases i with
+  | none => rfl
+  | some p =>
+    rcases p with ⟨r, sc⟩
+    have := hu r (by simp [Addr.vregs])
+    simp [this]
+
+theorem readOp_rename (FL : Bridge.FlatLayout) (R : Nat → Bool) {a' a : Act} (hs : Same a' a) (m : FMem)
+    (w : Bits) (o : Opnd) (hu : ∀ v ∈ o.vregs, a'.regs (σ v) = a.regs v) :
+    readOp FL R a' m w (o.rename σ) = readOp FL R a m w o := by
+  cases o with
+  | reg r => simp [Opnd.rename, readOp, hu r (by simp [Opnd.vregs])]
+  | imm v => rfl
+  | mem x =>
+    simp only [Opnd.rename, readOp]
+    rw [addrOf_rename FL hs x hu]
+
+/-! ### Register updates -/
+
+/-- `ρ'` and `ρ` are `ρ₀'` and `ρ₀` updated at the definitions `defs`
+(at `σ d` for `ρ'`), with the same values. -/
+structure Upd (σ : VReg → VReg) (ds : List VReg) (ρ₀' ρ₀ ρ' ρ : Regs) : Prop where
+  defs : ∀ v ∈ ds, ρ' (σ v) = ρ v
+  keep : ∀ v, v ∉ ds → ρ v = ρ₀ v
+  keep' : ∀ w, (∀ d ∈ ds, σ d ≠ w) → ρ' w = ρ₀' w
+
+theorem upd_none (ρ₀' ρ₀ : Regs) : Upd σ [] ρ₀' ρ₀ ρ₀' ρ₀ :=
+  ⟨by simp, fun _ _ => rfl, fun _ _ => rfl⟩
+
+theorem upd_set (ρ₀' ρ₀ : Regs) (d : VReg) (x : BitVec 64) :
+    Upd σ [d] ρ₀' ρ₀ (ρ₀'.set (σ d) x) (ρ₀.set d x) where
+  defs v hv := by simp at hv; subst hv; simp [Regs.set]
+  keep v hv := by simp at hv; simp [Regs.set, hv]
+  keep' w hw := by
+    have : σ d ≠ w := hw d (by simp)
+    simp [Regs.set, Ne.symm this]
+
+theorem upd_set2 (ρ₀' ρ₀ : Regs) (q r : VReg) (x y : BitVec 64) (hqr : r ≠ q → σ q ≠ σ r) :
+    Upd σ [q, r] ρ₀' ρ₀ ((ρ₀'.set (σ q) x).set (σ r) y) ((ρ₀.set q x).set r y) where
+  defs v hv := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl
+    · by_cases h : r = v
+      · subst h; simp [Regs.set]
+      · have := hqr h
+        simp [Regs.set, Ne.symm h, this]
+    · simp [Regs.set]
+  keep v hv := by simp at hv; simp [Regs.set, hv.1, hv.2]
+  keep' w hw := by
+    have h1 : σ q ≠ w := hw q (by simp)
+    have h2 : σ r ≠ w := hw r (by simp)
+    simp [Regs.set, Ne.symm h1, Ne.symm h2]
+
+/-- The outcomes of a renamed instruction and of the original. -/
+def ExecRel (σ : VReg → VReg) (defs : List VReg) (ρ₀' ρ₀ : Regs) : Res (Regs × FMem) → Res (Regs × FMem) → Prop
+  | .ok (ρ', m₁), .ok (ρ, m₂) => m₁ = m₂ ∧ Upd σ defs ρ₀' ρ₀ ρ' ρ
+  | .wrong, .wrong => True
+  | .stuck, .stuck => True
+  | _, _ => False
+
+theorem exec_renU (S : Func → VReg → VReg) (P : List Mx.Unit) (FL : Bridge.FlatLayout) :
+    exec (P.map (renU S)) FL = exec P FL := by
+  funext R a m i
+  cases i <;> simp only [exec, writable_renU]
+
+theorem res_ok_bind {α β : Type} (x : α) (f : α → Res β) : (Res.ok x >>= f) = f x := rfl
+
+theorem res_ofOption_some {α : Type} (x : α) : Res.ofOption (some x) = .ok x := rfl
+
+theorem low_eq {w : Bits} {x y : BitVec 64} (h : x = y) : low w x = low w y := by rw [h]
+
+/-- **A renamed instruction computes what the original computes.** -/
+theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) {a' a : Act} (hs : Same a' a)
+    (m : FMem) (i : Mx.Instr) (hu : ∀ v ∈ i.uses, a'.regs (σ v) = a.regs v)
+    (hinj : ∀ d ∈ i.defs, ∀ v ∈ i.defs, v ≠ d → σ d ≠ σ v) :
+    ExecRel σ i.defs a'.regs a.regs (exec P FL R a' m (i.rename σ)) (exec P FL R a m i) := by
+  cases i with
+  | mov w d s =>
+    simp only [Instr.rename, exec]
+    rw [readOp_rename FL R hs m w s (by simpa [Instr.uses] using hu)]
+    cases readOp FL R a m w s <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | store w x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ s.vregs, a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [readOp_rename FL R hs m w s (fun v hv => hu' v (List.mem_append_right _ hv)),
+      addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap]
+    cases readOp FL R a m w s with
+    | ok v =>
+      cases addrOf FL a x with
+      | none => trivial
+      | some p =>
+        simp only [res_ok_bind, res_ofOption_some]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v) with
+        | ok m' => exact ⟨rfl, upd_none _ _⟩
+        | wrong => trivial
+        | stuck => trivial
+    | wrong => trivial
+    | stuck => trivial
+  | movx e w d s =>
+    simp only [Instr.rename, exec]
+    rw [readOp_rename FL R hs m w s (by simpa [Instr.uses] using hu)]
+    cases readOp FL R a m w s <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | lea d x =>
+    simp only [Instr.rename, exec]
+    rw [addrOf_rename FL hs x (by simpa [Instr.uses] using hu)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p => exact ⟨rfl, upd_set _ _ _ _⟩
+  | alu op w d x y =>
+    simp only [Instr.rename, exec]
+    have hx : a'.regs (σ x) = a.regs x := hu x (by simp [Instr.uses])
+    rw [readOp_rename FL R hs m w y (fun v hv => hu v (by simp [Instr.uses, hv])), hx]
+    cases readOp FL R a m w y <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | neg w d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    exact ⟨rfl, upd_set _ _ _ _⟩
+  | not w d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    exact ⟨rfl, upd_set _ _ _ _⟩
+  | div sg w q r x y =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses]), hu y (by simp [Instr.uses])]
+    split
+    · trivial
+    split
+    · trivial
+    cases q with
+    | none =>
+      cases r with
+      | none => exact ⟨rfl, upd_none _ _⟩
+      | some r => exact ⟨rfl, upd_set _ _ _ _⟩
+    | some q =>
+      cases r with
+      | none => exact ⟨rfl, upd_set _ _ _ _⟩
+      | some r =>
+        refine ⟨rfl, upd_set2 _ _ q r _ _ fun h => hinj q (by simp [Instr.defs]) r (by simp [Instr.defs]) h⟩
+  | shift op w d x c =>
+    simp only [Instr.rename, exec]
+    have hx : a'.regs (σ x) = a.regs x := hu x (by simp [Instr.uses])
+    rw [readOp_rename FL R hs m .b8 c (fun v hv => hu v (by simp [Instr.uses, hv])), hx]
+    cases readOp FL R a m .b8 c <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | setcc w c d x y =>
+    simp only [Instr.rename, exec]
+    have hx : a'.regs (σ x) = a.regs x := hu x (by simp [Instr.uses])
+    rw [readOp_rename FL R hs m w y (fun v hv => hu v (by simp [Instr.uses, hv])), hx]
+    cases readOp FL R a m w y <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | call f args ret => trivial
+  | callInd f args ret => trivial
+
+/-! ### Calls -/
+
+theorem abiArgs_rename {ρ' ρ : Regs} (args : List Arg) (h : ∀ x ∈ args, ρ' (σ x.reg) = ρ x.reg) :
+    abiArgs ρ' (args.map (Arg.rename σ)) = abiArgs ρ args := by
+  unfold abiArgs
+  rw [List.map_map]
+  apply List.map_congr_left
+  intro x hx
+  simp [Arg.rename, h x hx]
+
+theorem argsFit_rename : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
+    argsFit (ps.map fun p => (p.1, σ p.2)) vs = argsFit ps vs
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | (w, r) :: ps, .mk n x :: vs => by
+    simp only [List.map_cons, argsFit]
+    rw [argsFit_rename ps vs]
+  | _ :: _, .sse _ _ :: _ => rfl
+
+theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
+    ArgsIn (ps.map fun p => (p.1, σ p.2)) vs ρ' ↔ ArgsIn ps vs (fun v => ρ' (σ v))
+  | [], [] => Iff.rfl
+  | [], _ :: _ => Iff.rfl
+  | _ :: _, [] => Iff.rfl
+  | (w, r) :: ps, .mk n x :: vs => by
+    simp only [List.map_cons, ArgsIn]
+    rw [argsIn_rename ps vs]
+  | _ :: _, .sse _ _ :: _ => Iff.rfl
+
+theorem argsIn_congr {ρ₁ ρ₂ : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
+    (∀ p ∈ ps, ρ₁ p.2 = ρ₂ p.2) → ArgsIn ps vs ρ₁ → ArgsIn ps vs ρ₂
+  | [], [], _, h => h
+  | [], _ :: _, _, h => h
+  | _ :: _, [], _, h => h
+  | (w, r) :: ps, .mk n x :: vs, he, h => by
+    obtain ⟨hn, hx, hr⟩ := h
+    refine ⟨hn, ?_, argsIn_congr ps vs (fun p hp => he p (List.mem_cons_of_mem _ hp)) hr⟩
+    rw [← he (w, r) List.mem_cons_self]; exact hx
+  | _ :: _, .sse _ _ :: _, _, h => h
+
+/-- Registers for the renamed parameters from registers for the original
+ones, when the renaming separates the parameters. -/
+theorem argsIn_lift (ps : List (Bits × VReg)) (vs : List C.AbiVal) (ρ : Regs)
+    (hinj : ∀ p ∈ ps.map (·.2), ∀ v ∈ ps.map (·.2), v ≠ p → σ p ≠ σ v) (h : ArgsIn ps vs ρ) :
+    ∃ ρ', ArgsIn (ps.map fun p => (p.1, σ p.2)) vs ρ' := by
+  classical
+  let ρ' : Regs := fun r => if hr : ∃ p ∈ ps.map (·.2), σ p = r then ρ (Classical.choose hr) else 0
+  refine ⟨ρ', (argsIn_rename ps vs).mpr (argsIn_congr ps vs ?_ h)⟩
+  intro p hp
+  have hp' : p.2 ∈ ps.map (·.2) := List.mem_map.mpr ⟨p, hp, rfl⟩
+  have hr : ∃ q ∈ ps.map (·.2), σ q = σ p.2 := ⟨p.2, hp', rfl⟩
+  show ρ p.2 = (if hr : ∃ q ∈ ps.map (·.2), σ q = σ p.2 then ρ (Classical.choose hr) else 0)
+  split
+  case isFalse hn => exact absurd hr hn
+  obtain ⟨hm, he⟩ := Classical.choose_spec hr
+  have : Classical.choose hr = p.2 :=
+    Classical.byContradiction fun hne => hinj p.2 hp' _ hm hne he.symm
+  rw [this]
+
+/-! ### Edges -/
+
+theorem assignParams_rename {ρ' ρ : Regs} (v : VReg) :
+    ∀ (ps : List VReg) (vs : List (BitVec 64)), ps.length = vs.length →
+      (∀ p ∈ ps, σ p = σ v → p = v) → (v ∉ ps → ρ' (σ v) = ρ v) →
+      assignParams ρ' (ps.map σ) vs (σ v) = assignParams ρ ps vs v
+  | [], [], _, _, h => h (by simp)
+  | p :: ps, x :: vs, hl, hi, h => by
+    simp only [List.map_cons, assignParams, Regs.set]
+    by_cases hv : v = p
+    · subst hv; simp
+    · have : σ v ≠ σ p := fun he => hv (hi p List.mem_cons_self he.symm).symm
+      simp only [this, hv, ↓reduceIte]
+      exact assignParams_rename v ps vs (by simpa using hl) (fun q hq => hi q (List.mem_cons_of_mem _ hq))
+        (fun hn => h (by simp [hv, hn]))
+
+end VerifiedCC.Proof.Alloc

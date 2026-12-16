@@ -1,0 +1,198 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Alloc.Back
+
+/-!
+# The renamed units step wherever the originals do
+
+docs/design/SSA.md, section 5.5 (A3), for the simulation's `progress`: from
+related states, if the original units have a step, the renamed units have
+a step with the same label (`step_fwd`). Where the semantics chooses the
+callee's registers, the renamed side chooses registers that agree with
+the original's on the renamed parameters, which the renaming keeps
+distinct (`Respects.fparams`, `argsIn_lift`).
+-/
+
+namespace VerifiedCC.Proof.Alloc
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (frameBase FrameMem heapAfter)
+
+variable {S : Func → VReg → VReg} (P : List Mx.Unit) (FL : Bridge.FlatLayout)
+
+theorem findDirect_fwd {u₀ : Nat} {f : SymRef} {u : Nat} {fn : Func} (h : findDirect P u₀ f = some (u, fn)) :
+    findDirect (P.map (renU S)) u₀ f = some (u, renF S fn) := by
+  rw [findDirect_renU, h]; rfl
+
+theorem findDef_fwd {s : C.Sym} {u : Nat} {fn : Func} (h : findDef P s = some (u, fn)) :
+    findDef (P.map (renU S)) s = some (u, renF S fn) := by
+  rw [findDef_renU, h]; rfl
+
+theorem findByAddr_fwd {fa : Nat} {u : Nat} {fn : Func} (h : findByAddr P FL fa = some (u, fn)) :
+    findByAddr (P.map (renU S)) FL fa = some (u, renF S fn) := by
+  rw [findByAddr_renU, h]; rfl
+
+theorem entry_fwd {fn : Func} {b : Block} (h : fn.block fn.entry = some b) :
+    (renF S fn).block (renF S fn).entry = some (b.rename (S fn)) := by
+  rw [renF, Func.rename_entry, Func.block_rename, h]; rfl
+
+theorem argsIn_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {fn : Func} {vs : List C.AbiVal} {ρ : Regs}
+    (h : ArgsIn fn.params vs ρ) : ∃ ρ', ArgsIn (renF S fn).params vs ρ' := by
+  rw [renF, Func.rename_params]
+  exact argsIn_lift fn.params vs ρ (hS fn).fparams h
+
+/-- **The renamed units step wherever the originals do.** -/
+theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : State} {l : Option C.Event}
+    (hr : SR S t s) (hs : Step P FL s l s1) : ∃ t1, Step (P.map (renU S)) FL t l t1 := by
+  cases hr with
+  | @run a' code' term' stk' a code term stk m hrun hstk =>
+    rw [hrun.ecode, hrun.eterm]
+    cases hs with
+    | @exec _ i is _ _ _ ρ m' h =>
+      obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
+      have hrel := exec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+        (defs_inj (hS a.fn) hb hbody)
+      rw [h] at hrel
+      cases ht : exec P FL (fun x => a.reserved x || stkReserved stk x) a' m (i.rename (S a.fn)) with
+      | ok p =>
+        rcases p with ⟨ρ', m''⟩
+        refine ⟨_, Step.exec (ρ := ρ') (m' := m'') ?_⟩
+        rw [exec_renU, hrun.same.reserved, stkReserved_rel hstk]; exact ht
+      | wrong => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | @execWrong _ i is _ _ _ h =>
+      obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
+      have hrel := exec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+        (defs_inj (hS a.fn) hb hbody)
+      rw [h] at hrel
+      cases ht : exec P FL (fun x => a.reserved x || stkReserved stk x) a' m (i.rename (S a.fn)) with
+      | wrong =>
+        refine ⟨_, Step.execWrong ?_⟩
+        rw [exec_renU, hrun.same.reserved, stkReserved_rel hstk]; exact ht
+      | ok p => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | callInt h1 h2 h3 h4 h5 h6 =>
+      have habi := regs_args hrun
+      obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6
+      refine ⟨_, Step.callInt (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2
+        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (entry_fwd h5) (by rw [habi]; exact h6')⟩
+    | callFault h1 h2 h3 h4 =>
+      have habi := regs_args hrun
+      exact ⟨_, Step.callFault (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) h2
+        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4)⟩
+    | callBad h1 h3 =>
+      have habi := regs_args hrun
+      exact ⟨_, Step.callBad (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) (by rw [argsFit_renF, habi]; exact h3)⟩
+    | @callExt _ f args ret is _ _ _ h0 h1 =>
+      have habi := regs_args hrun
+      have := Step.callExt (P := P.map (renU S)) (FL := FL) (a := a') (args := args.map (Arg.rename (S a.fn)))
+        (ret := ret.map fun p => (p.1, S a.fn p.2)) (is := is.map (Mx.Instr.rename (S a.fn)))
+        (t := term.rename (S a.fn)) (stk := stk') (m := m) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
+      rw [habi] at this
+      exact ⟨_, this⟩
+    | @callIndInt _ g args ret is _ _ _ sym u fn fr b ρ h0 h1 h2 h3 h4 h5 h6 =>
+      have habi := regs_argsInd hrun
+      have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
+      obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6
+      exact ⟨_, Step.callIndInt (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1) h2
+        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4) (entry_fwd h5) (by rw [habi]; exact h6')⟩
+    | @callIndFault _ g args ret is _ _ _ sym u fn fr h0 h1 h2 h3 h4 =>
+      have habi := regs_argsInd hrun
+      have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
+      exact ⟨_, Step.callIndFault (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1) h2
+        (by rw [argsFit_renF, habi]; exact h3) (by rw [hrun.same.sp]; exact h4)⟩
+    | @callIndBad _ g args ret is _ _ _ sym u fn h0 h1 h3 =>
+      have habi := regs_argsInd hrun
+      have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
+      exact ⟨_, Step.callIndBad (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1)
+        (by rw [argsFit_renF, habi]; exact h3)⟩
+    | @callIndExt _ g args ret is _ _ _ sym h0 h1 h2 h3 =>
+      have habi := regs_argsInd hrun
+      have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
+      have := Step.callIndExt (P := P.map (renU S)) (FL := FL) (a := a') (g := S a.fn g)
+        (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, S a.fn p.2))
+        (is := is.map (Mx.Instr.rename (S a.fn))) (t := term.rename (S a.fn)) (stk := stk') (m := m)
+        (by rw [symAt_renU, hg]; exact h0) (by rw [findDef_renU, h1]; rfl) h2 (by rw [declFits_renU]; exact h3)
+      rw [habi] at this
+      exact ⟨_, this⟩
+    | @callIndWrong _ g args ret is _ _ _ h =>
+      have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
+      refine ⟨_, Step.callIndWrong ?_⟩
+      simp only [symAt_renU, hg, findDef_renU, Option.map_eq_none_iff, declFits_renU]
+      exact h
+    | @jmp _ e _ _ ρ b h =>
+      obtain ⟨ρ', b', h'⟩ := edge_fwd hrun (by simp [Mx.Term.edges]) h
+      exact ⟨_, Step.jmp h'⟩
+    | @br _ w c x y e₁ e₂ _ _ v ρ b h1 h2 =>
+      have h1' : readOp FL (fun z => a'.reserved z || stkReserved stk' z) a' m w (y.rename (S a.fn)) = .ok v := by
+        rw [hrun.same.reserved, stkReserved_rel hstk,
+          readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))]
+        exact h1
+      obtain ⟨ρ', b', h'⟩ := edge_fwd hrun (by split <;> simp [Mx.Term.edges]) h2
+      have he : (if c.eval (low w (a.regs x)) (low w v) then e₁ else e₂).rename (S a.fn) =
+          (if c.eval (low w (a.regs x)) (low w v) then e₁.rename (S a.fn) else e₂.rename (S a.fn)) := by
+        split <;> rfl
+      rw [he, ← regs_term hrun x (by simp [Mx.Term.uses])] at h'
+      exact ⟨_, Step.br h1' h'⟩
+    | @brWrong _ w c x y e₁ e₂ _ _ h1 =>
+      refine ⟨_, Step.brWrong ?_⟩
+      rw [hrun.same.reserved, stkReserved_rel hstk,
+        readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))]
+      exact h1
+    | @retInt _ v _ _ c ret is t m' ρ h1 h2 =>
+      cases hstk with
+      | cons hf hstk' =>
+        cases hf with
+        | internal hs =>
+          rw [← retVal_eq hrun] at h2
+          obtain ⟨ρ', h2'⟩ := resultIn_fwd hs h2
+          exact ⟨_, Step.retInt (by rw [hrun.same.sp, hrun.same.base]; exact h1) h2'⟩
+    | @retOut _ v _ _ m' h0 h1 h2 =>
+      have := Step.retOut (P := P.map (renU S)) (FL := FL) (a := a') (v := v.map fun p => (p.1, S a.fn p.2))
+        (stk := stk') (m := m) ((notInternal_rel hstk).mpr h0)
+        (fun hv => by rw [hrun.same.sig]; exact h1 (by cases v <;> simp_all))
+        (by rw [hrun.same.sp, hrun.same.base]; exact h2)
+      rw [retVal_eq hrun] at this
+      exact ⟨_, this⟩
+    | retOutMissing h0 h1 h2 =>
+      exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mpr h0) (by rw [hrun.same.sig]; exact h1)
+        (by rw [hrun.same.sp, hrun.same.base]; exact h2)⟩
+    | trap => exact ⟨_, Step.trap⟩
+  | wait hstk =>
+    cases hs with
+    | extRet h1 h2 h3 =>
+      have h2' := h2
+      rw [← envResp_rel P FL hstk] at h2'
+      cases hstk with
+      | cons hf hstk' =>
+        cases hf with
+        | pending hs =>
+          obtain ⟨ρ', h3'⟩ := resultIn_fwd hs h3
+          exact ⟨_, Step.extRet (by rw [hs.eret, resultFits_rename]; exact h1) h2' h3'⟩
+    | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
+      obtain ⟨ρ', h8'⟩ := argsIn_fwd hS h8
+      exact ⟨_, Step.callIn (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2)
+        (by rw [argsFit_renF]; exact h3) h4 (by rw [EnvSP_rel hstk]; exact h5) h6 (entry_fwd h7) h8'⟩
+    | callInFault h1 h2 h3 h4 h5 h6 =>
+      exact ⟨_, Step.callInFault (by rw [envResp_rel P FL hstk]; exact h1) (findByAddr_fwd P FL h2)
+        (by rw [argsFit_renF]; exact h3) h4 (by rw [EnvSP_rel hstk]; exact h5) h6⟩
+    | exit h1 => exact ⟨_, Step.exit (by rw [envResp_rel P FL hstk]; exact h1)⟩
+    | abort h1 => exact ⟨_, Step.abort (by rw [envResp_rel P FL hstk]; exact h1)⟩
+    | envIdle =>
+      cases hstk with
+      | cons hf hstk' => cases hf with | pending hs => exact ⟨_, Step.envIdle⟩
+    | envStep h1 =>
+      have h1' := h1
+      rw [← envResp_rel P FL hstk] at h1'
+      cases hstk with
+      | cons hf hstk' => cases hf with | pending hs => exact ⟨_, Step.envStep h1'⟩
+    | envBad h1 => exact ⟨_, Step.envBad (by rw [envWrong_rel P FL hstk]; exact h1)⟩
+  | fault => cases hs
+  | wrong => cases hs
+  | envWrong => cases hs
+  | halted => cases hs
+  | trapped => cases hs
+
+end VerifiedCC.Proof.Alloc
