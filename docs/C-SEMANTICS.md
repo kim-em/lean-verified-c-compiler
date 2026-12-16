@@ -1436,7 +1436,10 @@ compatible with the definition's, and a type that differs in being
 variadic is not (`funCompatIn`; 6.5.2.2p9, `call_variadic_mismatch`); the
 named parameters are bound to the first arguments; the rest are laid
 out in two new blocks of the activation, `R` (176 bytes) and `O` (the
-overflow area's size), aligned to 16, which end when it returns, and each
+overflow area's size, but at least one byte: an empty block's start
+would also be its end, and so a third candidate, with no object, for an
+address where one exposed object ends and another begins,
+`Mem.IntToPtr`), aligned to 16, which end when it returns, and each
 argument's slot records its unit, its promoted type and its cursor
 (`Mem.vaSlots`, `Mem.vaInstall`, `install_slots`; `call_va_enters`
 enters `f(1, 5)`). Each variadic argument must be
@@ -1496,12 +1499,16 @@ activation has none.
     (`not_ok_cchar_void`; C23 allows qualified versions). `unsigned
     __int128` corresponds to `__int128` (GCC's extended integer types);
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
-    (indeterminate, `va_arg_without_start_no_step`), or ended by
-    `va_end`.
+    (indeterminate, `va_arg_without_start_no_step`; or, as a `static
+    va_list` is, zero, whose `reg_save_area` is null, which `va_start`
+    and `va_copy` never leave: `VaListGet` asks a pointer with
+    provenance there, `va_end_null_no_step`), or ended by `va_end`.
   `va_arg` at a type of the INTEGER class (the integer types and
   pointers) is of the slice, so one with no step is undefined; at
   another type it is stuck (`va_inSlice`).
-* `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a `va_list` and makes the
+* `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a `va_list` (so `va_end`
+  of one never initialised, indeterminate or null, has no step,
+  7.16.1.3p2) and makes the
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
@@ -1527,8 +1534,9 @@ undefined or indeterminate, as GCC does on x86-64):
   `parmN` that is not the rightmost named parameter, or one declared
   `register` or with a type the default argument promotions change
   (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC;
-* a copy of a `va_list`'s bytes by other means (`memcpy`, assignment of
-  the structure) is a `va_list`, with the state copied, as `va_copy`'s
+* a copy of a `va_list`'s bytes by other means (`memcpy`; assigning the
+  structure is outside the slice, which has no structure assignment) is
+  a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
   holds (`VaListGet`), not how it got there;
@@ -1541,13 +1549,17 @@ undefined or indeterminate, as GCC does on x86-64):
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type at any depth, agrees whatever the
-  pointed-to types (`VaArgOK`, `ok_enum_ptr`): the semantics compares
-  enumerated types by their units' table indices (`tyCompatIn`), not by
-  their definitions (6.2.7p1) or their compatible integer types
-  (6.7.2.2p4), so the check would make undefined a read that C defines,
-  such as `enum E *` passed from one unit and read in another. The read
-  is a load of the pointer from its eightbyte, as GCC's is.
+  naming an enumerated type at any depth, also through the members of a
+  structure or union (`NamesEnum`), agrees whatever the pointed-to types
+  (`VaArgOK`, `ok_enum_ptr`, `ok_struct_enum_ptr`): the semantics
+  compares enumerated types by their units' table indices
+  (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
+  integer types (6.7.2.2p4), so the check would make undefined a read
+  that C defines, such as `enum E *`, or `struct S *` for a `struct S`
+  with an `enum E` member, passed from one unit and read in another. So
+  a read between such pointer types that C does make undefined (their
+  pointed-to types not compatible) is defined too: a load of the pointer
+  from its eightbyte, as GCC's is.
 
 **Refused or limited** for now:
 

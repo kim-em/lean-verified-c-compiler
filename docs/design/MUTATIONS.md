@@ -2734,3 +2734,5 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
 | `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
 | `va-arg-enum` | C/Varargs | VaArgOK: pointers naming an enumerated type compared by table index | C/SemTestsVarargs `ok_enum_ptr` | not measured |
+| `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block | C/SemTestsVarargs `call_va_enters` | not measured |
+| `va-get-reg-prov` | C/Varargs | VaListGet: a va_list with a null reg_save_area is read | C/SemTestsVarargs `va_end_null_no_step` | not measured |

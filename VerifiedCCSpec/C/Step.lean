@@ -640,7 +640,9 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   list of the activation (`vaArgsOf`), laid out as the System V psABI
   passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers and the
   stack bytes the named parameters take, `vaFixed`) in a register save area `R` of 176 bytes
-  and an overflow area `O`, both aligned to 16, new automatic blocks of
+  and an overflow area `O` (of at least one byte: an empty block's start
+  would also be its end, a third candidate for an address where one object
+  ends and another begins, `Mem.IntToPtr`), both aligned to 16, new automatic blocks of
   the activation that end when it returns, and the slots' units and
   types recorded (`Mem.vaInstall`). The activation records `R`, `O` and
   the initial offsets for `va_start` (`Act.va`). A variadic argument must
@@ -662,15 +664,15 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
         some (lay, osz) →
-      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1 pl) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
       CallStep log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
-          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2]) .stop)
-          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2, gp,
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2, gp,
               vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
-          (((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
-            ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2 lay))
+          (((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
+            ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;

@@ -309,6 +309,10 @@ theorem get_undef {M : Mem} (hl : bytesAt M 0 0 4 = List.replicate 4 .undef) {b 
     rw [getBytes_at hb, hl] at hd₁
     exact decode_undef hd₁ _ rfl
 
+/-- A `reg_save_area` with provenance is one `VaListGet` reads. -/
+theorem regOK_of {p : Ptr} (h : ∀ x, p ≠ .addr x) : VaRegOK p := by
+  first | exact h | trivial
+
 theorem setAt_slots (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : (m.setAt b off bs).vaSlots = m.vaSlots := by
   unfold Mem.setAt; split <;> rfl
 
@@ -344,7 +348,7 @@ theorem not_ok_int_long (v : Val) : ¬ VaArgOK L 0 intTy.ty 0 longTy.ty v := by
   · rcases hk with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩ <;> cases h₁ <;> cases h₂ <;> cases hu
   · cases h₁
   · cases h₁
-  · exact absurd he (by decide)
+  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
 
 /-- **The signed/unsigned exception:** `va_arg(ap, unsigned)` of an `int`
 argument is defined when the value is representable in both, and
@@ -365,7 +369,7 @@ theorem not_ok_neg_as_uint : ¬ VaArgOK L 0 intTy.ty 0 uintTy.ty (.int 429496729
     · cases hu
   · cases h₁
   · cases h₁
-  · exact absurd he (by decide)
+  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
 
 /-- **The pointer exception:** `void *` and `char *` either way. -/
 theorem ok_void_char (v : Val) :
@@ -383,7 +387,7 @@ theorem not_ok_cchar_void (v : Val) : ¬ VaArgOK L 0 ccharPtrTy.ty 0 voidPtrTy.t
   · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
   · cases h₁
   · cases h₁
-  · exact absurd he (by decide)
+  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
 
 theorem not_ok_uchar_char (v : Val) :
     ¬ VaArgOK L 0 ucharPtrTy.ty 0 charPtrTy.ty v ∧ ¬ VaArgOK L 0 charPtrTy.ty 0 ucharPtrTy.ty v := by
@@ -394,7 +398,7 @@ theorem not_ok_uchar_char (v : Val) :
     · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
     · cases h₁
     · cases h₁
-    · exact absurd he (by decide)
+    · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
 
 /-- **Pointers naming an enumerated type agree** (a model choice,
 `VaArgOK`): `enum E *` from one unit read as `enum E *` in another,
@@ -402,7 +406,26 @@ though the two units' `enum E` are at different table indices (0 and 1),
 as `tyCompatIn` compares them. -/
 theorem ok_enum_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.enum 0) {} none)) 1 (.pointer (.mk (.enum 1) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, rfl⟩)))
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .enum)⟩)))
+
+/-- `struct S { enum E e; }` in two units, `E` at table indices 0 and 1. -/
+def compS (e : Nat) : Composite :=
+  { tag := some "S", isUnion := false, members := #[{ name := some "e", type := .mk (.enum e) {} none, offset := 0 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def unitS (e : Nat) : Program :=
+  { target := "x86_64-linux", composites := #[compS e], enums := #[], strings := #[], globals := #[], functions := #[] }
+
+def LS : Linked := { target := T, units := [unitS 0, unitS 1] }
+
+/-- **Also through a structure's members:** `struct S *` from one unit
+read as `struct S *` in the other, whose `struct S` has the same
+`enum E` member at another index, so that `Linked.CompatTy` does not
+relate them. -/
+theorem ok_struct_enum_ptr (v : Val) :
+    VaArgOK LS 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.member (mem := { name := some "e", type := .mk (.enum 0) {} none, offset := 0 }) rfl
+    (by simp [LS, Linked.comps, unitS, compS]) .enum))⟩)))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -448,10 +471,10 @@ theorem resolve_of {M : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : 
 theorem get_of {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po pr : Ptr) (hb : M.blocks 0 = some blk)
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : 24 ≤ blk.size) (hal : 8 ∣ blk.align)
     (hl : bytesAt M 0 0 4 = l.map .int) (hg : (intOfBytes false l).toNat = g)
-    (ho : bytesAt M 0 8 8 = ptrFrags po) (hr : bytesAt M 0 16 8 = ptrFrags pr) :
+    (ho : bytesAt M 0 8 8 = ptrFrags po) (hr : bytesAt M 0 16 8 = ptrFrags pr) (hp : ∀ x, pr ≠ .addr x) :
     VaListGet M ap 0 0 M g po pr := by
   subst hg
-  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_
+  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_ (regOK_of hp)
   · rw [getBytes_at hb, hl]
     exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
   · rw [getBytes_at hb, ho]; exact .ptrWhole (wholePtr_frags _)
@@ -495,6 +518,7 @@ theorem va_start_mem : (mVa.commit ap true).setAt 0 0 (vaListBytes frame) = apAt
 overflow area's start and the register save area's. -/
 theorem va_start_reads : VaListGet (apAt 8 0) ap 0 0 (apAt 8 0) 8 (.blk 2 0) (.blk 1 0) :=
   get_of (bytesOfInt 4 8) _ _ _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun _ h => nomatch h)
 
 /-- **`va_start` outside a variadic function has no step** (C11
 7.16.1.4p1: a constraint violation, which the frontend rejects), so it is
@@ -510,7 +534,7 @@ theorem get_ap {M : Mem} (gp o : Nat) {blk : Block} (hb : M.blocks 0 = some blk)
     (hl : bytesAt M 0 0 4 = (bytesOfInt 4 gp).map .int) (hg : (intOfBytes false (bytesOfInt 4 gp)).toNat = gp)
     (ho : bytesAt M 0 8 8 = ptrFrags (.blk 2 o)) (hr : bytesAt M 0 16 8 = ptrFrags (.blk 1 0)) :
     VaListGet M ap 0 0 M gp (.blk 2 o) (.blk 1 0) :=
-  get_of _ _ _ _ hb hk hs hal hl hg ho hr
+  get_of _ _ _ _ hb hk hs hal hl hg ho hr (fun _ h => nomatch h)
 
 macro "ap_get" gp:term:max o:term:max : tactic =>
   `(tactic| exact get_ap $gp $o rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
@@ -731,7 +755,7 @@ theorem va_arg_after_ambiguous_ovf :
     Red X (argR longTy ap) (apAmb (.amb 2 3 0)) (.val (.int 2) []) ((apAmb (.amb 2 3 0)).setAt 0 0 ((bytesOfInt 4 48).map .int)) :=
   .vaArgReg (w := 1) (bo := 2) (oo := 16) rfl rfl
     (get_of (bytesOfInt 4 40) 40 (.amb 2 3 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide))
+      (by decide) (by decide) (fun _ h => nomatch h))
     (by decide) (.ambLo rfl) (ptrAdd_of (b := 1) 40 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of (b := 1) (off := 40) (s := true) [2, 0, 0, 0, 0, 0, 0, 0] 2 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl
@@ -764,6 +788,32 @@ theorem va_arg_without_start_no_step (t : QualType) (r' : RExpr) (m' : Mem) : ¬
 
 /-! #### `va_end` and `va_copy` -/
 
+/-- `ap` holding `gp_offset` 0 and two null pointers, as a `static
+va_list` that was never started holds them (here stored as pointers). -/
+def apNull : Mem :=
+  mVa.setAt 0 0 ((bytesOfInt 4 0).map .int ++ (bytesOfInt 4 0).map .int ++ ptrFrags (.addr 0) ++ ptrFrags (.addr 0))
+
+/-- **`va_end` of a `va_list` never initialised has no step** (C11
+7.16.1.3p2: `ap` must have been initialised by `va_start` or `va_copy`),
+though its members all have values; so has `va_arg`. -/
+theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
+    ¬ Red X (endR ap) apNull r' m' ∧ ¬ Red X (argR t ap) apNull r' m' := by
+  have hn : ∀ {b off m₁ gp ovf reg}, ¬ VaListGet apNull (.blk 0 0) b off m₁ gp ovf reg := by
+    intro b off m₁ gp ovf reg h
+    cases h with
+    | mk hR hb _ _ hd₃ hp =>
+      cases hR
+      rw [getBytes_at hb, show bytesAt apNull 0 16 8 = ptrFrags (.addr 0) by decide] at hd₃
+      cases hd₃ with
+      | ptrWhole hw => rw [wholePtr_frags] at hw; cases hw; exact hp _ rfl
+      | ptrInts hw => rw [wholePtr_frags] at hw; cases hw
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | vaEnd hg => exact hn hg
+  · cases h with
+    | vaArgReg _ _ hg => exact hn hg
+    | vaArgOvf _ _ hg => exact hn hg
+
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
 later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/
 theorem va_end_step : Red X (endR ap) (apAt 8 0) (.val .void []) ((apAt 8 0).setAt 0 0 (List.replicate vaListSize .undef)) :=
@@ -795,16 +845,16 @@ theorem va_copy_reads :
       (.blk 2 0) (.blk 1 0) :=
   ⟨3, 0, _, .mk (m₁ := _) (m₂ := _) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
     (.int (ints := bytesOfInt 4 16) (noFrags _ _ (by decide)) (by decide)) (.ptrWhole (by decide))
-    (.ptrWhole (by decide))⟩
+    (.ptrWhole (by decide)) (regOK_of fun _ h => nomatch h)⟩
 
 /-- Reading a `va_list` at the start of block `b`. -/
 theorem get_of_at {M : Mem} {blk : Block} (b : BlockId) (l : List (BitVec 8)) (g : Nat) (po pr : Ptr)
     (hb : M.blocks b = some blk) (hk : blk.alive = true ∧ blk.isObject = true) (hs : 24 ≤ blk.size)
     (hal : 8 ∣ blk.align) (hl : bytesAt M b 0 4 = l.map .int) (hg : (intOfBytes false l).toNat = g)
-    (ho : bytesAt M b 8 8 = ptrFrags po) (hr : bytesAt M b 16 8 = ptrFrags pr) :
+    (ho : bytesAt M b 8 8 = ptrFrags po) (hr : bytesAt M b 16 8 = ptrFrags pr) (hp : ∀ x, pr ≠ .addr x) :
     VaListGet M (.blk b 0) b 0 M g po pr := by
   subst hg
-  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_
+  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_ (regOK_of hp)
   · rw [getBytes_at hb, hl]
     exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
   · rw [getBytes_at hb, ho]; exact .ptrWhole (wholePtr_frags _)
@@ -823,7 +873,7 @@ theorem va_copy_independent :
         16 (.blk 2 0) (.blk 1 0) :=
   ⟨.vaArgReg (w := 1) rfl rfl
     (get_of_at 3 (bytesOfInt 4 16) 16 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide))
+      (by decide) (by decide) (by decide) (fun _ h => nomatch h))
     (by decide) (.blk rfl) (ptrAdd_of (b := 1) 16 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of (b := 1) (off := 16) (s := true) [7, 0, 0, 0, 0, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
       (by decide) (by decide) (by decide))
@@ -970,7 +1020,7 @@ def layF : List VaSlot :=
   | none => []
 
 /-- The memory once `f` is entered. -/
-def mE : Mem := ((mN.alloc vaRegSaveSize 16).1.alloc 0 16).1.vaInstall 2 3 layF
+def mE : Mem := ((mN.alloc vaRegSaveSize 16).1.alloc 1 16).1.vaInstall 2 3 layF
 
 /-- **A variadic call enters its definition with its arguments laid
 out:** `f(1, 5)` steps into `f`'s body, with the frame `⟨2, 3, 8, 48, 0⟩`
@@ -982,7 +1032,7 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
         (.stmt s k' a' stk' mE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16).1.alloc 0 16).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16).1.alloc 1 16).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb

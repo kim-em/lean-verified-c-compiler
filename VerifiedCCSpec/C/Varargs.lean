@@ -206,19 +206,25 @@ inductive VaCursor (m : Mem) (p : Ptr) : BlockId → Nat → Prop
   | ambLo {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₁ (m.blockSize b₁)
   | ambHi {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₂ 0
 
+/-- A `reg_save_area` that `va_start` or `va_copy` may have left: a
+pointer with provenance (not null, as in a `static va_list`). -/
+def VaRegOK (reg : Ptr) : Prop := ∀ x, reg ≠ .addr x
+
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
 aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
 `overflow_arg_area` and `reg_save_area`, read as an `unsigned int` and
 two pointers are (`Decode`). A member that is indeterminate, as
 before `va_start` and after `va_end`, has no value, so there is no
-reading. `fp_offset` is not read: no argument of the SSE class has a
+reading; nor is there for a `reg_save_area` with no provenance (null,
+as in a `static va_list` never started: `va_start` and `va_copy` always
+leave it pointing at a register save area). `fp_offset` is not read: no argument of the SSE class has a
 layout yet. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
       Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →
       Mem.Decode m₁ .ptr (Mem.getBytes blk (off + 8) 8) m₂ (.ptr ovf) →
-      Mem.Decode m₂ .ptr (Mem.getBytes blk (off + 16) 8) m₃ (.ptr reg) →
+      Mem.Decode m₂ .ptr (Mem.getBytes blk (off + 16) 8) m₃ (.ptr reg) → VaRegOK reg →
       VaListGet m p b off m₃ gp.toNat ovf reg
 
 /-! ### The type check of `va_arg` (C11 7.16.1.1p2) -/
@@ -243,27 +249,17 @@ def isCharPtr : CType → Bool
       q == {}
   | _ => false
 
-mutual
-/-- The type names an enumerated type, at any depth (through pointers,
-arrays and function types). -/
-def vaNamesEnum : CType → Bool
-  | .enum _ => true
-  | .pointer q => vaNamesEnumQ q
-  | .array q _ => vaNamesEnumQ q
-  | .function f => vaNamesEnumF f
-  | _ => false
-  termination_by structural t => t
-
-def vaNamesEnumQ : QualType → Bool
-  | .mk t _ _ => vaNamesEnum t
-
-def vaNamesEnumF : FunType → Bool
-  | .mk r ps _ _ => vaNamesEnumQ r || vaNamesEnumPs ps
-
-def vaNamesEnumPs : List QualType → Bool
-  | [] => false
-  | q :: qs => vaNamesEnumQ q || vaNamesEnumPs qs
-end
+/-- `NamesEnum L u t`: the type `t`, as unit `u` writes it, names an
+enumerated type at any depth: through pointers, arrays, function types,
+and the members of the structures and unions of `u`'s table. -/
+inductive NamesEnum (L : Linked) (u : Nat) : CType → Prop
+  | enum {e} : NamesEnum L u (.enum e)
+  | pointer {q} : NamesEnum L u q.ty → NamesEnum L u (.pointer q)
+  | array {q n} : NamesEnum L u q.ty → NamesEnum L u (.array q n)
+  | ret {f} : NamesEnum L u f.ret.ty → NamesEnum L u (.function f)
+  | param {f q} : q ∈ f.params → NamesEnum L u q.ty → NamesEnum L u (.function f)
+  | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → NamesEnum L u mem.type.ty →
+      NamesEnum L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):
@@ -277,17 +273,20 @@ Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
 compared: the argument is a value, which has none.
 
 A model choice: two pointer types either of which names an enumerated
-type (`vaNamesEnum`) always agree. `tyCompatIn` compares enumerated
-types by their units' table indices, not by their definitions (C11
-6.2.7p1) or their compatible integer types (6.7.2.2p4), so it would make
-undefined a read that C defines (`enum E *` passed from one unit and read
-in another); the read is defined here instead, as GCC's is (a pointer
-loaded from its eightbyte). -/
+type, also through the members of a structure or union (`NamesEnum`),
+always agree. `tyCompatIn` compares enumerated types by their units'
+table indices, not by their definitions (C11 6.2.7p1) or their
+compatible integer types (6.7.2.2p4), so it would make undefined a read
+that C defines (`enum E *`, or `struct S *` for a `struct S` with an
+`enum E` member, passed from one unit and read in another). Such a read
+is defined here instead, also when the pointed-to types are not
+compatible (a refinement), as GCC's is: a pointer loaded from its
+eightbyte. -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
   L.CompatTy u u' t T ∨
   (∃ k k' x, ((t = .int k ∧ T = .int k') ∨ (t = .int k' ∧ T = .int k)) ∧ vaCorrUnsigned k = some k' ∧
     v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x) ∨
   (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true) ∨
-  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (vaNamesEnum t || vaNamesEnum T) = true)
+  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (NamesEnum L u t ∨ NamesEnum L u' T))
 
 end VerifiedCC.C
