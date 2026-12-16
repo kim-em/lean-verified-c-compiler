@@ -16,7 +16,7 @@
 # (default 50, at most 100000; 0 for none) with the default features and
 # with `+loops,+switch,+goto`. Each file is compiled with `lean-cc -c` N
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
-# size. Compile time is the median over the repetitions (the mean of the
+# size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the
 # `compileUnit` pass of `--time-report` (the compiler proper, without the
 # frontend and the assembler) and of the whole invocation's wall time on
@@ -25,9 +25,10 @@
 # Output (TSV, one row per file, sorted by name): file, status, text
 # bytes, compileUnit ns (median), wall ns (median). The status is `ok`,
 # `rejected` (every repetition exits 1, with the driver's rejection,
-# `outside the slice (...)` or `rejected by lean-c-frontend`, as its last
+# `outside the slice (...)`, `rejected by lean-c-frontend` or a
+# deliberate refusal `... outside the verified subset`, as its last
 # diagnostic and no missing include), or `failed` (anything else: a
-# crash, a Lean panic whatever the exit status, an assembler failure, a
+# crash, a Lean panic (`PANIC at ...`) whatever the exit status, an assembler failure, a
 # missing include, a missing or unreadable object or one that is not an
 # ELF relocatable object, a time report without a valid positive integer `compileUnit:`
 # reading, or repetitions that disagree on the outcome or on the size).
@@ -72,6 +73,7 @@ corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source'
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
 mkdir -p "$work/gen"
 
 # The corpus.
@@ -145,14 +147,14 @@ while IFS= read -r f; do
     rc=0
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
-    if grep -q 'PANIC' "$work/err"; then
+    if grep -Eq '^(INTERNAL )?PANIC at ' "$work/err"; then
       # A Lean panic need not change the exit status.
-      fail "lean-cc panicked (exit $rc)"; grep -m 5 'PANIC' "$work/err" >> "$work/failures"; break
+      fail "lean-cc panicked (exit $rc)"; grep -E -m 5 '^(INTERNAL )?PANIC at ' "$work/err" >> "$work/failures"; break
     fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
       if [ "$rc" -eq 1 ] && ! grep -q '\[cpp\.include-not-found\]' "$work/err" \
-         && grep -Eq '^lean-cc: .*: (outside the slice \(|rejected by lean-c-frontend)' <<< "$last"; then
+         && grep -Eq '^lean-cc: .*(: outside the slice \(|: rejected by lean-c-frontend|outside the verified subset)' <<< "$last"; then
         this=rejected
       else
         fail "lean-cc exited $rc"; tail -n 20 "$work/err" >> "$work/failures"; break
@@ -162,7 +164,8 @@ while IFS= read -r f; do
       if ! python3 -I "$work/elf.py" "$obj" 2> "$work/perr"; then
         fail "$(cat "$work/perr")"; break
       fi
-      if ! t=$(size -A "$obj" 2> "$work/perr" | awk '$1 == ".text" {print $2}'); then
+      # Every section named `.text` (an object may have several, COMDAT ones), summed.
+      if ! t=$(size -A "$obj" 2> "$work/perr" | awk '$1 == ".text" {s += $2} END {printf "%.0f\n", s}'); then
         fail "unreadable object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then

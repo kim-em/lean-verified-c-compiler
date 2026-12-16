@@ -377,13 +377,14 @@ build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each, and writes one row per file: its status,
-the object's `.text` bytes, and the medians of the `compileUnit` pass
+the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
 (`--time-report`) and of the whole invocation's wall time on a monotonic
 clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
-rejection, *outside the slice* or *rejected by lean-c-frontend*, as its
-last diagnostic, and no missing include), or `failed` (anything else: a
-crash, a Lean panic whatever the exit status, a missing include, an
+rejection, *outside the slice*, *rejected by lean-c-frontend* or a
+deliberate refusal *outside the verified subset*, as its last
+diagnostic, and no missing include), or `failed` (anything else: a
+crash, a Lean panic (`PANIC at`) whatever the exit status, a missing include, an
 unreadable object or one that is not a single ELF relocatable object, a
 time report without a
 positive integer `compileUnit:` reading, repetitions that disagree); a

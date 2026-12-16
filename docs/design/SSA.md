@@ -378,8 +378,10 @@ passed `v` or `p`.
 no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
-**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → Cfg.Ssa (ssa
-g)`. One definition holds by construction (fresh versions). Dominance
+**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
+∀ lb ∈ f.blocks, lb.2.params.Nodup) → Cfg.Ssa (ssa g)` (the
+distinct-parameter premise above: a function with a repeated block
+parameter is returned unchanged and keeps its two definitions). One definition holds by construction (fresh versions). Dominance
 is the dominance theory that consistency avoided, and it is needed only
 by milestone 8, so it comes last; until then milestone-8 passes check
 (section 2).
@@ -473,7 +475,8 @@ totality would have to prove unreachable, which is the same proof again.
 `Alloc.func : Mx.Func → Mx.Func`, then `place`:
 
 1. **Liveness** of the virtual registers (section 7). An edge from `b` to
-   `c` contributes `(liveIn c \ params c) ∪ args`.
+   `c` contributes `(liveIn c \ params c) ∪ args`, and the terminator
+   adds its own operands (a `ret`'s value, a branch's operands).
 2. **Interference** (Appel, chapter 11; Chaitin's rule), symmetric by
    construction:
    * at each instruction, each register it defines interferes with each
@@ -716,8 +719,10 @@ constructors, with holes `?e : Expr t` (any subexpression, tiled on its
 own), `?c : const` (a constant, bound to its bit pattern) and `?x :
 temp`. `RuleSound` says: for every binding the pattern matches, that
 the side condition accepts and that is **legal** (`Legal`, the IR
-facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff` or
-`ptrAdd` scale that fits the tile, say; a `ptrDiff` with scale `2^64`
+facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff`
+scale that fits the tile, say (`ptrAdd` needs no bound: its tile
+multiplies modulo `2^64`, as the flat semantics does); a `ptrDiff` with
+scale `2^64`
 evaluates in the flat semantics while today's tile truncates the divisor
 to zero and traps), and every `Mx` state whose registers hold the holes'
 flat values (`Select.correct`'s register relation) **in registers
@@ -725,15 +730,24 @@ outside the scratch range from `k`** (temporaries' registers, or scratch
 registers below `k` holding operands already computed; the tiler
 establishes this by tiling the holes first and threading `k` past
 them, so a `ptrDiff` operand held in scratch cannot be overwritten
-before it is read again), running `code` from scratch index `k` gives the destination the flat `Cfg` value of the
-matched expression, or goes wrong only where the flat `Cfg` evaluation
-does; it returns an index `k' ≥ k` and writes only the destination and
+before it is read again), running `code` from scratch index `k`
+**refines** the matched expression: if the flat `Cfg` evaluation is
+defined, the code gives the destination its value; if it is undefined
+(`Expr.feval` is `none`, as for a signed addition that overflows, C17
+6.5p5), the code may do anything that stays in the rule's write and
+memory footprint, and today's tiles in fact complete with a wrapped
+result. That is the backward simulation's own discipline: a source that
+goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination and
 the scratch registers in `[k, k')`, the destination not among them, so
 a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
 as the matched instruction does, and leaves the flags dead (D4). A
 separate property, `Rule.ScratchSsa`, says that in the code of every
-instance each scratch register is written once and **read only after
-it is written** within the tile (a fresh `t` read by `mov .b64 t (.reg
+instance each register it writes, **the destination included**, is
+written exactly once, and each is **read only after it is written**
+within the tile, the holes' registers being the only registers read
+that the tile does not write (a rule that writes an intermediate value
+to its destination and then updates it would give one SSA temporary two
+machine definitions) (a fresh `t` read by `mov .b64 t (.reg
 t)` before any write would be written once and change nothing, yet
 break machine SSA); machine SSA (6.3) needs it of every rule. A rule's
 code is a function of its binding, so this is a proof obligation of
@@ -773,18 +787,23 @@ result), `.shift` at each pair of value and count types, `.load` and
 test library:
 
 ```lean
-theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all          -- and likewise for `Instr`
+theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all     -- and for `IR.Instr`, `Cfg.Inst`, `Cfg.Term`
 theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
 ```
 
-`sigs_complete` is proved by cases on the constructor (the enumeration
-is exhaustive); `coverage` checks that some baseline rule covers each
-table signature (those of expressions and straight-line instructions) with no side condition. Calls and terminators, outside the
-table, have their own exhaustive check, `fixed_coverage : ∀ s ∈
-Sigs.fixed, Fixed.covers s` (every legal call and terminator signature
-has a case in the fixed lowering), and `Sigs.all = Sigs.table ++
-Sigs.fixed`, so the two theorems together cover every IR operation at
-every type, PLAN.md's scope. A missing rule or case fails the build
+`sigs_complete` is proved by cases on the constructor, for every
+syntactic class selection lowers: `Expr`, `IR.Instr`, `Cfg.Inst` (which
+adds the lifetime operations `alloc` and `free`, which selection erases)
+and `Cfg.Term`; so `Sigs.all` is exhaustive, and an omitted signature,
+of a terminator say, fails `sigs_complete` rather than passing
+unnoticed. `coverage` checks that some baseline rule covers each table
+signature (those of expressions and straight-line instructions) with no
+side condition. Calls, terminators and the lifetime erasures, outside
+the table, have their own check, `fixed_coverage : ∀ s ∈ Sigs.fixed,
+Fixed.covers s` (each has a case in the fixed lowering), and `Sigs.all
+= Sigs.table ++ Sigs.fixed`, so the two theorems together cover every
+IR operation at every type, PLAN.md's scope. A missing rule or case
+fails the build
 (PLAN.md, *Coverage*). Selection's totality does not rest on the
 check: the tiler falls back to the baseline tile by exhaustive matching,
 as today, and `coverage` is the statement that the rule table agrees
@@ -848,8 +867,13 @@ contribution):
 * soundness: a round that changes nothing means every block satisfies its
   inequality, which is the post-fixpoint *(to prove, PR 2)*.
 
-The per-point sets inside a block are computed backwards from `liveOut`
-and are post-fixpoints by construction. Neither correctness proof needs
+The per-point sets inside a block are computed backwards from `liveOut`,
+the set live at the terminator **before it reads its operands**: the
+union of what its edges contribute and the terminator's own operands
+(`Term.uses`: a `ret`'s value, a branch's operands, an edge's
+arguments). So in `r := 7; dead := 8; ret r`, `r` is live after `dead`'s
+definition, and the two interfere (PR 2 tests exactly this). The
+per-point sets are post-fixpoints by construction. Neither correctness proof needs
 the *least* fixpoint; a larger set is still sound, only it interferes
 more. One quality property does: entry zeroing preserves SSA only with
 the least solution (5.4), which the solver computes and PR 6 proves
