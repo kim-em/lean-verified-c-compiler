@@ -736,7 +736,8 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # A compiler that crashes while a child of its own still runs: the
   # child, in the compiler's group, is killed when the compiler exits.
   rm -f "$cb/orphan.pid"
-  stub orphan "bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/orphan.pid' < /dev/null > /dev/null 2>&1 & while [ ! -s '$cb/orphan.pid' ]; do sleep 0.05; done; exit 134"
+  # Only for tests/a.c (the first source), so that one child is tracked.
+  stub orphan "case \$PWD in */tests) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/orphan.pid' < /dev/null > /dev/null 2>&1 & while [ ! -s '$cb/orphan.pid' ]; do sleep 0.05; done ;; esac; exit 134"
   rc=0; cbrun orphan --seeds 0 --reps 1 --out "$cb/orphan.tsv" 2> /dev/null || rc=$?
   gone=1
   if [ -s "$cb/orphan.pid" ]; then
