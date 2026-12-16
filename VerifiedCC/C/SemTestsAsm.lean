@@ -418,6 +418,51 @@ theorem outInfo_ok : AsmItemsOK T #[] (asmItems outInfo #[lv intTy] #[] [.loc (.
   subst hit
   exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩
 
+/-- `x` of GCC's 40-bit integer type (`__typeof__((0, s.a))` for a
+40-bit field `a`). -/
+def bitsTy : QualType := .mk (.int (.bits true 40)) {} none
+
+/-- **A register output of a `bits` type is refused**: the block could
+never give back its value (`OfAbi` reads no `bits` type), so every end
+would be a violation; the block has no meaning instead (stuck). -/
+theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] [.loc (.blk 0 0) []]) := by
+  intro h
+  have := (h _ (List.mem_singleton_self _)).1 (by decide)
+  exact absurd this.2.2 (by decide)
+
+/-- **So a block with a `bits` register output is stuck**: it neither
+starts nor is undefined (`Step.asmEnter` and `Step.asmUB` ask
+`AsmItemsOK`). -/
+theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
+    (s' : State) :
+    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv bitsTy] #[] [none] 0) k a stk mem) l s' := by
+  intro h
+  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
+      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] rs) := by
+    intro rs hh hok
+    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
+    subst hh
+    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
+    exact absurd this.2.2 (by decide)
+  cases h with
+  | exprStep _ hp hr => cases hp; cases hr
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprConflictUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | trap _ hp => cases hp
+  | vol _ hp hr => cases hp; cases hr
+  | volUB hp hr => cases hp; cases hr
+  | volRMW _ hp hv _ => cases hp; cases hv
+  | asmVolRMWConflictUB _ hp hv => cases hp; cases hv
+  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
+  | volRMWUB _ hp hr => cases hp; cases hr
+  | callUB hp => cases hp
+  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | asmEnter _ hrs hok => exact hbad hrs hok
+  | asmUB _ hrs hok => exact hbad hrs hok
+
 /-- **An output whose object is dead** (C11 6.2.4p2, 6.3.2.1p1) is
 undefined when the block would start. -/
 theorem asm_dead_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
@@ -1600,51 +1645,6 @@ theorem asm_two_outputs (log : List Event) (k : Cont) (a : Act) :
     | 0, 1, hi, hj => cases hi; cases hj; exact .inl (by decide)
     | 1, 0, hi, hj => cases hi; cases hj; exact .inl (by decide)
     | 1, 1, _, _ => exact absurd rfl hij
-
-/-- `x` of GCC's 40-bit integer type (`__typeof__((0, s.a))` for a
-40-bit field `a`). -/
-def bitsTy : QualType := .mk (.int (.bits true 40)) {} none
-
-/-- **A register output of a `bits` type is refused**: the block could
-never give back its value (`OfAbi` reads no `bits` type), so every end
-would be a violation; the block has no meaning instead (stuck). -/
-theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] [.loc (.blk 0 0) []]) := by
-  intro h
-  have := (h _ (List.mem_singleton_self _)).1 (by decide)
-  exact absurd this.2.2 (by decide)
-
-/-- **So a block with a `bits` register output is stuck**: it neither
-starts nor is undefined (`Step.asmEnter` and `Step.asmUB` ask
-`AsmItemsOK`). -/
-theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
-    (s' : State) :
-    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv bitsTy] #[] [none] 0) k a stk mem) l s' := by
-  intro h
-  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
-      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] rs) := by
-    intro rs hh hok
-    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
-    subst hh
-    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
-    exact absurd this.2.2 (by decide)
-  cases h with
-  | exprStep _ hp hr => cases hp; cases hr
-  | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
-  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
-  | trap _ hp => cases hp
-  | vol _ hp hr => cases hp; cases hr
-  | volUB hp hr => cases hp; cases hr
-  | volRMW _ hp hv _ => cases hp; cases hv
-  | asmVolRMWConflictUB _ hp hv => cases hp; cases hv
-  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
-  | volRMWUB _ hp hr => cases hp; cases hr
-  | callUB hp => cases hp
-  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
-  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
-  | asmEnter _ hrs hok => exact hbad hrs hok
-  | asmUB _ hrs hok => exact hbad hrs hok
 
 /-- `asm ("" : "=r"(v))` for a `volatile int v`. -/
 def vIntTy : QualType := .mk (.int .int) { volatile := true } none
