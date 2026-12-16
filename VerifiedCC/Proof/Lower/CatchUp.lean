@@ -276,6 +276,7 @@ theorem cu_nullPtr {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.c
     | none, hv => exact fun p h => by rw [hv] at h; cases h
     | some ⟨.int _ _, _⟩, hv => exact hv.2.1
     | some ⟨.ptr, p⟩, _ => exact absurd rfl (hr₁ p)
+    | some ⟨.flt _, _⟩, hv => exact hv.2.1
   refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
   cases hr with
   | conv hc =>

@@ -180,7 +180,7 @@ theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
     Step R [] E [] (.run [] (.ret none) (act (fn intSig []) Temps.init) [.internal none [] (.ret none) caller] m) none
       (.run [] (.ret none) caller [] m) ∧
     ToAbiRet m (some .cint) .void m (some (.mk 32 x)) :=
-  ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint)⟩
+  ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint) rfl⟩
 
 /-- Block 0 of `mem1`, revealed at 16 and exposed. -/
 def blkE : C.Block :=

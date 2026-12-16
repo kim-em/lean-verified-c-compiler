@@ -74,6 +74,28 @@ inductive Expr : Sty → Type where
   | slot (s : SlotId) : Expr .ptr
   /-- The null pointer. -/
   | null : Expr .ptr
+  -- The floats slice (docs/design/FLOATS.md, section 9): the
+  -- deterministic floating operations. Those that may produce a NaN of the
+  -- implementation's choice (arithmetic, conversions between the formats)
+  -- are instructions (`Instr.farith`, `Instr.fconv`), so that evaluation
+  -- stays a function.
+  /-- A floating constant, as its bit pattern (C11 6.4.4.2; the
+  frontend's literal conversion). -/
+  | fconst {f : C.FFmt} (b : BitVec f.bits) : Expr (.flt f)
+  /-- Unary minus on a floating value (C11 6.5.3.3p3): the sign bit
+  flipped, NaNs included (`C.fltNeg`). -/
+  | fneg {f : C.FFmt} (a : Expr (.flt f)) : Expr (.flt f)
+  /-- A floating comparison (C11 6.5.8p6, 6.5.9p3, F.3; `C.fltCmp`),
+  yielding the C `int` 0 or 1. -/
+  | fcmp {f : C.FFmt} (op : Cmp) (a b : Expr (.flt f)) : Expr .cint
+  /-- The truth value of a floating value (C11 6.3.1.2: `a != 0`;
+  `C.fltTruth`), as the C `int` 0 or 1. -/
+  | ftruth {f : C.FFmt} (a : Expr (.flt f)) : Expr .cint
+  /-- Integer to floating (C11 6.3.1.4p2; `C.intToFlt`): always defined. -/
+  | itof {w : Bits} {s : Bool} {f : C.FFmt} (a : Expr (.int w s)) : Expr (.flt f)
+  /-- Floating to integer (C11 6.3.1.4p1; `C.fltToInt`): undefined when
+  the truncated value is out of the type's range, a NaN or an infinity. -/
+  | ftoi {f : C.FFmt} {w : Bits} {s : Bool} (a : Expr (.flt f)) : Expr (.int w s)
   deriving Repr
 
 /-- An expression of some type. -/

@@ -443,7 +443,8 @@ theorem toAbiRet_void {m m' : Mem} {rt m₁ x} (h : Cfg.ToAbiRet m rt .void m₁
   cases h with
   | void => exact ⟨rfl, .void⟩
   | val h => exact absurd h not_toAbi_void
-  | missing => exact ⟨rfl, .missing⟩
+  | missing h => exact ⟨rfl, .missing h⟩
+  | missingFlt => exact ⟨rfl, .missingFlt⟩
 
 theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : Mem) (lg : List Event) (v : Val)
     (hv : Cfg.retVal instrSem (us.map linearise) (cact a (Lc.Cont.scope bs .stop).scopes) none = some v) :

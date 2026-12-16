@@ -69,9 +69,11 @@ def styCode : Sty → Nat
   | .int .b32 s => cond s 5 4
   | .int .b64 s => cond s 7 6
   | .ptr => 8
+  | .flt .f32 => 9
+  | .flt .f64 => 10
 
 /-- The register of temporary `x` of type `t`. -/
-def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨3 * (9 * x.idx + styCode t)⟩
+def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨3 * (11 * x.idx + styCode t)⟩
 
 /-- The `k`-th scratch register of a tile. -/
 def tmpReg (k : Nat) : Mx.VReg := ⟨3 * k + 1⟩
@@ -107,6 +109,62 @@ def aluOf : IntBin → Option Mx.Alu
   | .or => some .or
   | .xor => some .xor
   | .div | .rem => none
+
+/-! ### No floating point (the floats slice)
+
+Selection does not take floating point yet (docs/design/FLOATS.md,
+section 16, step 6): a function it selects has no floating type in its
+signature, parameters, block parameters, call signatures, edge arguments
+or returned values, and no floating operation in its code. (A temporary of
+a floating type that only moves between memory and temporaries would
+select correctly at its width; the types that cross a call or a return
+are the ones the ABI passes in other registers.) -/
+
+/-- No floating operation. -/
+def exprFltFree : {t : Sty} → Expr t → Bool
+  | _, .temp _ => true
+  | _, .const _ | _, .sym _ | _, .slot _ | _, .null => true
+  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
+  | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
+  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
+
+def aexprFltFree (e : AExpr) : Bool := !e.1.isFlt && exprFltFree e.2
+
+def calleeFltFree : Callee → Bool
+  | .direct _ => true
+  | .indirect p => exprFltFree p
+
+def sigFltFree (sig : Sig) : Bool := sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt)
+
+/-- An instruction with no floating operation, and a call with no
+floating type in its signature (so none in its arguments or destination,
+which `Instr.sigOk` makes the signature's). -/
+def instrFltFree : Instr → Bool
+  | .set _ e | .load _ e _ => exprFltFree e
+  | .store p v _ | .init p v _ => exprFltFree p && exprFltFree v
+  | .ptrAdd _ p k _ _ => exprFltFree p && exprFltFree k
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprFltFree p && exprFltFree q
+  | .ptrToInt _ p | .ptrTruth _ p => exprFltFree p
+  | .intToPtr _ e => exprFltFree e
+  | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
+  | .farith .. | .fconv .. => false
+
+def instFltFree : Cfg.Inst → Bool
+  | .op i => instrFltFree i
+  | .alloc _ | .free _ => true
+
+def edgeFltFree (e : Cfg.Edge) : Bool := e.args.all aexprFltFree
+
+def termFltFree : Cfg.Term → Bool
+  | .jump e => edgeFltFree e
+  | .branch c t f => exprFltFree c && edgeFltFree t && edgeFltFree f
+  | .ret v => v.all aexprFltFree
+  | .trap => true
+
+/-- A function with no floating type or operation. -/
+def funcFltFree (f : Cfg.Func) : Bool :=
+  sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
+    f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term
 
 /-- The tile of a pure expression, with scratch registers from `k`. -/
 def selExpr : {t : Sty} → Expr t → Nat → Tile
@@ -158,6 +216,11 @@ def selExpr : {t : Sty} → Expr t → Nat → Tile
   | _, .sym g, k => ([.lea (tmpReg k) { base := .sym g }], .reg (tmpReg k), k + 1)
   | _, .slot s, k => ([.lea (tmpReg k) { base := .slot s }], .reg (tmpReg k), k + 1)
   | _, .null, k => ([], .imm 0, k)
+  -- The floats slice: selection does not take floating point yet; the
+  -- pipeline refuses a unit with a floating type before selection
+  -- (`ShapeExtra`'s `noFlt`), so these tiles are never run.
+  | _, .fconst _, k | _, .fneg _, k | _, .fcmp .., k | _, .ftruth _, k | _, .itof _, k | _, .ftoi _, k =>
+      ([], .imm 0, k)
 
 /-- The memory operand of a pointer expression: a symbol or slot address
 directly, otherwise the register holding the pointer. -/
@@ -172,7 +235,7 @@ def selAddr (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
 /-- The signedness of a scalar type's values (pointers: unsigned). -/
 def stySigned : Sty → Bool
   | .int _ s => s
-  | .ptr => false
+  | .ptr | .flt _ => false
 
 /-- Compute a list of expressions into registers, with their widths and
 signedness. -/
@@ -266,6 +329,8 @@ def selInstr : Instr → List Mx.Instr
       let (ip, rp, k₁) := toReg (selExpr p 0)
       let (ia, rs, _) := selArgs args k₁
       ip ++ ia ++ [.callInd rp rs (selDst dst)]
+  -- Not selected yet (see `selExpr`).
+  | .farith .. | .fconv .. => []
 
 /-- The tile of a block instruction: slot lifetimes have no code. -/
 def selInst : Cfg.Inst → List Mx.Instr

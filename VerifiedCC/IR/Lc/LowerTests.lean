@@ -77,6 +77,8 @@ def Instr.tag : Instr → String
   | .copy _ _ n => s!"copy {n}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
+  | .farith _ op _ _ => s!"farith {reprStr op}"
+  | .fconv .. => "fconv"
 
 def tags : Lc.Stmt → List String
   | .skip => []

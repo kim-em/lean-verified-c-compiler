@@ -16,6 +16,9 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
+* floating: `lc_ftoi_truncates`, `lc_fcmp_nan`, `lc_fneg_ftruth`, `lc_itof`,
+  `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`
+  (`InstrStep.farith`), `lc_fconv_demote` (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
   `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
@@ -86,6 +89,70 @@ theorem lc_shift_count_type :
     (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = none ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
+
+/-! ### Floating expressions and instructions -/
+
+/-- A `double` constant by its bits. -/
+def cd (b : BitVec 64) : Expr (.flt .f64) := .fconst b
+
+/-- A conversion to `int` (`unsigned int`) truncates toward zero, and is
+undefined when the truncated value is out of range, or for a NaN
+(C11 6.3.1.4p1): `(int)1.75` is 1, `(int)-1.75` is -1, `(unsigned)-0.5`
+is 0, `(unsigned)-1.0`, `(int)1e10` and `(int)NaN` have no value. -/
+theorem lc_ftoi_truncates :
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x3FFC000000000000)).eval ctx ρ₀ = some (.int 1) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xBFFC000000000000)).eval ctx ρ₀ = some (.int (-1)) ∧
+    (Expr.ftoi (w := .b32) (s := false) (cd 0xBFE0000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.ftoi (w := .b32) (s := false) (cd 0xBFF0000000000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x4202A05F20000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x7FF8000000000000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
+/-- Comparisons with a NaN are unordered (C11 7.12.14, IEEE 754 5.11):
+`NaN == NaN` and `NaN < NaN` are 0, `NaN != NaN` is 1; `-0.0 == +0.0`
+is 1. -/
+theorem lc_fcmp_nan :
+    (Expr.fcmp .eq (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.fcmp .lt (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.fcmp .ne (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 1) ∧
+    (Expr.fcmp .eq (cd 0x8000000000000000) (cd 0)).eval ctx ρ₀ = some (.int 1) := by
+  decide +kernel
+
+/-- Unary minus flips the sign bit: `-(+0.0)` is `-0.0` (C11 6.5.3.3p3),
+never `0 - x`. A floating value is true when it compares unequal to 0
+(6.3.1.2p1, 6.5.3.3p5): `-0.0` is false, a NaN true. -/
+theorem lc_fneg_ftruth :
+    (Expr.fneg (cd 0)).eval ctx ρ₀ = some (.f64 0x8000000000000000) ∧
+    (Expr.ftruth (cd 0x8000000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.ftruth (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 1) := by
+  decide +kernel
+
+/-- An integer converts to the nearest value (C11 6.3.1.4p2, rounding to
+nearest): `(double)3` is 3.0, `(float)4294967295u` is `0x1p32f`. -/
+theorem lc_itof :
+    (Expr.itof (f := .f64) (ci 3)).eval ctx ρ₀ = some (.f64 0x4008000000000000) ∧
+    (Expr.itof (f := .f32) (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32))).eval ctx ρ₀ =
+      some (.f32 0x4F800000) := by
+  decide +kernel
+
+/-- A floating operation's operand must be of its format: a `float`
+temporary read at `double` has no value. -/
+theorem lc_flt_format :
+    (Expr.ftruth (f := .f64) (.temp ⟨0⟩)).eval ctx (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f32 0x3F800000)) = none := by
+  decide +kernel
+
+/-- `1.0 + 2.0` is `3.0` (`InstrStep.farith`, as `C.FltArith`). -/
+theorem lc_farith_add (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .add (cd 0x3FF0000000000000) (cd 0x4000000000000000)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x4008000000000000)) m :=
+  .farith rfl rfl (.f64 rfl (by decide +kernel))
+
+/-- `(float)0.1` rounds to nearest (C11 6.3.1.5p1; `InstrStep.fconv`, as
+`C.FltConv`). -/
+theorem lc_fconv_demote (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x3FB999999999999A)) m
+      (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x3DCCCCCD)) m :=
+  .fconv rfl (.f64f32 (by decide +kernel))
 
 /-! ### Instructions -/
 

@@ -43,6 +43,7 @@ open CFrontend CFrontend.Ast
 def Sty.size : Sty → Nat
   | .int w _ => w.bytes
   | .ptr => 8
+  | .flt f => f.bytes
 
 /-- The natural alignment of type `t` (its size, as on every planned
 target). -/
@@ -79,6 +80,50 @@ def constVal {w : Bits} (s : Bool) (v : BitVec w.n) : Int := if s then v.toInt e
 `2 ^ N`, which the C semantics also fixes for the implementation-defined
 signed case; `C.convInt` for every kind but `_Bool`). -/
 def convTo (w : Bits) (s : Bool) (v : Int) : Int := if s then wrapS w.n v else wrapU w.n v
+
+/-! ### The floating operations (the floats slice)
+
+The C semantics' (`VerifiedCCSpec/C/Float.lean`) at the IR's types: the
+integer type of a conversion is a width and a signedness, where the C
+semantics has an integer kind (`C.intToFlt`, `C.fltToInt`), and a
+floating operand must be a value of the expression's format. -/
+
+/-- The value of a floating constant of format `f`: its bit pattern. -/
+def fltVal : (f : FFmt) → BitVec f.bits → Val
+  | .f32, b => .f32 b
+  | .f64, b => .f64 b
+
+/-- `v` is a value of format `f`. -/
+def isFltOf : FFmt → Val → Bool
+  | .f32, .f32 _ | .f64, .f64 _ => true
+  | _, _ => false
+
+/-- The floating arithmetic operator's C operator. -/
+def FBin.op : FBin → ArithOp
+  | .add => .add | .sub => .sub | .mul => .mul | .div => .div
+
+/-- An integer `v` of signedness `s` converted to format `f` (C11
+6.3.1.4p2; `C.intToFlt`, of the integer kind with that signedness). -/
+def intToFltS (s : Bool) : FFmt → Int → Val
+  | .f32, v => .f32 (if s then X86Float.C.Single.ofInt64 (BitVec.ofInt 64 v)
+      else X86Float.C.Single.ofUInt64 (BitVec.ofInt 64 v))
+  | .f64, v => .f64 (if s then X86Float.C.Double.ofInt64 (BitVec.ofInt 64 v)
+      else X86Float.C.Double.ofUInt64 (BitVec.ofInt 64 v))
+
+/-- The smallest value of the integer type `.int w s`. -/
+def Bits.min (w : Bits) (s : Bool) : Int := if s then -(2 ^ (w.n - 1) : Nat) else 0
+
+/-- The largest value of the integer type `.int w s`. -/
+def Bits.max (w : Bits) (s : Bool) : Nat := if s then 2 ^ (w.n - 1) - 1 else 2 ^ w.n - 1
+
+/-- A floating value of format `f` converted to `.int w s` (C11
+6.3.1.4p1; `C.fltToInt`): the value truncated toward zero if it is in the
+type's range; `none` (undefined) otherwise, and for a NaN or an
+infinity. -/
+def fltToIntS (w : Bits) (s : Bool) : FFmt → Val → Option Int
+  | .f32, .f32 a => IEEEFloat.Spec.toInt? IEEEFloat.Format.binary32 (w.min s) (w.max s) a
+  | .f64, .f64 a => IEEEFloat.Spec.toInt? IEEEFloat.Format.binary64 (w.min s) (w.max s) a
+  | _, _ => none
 
 /-! ### Evaluation -/
 
@@ -124,5 +169,23 @@ def Expr.eval (X : Cfg.Ctx) (ρ : Cfg.Temps) : {t : Sty} → Expr t → Option V
   | _, .sym g => (X.sym g).map fun b => .ptr (.blk b 0)
   | _, .slot s => (X.slot s).map fun b => .ptr (.blk b 0)
   | _, .null => some (.ptr (.addr 0))
+  | _, .fconst (f := f) b => some (fltVal f b)
+  | _, .fneg (f := f) a => (a.eval X ρ).bind (fltNeg f)
+  | _, .fcmp (f := f) op a b =>
+      match a.eval X ρ, b.eval X ρ with
+      | some x, some y => (fltCmp f op.op x y).map fun t => .int (if t then 1 else 0)
+      | _, _ => none
+  | _, .ftruth (f := f) a =>
+      match a.eval X ρ with
+      | some x => if isFltOf f x then (fltTruth x).map fun t => .int (if t then 1 else 0) else none
+      | none => none
+  | _, .itof (s := s) (f := f) a =>
+      match asInt (a.eval X ρ) with
+      | some x => some (intToFltS s f x)
+      | none => none
+  | _, .ftoi (f := f) (w := w) (s := s) a =>
+      match a.eval X ρ with
+      | some x => (fltToIntS w s f x).map .int
+      | none => none
 
 end VerifiedCC.IR

@@ -92,6 +92,8 @@ def flatVal (θ : TempVals) (A : Addrs) : {t : Sty} → Expr t → Option (BitVe
   | _, .sym g => (A.sym g).map (BitVec.ofNat 64)
   | _, .slot s => (A.slot s).map (BitVec.ofNat 64)
   | _, .null => some 0
+  -- Selection does not take floating point yet (`funcFltFree`).
+  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => none
 
 /-! ### Registers and tiles -/
 
@@ -330,6 +332,9 @@ theorem selExpr_correct {θ : TempVals} {t : Sty} (e : Expr t) :
       intro a k v hθ hv
       obtain rfl : 0 = v := Option.some.inj hv
       exact ⟨a.regs, rfl, rfl, .refl _ _ _, trivial, Nat.le_refl _⟩
+  | fconst | fneg | fcmp | ftruth | itof | ftoi =>
+      intro a k v hθ hv
+      cases hv
   | sym g =>
       intro a k v hθ hv
       cases hp : FL.symAddr (Cfg.symOfRef a.unit g) with

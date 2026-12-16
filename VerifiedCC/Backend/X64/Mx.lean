@@ -201,6 +201,8 @@ languages*). Emission relies on them; selection establishes them
 def width : Sty → Bits
   | .int w _ => w
   | .ptr => .b64
+  | .flt .f32 => .b32
+  | .flt .f64 => .b64
 
 /-- The block with label `l` of a function (the first, under `Ok` the
 only one). -/

@@ -145,6 +145,17 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       Mem.ZeroArg m (m.norm pd) bd → Mem.ZeroArg m (m.norm ps) bs →
       m.blocks bd = some blkd → blkd.isWritable →
       InstrStep X ρ (.copy d s 0) m ρ m
+  -- The floats slice (docs/design/FLOATS.md, F14).
+  /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`,
+  as `Red.farith`): any result the C view permits; never undefined for
+  operands of the format. -/
+  | farith {f : FFmt} {x : Temp (.flt f)} {op : FBin} {a b : Expr (.flt f)} {m va vb r} :
+      a.eval X ρ = some va → b.eval X ρ = some vb → FltArith f op.op va vb r →
+      InstrStep X ρ (.farith x op a b) m (ρ.set ⟨_, x⟩ r) m
+  /-- `x := (f') a` (C11 6.3.1.5; `C.FltConv`, as `Conv.fltToFlt`): any
+  result the C view permits. -/
+  | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
+      a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call by `InstrStep`.

@@ -67,6 +67,8 @@ theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G
   | _, .const _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .slot _, _, _ => ⟨MxSyms.one (by simp [instrSyms, addrSyms]), trivial⟩
   | _, .null, _, _ => ⟨MxSyms.nil, trivial⟩
+  | _, .fconst _, _, _ | _, .fneg _, _, _ | _, .fcmp .., _, _ | _, .ftruth _, _, _ | _, .itof _, _, _
+  | _, .ftoi _, _, _ => ⟨MxSyms.nil, trivial⟩
   | _, .sym g, _, h => ⟨MxSyms.one (by simpa [instrSyms, addrSyms, Proof.Lower.ESyms] using h), trivial⟩
   | _, .bin op a b, k, h => by
     have ha := selExpr_syms a k h.1
@@ -209,6 +211,7 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall
     have hs := selExpr_syms s (toReg (selExpr d 0)).2.2 h.2
     exact ((toReg_syms hd.1 hd.2).append (toReg_syms hs.1 hs.2)).append (selCopy_syms _ _ _ n)
   | call _ _ _ _ => exact hc.elim
+  | farith | fconv => exact MxSyms.nil
 
 end
 
