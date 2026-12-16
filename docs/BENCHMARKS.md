@@ -531,9 +531,9 @@ on the shared host:
 
 | Corpus | Files accepted | `.text` bytes, base | `.text` bytes, PR | `compileUnit`, base | `compileUnit`, PR |
 |---|---|---|---|---|---|
-| `tests/` sources | 82 | 254 401 | 215 473 (-15.3 %) | 0.31 s | 0.28 s |
-| generated, seeds 1 to 50, two feature sets | 100 | 6 788 886 | 5 666 769 (-16.5 %) | 7.76 s | 7.12 s |
-| total | 182 | 7 043 287 | 5 882 242 (-16.5 %) | 8.07 s | 7.40 s |
+| `tests/` sources | 82 | 254 401 | 215 471 (-15.3 %) | 0.31 s | 0.29 s |
+| generated, seeds 1 to 50, two feature sets | 100 | 6 788 886 | 5 666 711 (-16.5 %) | 7.76 s | 6.98 s |
+| total | 182 | 7 043 287 | 5 882 182 (-16.5 %) | 8.07 s | 7.26 s |
 
 No row changes status (182 `ok`, 28 `rejected` in both). Of the 177
 accepted files with code, 149 shrink (by up to 18 %), 3 are unchanged
