@@ -1826,6 +1826,21 @@ the promotions could change the type (`_Atomic short`), as the recorded
 incoming type is the atomic type, not the promoted one. -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
+/-- Of the external function `f` in units `srcs`: whether its
+declarations' types are compatible (`symOK`'s `funDecls` clause), and
+whether its K&R definition's incoming parameters are compatible with
+every prototype (`knrProto`'s comparison, without its atomic guard). -/
+def knrParts? (srcs : List String) : Option (Bool × Bool) :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let KC := CLinkCheck.keyCache L
+    let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
+    ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
+        CLinkCheck.compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)),
+     (L.funDefs s).all fun d => (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
+        (!d'.2.type.variadic &&
+          CLinkCheck.compatB KC L d'.1 d.1 (CLinkCheck.paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+            (VerifiedCC.C.paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))))
 /-- Anonymous structures of one immediate layout, told apart one level
 deeper (`x`, `y`), reordered: the candidate pairs only those making the
 same key (`unnamedKey`), so these need no pruning. -/
@@ -1868,6 +1883,27 @@ def compatRec2 (s2 : String) : String := compatRec s2 "union u *r; struct s2 *q;
 def compatAnon (members : String) : String := s!"union u \{ {members} }; union u *get(void)"
 def compatAnon1 : String := compatAnon "struct { int x; }; struct { long y; };" ++ "; int main(void) { return get() != 0; }"
 def compatAnon2 (x : String) : String := compatAnon s!"struct \{ long y; }; struct \{ {x} x; };" ++ " { return 0; }"
+
+/-- A cycle of `n` structures `{pre}0`, …, each pointing to the next. -/
+def ptrCycle (pre : String) (n : Nat) : String :=
+  String.join ((List.range n).map fun i => s!"struct {pre}{i}; ") ++
+    String.join ((List.range n).map fun i => s!"struct {pre}{i} \{ struct {pre}{(i + 1) % n} *n; }; ")
+/-- A union of two anonymous structures pointing into cycles of 31 and
+37 structures, in the order `swap` gives, then `rest`. -/
+def cycleUnion (swap : Bool) (rest : String) : String :=
+  let a := "struct { struct A0 *p; }; "
+  let b := "struct { struct B0 *q; }; "
+  ptrCycle "A" 31 ++ ptrCycle "B" 37 ++ "union u { " ++ (if swap then b ++ a else a ++ b) ++ "}; " ++ rest
+/-- The number of pairs in the positional candidate (`full` false) for
+`g`'s declarations in two units. -/
+def positionalPairs? (srcs : List String) : Option Nat :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let KC := CLinkCheck.keyCache L
+    match L.objDecls ⟨none, "g"⟩ with
+    | [d, d'] => (CLinkCheck.candidate (CLinkCheck.unitKeys KC L d.1) (CLinkCheck.unitKeys KC L d'.1) false
+        (CLinkCheck.tyPairs d.2.type.ty d'.2.type.ty)).length
+    | _ => 0
 
 /-- Units that C17 6.2.7p1 lets link, and that `C.Linked.WF` refused
 while it compared union members in order, atomic types not at all, and
@@ -1931,15 +1967,29 @@ theorem link_compat_c17 : True := by
   -- parameter (`int`) does not.
   run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- Anonymous structures, reordered, pointing into cycles of coprime
+  -- lengths: they link, and the positional pass stops at the pair of
+  -- anonymous structures that cannot match (`shallowOK`) rather than
+  -- walking 31 × 37 pairs of the cycles.
+  run_tac expectEq (wfLinks? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }", cycleUnion true "union u *g = 0;"]) (some (true, true))
+  run_tac expectEq ((positionalPairs? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }",
+    cycleUnion true "union u *g = 0;"]).map fun n => decide (n < 200)) (some true)
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
+  -- With the prototype in the defining unit, the function types and the
+  -- incoming parameters are compatible: only the atomic guard of
+  -- `knrProto` refuses.
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (true, true))
   -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
   -- as recorded, they link.
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic int x; { return x; }"]) (some (true, true))
   run_tac expectEq (wfLinks? ["int f(_Atomic(int *)); int main(void) { return f(0); }",
     "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
-  -- No prototype in the defining unit: the types are compatible, so only
-  -- the atomic guard of `knrProto` refuses.
+  -- No prototype in the defining unit: the definition's type is
+  -- unprototyped, and the promotions change `_Atomic short`, so the
+  -- function types are not compatible (6.7.6.3p15), whatever the guard.
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",
+    "int f(x) _Atomic short x; { return x; }"]) (some (false, true))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   -- Unnamed bit-fields of two enumerated types, in anonymous structures
   -- declared in another order: told apart by their tags (`scalarKey`),

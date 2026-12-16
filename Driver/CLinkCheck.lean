@@ -426,12 +426,17 @@ recursively), in order within each key, and of one layout, of
 entries that can be compatible (`shallowOK`). The members of one union
 with one key are alike, so pairing them in order loses nothing, and no
 pair is made of members that a key tells apart; `compatB` prunes the
-candidate to the pairs that match. -/
+candidate to the pairs that match. A pair of entries that cannot be
+compatible (`shallowOK`) leads nowhere: it stays in the candidate, where
+it fails (`pairOK`), but the types its members reach are not followed,
+so two unrelated recursive types paired at one position cost one pair,
+not the product of their sizes. -/
 def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Nat × Nat) :=
   let cs₁ := K₁.cs
   let cs₂ := K₂.cs
   match cs₁[p.1]?, cs₂[p.2]? with
   | some c, some c' =>
+    if !shallowOK cs₁ cs₂ p then [] else
     let ms := c.members.toList
     let ms' := c'.members.toList
     let inOrder := (ms.zip ms').flatMap fun mm => qtPairs mm.1.type mm.2.type
