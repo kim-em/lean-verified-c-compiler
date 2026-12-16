@@ -39,9 +39,12 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   value are kept, the field's write added;
 * `lit_bf_indet_copied`: an indeterminate value is copied, the field
   taking a value of its width;
-* `lit_bf_cover`, `lit_bf_reeval_full`: the bytes a bit-field fills are
-  covered by its step, so a literal evaluated again whose one bit-field
-  store fills it starts, keeping the earlier bytes (6.5.2.5p15);
+* `lit_bf_cover`, `lit_bf_mixed_bytes`, `lit_bf_reeval_full`: the bytes
+  a bit-field fills are covered by its step (and only those, for a field
+  that also shares bytes), so a literal evaluated again whose one
+  bit-field store fills it starts, keeping the earlier bytes
+  (6.5.2.5p15), and `lit_bf_reeval_alias_ub`: a character read of its
+  byte through the earlier instance then conflicts;
 * `lit_bf_void_ub`, `lit_bf_float_ub` (undefined: the missing value of a
   call, 6.9.1p12; a floating value that does not fit the field,
   6.3.1.4p1), `lit_bf_float_fits` (one that fits is stored),
@@ -465,9 +468,11 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
 
 /-- **The initialisation's writes are settled**: they do not clash with
 an update of the literal's own field (`BFClash` looks at unsettled
-writes), so `++((struct bfs){.a = 1}).a` is defined, and they still
-conflict with an unsequenced read of the field through a pointer to an
-earlier instance (6.5p2). -/
+writes), so `++((struct bfs){.a = 1}).a` is defined, and, as
+footprints, they still conflict with a read of the field (`Conflict`
+counts settled accesses, 6.5p2). `struct bfs`'s literal is never
+evaluated again (`oneStep`); the conflict on a reachable re-evaluation
+is `lit_bf_reeval_alias_ub`'s. -/
 theorem lit_bf_settled :
     ¬ BFClash wA bfA 0 0 ∧ Conflict wA (bfFoot bfA false 0 0) := by
   decide
@@ -499,7 +504,16 @@ def hComp : Composite :=
       { name := some "a", type := uintTy, offset := 4, bitField := some bfH, align := 4 }],
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp] }
+/-- `struct M { unsigned : 4, a : 16; }` reduced to `a`: 16 bits from
+bit 4 of a 4-byte unit, so it holds bytes 0 to 2 and fills only byte 1. -/
+def bfM : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 4, width := 16, «signed» := false }
+
+def mComp : Composite :=
+  { tag := some "M", isUnion := false,
+    members := #[{ name := some "a", type := uintTy, offset := 0, bitField := some bfM, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp, mComp] }
 def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
@@ -730,5 +744,30 @@ theorem lit_bf_pick_after_start :
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
       noFlex_h,
     .litPickBF (pre := [.store #[.member 2 0] SemTestsCompLit.seven]) rfl rfl rfl⟩
+
+/-- **A field with bytes it fills and bytes it shares**, `struct M`'s
+`a`: only byte 1 is covered by its step (`stepsCover`), and its
+initialisation writes only byte 1 (`bfInitFoot`), so a character read of
+byte 1 conflicts with it and one of byte 0 does not. -/
+theorem lit_bf_mixed_bytes :
+    (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
+        [.store #[.member 3 0] one]) = [false, true, false, false] ∧
+      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false⟩] := by
+  decide
+
+/-- **On a re-evaluation, a character read of the field's byte through the
+earlier instance is undefined** (6.5p2): `*(unsigned char *)p +
+((struct F){.a = ++n}).a`'s shape, with `p` pointing to block 0, once
+the literal has been initialised again (`lit_bf_reeval_full`) and
+designates its object with its initialisation's footprint: the
+operands conflict, so the step is to undefined behaviour
+(`Step.exprConflictUB`). -/
+theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (m : Mem) :
+    Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
+        .val (.int 0) [⟨false, 0, 0, 1, false, false⟩]]) c k XF.act stk m) none .wrong :=
+  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF

@@ -2567,9 +2567,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   zero is the model's choice, as for `Step.initAgg`. These bytes are no
   scalar's, so they are not in the footprint. The start also
   zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
-  above), whose field bits the field's step then writes: such a field
-  is zero from the start until its step. The other members, and the
-  bytes a bit-field fills, are not touched before their own steps
+  above), whose field bits the field's step then writes: the start
+  zeroes those bytes and no others of the field (a field of 12 bits from
+  bit 0 keeps its first byte, which it fills, and has its second
+  zeroed), unless a zero step of a structure holding the field covers
+  them, which zeroes them later (`Red.litZeroSplit`). The other members,
+  and the bytes a bit-field fills, are not touched before their own steps
   (`lit_agg_zeroes`, `lit_agg_keeps_members`, `lit_bf_cover`).
 * **Sequencing with the enclosing expression.** A literal's initialisers
   are not full expressions (6.8p4 lists the initialisers that are, and a
