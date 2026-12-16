@@ -4705,6 +4705,16 @@ function or object: GCC refuses the unit otherwise, before any link
   that is external there too or not declared there. Otherwise the
   renamed reference would bind to that unit's own `static t`.
 
+A kept function alias that some unit declares `_Noreturn` must have a
+target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
+`alias_noreturn_refused`). Resolution renames the alias's declarations
+to the target, so their `_Noreturn` would reach every call of the target
+(`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
+calls through the alias, so a returning direct call of the target would
+be spuriously undefined (**model restriction**). A `_Noreturn` target
+with a plain alias is fine: the function is declared `_Noreturn`
+(6.7.4p8), whichever name a call uses.
+
 The rest is refused (*Refusals*, below).
 
 **Model choice**: an object alias and its target are one object, so a
@@ -4771,8 +4781,9 @@ resolution drops them.
   `Linked.boundRef`, `section_bounds_refused`; a `static` spelled
   `__start_S` by an assembler name is the unit's own object,
   `bound_static_not_ref`; so is a definition of that name in any unit,
-  `int __start_S = 7;`, for which GNU ld makes no bound,
-  `bound_defined_not_ref`), in code or in a typed static initialiser
+  `int __start_S = 7;`, or the environment's definition
+  (`LinkEnv.overrides`, an object file of the link), for which GNU ld
+  makes no bound, `bound_defined_not_ref`), in code or in a typed static initialiser
   (`typed_bounds_refused`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
@@ -5048,6 +5059,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a section outside `sectionOK` | `objSection`, `funSection` | `obj_section_refused`, `fun_section_refused` |
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
+| a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
@@ -5055,7 +5067,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which no unit defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
+| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |

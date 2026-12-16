@@ -25,9 +25,10 @@ the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
 (`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
 `closedInitA_plain`), except that the closed one has no start for units
-declaring the external `main` `inline` or `_Noreturn` (C17 6.7.4p4,
-`Linked.noInlineMain`), which the semantics without attributes does not
-check.
+with a function of C name `main` declared `inline` or `_Noreturn` (C17
+6.7.4p4), or with an external function of symbol `main` under another C
+name (`int entry(void) __asm__("main")`; `Linked.noInlineMain`), neither of
+which the semantics without attributes checks.
 
 * `weak` (GCC manual, *Common Function Attributes*): a weak definition
   is dropped (becomes a declaration) when another unit has a strong one,
@@ -553,9 +554,10 @@ def boundSyms (Q : Program) : List String :=
 /-- `s` is, in unit `P`, an external identifier that names a bound the
 linker makes for a section of the units (a `static` of that spelling is
 the unit's own object, and GNU ld makes no bound that a unit defines:
-the ordinary definition is the symbol). -/
-def Linked.boundRef (L : Linked) (P : Program) (s : String) : Bool :=
-  declLinkage P s == some .external && !L.anyDef s && L.units.any fun Q => (boundSyms Q).contains s
+the ordinary definition is the symbol, a unit's or the environment's,
+`LinkEnv.overrides`). -/
+def Linked.boundRef (LE : LinkEnv) (L : Linked) (P : Program) (s : String) : Bool :=
+  declLinkage P s == some .external && !L.anyDef s && !LE.overrides s && L.units.any fun Q => (boundSyms Q).contains s
 
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2). -/
@@ -674,6 +676,18 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   aliasLocal : ∀ P ∈ L.units,
     (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → aliasDefIn P t false = true) ∧
     (∀ f ∈ P.functions.toList, ∀ t, f.attrs.aliasOf = some t → aliasDefIn P t true = true)
+  /-- A kept function alias that some unit declares `_Noreturn` has a
+  target its unit declares `_Noreturn` too. Resolution renames the
+  alias's declarations to the target (`resolveFun`), so their
+  `_Noreturn` would reach every call of the target (`Linked.NoreturnFn`),
+  a direct one too, where GCC keeps the promise to calls through the
+  alias: a return from the target called directly would be spuriously
+  undefined (6.7.4p8 is about the function declared `_Noreturn`). -/
+  aliasNoreturn : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, ∀ t,
+    f.attrs.aliasOf = some t → L.dropped LE u f.symbol f.linkage f.attrs = false →
+    (L.units.any fun Q => Q.functions.toList.any fun g =>
+      g.symbol == f.symbol && g.linkage == .external && g.noreturn) = true →
+    (P.functions.toList.any fun g => g.symbol == t && g.noreturn) = true
   /-- The environment's definition does not meet a strong one of the
   units (two strong definitions do not link). -/
   envStrong : ∀ s, LE.overrides s = true → L.strongDef s = false
@@ -684,7 +698,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
-  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef P s = false
+  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef LE P s = false
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -972,6 +986,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P hP
     exact ⟨fun g hg' t ht => (by rw [hga P hP g hg'] at ht; cases ht),
       fun f hf' t ht => (by rw [hfa P hP f hf'] at ht; cases ht)⟩
+  · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
   · intro s hs; exact absurd hs Bool.false_ne_true
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P _ s _

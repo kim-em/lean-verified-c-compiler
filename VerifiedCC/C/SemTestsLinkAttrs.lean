@@ -67,7 +67,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
-  `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `inline_unused_not_kept`,
+  `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -995,13 +995,14 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
   · intro P hP
     exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => (by
       rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht)⟩
+  · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
@@ -1291,6 +1292,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
+    fun u P hP f h => (hf (hu hP) h).elim,
     fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
@@ -1400,7 +1402,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1412,6 +1414,7 @@ theorem noop_attrs_dropped :
   · intro P hP; obtain rfl := noop_unit hP
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
       fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
+  · intro u P hP f hf t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases ht
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := noop_unit hP; decide
@@ -1652,17 +1655,32 @@ def boundDeclUnit : Program :=
 object**, not the linker's bound (`Linked.boundRef`); an external
 declaration is the bound. -/
 theorem bound_static_not_ref :
-    (LOf [boundUnit .internal]).boundRef (boundUnit .internal) "__start_my_sec" = false ∧
-      (LOf [boundDeclUnit]).boundRef boundDeclUnit "__start_my_sec" = true := by
+    (LOf [boundUnit .internal]).boundRef LinkEnv.plain (boundUnit .internal) "__start_my_sec" = false ∧
+      (LOf [boundDeclUnit]).boundRef LinkEnv.plain boundDeclUnit "__start_my_sec" = true := by
   decide
 
 /-- **A bound name that a unit defines is that definition**
 (`int __start_my_sec = 7;`: GNU ld makes no bound then, and a reference
 reads 7), not the linker's bound, in the defining unit and in another. -/
 theorem bound_defined_not_ref :
-    (LOf [boundUnit .external]).boundRef (boundUnit .external) "__start_my_sec" = false ∧
-      (LOf [boundUnit .external, boundDeclUnit]).boundRef boundDeclUnit "__start_my_sec" = false := by
+    (LOf [boundUnit .external]).boundRef LinkEnv.plain (boundUnit .external) "__start_my_sec" = false ∧
+      (LOf [boundUnit .external, boundDeclUnit]).boundRef LinkEnv.plain boundDeclUnit "__start_my_sec" = false ∧
+      (LOf [boundDeclUnit]).boundRef (overEnv "__start_my_sec") boundDeclUnit "__start_my_sec" = false := by
   decide
+
+/-- `int t(void) { return 4; }` and `_Noreturn int a(void)
+__attribute__((alias("t")));`. -/
+def UNoretAlias : Program :=
+  unitOf #[] #[{ sqExt with symbol := "t", name := "t" },
+    { fd "a" .external .external none with type := mainTy, attrs := { aliasOf := some "t" }, noreturn := true }]
+
+/-- **A `_Noreturn` alias of a target not declared so is refused**:
+resolution would make every call of `t`, a direct one too, a call of a
+`_Noreturn` function, whose return GCC does not make undefined. -/
+theorem alias_noreturn_refused : ¬ ∃ ch, (LOf [UNoretAlias]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.aliasNoreturn 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) "t" rfl (by decide)
+    (by decide)) (by decide)
 
 /-- `const int x[2][2]` (the frontend puts `const` on the innermost
 element) and a modifiable `int y` in one section. -/
@@ -1710,7 +1728,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (intro P hP; obtain rfl := lp_unit hP; decide; done)
