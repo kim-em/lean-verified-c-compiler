@@ -325,6 +325,20 @@ theorem frontend_block_attrs : True := by
       g.attrs.sectionName == some "us" && blockDecl g.declLocs)
   trivial
 
+/-- The assembler-name merge loses the block scope: with `int a = 2;`
+and, in `main`, a declaration of `other` with `__asm__("a")` and
+`section("foo")` (which GCC rejects at block scope), the frontend puts
+the section on `a` and keeps no block-scope declaration, so
+`ResolveOK.blockAttrs` cannot see it (*Known imprecisions*;
+kim-em/lean-c-frontend#153). -/
+theorem frontend_asm_block_section_merge : True := by
+  run_tac do
+    let a ← parseOk ("int a = 2;\nint main(void) { " ++ kE ++
+      " int other __asm__(\"a\") __attribute__((section(\"foo\"))); return other; }")
+    check "a: section foo, no block declaration" ((glob? a "a").any fun g =>
+      g.attrs.sectionName == some "foo" && !blockDecl g.declLocs)
+  trivial
+
 /-- `_Generic`'s controlling expression is erased too: no reference to
 the `static` `s` remains in the inline-only `f`, so `InlineRefsOK`
 cannot see the 6.7.4p3 violation (*Limitation*). -/

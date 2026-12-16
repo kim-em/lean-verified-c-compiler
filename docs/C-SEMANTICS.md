@@ -4615,8 +4615,12 @@ meets.
   `void *q = &w;`, `pointerToPointer`), which keeps the null pointer
   (6.3.2.3p4), or as `&*` of one of those (`int *p = &*&w;`, which is
   `&w`, 6.5.3.2p3), or as the decay of `*` of one of those
-  (`int (*p)(void) = *f;`: `*f` is the function designator again,
-  6.5.3.2p4) (`ResolveOK.nullTyped`, `nullInitOK`;
+  (`int (*p)(void) = *f;`). The last is not defined by C: 6.5.3.2p4
+  makes indirection through the null pointer undefined, and the `&*`
+  cancellation of p3 does not apply. GCC folds it to the null address
+  (an extension). `nullTyped` only admits the form; the typed
+  initialiser is still evaluated (`InitExprsOK`), and the semantics does
+  not promise GCC's result (`ResolveOK.nullTyped`, `nullInitOK`;
   `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
   `frontend_weak_null`). The startup memory comes from the flattened
   initialiser, the same `.addr "w" 0` for each of these, which boots
@@ -4724,6 +4728,15 @@ which declaration supplied it, so a file-scope attribute on an entity
 also declared in a block is refused too (**model restriction**). A
 block-scope `static`, which has no linkage, may have a section.
 
+No entity of a unit may have the name of one of its sections
+(`ResolveOK.sectionSyms`, `section_sym_refused`). GNU as makes a local
+symbol of each section's name, so with `int x
+__attribute__((section("s"))) = 1;` the unit's reference to an external
+`s` binds to the start of the section (GCC: `x + s` is 2 against
+another unit's `int s = 7;`), and a definition of `s` in that unit does
+not assemble. Every entity of that symbol in the unit is refused, used
+or not (**model restriction**).
+
 The rest is refused (*Refusals*, below).
 
 **Model choice**: an object alias and its target are one object, so a
@@ -4821,11 +4834,15 @@ section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
 `env_bounds_refused`). It could reach the section's contents through
 them, which the semantics does not model.
 
-**`common`** (GCC's `common` attribute, or `-fcommon`): refused
-(`ResolveOK.noCommon`). GCC 10 and later default to `-fno-common`, under
-which a tentative definition is an ordinary zero-initialised definition
-(6.9.2p2), and two of them in two units do not link (*Tentative
-definitions*). The semantics is that of `-fno-common`.
+**`common`**: the `common` attribute, which the frontend records
+(`GlobalVar.common`), is refused (`ResolveOK.noCommon`,
+`common_refused`). The `-fcommon` compiler flag is not in the AST: an
+ordinary `int x;` looks the same whichever flag its object file was
+built with. The semantics assumes `-fno-common` (GCC 10 and later's
+default), under which a tentative definition is an ordinary
+zero-initialised definition (6.9.2p2), and two of them in two units do
+not link (*Tentative definitions*). This is a requirement on how the
+inputs are compiled, not a check.
 
 **Inline-only definitions** (6.7.4p7). By 6.7.4p7, a definition of a
 function with external linkage is an inline definition when every
@@ -5085,6 +5102,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
+| an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
@@ -6055,6 +6073,15 @@ checked for compatibility (*Type compatibility*).
   ordinary `main` in another unit `closedInitA` starts the program.
   TODO: as above, once the frontend keeps the declaration apart
   (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
+
+* **Block scope lost by an assembler-name merge.** With `int a = 2;`
+  and, inside `main`, a declaration of `other` with `__asm__("a")` and
+  `section("foo")`, GCC rejects the block-scope section. The frontend
+  merges the declaration into `a`, keeps the section, and records no
+  block-scope declaration (`frontend_asm_block_section_merge`), so
+  `ResolveOK.blockAttrs` accepts the unit. The compiler's intake
+  refuses every attribute on a definition, so no compiled program
+  reaches this. TODO: as above (kim-em/lean-c-frontend#153).
 
 * **`_Noreturn` lost by an assembler-name merge** (6.7.4p8). After `int
   other(void) __asm__("f");`, the frontend merges `_Noreturn int

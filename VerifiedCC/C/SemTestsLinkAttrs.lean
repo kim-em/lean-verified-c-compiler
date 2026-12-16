@@ -68,7 +68,8 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
-  `asm_bound_refused`, `asm_macro_bound_refused`, `block_attrs_refused`, `inline_unused_not_kept`,
+  `asm_bound_refused`, `asm_macro_bound_refused`, `block_attrs_refused`,
+  `section_sym_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -995,12 +996,13 @@ copies. -/
 theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
-    fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
+    fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> first | exact ⟨rfl, rfl⟩ | rfl
+  · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
   · intro P hP
@@ -1296,7 +1298,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun h => List.mem_of_getElem? h
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim,
     fun u P hP => ⟨fun g h _ _ hb => (by obtain rfl := hg (hu hP) h; exact absurd hb (by decide)),
-      fun f h => (hf (hu hP) h).elim⟩, ?_, ?_,
+      fun f h => (hf (hu hP) h).elim⟩, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
     fun u P hP f h => (hf (hu hP) h).elim,
@@ -1308,6 +1310,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
+  · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro u P hP g h t ht; obtain rfl := hg (hu hP) h; cases ht
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
@@ -1410,7 +1413,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1419,6 +1422,7 @@ theorem noop_attrs_dropped :
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ _ hb => by obtain rfl := noop_glob hg; exact absurd hb (by decide),
       fun f hf _ hb => by obtain rfl := noop_fun hf; exact absurd hb (by decide)⟩
+  · intro P hP; obtain rfl := noop_unit hP; decide
   · intro P hP; obtain rfl := noop_unit hP; decide
   · intro u P hP g hg t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_glob hg; cases ht
   · intro u P hP f hf t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases ht
@@ -1710,6 +1714,20 @@ theorem asm_macro_bound_refused :
   exact absurd (h.asmBounds _ List.mem_cons_self macroTpl (by decide) _
     List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
 
+/-- **An entity named like a section of its unit is refused**
+(`sectionSyms`): with `int x __attribute__((section("s"))) = 1;` GNU as
+makes a local symbol `s`, so the unit's external `s` would bind to the
+start of the section, not to another unit's `int s = 7;`. -/
+def LSecSym : Linked :=
+  LOf [unitOf #[{ gv "x" .external .definition with attrs := { sectionName := some "s" } },
+    gv "s" .external .declaration] #[], unitOf #[gv "s" .external .definition] #[]]
+
+/-- `LSecSym` is refused (`sectionSyms`). -/
+theorem section_sym_refused : ¬ ∃ ch, LSecSym.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.sectionSyms _ List.mem_cons_self "s" (by decide)).1 _
+    (List.mem_cons_of_mem _ List.mem_cons_self)) (by decide)
+
 /-- A block-scope declaration (storage class as written: none recorded
 here, `default`). -/
 def blkLoc : DeclLoc := { loc := default, scope := .block, status := .declaration, storage := default }
@@ -1798,7 +1816,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (intro P hP; obtain rfl := lp_unit hP; decide; done)

@@ -368,8 +368,9 @@ symbol: `&w`, the decay of an undefined weak function or array
 (`nullArr`), a conversion of one of those to a pointer type
 (`(int *)&w`, the frontend's same-type `.cast`; `void *q = &w`,
 `pointerToPointer`), which keeps the null pointer (6.3.2.3p4), `&*` of one of those (`&*&w`, which is `&w`,
-6.5.3.2p3), or the decay of `*` of one of those (`*f`, the function
-designator again, 6.5.3.2p4). -/
+6.5.3.2p3), or the decay of `*` of one of those (`*f`, which GCC folds
+to the null address, though 6.5.3.2p4 makes the indirection undefined:
+only the form is admitted here, and `InitExprsOK` still evaluates it). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
   | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
@@ -755,6 +756,13 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
       g.attrs.aliasOf = none ∧ g.attrs.sectionName = none) ∧
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → blockDecl f.declLocs = true →
       f.attrs.aliasOf = none ∧ f.attrs.sectionName = none)
+  /-- No entity of a unit has the name of one of its sections: GNU as
+  makes a local symbol of each section's name, so a reference of the
+  unit to an external `s` binds to the start of its section `s` (and a
+  definition of `s` there does not assemble). Every entity of that
+  symbol in the unit is refused, used or not (**model restriction**). -/
+  sectionSyms : ∀ P ∈ L.units, ∀ n ∈ sectionNames P,
+    (∀ g ∈ P.globals.toList, g.symbol ≠ n) ∧ ∀ f ∈ P.functions.toList, f.symbol ≠ n
   /-- One section of a unit holds one kind of entity (`sectionUses`):
   GCC refuses a section type conflict. -/
   sectionKinds : ∀ P ∈ L.units, ∀ x ∈ sectionUses P, ∀ y ∈ sectionUses P, x.1 = y.1 → x.2 = y.2
@@ -1087,6 +1095,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     refine ⟨fun g hg' hi _ _ => ?_, fun f hf' hi _ => ?_⟩
     · rw [hgi u P hP g hg' hi] <;> first | exact ⟨rfl, rfl⟩ | rfl
     · rw [hfi u P hP f hf' hi] <;> first | exact ⟨rfl, rfl⟩ | rfl
+  · intro P hP n hn; simp [sectionNames, hsu P hP] at hn
   · intro P hP x hx; rw [hsu P hP] at hx; cases hx
   · intro u P hP g hg' t ht; rw [hga P (hu u P hP) g hg'] at ht; cases ht
   · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
