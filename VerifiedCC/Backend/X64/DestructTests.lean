@@ -27,7 +27,9 @@ tests:
   only that edge gets a block of moves, the other goes straight to its
   target, so the copies run only when their edge is taken;
 * `brBoth`: a branch both of whose edges pass different arguments to one
-  block: two split blocks, under distinct labels;
+  block: two split blocks, under distinct labels; `twoBr`: two branch
+  blocks whose true edges both need moves, into one block: distinct
+  labels, from the predecessor's;
 * `selfMoves`: 64-bit self-moves are dropped, a 32-bit one is not (it
   clears the upper half);
 * `dupParams`: a block whose parameters are `[p, p]` fails `Mx.Func.check`
@@ -38,7 +40,7 @@ tests:
   `Mx.Func.check`, also after allocation;
 * runs (by tests/regalloc-corpus.sh), against the host compiler's build
   of tests/regalloc/host/dx-ref.c (driver dx-main.c): `swap2`, `acyc`, `brEdge`,
-  `brBoth` and `selfMoves` destructed directly (`dxAsm`), and after allocation
+  `brBoth`, `twoBr` and `selfMoves` destructed directly (`dxAsm`), and after allocation
   (`dxAllocAsm`, as `compileUnit` emits).
 -/
 
@@ -189,6 +191,30 @@ def brBoth : Mx.Func where
 #guard (func brBoth).block 3 == some { params := [], body := [mv (r 1) (r 2), mv (r 2) (r 0)], term := .jmp ⟨1, []⟩ }
 #guard (func brBoth).blocks.length == 4
 
+/-- Two branch blocks, each with moves on its true edge, to the same
+block: the split labels depend on the predecessor (`base + 2l + j`), so
+they differ. `twoBr(c, a, b)` is `10 b + a` if `c < 1`, else `10 a + c`
+if `c < 2`, else `c`. -/
+def twoBr : Mx.Func where
+  name := { name := "twoBr" }
+  sig := sig3
+  slots := []
+  params := [(.b64, r 0), (.b64, r 1), (.b64, r 2)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .br .b64 .l (r 0) (.imm 1) ⟨3, [r 2, r 1]⟩ ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .br .b64 .l (r 0) (.imm 2) ⟨3, [r 1, r 0]⟩ ⟨2, []⟩ }),
+    (2, { params := [], body := [], term := .ret (some (.b64, r 0)) }),
+    (3, { params := [r 1, r 2], body := [.alu .imul .b64 (r 3) (r 1) (.imm 10), .alu .add .b64 (r 4) (r 3) (.reg (r 2))],
+          term := .ret (some (.b64, r 4)) })]
+
+#guard splitBase twoBr == 4
+#guard (func twoBr).block 0 == some { params := [], body := [], term := .br .b64 .l (r 0) (.imm 1) ⟨4, []⟩ ⟨1, []⟩ }
+#guard (func twoBr).block 1 == some { params := [], body := [], term := .br .b64 .l (r 0) (.imm 2) ⟨6, []⟩ ⟨2, []⟩ }
+#guard (func twoBr).block 4 == some { params := [], body := [mv (r 5) (r 1), mv (r 1) (r 2), mv (r 2) (r 5)], term := .jmp ⟨3, []⟩ }
+#guard (func twoBr).block 6 == some { params := [], body := [mv (r 2) (r 0)], term := .jmp ⟨3, []⟩ }
+#guard (func twoBr).blocks.map (·.1) == [0, 1, 2, 3, 4, 6]
+
 /-- 64-bit self-moves, which the coalescing leaves, are dropped; a 32-bit
 one clears the upper half and stays. `selfMoves(a, b, c)` is
 `(a & 0xffffffff) + b`. -/
@@ -225,7 +251,7 @@ def dupParams : Mx.Func where
 
 /-! ## Well-formedness, with and without allocation -/
 
-def funcs : List Mx.Func := [swap2, acyc, brEdge, brBoth, selfMoves]
+def funcs : List Mx.Func := [swap2, acyc, brEdge, brBoth, twoBr, selfMoves]
 
 /-- The hand-built functions, for tests/regalloc-corpus.sh. -/
 def dxUnit : Mx.Unit where

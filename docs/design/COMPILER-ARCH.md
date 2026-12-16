@@ -775,8 +775,11 @@ first PR and agreed with lane G before its proof starts.
   each proves. The renaming and destruction are wired in:
   `Backend.x64.emit` runs `prepare` (`Regalloc.unit`, then
   `Destruct.unit`, `Backend/X64/Prepare.lean`) before emitting with
-  `spillAll`, so a spill slot is one per colour, and the scratch colour
-  of a parallel copy's cycle is one slot more; placement in registers is
+  `spillAll`, whose spill slots are indexed by register id (a frame has
+  one slot per id up to the largest, `Frame.spillCount`): one per colour,
+  and one more for a parallel copy's scratch colour, above them all;
+  dropping a self-move can leave a colour unused without renumbering the
+  others, and its slot stays. Placement in registers is
   later work. Destruction's proof (`Proof/Destruct/*`) is a `BSim` with
   an index under which the destructed code runs the sequentialised
   moves one per step and the source runs the edge at their end; the

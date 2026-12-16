@@ -76,7 +76,10 @@ the set `s` of the registers they read (`srcs`). -/
 def free (s : Std.HashSet Nat) (p : VReg × VReg) : Bool := !s.contains p.1.id
 
 /-- **Sequentialisation of a parallel copy** (pairs `(destination,
-source)`, the destinations distinct), with the scratch register `t`:
+source)`, the destinations distinct), with the scratch register `t`,
+which must be no destination (`Proof.Destruct.seq_spec`; `Destruct.func`
+takes `scratch f`, above every register of `f`; with `a` as scratch, the
+swap `a ← b, b ← a` would leave `b`'s old value in both):
 a copy whose destination no pending copy reads is emitted; when there is
 none, the first pending copy `a ← b` is emitted after `t ← a`, and the
 pending copies that read `a` read `t`. Each step lowers the number of

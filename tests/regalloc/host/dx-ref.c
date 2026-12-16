@@ -31,6 +31,14 @@ long brBoth(long c, long a, long b) {
   return 10 * x + y;
 }
 
+/* twoBr: two branches into one block, each passing arguments on its
+   true edge. */
+long twoBr(long c, long a, long b) {
+  if (c < 1) return 10 * b + a;
+  if (c < 2) return 10 * a + c;
+  return c;
+}
+
 /* selfMoves: a 32-bit move of a to itself clears its upper half. */
 long selfMoves(long a, long b, long c) {
   (void)c;
@@ -41,4 +49,5 @@ long swap2_ra(long n, long a, long b) { return swap2(n, a, b); }
 long acyc_ra(long p, long q, long r) { return acyc(p, q, r); }
 long brEdge_ra(long c, long a, long b) { return brEdge(c, a, b); }
 long brBoth_ra(long c, long a, long b) { return brBoth(c, a, b); }
+long twoBr_ra(long c, long a, long b) { return twoBr(c, a, b); }
 long selfMoves_ra(long a, long b, long c) { return selfMoves(a, b, c); }

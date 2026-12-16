@@ -477,8 +477,12 @@ by milestone 8, so it comes last; until then milestone-8 passes check
 1. **Edges with arguments leave `jmp` blocks.** A conditional branch
    (`Mx.Term.br`) whose edge needs a move gets a new block on that
    edge (a fresh label, no parameters, the edge's moves, `jmp` to the
-   target). This splits the critical edges; emission today does the
-   same thing with its trampolines (`Seq.lean`, `SCtx.edgeLabel`).
+   target). This splits every conditional edge that needs a move,
+   critical or not (an edge into a block with one predecessor too, as
+   `DestructTests.brEdge`'s). Emission's trampolines (`Seq.lean`,
+   `SCtx.edgeLabel`) use another criterion, any edge with a nonempty
+   argument list, identity copies included; after destruction no edge
+   has arguments, so they are never made.
    *As implemented:* an edge is split only when its sequentialised
    moves are not empty, so an edge whose copies the colouring all
    coalesced stays on the branch, which then passes nothing (its

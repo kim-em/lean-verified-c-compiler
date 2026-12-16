@@ -615,6 +615,14 @@ def brArgs : Mx.Func where
     | _ => false
   | none => false
 
+/- Allocated, both edges' copies are coalesced: destruction removes the
+arguments and the parameters and adds no block. -/
+#guard let g := Regalloc.func brArgs
+  let d := prepareFunc brArgs
+  (g.blocks.all fun lb => lb.2.term.edges.all fun e => (Destruct.copies ((g.block e.target).map (·.params) |>.getD []) e).isEmpty) &&
+    d.blocks.map (·.1) == g.blocks.map (·.1) &&
+    d.blocks.all fun lb => lb.2.params.isEmpty && lb.2.term.edges.all (·.args.isEmpty)
+
 /-- Memory operands whose base and index are computed, under ids
 (`r 20` up) the colouring is sure to change: `ldIdx(p, i)` with
 `q = p + 8` and `j = i + 1` loads `v = [q + 8j]`, stores `v + 3` to
