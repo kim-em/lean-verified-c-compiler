@@ -450,8 +450,18 @@ def run(d):
     gts = [gen_slice.generate(s, gen_slice.parse_features("+goto,+switch,+loops"), "medium") for s in range(40)]
     goto_back = ("a backward goto (its label on a block, its counter decremented first)",
                  r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;")
+    # Issue #123: the closing brace is the one of the block the jump
+    # leaves: the first line after the goto at that block's indentation
+    # (every line between is deeper), followed by the sibling's opening
+    # brace and the label at the same indentation.
     goto_sib = ("a forward goto into the start of a sibling block",
-                r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$")
+                r"^( +)(?:\S.* )?\{\n(?:\1 +\S.*\n)*?\1 +goto (L\d+);\n(?:\1 +\S.*\n)*?\1\}\n\1\{\n\1\2: ;$")
+    sib_ok = "    {\n      if (y) {\n        goto L1;\n      }\n      z = 1;\n    }\n    {\n    L1: ;\n"
+    # A label in a child block of the goto's own block: no block is left.
+    sib_child = ("    {\n      goto L1;\n      if (y) {\n        z = 1;\n      }\n      {\n      L1: ;\n      }\n"
+                 "    }\n")
+    t("generator: the sibling-goto pattern ties the closing brace to the block the jump leaves",
+      re.search(goto_sib[1], sib_ok, re.M) is not None and re.search(goto_sib[1], sib_child, re.M) is None)
     for what, pat in (goto_back, goto_sib,
                       # Issue #87: the variant of #78, with locals in the
                       # shared block, in the block the jump leaves (before
@@ -466,14 +476,25 @@ def run(d):
     # nothing in a nested block but their own counters (gc, and lc of loops).
     gtn = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested"), "medium") for s in range(40)]
     # Issue #113: any declaration, pointers included (`int *p7 = ...`).
+    # Issue #123: function-pointer locals too (`int (*fp7)(int, int) = f0;`).
     nested_decl = (r"^\s{4,}(?:_Bool|char|short|int|long|signed|unsigned|struct|union|const|volatile)\b"
-                   r"[\w *]*?[ *](?!gc\d|lc\d)\w+ *(?:=|;|\[)")
+                   r"(?:[\w *]*?[ *](?!gc\d|lc\d)\w+ *(?:=|;|\[)|[\w *]*?\(\*\w+\)\()")
     t("generator: the nested-declaration pattern sees pointer locals and skips counters",
       re.search(nested_decl, "    int *p7 = &x;", re.M) is not None
       and re.search(nested_decl, "      unsigned long x3;", re.M) is not None
-      and re.search(nested_decl, "    int gc2 = 3;\n    int lc0 = 4;", re.M) is None)
+      and re.search(nested_decl, "    int gc2 = 3;\n    int lc0 = 4;", re.M) is None
+      and re.search(nested_decl, "    int (*fp7)(int, int) = f0;", re.M) is not None
+      and re.search(nested_decl, "  int (*fp7)(int, int) = f0;", re.M) is None)
     t("generator: +goto,-nested declares nothing in a nested block but counters",
       not any(re.search(nested_decl, x, re.M) for x in gtn))
+    # Issue #123: with +fnptr, the function-pointer locals stay at the top
+    # of the function too (with nested declarations, some are nested).
+    gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]
+    gtfn = [gen_slice.generate(s, gen_slice.parse_features("+goto,+fnptr"), "medium") for s in range(40)]
+    fp_decl = r"^\s+int \(\*fp\d+\)\(int, int\) = "
+    t("generator: +goto,-nested,+fnptr declares function-pointer locals, none in a nested block",
+      any(re.search(fp_decl, x, re.M) for x in gtf) and not any(re.search(nested_decl, x, re.M) for x in gtf)
+      and any(re.search(nested_decl, x, re.M) for x in gtfn))
     # Issue #113: the gate on nested is the sibling variant's only; the
     # other goto forms remain without nested declarations.
     for what, pat in (goto_back, goto_sib):
