@@ -1308,7 +1308,8 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   iteration of a loop gets a new instance
   (`frontend_lit_in_loop_block`). A backward `goto` that stays in the
   block keeps the instance, so evaluating the literal again designates
-  the same object (6.5.2.5p16; `frontend_lit_goto_same_block`). At file
+  the same object (6.5.2.5p15; `frontend_lit_goto_same_block`,
+  `lit_goto_same_object`; p16 is the loop case). At file
   scope the frontend makes the literal a global with no linkage and a
   static initialiser (`frontend_lit_file_scope`). The startup memory
   initialises it like any other object of static storage duration
@@ -1322,29 +1323,42 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   form is `.op (.compoundLit x pending) ty [k]`. Here `k` is
   `.val .void fp` when no step is in progress (`fp` holds the
   initialisation's accesses so far), or `.seqd (.compoundLit x [st]) ty
-  fp e` while the value of the store `st` is evaluated. The initialisers
-  are indeterminately sequenced (6.7.9p23), so any pending step may go
-  next (`Red.litPick`, `Red.litZero`; `lit_any_order`). Each store's
-  value is evaluated in full before the next step begins, as for an
-  `init` (*Statements*). A GNU range designator with side effects
-  (`[0 ... 1] = ++i`) makes the frontend assign a temporary in the first
-  store and read it in the later ones, a dependency these rules do not
-  keep (as `Step.initStore` does not); the intake refuses that temporary
-  (`slice.range`; `frontend_lit_range_temp`).
+  fp e` while the value of the store `st` is evaluated.
+* **Order.** The initialisation is made in list order (6.7.9p19), and
+  the initialisers' evaluations are indeterminately sequenced (p23).
+  *Model choice:* the steps are taken one at a time in the frontend's
+  order (its layout order for designators, *Volatile accesses*), each
+  value evaluated and stored before the next step (`Red.litPick`,
+  `Red.litZero`; `lit_list_order`). That is one of the orders p23
+  allows, and the one `lean-cc`'s lowering of a declared object runs.
+  Unlike a declared object (`Step.initStore`, any order), the order is
+  fixed: a store committed before an earlier initialiser had read the
+  literal's earlier instance would break p19. The effects of the steps
+  taken are settled before the next one (they are sequenced before it),
+  so `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined. A GNU range
+  designator with side effects (`[0 ... 1] = ++i`), whose first store
+  assigns a temporary that the later ones read, runs in that order too;
+  the intake still refuses that temporary (`slice.range`;
+  `frontend_lit_range_temp`).
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
   be stored (`.void`, for instance) is undefined, as `Step.initUB` is:
   the redex is in the slice and has no step (`lit_void_store_ub`). A zero
-  step zeroes its subobject (6.7.9p10, p21; `lit_zero_step`). A literal
-  of structure or union type, or an array of them, is first zeroed whole
-  (`Red.litStartAgg`), as `Step.initAgg` does for a declared object.
-  A zeroing's writes are recorded byte by byte (`byteWrites`), so that
-  they meet an access to any scalar they cover: `(struct pt){.y = 1} +
-  p->x`, with `p` pointing to the literal's earlier instance, is
-  undefined (`lit_zero_conflicts_alias`). The
-  padding and the other members' bytes take unspecified values
-  (6.2.6.1p6, p7), and zero is the model's choice (`lit_agg_zeroes`).
+  step zeroes its subobject (6.7.9p10, p21; `lit_zero_step`). Its writes
+  are recorded byte by byte (`byteWrites`), so that they meet an access
+  to any scalar they cover: `((struct pt){.y = 1}).y + p->x`, with `p`
+  pointing to the literal's earlier instance, is undefined
+  (`lit_zero_conflicts_alias`). A literal of structure or union type, or
+  an array of them, first zeroes the bytes that no step initialises
+  (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
+  union's other members, which take unspecified values (6.2.6.1p6, p7);
+  zero is the model's choice, as for `Step.initAgg`. These bytes are no
+  scalar's, so they are not in the footprint. The members are not
+  touched before their own steps (`lit_agg_zeroes`,
+  `lit_agg_keeps_members`), so an initialiser that reads the literal's
+  earlier instance (a backward `goto`, or a loop condition, which is
+  evaluated again in the same block) reads its old value, as with GCC.
 * **Sequencing with the enclosing expression.** A literal's initialisers
   are not full expressions (6.8p4 lists the initialisers that are, and a
   compound literal's are not among them). So their accesses, and the
@@ -1377,16 +1391,14 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
     (`lit_volatile_stuck`). Its writes would be volatile accesses with
     events (*Volatile accesses*), which these rules do not make. The
     refusal is to be lifted once blocks carry a per-byte volatile mask.
-  * A store to a subobject not aligned for its access in every
-    placement (a member of a packed structure off its alignment): it is
-    never picked (`lit_packed_stuck`), since `Mem.Initialise` could not
-    make it, and packed layouts are outside the domain.
+  * A store to a subobject with no access (`accessOf`: a structure
+    value, an `_Atomic` member; `lit_no_access_stuck`), or not aligned
+    for its access in every placement (a member of a packed structure
+    off its alignment; `lit_packed_stuck`): it is never picked, since
+    `Mem.Initialise` could not make it, and these are outside the
+    domain.
   * A `.string` step (a character array initialised by a string
     literal), which has no rule, as for `init`.
-* **Re-evaluation of an aggregate literal.** The whole-object zeroing
-  comes before every store, so an initialiser that reads the literal's
-  previous value (a backward `goto` that reaches the literal again)
-  reads zeros, where gcc reads the old value (*Known imprecisions*).
 
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
@@ -1420,6 +1432,13 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   then the value again (`stmt_expr_goto_back_from_value`). An lvalue result, a body
   that is only an lvalue expression, designates its object
   (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
+  *Refused:* an lvalue result that designates one of the statement
+  expression's own objects, as in `({ (int){42}; })`, whose literal is
+  one of them (`frontend_stmt_expr_own_literal`). The object ends with
+  the statement expression, before the enclosing lvalue conversion could
+  read it. GCC reads the value inside, which this semantics does not
+  model, so the result is stuck, not undefined
+  (`stmt_expr_own_lvalue_stuck`).
   The value of a statement expression whose last statement is not an
   expression statement is `.void` (GCC: its type is `void`;
   `Step.stmtExprVoid`). Only a discarding use accepts that value, like
@@ -2440,15 +2459,14 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
-* An aggregate compound literal reached again by a backward `goto` in its
-  block is zeroed whole (`Red.litStartAgg`) before its initialisers are
-  evaluated, so an initialiser that reads the literal's previous value
-  through a pointer reads zero; gcc evaluates the initialiser first and
-  reads the old value, and C17 does not order the zeroing before it
-  (*Compound literals and statement expressions*). This is the order
-  issue of a declared aggregate (issue #78, `slice.goto-reinit`); the
-  intake refuses compound literals, and must refuse this case as it does
-  for declarations when it accepts them.
+* A compound literal's zero step over a subobject that holds a
+  structure or union records no writes (`Red.litZero`): its bytes
+  include padding, which is no scalar, and splitting it into its scalars
+  is not modelled. An unsequenced access to one of those scalars through
+  a pointer to the literal's earlier instance is therefore defined here,
+  though C17 6.5p2 makes it undefined (more defined than C). A zero step
+  over scalars or arrays of them records its writes
+  (*Compound literals and statement expressions*).
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value

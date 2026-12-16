@@ -1164,8 +1164,13 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- An lvalue result (GCC, and the frontend, give a statement expression
   whose body is only an lvalue expression of a type other than an array,
-  function or bit-field that lvalue) designates its object. -/
+  function or bit-field that lvalue) designates its object. An object of
+  the statement expression itself (`({ (int){42}; })`, whose literal is
+  one of them) ends with it, so its lvalue cannot be read after: GCC reads
+  the value inside, which this semantics does not, so that result is
+  outside the domain (stuck). -/
   | stmtExprLoc {p fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
+      (∀ b ∈ bs, ∀ off, p ≠ .blk b off) → (∀ b ∈ bs, ∀ b' i, p ≠ .amb b b' i ∧ p ≠ .amb b' b i) →
       Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- A statement expression whose last statement is not an expression
   statement has type `void` (GCC's manual): its value is `.void`, which

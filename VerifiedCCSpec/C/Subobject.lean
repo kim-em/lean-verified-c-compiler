@@ -69,4 +69,17 @@ inductive VolPart (cs : Array Composite) : QualType → Prop
   | elem {e n q w} : VolPart cs e → VolPart cs (.mk (.array e n) q w)
   | member {c q w i mb} : memberOf cs c i = some mb → VolPart cs mb.type → VolPart cs (.mk (.composite c) q w)
 
+/-- Whether byte `j` of an object of type `ty` is in the subobject of one
+of the initialisation steps `steps` (a store or a zero step; a string
+step has no rule). The other bytes are padding, or bytes of the members
+of a union other than the one initialised. -/
+def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
+  steps.any fun
+    | .store path _ | .zero path => match subobject T cs ty path.toList with
+      | some (off, sty) => match objSize T cs sty.ty with
+        | some n => decide (off ≤ j ∧ j < off + n)
+        | none => false
+      | none => false
+    | _ => false
+
 end VerifiedCC.C

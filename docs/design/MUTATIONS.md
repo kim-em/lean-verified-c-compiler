@@ -2773,12 +2773,14 @@ still refuses both.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cl-start-comp` | C/Expr | Red.litStart: a structure literal starts without its zeroing | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
-| `cl-start-agg-zero` | C/Expr | Red.litStartAgg: a structure literal's bytes are left indeterminate, not zeroed | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-start-agg-zero` | C/Expr | Red.litStartAgg: a structure literal's members are zeroed too, before their initialisers read them | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
 | `cl-start-volpart` | C/Expr | Red.litStartAgg: a structure literal with a volatile member starts (silently) | VerifiedCC/C/SemTestsCompLit `lit_volatile_member_stuck` | not measured |
 | `cl-zero-bytes` | C/Expr | byteWrites: a zeroing is one write of the whole range, which a smaller scalar access does not meet | VerifiedCC/C/SemTestsCompLit `lit_zero_conflicts_alias` | not measured |
 | `cl-pick-aligned` | C/Expr | Red.litPick: a misaligned (packed) member's store is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_packed_stuck` | not measured |
 | `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
-| `cl-pick-order` | C/Expr | Red.litPick: only the first pending step may be evaluated | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
+| `cl-pick-order` | C/Expr | Red.litPick: any pending store may be evaluated, not only the first | VerifiedCC/C/SemTestsCompLit `lit_list_order` | not measured |
+| `cl-pick-settle` | C/Expr | Red.litPick: the effects of the steps taken are not sequenced before the next one | VerifiedCC/C/SemTestsCompLit `lit_list_order` | not measured |
+| `cl-pick-access` | C/Expr | Red.litPick: a store with no access (a structure value, an atomic) is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_no_access_stuck` | not measured |
 | `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
 | `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |
 | `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
@@ -2789,6 +2791,7 @@ still refuses both.
 | `se-end-value` | C/Step | Step.stmtExprEnd: the value is dropped from the continuation while it is evaluated | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
 | `se-val-footprint` | C/Step | Step.stmtExprVal: the value's footprint leaks into the enclosing expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_no_leak` | not measured |
 | `se-loc-free` | C/Step | Step.stmtExprLoc: an lvalue result does not end the objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue` | not measured |
+| `se-loc-own` | C/Step | Step.stmtExprLoc: an lvalue result may designate the statement expression's own (ended) object | VerifiedCC/C/SemTestsCompLit `stmt_expr_own_lvalue_stuck` | not measured |
 | `se-void-value` | C/Step | Step.stmtExprVoid: a statement expression without a value gives 0, not void | VerifiedCC/C/SemTestsCompLit `stmt_expr_void_comma` | not measured |
 | `se-goto-in-leave` | C/Step | Step.gotoInLeave: the blocks left are not ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside_leave` | not measured |
 | `se-goto-in-frame` | C/Step | Step.gotoInS: the jump continues after the function body, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |

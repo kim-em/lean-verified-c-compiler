@@ -21,7 +21,8 @@ representation:
   block of its own (`frontend_lit_in_loop_block`: so a new object for each
   iteration, C17 6.5.2.5p5), and of the block holding a label a `goto`
   goes back to (`frontend_lit_goto_same_block`: the jump keeps it, so the
-  literal designates the same object, 6.5.2.5p16);
+  literal designates the same object, 6.5.2.5p15, while a loop's
+  body gets a new one each iteration, p16);
 * a file-scope compound literal is a global `__compound_literal.N` with no
   linkage and a static initialiser, which the program's start
   initialises as any other object of static storage duration
@@ -35,7 +36,8 @@ representation:
 * a statement expression is `stmtExpr locals body value`: its objects,
   its statements and its last expression statement
   (`frontend_stmt_expr_shape`), an lvalue when that is
-  (`frontend_stmt_expr_lvalue`), with no value when the last statement is
+  (`frontend_stmt_expr_lvalue`; but not of its own literal,
+  `frontend_stmt_expr_own_literal`), with no value when the last statement is
   no expression statement (`frontend_stmt_expr_void`);
 * a label in a statement expression is found by `seekList` in its
   statements (`Cont.seekIn`), not by the function body's `seek`
@@ -102,7 +104,7 @@ theorem frontend_lit_in_loop_block : True := by
 
 /-- The compound literal after `L:` is a local of the block holding the
 label, so the `goto L` back keeps its block (`Step.gotoS`, `keptPart`):
-it designates the same object when evaluated again (6.5.2.5p16, whose
+it designates the same object when evaluated again (6.5.2.5p15, whose
 example has `p == q` hold). -/
 theorem frontend_lit_goto_same_block : True := by
   run_tac do
@@ -185,6 +187,21 @@ theorem frontend_stmt_expr_lvalue : True := by
               some (xs.size, body.size, v.cat == .lvalue, cat == .lvalue)
           | _ => none
         | _ => none) (some (0, 0, true, true))
+  trivial
+
+/-- `({ (int){42}; })`: the value is the lvalue of a compound literal that
+is an object of the statement expression itself, read by the lvalue
+conversion outside it, after the object has ended: `Step.stmtExprLoc`
+refuses that result (stuck). -/
+theorem frontend_stmt_expr_own_literal : True := by
+  run_tac do
+    let shape : Stmt → Option (Bool × Bool)
+      | .ret (some ⟨.conv .lvalue ⟨.stmtExpr xs _ (some ⟨.compoundLit x _, _, cat, _⟩), _, _, _⟩ _ _, _, _, _⟩) =>
+          some (xs.contains x, cat == .lvalue)
+      | _ => none
+    expectOk ((bodyOf "int f(void) { return ({ (int){42}; }); }").map fun
+        | .block _ ss => ss.toList.findSome? shape
+        | _ => none) (some (true, true))
   trivial
 
 /-- `({ x++; ; })`: the last statement is not an expression statement,
