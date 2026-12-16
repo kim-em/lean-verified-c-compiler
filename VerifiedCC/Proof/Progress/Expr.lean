@@ -288,6 +288,14 @@ def ParamsNotComp (L : Linked) : Prop :=
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
+/-- No definition of the units has a parameter of enumerated type. -/
+def ParamsNotEnum (L : Linked) : Prop :=
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ e, q.var.type.ty ≠ .enum e
+
+/-- Nor a call into a function with an enumerated parameter (`IntEnumParam`). -/
+theorem intEnumParam_none {L : Linked} (hP : ParamsNotEnum L) {m : Mem} {kids : List RExpr} : ¬ IntEnumParam L m kids :=
+  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, e, he⟩ => hP u sym d body hd q hq e he
+
 /-- A call with no floating argument or result is not outside the
 domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
@@ -385,7 +393,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
-    (hP : ParamsNotComp L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
@@ -407,7 +415,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
-        (Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩) hall hc⟩
+        (Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intEnumParam_none hPE⟩) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

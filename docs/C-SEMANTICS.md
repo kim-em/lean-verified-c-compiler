@@ -37,8 +37,8 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompLitBF.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompLitBF.lean`, `SemTestsEnumAbi.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsEnumAbiFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -3228,7 +3228,7 @@ undefined or indeterminate, as GCC does on x86-64):
     (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their
     compatible integer type (6.7.2.2p4; the restriction of *Small
-    constructs*, as enumerated types have no values yet);
+    constructs*, as enumerated types have no objects yet);
   * union members, compared in order (`compMatch`,
     `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
     a union's may be declared in any order;
@@ -3821,12 +3821,73 @@ provenance of an integer-to-pointer conversion (only exposed objects are
 found); a pointer to a function type designates the function exposed at
 exactly that address (`Mem.IntToFunPtr`), so a function pointer passed to
 the environment and given back is the same pointer and can be called
-(`abi_fun_ptr_roundtrip`); a `_Bool` other than 0 or 1, or a value of the
-wrong width, is a contract violation.
+(`abi_fun_ptr_roundtrip`); an enumerated one is read as its compatible
+integer type (*Enumerated types at the boundary*); a `_Bool` other than
+0 or 1, or a value of the wrong width, is a contract violation.
 
 A contract violation of the environment leads to `envWrong`, behaviour
 `Beh.envBad`: permitted like undefined behaviour in refinement, but not
 counted against safety (`Sem.Safe`), as in the spike.
+
+### Enumerated types at the boundary (`ToAbi.enum`, `OfAbi.enum`, `ToAbiRet.missingEnum`)
+
+An enumerated type is compatible with an integer type the implementation
+chooses, and "shall be capable of representing the values of all the
+members of the enumeration" (C17 6.7.2.2p4); it has that type's size,
+alignment and representation, and the psABI classifies it as that type
+(INTEGER, §3.2.3), so an enumerated argument or result crosses the
+boundary as a value of that type. The type is the frontend's choice,
+recorded in the unit's enum table (`EnumInfo.compatible`, `Linked.enums`;
+lean-c-frontend `docs/AST.md`), never recomputed here; it is GCC's:
+`unsigned int` when no constant is negative, else `int`, or the first
+wider type that holds the constants; for an enumeration with GCC's
+`packed` attribute the smallest character or `short` type that does; and
+for a C23 fixed underlying type that type (`frontend_enum_compatible`).
+So the ABI relations take the unit's enum table beside its composite
+table (`ToAbi T cs es`, `OfAbi T cs es`, `OfAbiRet L cs es`,
+`ToAbiRet L cs es`, `ArgsReadable`, `AsmArgs`), and their callers pass
+the table of the unit the type belongs to (`L.enums a.unit`, or `u` for
+a callback):
+
+* `OfAbi.enum`: a result of an external function, or an argument of a
+  callback, of the enumerated type of entry `e` is read as a value of
+  `es[e]`'s compatible type: of its width and signedness, so all ones of
+  32 bits are 4294967295 for an `unsigned int` enumeration and -1 for an
+  `int` one (`ofAbi_enum_compatible`). A value that no enumeration
+  constant names is no violation: it is a value of the type
+  (6.7.2.2p4; GCC neither narrows nor checks it). Another width, an SSE
+  value, or an entry the table lacks is none, so the environment broke
+  the ABI (`ofAbi_enum_width`, `ext_enum_ret_bad_width`,
+  `callIn_enum_readable`). The call returns the value
+  (`ext_enum_ret_step`);
+* `ToAbi.enum`: an enumerated argument to the environment, or a result
+  returned to it, is passed as the compatible type's bits; an
+  indeterminate one has none, as for an integer (undefined to pass,
+  *Restrictions*; `toAbi_enum_compatible`);
+* `ToAbiRet.missingEnum`: the missing value of a function of enumerated
+  type that reached its `}` is any bits of the compatible type's width
+  (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
+
+Enumerated *objects* still have no rules (*Small constructs*): no
+access, so no parameter of enumerated type is bound (`BindParams`). A
+call into a definition with one, by the units or by the environment, is
+therefore outside the domain, not undefined (*(choice)*: the
+restriction of *Small constructs*, made explicit now that an enumerated
+value can reach such a call): `EnumParams`, `IntEnumParam` in
+`CallUBGuard` for `Step.callUB`, and `Step.callInUB`
+(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). Likewise an
+enumerated result can be discarded (`get();`, `(void)get()`), but its
+conversion to another type or its store is stuck, as before.
+
+`_Atomic` enumerated types have no ABI value here, as no atomic type
+does yet; the atomics slice reads an atomic result as its non-atomic
+type, which this case then covers. The intake refuses enumerated types
+(`Slice.CType.slice?` has no case for them: a call of enumerated type
+is refused at `Slice.checkExpr`, and an enumerated parameter or result
+at `Slice.checkFunType`; `tests/intake/reject/enum-return.c`,
+`enum-param.c`), and the frontend's profile refuses `_Atomic`, so no
+compiled program meets these rules yet. The target's foreign-function
+signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
 
 ## External contracts (`Env.lean`, `Contract`)
 
@@ -4204,8 +4265,11 @@ These kinds of block are refused, that is, stuck rather than undefined
   frontend's `.int` types, pointers, `float` and `double`, and not its
   `.enum` types (which C17 6.2.5p17 counts among the integer types),
   complex or atomic types. This is a limitation of the model, not a C
-  distinction: such a value has no ABI value in the semantics yet
-  (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  distinction: a complex or atomic value has no ABI value in the
+  semantics yet (`ToAbi`, `OfAbi`); an enumerated one has
+  (`ToAbi.enum`, `OfAbi.enum`), but an enumerated output has no object
+  to be stored to (*Small constructs*), and `asmAbiType` refuses
+  enumerated inputs alike. A `float` or `double` operand crosses as its
   bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
   argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
   has no ABI format (`abiFmt`) and is refused. The value's tag in the
@@ -5117,12 +5181,15 @@ undefined). Model choices are marked *(choice)*.
 
 * **Enumerated types across units** (C11 6.2.7p1): compared by their tags
   and constants, not by their table indices (*Type compatibility*;
-  `Linked.enumRel`, `enumMatch`). Enumerated *objects* have no rules yet:
-  an `lvalue` conversion, a store or a conversion with an enumerated
-  source or destination type is outside the slice of the semantics
-  (stuck; *Restrictions*), and so a call with an enumerated parameter is
-  undefined (*Known imprecisions*). A follow-up gives them the rules of
-  their compatible integer type (6.7.2.2p4).
+  `Linked.enumRel`, `enumMatch`). Enumerated *values* cross the
+  boundary with the environment as their compatible integer type
+  (*Enumerated types at the boundary*). Enumerated *objects* have no
+  rules yet: an `lvalue` conversion, a store or a conversion with an
+  enumerated source or destination type is outside the slice of the
+  semantics (stuck; *Restrictions*), and so is a call into a definition
+  with an enumerated parameter, which no rule binds (`EnumParams`;
+  *Known imprecisions*). A follow-up gives them the rules of their
+  compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
   `cast` conversion, not `pointerToPointer`) is the value itself
@@ -6063,18 +6130,21 @@ checked for compatibility (*Type compatibility*).
   same order in both units (6.2.7p1 allows any order), and enumerated
   types must have the same compatible integer type, so some valid
   multi-unit programs do not link.
-* A call whose callee has a parameter of an enumerated type or of type
-  `nullptr_t`, and a call to the environment with a `nullptr_t`
-  argument, is undefined (`Step.callUB`: neither type has a parameter
-  binding, `BindParams`, nor an ABI value, `ToAbi`), where C defines it.
-  Results are the same in both directions: an external function
-  returning one of these types has no ABI result (`OfAbiRet`), so any
-  return from it, even a conforming null one, is the environment's
-  violation (`Step.envBad`), and a function of the units returning one to
-  the environment is undefined (`Step.retOutUB`: no `ToAbiRet`). The
-  intake refuses both types, so no compiled program meets it; the
-  follow-up that gives enumerated objects their rules lifts it for them
-  (*Small constructs*).
+* A call whose callee has a parameter of type `nullptr_t`, and a call to
+  the environment with a `nullptr_t` argument, is undefined
+  (`Step.callUB`: the type has no parameter binding, `BindParams`, nor
+  an ABI value, `ToAbi`), where C defines it. Results are the same in
+  both directions: an external function returning `nullptr_t` has no
+  ABI result (`OfAbiRet`), so any return from it, even a conforming null
+  one, is the environment's violation (`Step.envBad`), and a function of
+  the units returning one to the environment is undefined
+  (`Step.retOutUB`: no `ToAbiRet`). A call into a definition with a
+  parameter of enumerated type, by the units or by the environment, is
+  outside the domain (`EnumParams`: no binding), where C defines it;
+  enumerated values themselves cross the boundary
+  (*Enumerated types at the boundary*). The intake refuses both types,
+  so no compiled program meets it; the follow-up that gives enumerated
+  objects their rules lifts it for them (*Small constructs*).
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the
@@ -6348,6 +6418,15 @@ a declaration reached again, the order of range designators' stores and
 returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
 checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 (`link_enum_by_constants`) the link check on enumerated types.
+`VerifiedCC/C/SemTestsEnumAbi.lean` covers enumerated types at the
+boundary (*Enumerated types at the boundary*; *Enumerated types at the
+boundary* in `docs/design/MUTATIONS.md`): an external enumerated result
+read as its compatible type, the signedness and width of that type, the
+environment's violation at another width, a callback's enumerated
+argument, passing an enumerated value and the missing value of an
+enumerated function, and the calls into definitions with an enumerated
+parameter, outside the domain; `SemTestsEnumAbiFrontend.lean` checks the
+compatible types the frontend chooses.
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.

@@ -359,6 +359,8 @@ import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsEnumAbi
+import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

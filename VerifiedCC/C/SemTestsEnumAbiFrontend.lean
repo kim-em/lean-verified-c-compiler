@@ -1,0 +1,66 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsEnumAbi
+import VerifiedCC.C.SemTestsSmallGapsFrontend
+
+/-!
+# Enumerated types at the boundary, at the frontend
+
+The enum entries of `SemTestsEnumAbi.enums` are the frontend's: the
+pinned frontend gives `enum u { A, B }` the compatible type `unsigned
+int`, `enum s { M = -1 }` the type `int`, and a packed `enum c { C = 200 }`
+the type `unsigned char`, as GCC chooses them (C17 6.7.2.2p4 leaves the
+choice to the implementation); a C23 fixed underlying type is the
+compatible type as written (`frontend_enum_compatible`). A function
+declared `enum u get(void);` has the result type of the enumerated type's
+entry (`frontend_enum_result`), which `OfAbi.enum` reads through that
+entry. The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsEnumAbiFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+open VerifiedCC.C.SemTestsSmallGapsFrontend (parse)
+
+/-- The compatible types of the program's enum entries, in order. -/
+def compatOf (mode src : String) : Except String (List IntKind) :=
+  match parse mode src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => .ok (p.enums.toList.map (·.compatible))
+
+/-- The result type of the function `get` and its parameters' types. -/
+def getSig (src : String) : Except String (CType × List CType) :=
+  match parse "" src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "get") with
+    | some d => .ok (d.type.ret.ty, d.type.params.map (·.ty))
+    | none => .error "no function get"
+
+def expectOk {α : Type} [BEq α] [Repr α] (r : Except String α) (want : α) : TacticM Unit :=
+  match r with
+  | .ok a => unless a == want do throwError m!"got {repr a}, want {repr want}"
+  | .error e => throwError m!"{e}"
+
+theorem frontend_enum_compatible : True := by
+  run_tac do
+    expectOk (compatOf ""
+      "enum u { A, B }; enum s { M = -1 }; enum __attribute__((packed)) c { C = 200 };")
+      [.uint, .int, .uchar]
+    expectOk (compatOf "c23" "enum f : long { F };") [.long]
+  trivial
+
+/-- `SemTestsEnumAbi.enums` has these compatible types. -/
+theorem enums_compatible :
+    SemTestsEnumAbi.enums.toList.map (·.compatible) = [.uint, .int, .uchar] := rfl
+
+theorem frontend_enum_result : True := by
+  run_tac do
+    expectOk (getSig "enum u { A, B }; enum s { M = -1 }; enum u get(enum s x);")
+      (.enum 0, [.enum 1])
+  trivial
+
+end VerifiedCC.C.SemTestsEnumAbiFrontend

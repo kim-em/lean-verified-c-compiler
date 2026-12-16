@@ -3719,3 +3719,21 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 `m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
 (`-j 8`): all 33 killed in their named tests.
 | `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
+
+## Enumerated types at the boundary
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
+the boundary* (`OfAbi.enum`, `ToAbi.enum`, `ToAbiRet.missingEnum`, and
+the `EnumParams` guards of `Step.callUB` and `Step.callInUB`), each
+killed by a definitions-only test of `VerifiedCC/C/SemTestsEnumAbi.lean`.
+The relations' new enum-table argument re-anchored 33 earlier mutations
+(the hunks name `OfAbi T cs es m`, `L.enums a.unit` and the extended
+guards); their changes are as before.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
+| `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
+| `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
+| `ea-callub-enumparam` | C/Step | Step.callUB: a call with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
+| `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |

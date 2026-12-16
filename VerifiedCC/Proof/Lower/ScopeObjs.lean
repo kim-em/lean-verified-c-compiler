@@ -300,26 +300,29 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | memberVal _ _ _ _ hd => exact funBack_decode hd
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
-theorem funBack_toAbi {T : Target} {cs} {m m' : Mem} {t v a} (h : ToAbi T cs m t v m' a) : FunBack m m' := by
-  cases h with
+theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : FunBack m m' := by
+  induction h with
   | int | f32 | f64 => exact .refl _
   | ptr _ h => exact funBack_ptrToInt h
   | agg _ _ h _ => exact funBack_exposeFrags h
+  | enum _ _ ih => exact ih
 
-theorem funBack_toAbiList {T : Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) : FunBack m m' := by
+theorem funBack_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | cons h _ ih => exact (funBack_toAbi h).trans ih
 
-theorem funBack_toAbiRet {L : Linked} {cs} {m m' : Mem} {t v r} (h : ToAbiRet L cs m t v m' r) : FunBack m m' := by
+theorem funBack_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs es m t v m' r) : FunBack m m' := by
   cases h with
   | void => exact .refl _
   | val h => exact funBack_toAbi h
   | missing | missingFlt => exact .refl _
-  | missingAgg => exact .refl _
+  | missingAgg | missingEnum => exact .refl _
 
-theorem funBack_ofAbi {T : Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) : FunBack m m' := by
-  cases h <;> exact .refl _
+theorem funBack_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) : FunBack m m' := by
+  induction h with
+  | enum _ _ ih => exact ih
+  | _ => exact .refl _
 
 theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by
   cases h with
@@ -350,12 +353,12 @@ theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes 
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons, recordEvs_scopes evs, recordEv_scopes]
 
-theorem funBack_ofAbiList {T : Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) : FunBack m m' := by
+theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | cons h _ ih => exact (funBack_ofAbi h).trans ih
 
-theorem funBack_ofAbiRet {L : Linked} {cs} {m m' : Mem} {t r v} (h : OfAbiRet L cs m t r m' v) : FunBack m m' := by
+theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) : FunBack m m' := by
   cases h with
   | void => exact .refl _
   | val h => exact funBack_ofAbi h
@@ -407,8 +410,8 @@ theorem funBack_asmOps {A mem rs} {m m' : Mem} {ops} (h : Mem.AsmOps A mem rs m 
   | output _ ih => exact ih
   | input _ ih => exact ih
 
-theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
-    (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
+theorem funBack_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds xs ws roots}
+    (h : AsmArgs T cs es m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | outW _ _ _ _ _ _ _ ih => exact (funBack_commit _ _ _).trans ih
