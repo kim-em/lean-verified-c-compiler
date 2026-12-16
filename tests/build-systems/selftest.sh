@@ -203,9 +203,15 @@ configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejecti
 inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a switch statement [slice.stmt]\nlean-cc: /a b/y.c: outside the slice (1 reason above)\n"
 clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
 # A misspelt prefix, or the spelling before the milestone-4 rename
-# ([slice1.*], "outside the first slice"), is no intake rejection.
-inv oldspell; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: y.c: outside the first slice (1 reason above)\n"
-clean_failure "oldspell" "$I" 2; expect fail "clean_failure: a rejection in the old spelling ([slice1.*], outside the first slice) fails"
+# ([slice1.*], "outside the first slice"), is no intake rejection: the old
+# id with the current summary, the current id with the old summary, and
+# the old id beside a frontend rejection each fail on their own.
+inv oldid; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: y.c: outside the slice (1 reason above)\n"
+clean_failure "oldid" "$I" 2; expect fail "clean_failure: a rejection with an old id ([slice1.stmt]) and the current summary fails"
+inv oldsum; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice.stmt]\nlean-cc: y.c: outside the first slice (1 reason above)\n"
+clean_failure "oldsum" "$I" 2; expect fail "clean_failure: a rejection with the current id and the old summary (outside the first slice) fails"
+inv oldfe; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "oldfe" "$I" 2; expect fail "clean_failure: an old intake id ([slice1.stmt]) is no frontend error for a frontend rejection"
 inv badspell; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slicex.stmt]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "badspell" "$I" 2; expect fail "clean_failure: a rejection whose reason has another prefix ([slicex.*]) fails"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null

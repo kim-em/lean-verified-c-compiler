@@ -171,6 +171,10 @@ host_fail_line="^lean-cc: '[^']+' failed with exit status 1$"
 probe_fail_line="$host_fail_line|^lean-cc: no input files$"
 # The intake's reason ids, and any diagnostic id.
 intake_id='\[(slice|bounds|names|typed|scoped)\.[a-z0-9.-]*\]'
+# An id shaped like an intake id but spelt otherwise ([slice1.stmt], the
+# spelling before the milestone-4 rename, or [slicex.stmt]) is neither an
+# intake id nor a frontend's: a record with one is no clean rejection.
+intake_like='\[(slice|bounds|names|typed|scoped)[a-z0-9]*\.[a-z0-9.-]*\]'
 diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
 
 # record_problem REC MODE ALLOW: why the failing (status 1) record REC is
@@ -183,6 +187,8 @@ record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
   if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
+  if grep -E ": error: .*$intake_like\$" "$err" | has -vE "$intake_id\$"; then
+    echo "a reason id lean-cc does not use: $(grep -oE "$intake_like\$" "$err" | grep -vE "^$intake_id\$" | head -1)"; return; fi
   want=$(grep -oE "outside the slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
   have=$(grep -E ": error: .*$intake_id\$" "$err" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }

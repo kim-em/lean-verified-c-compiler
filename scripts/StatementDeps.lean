@@ -436,6 +436,13 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
           throw s!"the statement wrapper {w} is used by {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
+  -- Two different constants may print alike (`«#x.y»` and `«#x».y`): the
+  -- listing would not say which changed, so it fails.
+  for i in [1:sorted.size] do
+    if sorted[i]!.1 == sorted[i-1]!.1 then
+      throw s!"{thm}: two listed constants print as {sorted[i]!.1}"
+  if sorted.any (·.1 == toString thm) then
+    throw s!"{thm}: a listed constant prints as the statement's name"
   let tmod := match env.getModuleIdxFor? thm with
     | some i => toString env.header.moduleNames[i.toNat]!
     | none => "(current)"

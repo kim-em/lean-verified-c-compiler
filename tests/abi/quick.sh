@@ -162,11 +162,14 @@ else fail "a fault only in the delivered program (exit $rc)"; fi
 
 # --- Expected rejections: a compiler under test that rejects a pair for
 #     Bounds alone ([bounds.params], stack arguments) is reported as an
-#     expected rejection; one that rejects it for another reason fails.
+#     expected rejection; one that rejects it for another reason fails,
+#     the old spelling [bounds1.params] (before the milestone-4 rename)
+#     included.
 mkdir -p "$out/rejcc"
-for kind in bounds other; do
+for kind in bounds bounds1 other; do
   case $kind in
     bounds) id=bounds.params ;;
+    bounds1) id=bounds1.params ;;
     *) id=slice.type ;;
   esac
   printf '#!/usr/bin/env bash
@@ -175,15 +178,15 @@ exec gcc "$@"
 ' "$id" > "$out/rejcc/$kind"
   chmod +x "$out/rejcc/$kind"
 done
-for kind in bounds; do
-  if abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1 \
-     && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-$kind.log"; then
-    pass "a compiler rejecting the pairs for Bounds alone ([$kind.params]): an expected rejection, reported"
-  else fail "a Bounds-only rejection ([$kind.params]): $(tail -3 "$out/rej-$kind.log")"; fi
+if abi run --seeds 0:3 --cc "$out/rejcc/bounds" --out "$out/rej-bounds" $SL > "$out/rej-bounds.log" 2>&1 \
+   && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-bounds.log"; then
+  pass "a compiler rejecting the pairs for Bounds alone ([bounds.params]): an expected rejection, reported"
+else fail "a Bounds-only rejection ([bounds.params]): $(tail -3 "$out/rej-bounds.log")"; fi
+for kind in other bounds1; do
+  if abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1; then
+    fail "a compiler rejecting the pairs for another reason ([$(grep -o '\[[a-z0-9.]*\]' "$out/rejcc/$kind" | head -1)]) must fail"
+  else pass "a compiler rejecting the pairs for another reason ($kind) fails"; fi
 done
-if abi run --seeds 0:3 --cc "$out/rejcc/other" --out "$out/rej-other" $SL > "$out/rej-other.log" 2>&1; then
-  fail "a compiler rejecting the pairs for another reason ([slice.type]) must fail"
-else pass "a compiler rejecting the pairs for another reason fails"; fi
 
 # --- The compiler under test.
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
