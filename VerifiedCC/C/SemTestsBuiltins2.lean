@@ -219,7 +219,7 @@ def a32 (n : Nat) : AbiVal := .mk 32 (BitVec.ofNat 32 n)
 `__memcpy_chk(d, s, n, (size_t)-1)`, of `__strcpy_chk(d, s, (size_t)-1)`
 and of `__sprintf_chk(s, 0, (size_t)-1, fmt)` is that of the unchecked
 function on its own arguments (GCC calls the unchecked function then). -/
-theorem chk_unknown_never_fires (c : Contract) (ty : FunType) (log hist : List Event) (ev : Event) (m : Mem)
+theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (log hist : List Event) (ev : Event) (m : Mem)
     (d s n f : Nat) (hn64 : n < 2 ^ 64) :
     ((c.chk memcpyK ty).allowed log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
         c.allowed (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist) ev) ∧
@@ -252,7 +252,7 @@ theorem chk_proj :
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
 call is defined whatever `memcpy` requires, and its only response is
 an abort, after output only. -/
-theorem chk_fires_aborts (c : Contract) (ty : FunType) (log hist : List Event) (m : Mem) :
+theorem chk_fires_aborts (c : Contract) (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
     let args := [a64 16, a64 32, a64 8, a64 4]
     (({ c with pre := fun _ _ _ => False }.chk memcpyK ty).pre log [.int 16, .int 32, .int 8, .int 4] m) ∧
       (c.chk memcpyK ty).allowed log args hist (.abort [.output 2 42]) ∧
@@ -263,7 +263,7 @@ theorem chk_fires_aborts (c : Contract) (ty : FunType) (log hist : List Event) (
 
 /-- `__memcpy_chk(d, s, 4, 4)`: the copy fits, so it may not abort unless
 `memcpy` may; it behaves as `memcpy` does. -/
-theorem chk_fits_no_abort (ty : FunType) (log hist : List Event) :
+theorem chk_fits_no_abort (ty : Nat × FunType) (log hist : List Event) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
     ¬ (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.abort []) ∧
       (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.extRet (some (a64 16)) []) := by
@@ -274,7 +274,7 @@ arguments do not give, so it may abort or behave as `strcpy`; with the
 unknown size it may not abort (`chk_unknown_never_fires`). Work done
 before a late abort is carried on the abort (`ChkLate`). The
 precondition is `strcpy`'s: an overflowing copy is not credited. -/
-theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
+theorem chk_content_known (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
     (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort []) ∧
       -- A late check may abort after work, carried on the abort itself.
@@ -293,7 +293,7 @@ theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
 writes at least its terminating null character, so an `os` of 0 is
 decided by the argument. The call is defined, and may only abort early,
 not return. -/
-theorem chk_content_zero (ty : FunType) (log hist : List Event) (m : Mem) :
+theorem chk_content_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
     (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 0] m ∧
       (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort []) ∧
@@ -307,7 +307,7 @@ theorem chk_content_zero (ty : FunType) (log hist : List Event) (m : Mem) :
 check are separate. With `os` unknown and `flag` 1 the call may still
 abort late; with `flag` 0 it may not. When the size check fires
 (`os < n`), only an early abort is allowed, whatever `flag` is. -/
-theorem chk_snprintf_flag (ty : FunType) (log hist : List Event) :
+theorem chk_snprintf_flag (ty : Nat × FunType) (log hist : List Event) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
     (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 sizeUnknown, a64 64] hist (.abort [.write 16 65]) ∧
       ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 0, a64 sizeUnknown, a64 64] hist (.abort []) ∧
@@ -318,7 +318,7 @@ theorem chk_snprintf_flag (ty : FunType) (log hist : List Event) :
 
 /-- A nonzero `flag` may ask for further checks: `__printf_chk(1, fmt)`
 may abort, `__printf_chk(0, fmt)` behaves as `printf`. -/
-theorem chk_flag (ty : FunType) (log hist : List Event) :
+theorem chk_flag (ty : Nat × FunType) (log hist : List Event) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
     let k : ChkSpec := ⟨"printf", none, some 0⟩
     (c.chk k ty).allowed log [a32 1, a64 64] hist (.abort []) ∧

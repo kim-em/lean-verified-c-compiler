@@ -223,7 +223,9 @@ def chkProjEv : Event → Event
 def chkProjLog (log : List Event) : List Event := log.map chkProjEv
 
 /-- **The contract of a checking function**, from the contract `c` of the
-unchecked function and its prototype `ty`:
+unchecked function and its prototype `ty`, with the unit in whose tables
+it is read (`Contract.type`; GCC's prototypes have no composite or
+enumerated types, so any unit will do):
 
 * the units' precondition: the check fires (`FiresV`: the call is
   defined, and aborts, whatever the unchecked function would have
@@ -245,7 +247,7 @@ so that a contract that reads the call it answers finds it.
 With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
 the contract is the unchecked function's on `baseArgs` and the projected
 trace. -/
-def Contract.chk (c : Contract) (k : ChkSpec) (ty : FunType) : Contract where
+def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
   pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m
   allowed log args hist ev :=

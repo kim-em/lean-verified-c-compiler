@@ -830,7 +830,8 @@ or from the width of its bit-field. Nothing is stored.
   (`Step.callUB`).
 - **The contract shape** is `Contract.chk c k ty`, built from the contract
   `c` of the unchecked function (`memcpy`, ...), the description `k` of
-  the check (`chkSpec?`), and the prototype `ty`. `ChkSpec.baseArgs`
+  the check (`chkSpec?`), and the prototype `ty` with the unit whose
+  tables it is read in (`Contract.type`). `ChkSpec.baseArgs`
   gives the unchecked function's arguments: the call's arguments without
   `os`, and without `flag` for the formatted output functions.
 - **The check fires exactly when the object is too small.**
