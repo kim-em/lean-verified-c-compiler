@@ -76,7 +76,9 @@ private def initialised : String :=
 -- any order, so a read could precede the assignment: outside the slice
 -- (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
-#guard ids? range == some ["slice.range"]
+-- Refused for the temporary, and for the replicated read of it
+-- (`checkReplicated`).
+#guard ids? range == some ["slice.range", "slice.range"]
 #guard (elab? range).map (fun p => p.functions.any fun f =>
   f.body.any fun b => b.locals.any isRangeTemp) == some true
 -- A range without side effects is a store per element, with no temporary.
@@ -84,6 +86,26 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
 -- source name: not a range temporary.
 #guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
+-- A range whose value has no side effect but reads an object: one store
+-- per element, each evaluating the value, which the semantics may do on
+-- either side of another initialiser's side effect (GCC evaluates it
+-- once): outside the slice (`checkReplicated`), with or without such a
+-- side effect, in an array or in a member of its elements.
+#guard ids? "int f(void) { int i = 0; int a[3] = {[0 ... 1] = i, [2] = ++i}; return 1 / (a[0] == a[1]); }" ==
+  some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [1].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
+  some ["slice.range"]
+-- A value that reads nothing (a constant expression, an address) is in,
+-- as are the same object read by distinct initialisers, designators out
+-- of order, and a range with one element left after the overrides.
+#guard ids? "int f(void) { int a[3] = {[0 ... 1] = 2 * 3 + (int)sizeof(long), [2] = 1}; return a[0]; }" == some []
+#guard ids? "int f(void) { int x = 0; int *a[2] = {[0 ... 1] = &x}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
+#guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -488,6 +510,16 @@ theorem user_range_name_accepted :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
     [] := by
+  decide +kernel
+
+/-- `i`, read: a replicated range value. -/
+private def readI : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+
+theorem range_replicated_rejected :
+    (idsOf (checkStmt (at_ "t.c") (.init "a" #[.store #[.element 0] readI, .store #[.element 1] readI])).rejections,
+      idsOf (checkStmt (at_ "t.c") (.init "a" #[.store #[.element 0] i0, .store #[.element 1] i0])).rejections) =
+    (["slice.range"], []) := by
   decide +kernel
 
 theorem fun_align_rejected :

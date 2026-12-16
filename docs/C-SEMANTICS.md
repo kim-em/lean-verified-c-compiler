@@ -3452,8 +3452,8 @@ checked for compatibility (*Type compatibility*).
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators with side effects** (`[lo ... hi] = x`):
-  lean-c-frontend evaluates `x` once, into a block-scope temporary
+* **GNU range designators** (`[lo ... hi] = x`): when `x` has side
+  effects, lean-c-frontend evaluates it once, into a block-scope temporary
   `__range.N` that the first store of the range assigns and the later
   stores read. The semantics performs an initialiser's steps in any order
   (`Step.initStore`, 6.7.9p23), so it could read the temporary before
@@ -3461,7 +3461,19 @@ checked for compatibility (*Type compatibility*).
   have. Such an initialiser is outside the slice (the intake
   rejects any `__range.N` temporary, `slice.range`); a later slice can
   sequence the assigning store before the stores that read it. A range
-  whose value has no side effects is a store per element, in the slice.
+  whose value has no side effects is a store per element, each store
+  evaluating the same value expression again. Another initialiser's
+  side effect can then come between two of those evaluations: `int a[3]
+  = {[0 ... 1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's single
+  evaluation excludes, and `1 / (a[0] == a[1])` is then undefined only in
+  the semantics. The intake refuses such a declaration too
+  (`slice.range`, `Slice.checkReplicated`): two stores of one
+  initialiser whose values share a source position (the frontend's
+  replication of a range value; positions of distinct expressions
+  differ) are refused unless the value reads no object and has no side
+  effect (`Slice.Expr.readsNothing`: constants, addresses and operators
+  over them, so that every evaluation gives the same value). A
+  constant range value stays in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
