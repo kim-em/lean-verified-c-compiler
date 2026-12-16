@@ -12,7 +12,9 @@ hexadecimal offset per line), for `tests/emit/smoke.sh` (which runs `Smoke.run` 
 and the same for the unit after register allocation (`unit1a.s`,
 `unit1a.offsets`: `Regalloc.unit unit1` placed by `place`, as
 `compileUnit` emits it: registers whose lives do not overlap share a
-colour, and the colours are in callee-saved registers), which the smoke
+colour, the six heaviest colours of each function are in callee-saved
+registers and the rest in spill slots, so the run exercises both kinds
+of home), which the smoke
 test runs against the same expected output; and the unit with explicit
 register assignments (`regs.s`, `regs.offsets`: `Tests.regsUnit` under
 `Tests.regsAl`), which it runs from a foreign caller.
@@ -33,6 +35,11 @@ def regCount (f : Mx.Func) : Nat := (f.vregs.map (·.id)).eraseDups.length
 -- The public emitter (its assembly checker and `unitChecks`) accepts it.
 #guard (emit opts1 (Regalloc.unit unit1) place).toOption.isSome
 #guard ((Regalloc.unit unit1).funcs.map regCount).sum < (unit1.funcs.map regCount).sum
+-- Under `place` the allocated unit has homes of both kinds.
+#guard (Regalloc.unit unit1).funcs.any fun f => f.vregs.any fun r =>
+  match (place f).loc r with | .reg _ => true | .spill _ => false
+#guard (Regalloc.unit unit1).funcs.any fun f => f.vregs.any fun r =>
+  match (place f).loc r with | .reg _ => false | .spill _ => true
 
 def offsetsOf (e : Emitted) : List Nat :=
   match e.sections.find? (·.kind == .text) with

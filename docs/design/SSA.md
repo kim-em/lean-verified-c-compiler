@@ -635,9 +635,11 @@ totality would have to prove unreachable, which is the same proof again.
    as it stands. Ties are broken by colour, so the output is
    deterministic (PLAN.md, *Reproducibility*). As built (`place`,
    `Backend/X64/Place.lean`, PR 3): the loop depth is approximated
-   without a dominator tree, as the number of retreating edges in layout
-   order (an edge to a block at or before its source in `f.blocks`) whose
-   span of blocks contains the block, capped at 6; a function parameter
+   without a dominator tree, as the number of back edges of the
+   depth-first walk liveness uses (`Mx.blockOrder`; an edge to a block at
+   or before its source in reverse postorder, so storage order plays no
+   part) whose span in reverse postorder contains the block, capped at
+   6, computed in one sweep over the spans' endpoints; a function parameter
    counts once; the spill slots are numbered by rank after the
    registers, so the frame has one slot per spilled colour. The weight
    only orders the colours, so the approximation costs registers, never

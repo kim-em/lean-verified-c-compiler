@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Backend.X64.Alloc
+import VerifiedCC.Backend.X64.Mx.Live
 import Std.Data.HashMap
 
 /-!
@@ -19,9 +19,13 @@ only `allocatable` (`place_valid`, SSA.md's A5), whatever the ranking.
 **Spill weight.** Each mention of a colour (a function parameter, or a
 block's parameter, instruction operand or terminator operand) adds
 `8 ^ d`, where `d` approximates the loop depth of its block: the number
-of retreating edges in layout order (an edge to a block at or before its
-source in `f.blocks`) whose span of blocks contains it, capped at
-`maxDepth`. The function's parameters count once. Ties are broken by the
+of back edges whose span contains it, capped at `maxDepth`. The back
+edges are those of the depth-first walk liveness uses (`Mx.blockOrder`):
+an edge to a block at or before its source in reverse postorder, so the
+blocks' storage order plays no part. A back edge's span is the blocks
+from its target to its source in reverse postorder; this contains the
+loop's blocks of a reducible loop whose body is contiguous in that order,
+and may also contain blocks outside it. The function's parameters count once. Ties are broken by the
 colour, so the ranking is deterministic (PLAN.md, *Reproducibility*).
 The weight only orders the colours; no proof depends on it.
 -/
@@ -36,17 +40,26 @@ open Mx
 def maxDepth : Nat := 6
 
 /-- The approximate loop depth of each block of `f`, in `f.blocks` order:
-the number of retreating edges (in layout order) whose span contains the
-block, capped at `maxDepth`. -/
+the number of back edges (in reverse postorder) whose span contains the
+block, capped at `maxDepth`. Linear in the blocks and edges: each back
+edge adds one at its span's start and removes it after its end, and a
+running sum gives each position's count. -/
 def depths (f : Func) : List Nat :=
-  let idx : List (IR.Label × Nat) := f.blocks.zipIdx.map fun q => (q.1.1, q.2)
-  let back : List (Nat × Nat) := f.blocks.zipIdx.flatMap fun q =>
-    (q.1.2.term.edges.map (·.target)).filterMap fun l =>
-      match idx.lookup l with
-      | some t => if t ≤ q.2 then some (t, q.2) else none
-      | none => none
-  (List.range f.blocks.length).map fun p =>
-    min maxDepth (back.countP fun e => decide (e.1 ≤ p ∧ p ≤ e.2))
+  let rpo := (blockOrder f f.index f.index_mem).reverse
+  let pos : Std.HashMap IR.Label Nat :=
+    rpo.zipIdx.foldl (fun m q => if m.contains q.1 then m else m.insert q.1 q.2) ∅
+  let diff : Array Int := f.blocks.foldl (fun d lb =>
+    match pos[lb.1]? with
+    | none => d
+    | some s => lb.2.term.edges.foldl (fun d e =>
+        match pos[e.target]? with
+        | some t => if t ≤ s then (d.modify t (· + 1)).modify (s + 1) (· - 1) else d
+        | none => d) d) (Array.replicate (rpo.length + 1) 0)
+  let cnt : Array Nat :=
+    (diff.foldl (fun (acc : Array Nat × Int) x => (acc.1.push (acc.2 + x).toNat, acc.2 + x)) (#[], 0)).1
+  f.blocks.map fun lb => match pos[lb.1]? with
+    | some p => min maxDepth (cnt.getD p 0)
+    | none => 0
 
 /-- Add `w` to the weight of `v`'s colour. -/
 def bump (m : Std.HashMap Nat Nat) (w : Nat) (v : VReg) : Std.HashMap Nat Nat :=
@@ -155,8 +168,9 @@ end Place
 /-- **The placement** of a renamed function's colours (module docstring). -/
 def place (f : Mx.Func) : Assignment :=
   let rs := Place.ranks f
+  let n := rs.length
   let rm := Place.rankMap rs
-  ⟨fun v => Place.locOf rs.length rm[v.id]? v.id⟩
+  ⟨fun v => Place.locOf n rm[v.id]? v.id⟩
 
 /-- **A5**: the placement is valid for every function. -/
 theorem place_valid (f : Mx.Func) : (place f).Valid f where

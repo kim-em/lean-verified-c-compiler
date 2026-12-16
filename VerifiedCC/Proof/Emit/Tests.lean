@@ -571,4 +571,36 @@ def emittedRegs := emitUnit regsOpts regsUnit regsAl
 #guard (Frame.ofFunc regsInner (regsAl regsInner)).saves.map (·.1) == [.rbx, .r12]
 #guard (Frame.ofFunc regsOuter (regsAl regsOuter)).saves.map (·.1) == [.rbx, .r12, .r13]
 
+/-! ## Placement: which colours get registers
+
+`placeFn` has nine colours, more than the six allocatable registers.
+The entry defines `v1`…`v8` from the parameter `v0` and jumps to block
+2, stored last, which jumps back to block 1, stored between them, a
+self-loop. In storage order the edge from 2 to 1 is retreating, but in
+reverse postorder (0, 2, 1) only the self-loop is a back edge, so block 1
+alone has depth 1 (`Place.depths`). The weights: `v8` is 1 + 2·8 = 17
+(its definition, and two mentions in the loop), `v0` 1 + 8 = 9 (the
+parameter, and eight uses), `v7` 1 + 3 = 4 (block 2 mentions it three
+times at depth 0), and `v1`…`v6` 1 each. So `v8`, `v0`, `v7` take the
+first three registers in that order (with block 2 at depth 1, `v7` would
+weigh 25 and come before `v0`), the tie among `v1`…`v6` goes to the lower
+ids, `v1`…`v3` taking the remaining registers, and `v4`…`v6` spill in
+rank order. -/
+
+def placeFn : Mx.Func where
+  name := { name := "placeFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1), .alu .add .b64 (v 2) (v 0) (.imm 2), .alu .add .b64 (v 3) (v 0) (.imm 3), .alu .add .b64 (v 4) (v 0) (.imm 4),
+        .alu .add .b64 (v 5) (v 0) (.imm 5), .alu .add .b64 (v 6) (v 0) (.imm 6), .alu .add .b64 (v 7) (v 0) (.imm 7), .alu .add .b64 (v 8) (v 0) (.imm 8)], term := .jmp ⟨2, []⟩ }),
+    (1, { params := [], body := [.alu .add .b64 (v 8) (v 8) (.imm 1)], term := .jmp ⟨1, []⟩ }),
+    (2, { params := [], body := [.alu .add .b64 (v 7) (v 7) (.reg (v 7))], term := .jmp ⟨1, []⟩ })]
+
+#guard Place.depths placeFn == [0, 1, 0]
+#guard (List.range 9).map (fun k => (place placeFn).loc (v k)) ==
+  [.reg .rbp, .reg .r13, .reg .r14, .reg .r15, .spill 0, .spill 1, .spill 2, .reg .r12, .reg .rbx]
+
 end VerifiedCC.Proof.Emit.Tests

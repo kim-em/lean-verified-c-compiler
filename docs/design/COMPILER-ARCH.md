@@ -526,11 +526,16 @@ the target of its simulation).
   []) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` for every valid
   assignment; `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
-  `Assignment.Valid (place m f)` (`place_valid`).
-* **Totality.** `Emit.total` *(to prove)*: `Mx.Ok m → ∃ o', emit o m
-  al = .ok o'` for every assignment `al` (the pipeline uses `place` on
-  the allocated unit), through `emit_check` (the asm library's checker
-  accepts every emitted program).
+  `Assignment.Valid (place f)` (`place_valid`).
+* **Totality.** `Emit.total'` (Proof/Emit/TotalText.lean): from the
+  checker's specification on emission's fragment (`CheckSpec`),
+  `Mx.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections =
+  true → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
+  pipeline uses `place` on the allocated unit). `Mx.Ok` alone is not
+  enough: `unitChecks` refuses, whatever the assignment, a unit that
+  emission's call sequences cannot carry, such as a function with seven
+  parameters. `Main.total_intake` discharges these premises for the
+  compiler's own pipeline.
 
 ### 3.6 Output, linking and the linked-image check (lane F)
 
