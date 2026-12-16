@@ -1358,6 +1358,16 @@ theorem qIsVoidPtr_of {q : QualType} (h : Slice.isVoidPtrTy q = true) : Typed.qI
     simpa [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty, QualType.quals] using h
   · cases h
 
+theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true) : Typed.qIsVoidPtr q = true := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold Slice.isPlainVoidPtrTy at h
+  split at h
+  · rename_i heq
+    cases heq
+    simp only [Bool.and_eq_true] at h
+    simpa [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty, QualType.quals] using h.1
+  · cases h
+
 /-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
 pointer of the slice converted to `void *` or `const void *`. -/
 theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true)
@@ -1448,7 +1458,7 @@ theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : B
       have hss := memcpy_ptr hs' (hwa s (by simp)) (hcargs s (by simp)) (hrefs s (by simp)) (ihm s (by simp))
       have hnn := memcpy_size hS (ite_ok hl) (hwa n (by simp))
       simp only [Typed.expr, Typed.node', Bool.and_eq_true]
-      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok hl⟩, qIsVoidPtr_of (ite_ok hvp)⟩
+      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok hl⟩, qIsVoidPtr_of_plain (ite_ok hvp)⟩
     · simp [checkNode, reject_ne] at hn
 
 /-- A builtin whose value is discarded: `__builtin_memcpy`

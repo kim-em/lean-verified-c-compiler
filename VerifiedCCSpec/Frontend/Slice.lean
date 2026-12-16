@@ -499,6 +499,12 @@ def isVoidPtrTy : QualType → Bool
   | .mk (.pointer (.mk .void _ _)) q _ => q.isNone
   | _ => false
 
+/-- `void *`, with no qualifier on the pointer or on `void`: the type of
+`__builtin_memcpy` (C17 7.24.2.1p1). -/
+def isPlainVoidPtrTy : QualType → Bool
+  | .mk (.pointer (.mk .void pq _)) q _ => q.isNone && pq.isNone
+  | _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. A string literal is reported as such also
 under its decay. -/
@@ -620,11 +626,11 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
-  -- Its own type is an unqualified pointer to `void` (issue #28: the judgement
-  -- admits a qualified one, which the frontend never gives it).
+  -- Its own type is `void *` (issue #28: the judgement admits a
+  -- qualified pointer, or `const void *`, which the frontend never gives it).
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
-    (if isVoidPtrTy ty then ok else
-      reject "slice.expr" loc "a __builtin_memcpy whose type is not an unqualified pointer to void") ++
+    (if isPlainVoidPtrTy ty then ok else
+      reject "slice.expr" loc "a __builtin_memcpy whose type is not 'void *'") ++
     checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
       (if (memcpyLen? n).isSome then ok else
         reject "slice.expr" loc

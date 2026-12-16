@@ -286,12 +286,33 @@ theorem memcpy_size_const_type :
       [some 16, none, none, none] := by
   decide +kernel
 
-/-- `__builtin_memcpy` has an unqualified `void *` type (issue #28: the
-judgement admits a qualified one, `Typed` does not). -/
+/-- `__builtin_memcpy` has type `void *` (issue #28: the judgement
+admits a qualified pointer, `Typed` does not; and `const void *`, which
+C17 7.24.2.1p1 does not). -/
 theorem memcpy_type_unqualified :
-    idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])) =
-      ["slice.expr"] := by
+    [idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0]
+        (.mk (.pointer (.mk .void { const := true } none)) {} none))]))] =
+      [["slice.expr"], ["slice.expr"]] := by
   decide +kernel
+
+/-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def ids23? (src : String) : Option (List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull { std := .c23, gnu := true } "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- A C23 enumeration with a fixed underlying type gives its constants
+-- the enumerated type (C23, *Enumeration specifiers*), so a size `N` of it reaches the
+-- restriction from source, whatever the underlying type; a C17
+-- enumeration constant has type `int` (C17 6.7.2.2p3), and is in.
+#guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
