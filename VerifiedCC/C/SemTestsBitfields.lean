@@ -1094,9 +1094,10 @@ to the same bit-field conflict; accesses to two bit-fields, even of one
 byte or one memory location (3.14), do not; a write to a byte holding a
 bit-field (a character store) conflicts with an access to it. -/
 
-/-- A character store to byte `j` of block 0, and a character read. -/
-def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false⟩
-def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false⟩
+/-- A character store to byte `j` of block 0, and a character read,
+through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
+def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true⟩
+def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
