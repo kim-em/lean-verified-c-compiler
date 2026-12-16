@@ -676,10 +676,12 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
       ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
 
 /-- A return or parameter type `t` of a function definition, read in
-the table `cs`, is complete if it is a structure or union (C17 6.9.1p3,
-6.7.6.3p4; a pointer to an incomplete one is complete). -/
-def byValComplete (cs : Array Composite) : CType → Bool
+the composite and enumeration tables `cs` and `es`, is complete if it is
+a structure, union or enumerated type (C17 6.9.1p3, 6.7.6.3p4; a pointer
+to an incomplete one is complete, and so is `void` as a result). -/
+def byValComplete (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
   | .composite c => (compSize cs c).isSome
+  | .enum e => es[e]?.any (·.complete)
   | _ => true
 
 /-- The call from unit `u` through `fty` of the environment's function
@@ -695,8 +697,8 @@ chooses (a model choice). Each unit's declaration is compared with `t`
 across the two tables (`Linked.CompatTy d.1 h`), as two units'
 declarations are (6.2.7p1): `struct S` may have different entries in
 different units. A contract that gives the type gives its home too, so
-the call cannot read it in another table. A structure or union that a
-definition returns or takes by value is complete in its home's table
+the call cannot read it in another table. A structure, union or enumerated
+type that a definition returns or takes by value is complete in its home's table
 (C17 6.9.1p3, 6.7.6.3p4; `byValComplete`): with a home that only
 declares `struct S`, `int f(struct S)` is no definition.
 Compatibility is not transitive, so the call is not checked against the declarations: `int f(int (*)[]) { ... }` declared as
@@ -712,7 +714,7 @@ of `sym` is checked against the same one (`ExtDefAgrees`, `Mem.extDefs`,
 recorded by `CallStep.external`). -/
 def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   h < L.units.length ∧ t.prototyped = true ∧
-    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) q.ty) ∧
+    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧
     (∀ h' t', (E.contract sym).type = some (h', t') → h = h' ∧ t = t' ∧ knr = (E.contract sym).knr) ∧
     (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))
 

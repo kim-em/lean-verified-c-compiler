@@ -2753,12 +2753,16 @@ A call node whose operands are all evaluated is either:
   gives its home too, `Contract.type`, so a call cannot read a known
   type in another table: `ext_contract_home`), and `Mem.extDefs`
   records it with `t`, so later calls read `t` in the same tables
-  (`ext_call_records`). A structure or union type that `t` returns or
-  takes by value is complete in the home's tables (`byValComplete`; C17
-  6.9.1p3, 6.7.6.3p4; a `void` result and pointers to incomplete types
-  are allowed): with a home that only declares `struct fwd`, neither
-  `int f(struct fwd)` nor `struct fwd f(void)` is a definition
-  (`ext_def_incomplete_param`, `ext_def_incomplete_ret`). Each declaration is compared
+  (`ext_call_records`). A structure, union or enumerated type that `t`
+  returns or takes by value is complete in the home's tables
+  (`byValComplete`; C17 6.9.1p3, 6.7.6.3p4; a `void` result and
+  pointers to incomplete types are allowed): with a home that only
+  declares `struct fwd`, neither `int f(struct fwd)` nor `struct fwd
+  f(void)` is a definition (`ext_def_incomplete_param`,
+  `ext_def_incomplete_ret`), nor, with a home that only declares `enum
+  e` (a GNU forward declaration), `enum e f(void)`
+  (`ext_def_incomplete_enum`). A call from a unit other than the home
+  is ready (`CallReady`) as from the home (`ext_cross_unit_ready`). Each declaration is compared
   with `t` across its unit's tables and the home's
   (`Linked.CompatTy d.1 h`), as the declarations of two units are
   (6.2.7p1), and the call is checked against `t` across the caller's
@@ -5750,6 +5754,13 @@ checked for compatibility (*Type compatibility*).
   give the environment a table of its own; it is refused as an obscure
   corner (two incompatible complete
   `struct S` in one program, passed to one external function).
+  Borrowing a unit's tables also borrows its type identities: within
+  one unit, `Linked.CompatTy` relates an entry only to itself. So in a
+  single unit declaring `void f(struct S *)` with a file-scope `struct
+  S`, a call through a cast to a pointer to a function taking a
+  block-scope `struct S` with the same tag and members is undefined,
+  where a definition in another translation unit may be compatible with
+  both (6.2.7p1).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

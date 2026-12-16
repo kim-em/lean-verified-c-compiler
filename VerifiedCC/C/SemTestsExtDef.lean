@@ -41,7 +41,11 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
   (`ext_contract_home`).
 * `int f(struct fwd)` and `struct fwd f(void)` with a home that only
   declares `struct fwd` are no definitions (C17 6.7.6.3p4, 6.9.1p3;
-  `ext_def_incomplete_param`, `ext_def_incomplete_ret`).
+  `ext_def_incomplete_param`, `ext_def_incomplete_ret`), nor is `enum e
+  f(void)` with a home whose `enum e` is incomplete
+  (`ext_def_incomplete_enum`).
+* A call from a unit other than the home is ready (`CallReady`) as from
+  the home (`ext_cross_unit_ready`).
 -/
 
 namespace VerifiedCC.C.SemTestsExtDef
@@ -85,15 +89,12 @@ theorem ls_compat {u₁ u₂ a b : Nat} (h₁ : (LS.comps u₁)[a]? = some ptCom
       exact ⟨ptComp, ptComp, h₁, h₂, hm⟩,
     fun hu x y hr => by simp only [Bool.and_eq_true, beq_iff_eq] at hr; obtain ⟨rfl, rfl⟩ := hr; exact hid hu, h⟩
 
-/-- **One definition matches declarations of two units** whose tables
-give `struct pt` different entries (C17 6.2.7p1: compatibility across
-units is member by member, not by entry): `void send(struct pt)` read in
-unit 0's table (home 0), and the call `send(s)` from unit 1, whose
-`struct pt` is its entry 1. -/
-theorem ext_def_struct_two_units (bs : List AByte) :
-    ExtCallOK LS EnvSpec.any Mem.empty 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
+/-- The call from unit 1 is defined in any memory that agrees with the
+definition (home 0). -/
+theorem ext_send_from_1 (m : Mem) (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) (bs : List AByte) :
+    ExtCallOK LS EnvSpec.any m 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
-    fun d hd => by simp [Mem.empty] at hd, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
+    hm, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
     fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
   rw [ls_decls] at hd
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
@@ -101,19 +102,37 @@ theorem ext_def_struct_two_units (bs : List AByte) :
   · exact ls_compat (a := 0) (b := 0) rfl rfl (fun _ => rfl) (by decide) _ _ (by decide)
   · exact ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide)
 
+/-- **One definition matches declarations of two units** whose tables
+give `struct pt` different entries (C17 6.2.7p1: compatibility across
+units is member by member, not by entry): `void send(struct pt)` read in
+unit 0's table (home 0), and the call `send(s)` from unit 1, whose
+`struct pt` is its entry 1. -/
+theorem ext_def_struct_two_units (bs : List AByte) :
+    ExtCallOK LS EnvSpec.any Mem.empty 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false :=
+  ext_send_from_1 _ (fun d hd => by simp [Mem.empty] at hd) bs
+
 /-- **The bound definition serves every unit**: after a call from unit 0
 fixed `void send(struct pt)` with home 0, the same call from unit 1 is
 still defined (`ExtDefAgrees`: the record is not tied to the caller). -/
 theorem ext_def_struct_after_bind (bs : List AByte) :
-    ExtCallOK LS EnvSpec.any (Mem.empty.bindExt "send" 0 (sendTy 0) false) 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
-  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
-    fun d hd => by simp [Mem.bindExt] at hd; exact hd.symm, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
-    fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
-  rw [ls_decls] at hd
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
-  rcases hd with rfl | rfl
-  · exact ls_compat (a := 0) (b := 0) rfl rfl (fun _ => rfl) (by decide) _ _ (by decide)
-  · exact ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide)
+    ExtCallOK LS EnvSpec.any (Mem.empty.bindExt "send" 0 (sendTy 0) false) 1 "send" (sendTy 1) [.composite 1]
+      [.agg bs] 0 (sendTy 0) false :=
+  ext_send_from_1 _ (fun d hd => by simp [Mem.bindExt] at hd; exact hd.symm) bs
+
+/-- **A call from a unit other than the home is ready** (`CallReady`, the
+condition under which `Step.callUB` may make a call with an argument of
+unknown layout undefined, or exempt it): unit 1's `send(s)`, with the
+definition's home 0, whatever the memory and operands that resolve the
+callee to the environment's `send`. -/
+theorem ext_cross_unit_ready (log : List Event) (m : Mem) (args : Array Expr) (kids : List RExpr) (p : Ptr)
+    (bs : List AByte) (fps : List Footprint) (b : BlockId) (blk : Block)
+    (hv : valsOf kids = some ([.ptr p, .agg bs], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (hk : blk.kind = .function none "send")
+    (hpass : Passable m (.agg bs)) (hargs : args.toList.map (·.ty.ty) = [.composite 1])
+    (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) :
+    CallReady LS EnvSpec.any log 1 m args (sendTy 1) kids :=
+  ⟨p, [.agg bs], fps, b, blk, hv, hnc, hn, hb, hal, fun v hv => by simp only [List.mem_singleton] at hv; subst hv; exact ⟨(fun h => by cases h), hpass⟩,
+    .inl ⟨"send", 0, sendTy 0, false, hk, hargs ▸ ext_send_from_1 m hm bs, trivial⟩⟩
 
 /-- Within one unit, an entry is compatible only with itself. -/
 theorem compat_self_comp {L : Linked} {u a b : Nat} (h : L.CompatTy u u (.composite a) (.composite b)) : a = b := by
@@ -308,6 +327,18 @@ theorem ext_def_incomplete_param (knr : Bool) :
 6.9.1p3): `struct fwd f(void)`, with the same home, is no definition. -/
 theorem ext_def_incomplete_ret (knr : Bool) :
     ¬ ExtDefOK LI EnvSpec.any "f" 0 (.mk (.mk (.composite 0) {} none) [] false true) knr :=
+  fun ⟨_, _, hc, _⟩ => absurd hc (by decide)
+
+/-- `enum e f(void);` in a unit whose only `enum e` is a GNU forward
+declaration (incomplete). -/
+def unitIE : Program := { unitB0 with composites := #[], enums := #[{ enumAB with enumerators := #[], complete := false }] }
+
+def LIE : Linked := { target := T, units := [unitIE] }
+
+/-- **A definition's enumerated result is complete in its home's table**
+(C17 6.9.1p3): `enum e f(void)` with that home is no definition. -/
+theorem ext_def_incomplete_enum (knr : Bool) :
+    ¬ ExtDefOK LIE EnvSpec.any "f" 0 (.mk (.mk (.enum 0) {} none) [] false true) knr :=
   fun ⟨_, _, hc, _⟩ => absurd hc (by decide)
 
 /-- Compared in unit 1's own table instead, the same definition would
