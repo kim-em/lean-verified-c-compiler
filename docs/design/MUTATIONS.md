@@ -2892,6 +2892,8 @@ not look at other declarations).
 | `la-null-fun-decay` | C/LinkAttrs | nullInitOK: a weak function's decay is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_fun_decay_typed_ok` | not measured |
 | `la-inline-noreturn` | C/LinkAttrs | ResolveOK.inlineNoreturn: an inline-only definition may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_refused` | not measured |
 | `la-inline-noreturn-alias` | C/LinkAttrs | ResolveOK.inlineNoreturn: the alias target of an inline-only definition's function may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_alias_refused` | not measured |
+| `la-inline-noreturn-sibling` | C/LinkAttrs | ResolveOK.inlineNoreturn: another alias of an inline-only definition's alias target may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_sibling_refused` | not measured |
+| `la-null-addr-deref` | C/LinkAttrs | nullInitOK: &* of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-conv-ptr` | C/LinkAttrs | nullInitOK: a pointer-to-pointer conversion of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-conv-cast` | C/LinkAttrs | nullInitOK: a same-type cast of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-section-merge` | C/LinkAttrs | sectionOK: an object may be placed in a mergeable .rodata.str or .rodata.cst section | C/SemTestsLinkAttrs `section_names` | not measured |

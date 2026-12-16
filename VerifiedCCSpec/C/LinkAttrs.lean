@@ -364,15 +364,17 @@ def inlineUsable (P : Program) (f : String) : Bool :=
 
 /-- A scalar of a typed static initialiser that may refer to a null
 symbol: `&w`, the decay of an undefined weak function or array
-(`nullArr`), or a conversion of one of those to a pointer type
+(`nullArr`), a conversion of one of those to a pointer type
 (`(int *)&w`, the frontend's same-type `.cast`; `void *q = &w`,
-`pointerToPointer`), which keeps the null pointer (6.3.2.3p4). -/
+`pointerToPointer`), which keeps the null pointer (6.3.2.3p4), or `&*`
+of one of those (`&*&w`, which is `&w`, 6.5.3.2p3). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
   | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
   | .mk (.conv .arrayDecay e _ _) _ _ _ => nullArr r e
   | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullInitOK r p
   | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => nullInitOK r p
   | _ => false
 
 /-- The references' rewriting of unit `u`. -/
@@ -759,9 +761,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
   /-- No unit declares an inline-only definition's function `_Noreturn`:
   not the definition itself, no declaration of its external symbol (of
-  `f`'s linkage), and no declaration of the alias target that `f`
-  resolves to (`aliasOf?`; of any linkage, conservatively, since the
-  target may be `static` in its unit). The copy is an alternative
+  `f`'s linkage), no external declaration that resolution makes the same
+  function (`aliasOf?`: an alias of the same target, or an alias of
+  `f`), and no declaration of the alias target that `f` resolves to (of
+  any linkage, conservatively, since the target may be `static` in its
+  unit). The copy is an alternative
   definition of that function (6.7.4p7) under a fresh internal symbol,
   which no `_Noreturn` declaration names, so a call of it that returns
   would resume the caller (`Step.retInternal`) where 6.7.4p8 makes the
@@ -769,7 +773,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   `_Noreturn` declaration of the function called). -/
   inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
     ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList,
-      ((g.symbol = f.symbol ∧ g.linkage = f.linkage) ∨ L.aliasOf? LE f.symbol = some g.symbol) → g.noreturn = false
+      ((g.symbol = f.symbol ∧ g.linkage = f.linkage) ∨
+        (g.linkage = .external ∧ (L.aliasOf? LE g.symbol).getD g.symbol = (L.aliasOf? LE f.symbol).getD f.symbol) ∨
+        L.aliasOf? LE f.symbol = some g.symbol) → g.noreturn = false
   /-- An inline-only definition that its unit calls directly (only such a
   call may use the copy, `directlyCalled`) has an external
   definition in the units that prevails over the environment: the copy is

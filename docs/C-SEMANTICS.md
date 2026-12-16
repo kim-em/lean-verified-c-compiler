@@ -4587,10 +4587,16 @@ meets.
   zero bytes (`mapItem`). A declaration that makes the symbol weak
   only after a use of it (`extern int w; ... &w ...; extern int w
   __attribute__((weak));`) is an error for GCC ("declared weak after
-  being used"); the frontend records the attribute on the merged
-  declaration, which `ResolveOK.weakRefs` accepts, so the semantics gives
-  such a program the weak meaning (**extension**; the order of the
-  declarations is not in the AST). So `&w` is a null pointer
+  being used") only when it has already relied on the address being
+  non-null: `int f(void) { return &w != 0; }` before the weak
+  declaration is refused, which GCC folds to 1, but `int *p = &w;`
+  before it links, and `p` is null when `w` is undefined (GCC 11). The
+  frontend records the attribute on the merged declaration, which
+  `ResolveOK.weakRefs` accepts, so the semantics gives every such
+  program the weak meaning: GCC's in the second case, an **extension** in
+  the first. The AST keeps the order of the declarations
+  (`declLocs`) but not which of them supplied `weak`, so the two cases
+  cannot be told apart. So `&w` is a null pointer
   (C17 6.5.3.2p3: `&*E` is `E`), and `if (&w)` takes the false branch
   (`weak_null_addr_false`). `int *p = &w;` resolves, starts, and `p`
   loads as the null pointer (`weak_p_starts_null`). Reading `w`, or calling it, is undefined
@@ -4604,12 +4610,16 @@ meets.
   entity; `weak_null_offset_refused`). For the same reason a typed
   initialiser's scalar may refer to a null symbol only as `&w` itself,
   as the decay of the weak array or function (`int (*p)(void) = f;`),
-  or as a pointer conversion of one of those (`int *p = (int *)&w;`,
+  as a pointer conversion of one of those (`int *p = (int *)&w;`,
   whose same-type cast the frontend gives as `.cast`, `Conv.castPtr`;
   `void *q = &w;`, `pointerToPointer`), which keeps the null pointer
-  (6.3.2.3p4) (`ResolveOK.nullTyped`, `nullInitOK`; `null_typed_refused`,
-  `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
-  `frontend_weak_null`). `int *p = ((int *)&w) + 0;`, arithmetic on
+  (6.3.2.3p4), or as `&*` of one of those (`int *p = &*&w;`, which is
+  `&w`, 6.5.3.2p3) (`ResolveOK.nullTyped`, `nullInitOK`;
+  `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
+  `frontend_weak_null`). The startup memory comes from the flattened
+  initialiser, the same `.addr "w" 0` for each of these, which boots
+  as eight zero bytes (`weak_p_starts_null`); the typed form only has
+  to evaluate without undefined behaviour (`InitExprsOK`). `int *p = ((int *)&w) + 0;`, arithmetic on
   the null pointer, is refused (**model restriction**: GCC folds it to
   the null address). `_Bool b = &w;` with `w` already declared
   weak and undefined in the unit is no constant initialiser for GCC or
@@ -4952,7 +4962,9 @@ An external function declared `inline` without a definition in its unit
 violates 6.7.4p7, which the frontend diagnoses except in a system
 header. There, as GCC does, it is an ordinary declaration: a call of it
 calls the external definition (**extension**, GCC's behaviour; no rule
-of `ResolveOK` looks at `isInline` on a declaration).
+of `ResolveOK` looks at `isInline` on a declaration, except that a
+referenced weak one is refused, `ResolveOK.weakInline`,
+`weak_inline_decl_refused`).
 
 An inline-only *definition* with an assembler name, on the other hand, is
 refused (`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
@@ -4972,7 +4984,11 @@ as the target of the alias that defines it (`int sq(void)
 __attribute__((alias("g")))` with `_Noreturn int g(void)`; the target's
 declarations of any linkage count, conservatively)
 (`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`,
-`inline_noreturn_other_refused`, `inline_noreturn_alias_refused`): the
+`inline_noreturn_other_refused`, `inline_noreturn_alias_refused`), and so
+is one whose function another alias of the same target declares
+`_Noreturn` (`int sq(void)` and `_Noreturn int g(void)`, both aliases of
+`t`, which resolution makes one function `t`;
+`inline_noreturn_sibling_refused`): the
 copy is an alternative definition of that function (6.7.4p7) under a
 fresh internal symbol, which no `_Noreturn` declaration names. A
 return from a `_Noreturn` function is undefined in the semantics
@@ -5053,8 +5069,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
-| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, or a pointer conversion of one of them | `nullTyped` | `null_typed_refused` |
-| an inline-only definition declared `_Noreturn`, or whose function (or that function's alias target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, a pointer conversion of one of them, or `&*` of one of them | `nullTyped` | `null_typed_refused` |
+| an inline-only definition declared `_Noreturn`, or whose function (directly, through its alias target, or through another alias of that target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused` |
 | a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |

@@ -66,7 +66,7 @@ reject their mutations. The frontend-parsed tests are in
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
-  `inline_noreturn_alias_refused`, `inline_unused_not_kept`,
+  `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -625,14 +625,17 @@ theorem weak_fun_decay_typed_ok :
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
   decide
 
-/-- `int *p = (int *)&w;` and `void *q = &w;` for an undefined weak `w`:
-a conversion to a pointer type keeps the null pointer (6.3.2.3p4), so
-both are allowed (`nullInitOK`), as `&w` is. -/
+/-- `int *p = (int *)&w;`, `void *q = &w;` and `int *r = &*&w;` for an
+undefined weak `w`: a conversion to a pointer type keeps the null
+pointer (6.3.2.3p4), and `&*E` is `E` (6.5.3.2p3), so all three are
+allowed (`nullInitOK`), as `&w` is. -/
 theorem weak_conv_typed_ok :
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
       (.mk (.conv .pointerToPointer addrW false false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
-      = true := by
+      = true ∧
+    nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
+      (.mk (.addrOf (.mk (.deref addrW false) intTy .lvalue default)) ptrTy .rvalue default) = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1575,11 +1578,11 @@ theorem inline_noreturn_other_refused :
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
     (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self (.inl ⟨rfl, rfl⟩)) (by decide)
 
-/-- `int sq(void) __attribute__((alias("g")));` with `_Noreturn int g(void)`
-in unit 1, against unit 0's inline-only `sq`. -/
+/-- `int sq(void) __attribute__((alias("g")));` with `static _Noreturn int
+g(void)` in unit 1, against unit 0's inline-only `sq`. -/
 def UAliasNoret : Program :=
   unitOf #[] #[{ fd "sq" .external .external none with type := mainTy, attrs := { aliasOf := some "g" } },
-    { sqExt with symbol := "g", name := "g", noreturn := true }]
+    { sqExt with symbol := "g", name := "g", linkage := .internal, noreturn := true }]
 
 /-- **An inline-only definition whose external function is an alias of a
 `_Noreturn` function is refused**: resolution makes `sq` the target `g`,
@@ -1589,7 +1592,24 @@ theorem inline_noreturn_alias_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
     (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
-    (.inr (of_decide_eq_true rfl))) (by decide)
+    (.inr (.inr (of_decide_eq_true rfl)))) (by decide)
+
+/-- `int sq(void)` and `_Noreturn int g(void)`, both aliases of
+`int t(void) { return 4; }` in unit 1, against unit 0's inline-only `sq`. -/
+def USibNoret : Program :=
+  unitOf #[] #[{ fd "sq" .external .external none with type := mainTy, attrs := { aliasOf := some "t" } },
+    { fd "g" .external .external none with type := mainTy, attrs := { aliasOf := some "t" }, noreturn := true },
+    { sqExt with symbol := "t", name := "t" }]
+
+/-- **An inline-only definition whose function a sibling alias declares
+`_Noreturn` is refused**: resolution makes `sq` and `g` both `t`, which
+`Linked.NoreturnFn` then makes `_Noreturn`, unlike the copy. -/
+theorem inline_noreturn_sibling_refused :
+    ¬ ∃ ch, (LOf [U0, USibNoret]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    (.inr (.inl ⟨rfl, of_decide_eq_true rfl⟩))) (by decide)
 
 /-- `int c __attribute__((section("my_sec")));` and an object named
 `__start_my_sec` by an assembler name, `static` or not. -/
