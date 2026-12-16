@@ -339,6 +339,9 @@ theorem setAt_pres (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Pres 
   · next blk hb => exact pres_update (blk := blk) (blk' := setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   · exact Pres.refl m
 
+theorem setLive_pres (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Pres m (m.setLive b off x) :=
+  pres_of_blocks rfl rfl rfl
+
 theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
     (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
   cases h with

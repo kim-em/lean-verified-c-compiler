@@ -210,10 +210,18 @@ structure Mem where
   and its type against the argument's (C11 7.16.1.1p2). The bytes of the
   argument are in the block itself. -/
   vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType × Nat × BlockId × Nat)
+  /-- The `va_list` structures that a `va_start` or `va_copy` initialised
+  and no `va_end` has ended since: the one at offset `off` of block `b`.
+  C makes that state abstract: after `ap` is passed to a function that
+  applies `va_arg` to it, the caller's `ap` is indeterminate and is to be
+  passed to `va_end` (C11 7.16p3), whatever its bytes then hold. So
+  `va_end` asks this record, or a structure that reads as a `va_list`
+  (`Red.vaEnd`); nothing else reads it. -/
+  vaLive : BlockId → Nat → Bool
 
 namespace Mem
 
-def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0, vaSlots := fun _ _ => none }
+def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }

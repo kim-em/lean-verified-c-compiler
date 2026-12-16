@@ -112,11 +112,11 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
-  | vaStart => exact objPos_setAt (objPos_commit hp _ _) _ _ _
-  | vaEnd hg => exact objPos_setAt (objPos_vaListGet hg hp) _ _ _
-  | vaCopy _ hg => exact objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _
+  | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
+  | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
+  | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_vaListGet hg hp)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _)) _ _ _
   | _ => exact hp
 
 theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by

@@ -235,12 +235,14 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
-  | vaStart => exact (funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)
-  | vaEnd hg => exact (funBack_vaListGet hg).trans (funBack_setAt _ _ _ _)
-  | vaCopy _ hg => exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _))
+  | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
+  | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
+  | vaCopy _ hg =>
+    exact (funBack_vaListGet hg).trans (((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl))
   | vaArgReg _ _ hg _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
-  | vaArgOvf _ _ hg _ _ _ _ hl => exact (funBack_vaListGet hg).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _))
+  | vaArgOvf _ _ hg _ _ _ _ hl =>
+    exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by

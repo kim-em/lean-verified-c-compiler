@@ -438,14 +438,14 @@ noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ 
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none }
+  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per symbol, shared (and revealed at
 its address in the layout) if the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => (S.syms[b]?).map fun s => blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s,
-    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none }
+    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by

@@ -562,19 +562,25 @@ format has no rule). -/
   | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
       m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
       Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
-        ((m.commit p true).setAt b off (vaListBytes vf))
-  /-- `va_end(ap)` (C11 7.16.1.3): the structure must hold a `va_list`
-  (`VaListGet`: one that `va_start` or `va_copy` set, not one already
-  ended); its bytes become indeterminate, so a later `va_arg` or `va_end`
+        (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
+  /-- `va_end(ap)` (C11 7.16.1.3): the structure, a live writable object,
+  must be one that `va_start` or `va_copy` initialised and no `va_end`
+  ended since (`Mem.vaLive`), whatever its bytes now hold (after `ap` is
+  passed to a function that applies `va_arg` to it, it is to be passed to
+  `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`:
+  a copy of one's bytes, a refinement); otherwise, as for one never
+  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
+  indeterminate, so a later `va_arg` or `va_end`
   on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
   `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement. -/
-  | vaEnd {args nm fe ty p fp m b off m₁ gp ovf reg blk} : VaListGet m p b off m₁ gp ovf reg →
-      m₁.blocks b = some blk → blk.isWritable →
+  | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
+      m.blocks b = some blk → blk.isWritable →
+      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg) →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
-        (m₁.setAt b off (List.replicate vaListSize .undef))
+        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold a `va_list`
   (`VaListGet`); its bytes are copied into the structure `dest` points
   to, a live writable object, so that `dest` reads the same arguments
@@ -586,7 +592,7 @@ format has no rule). -/
       VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
       m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
-        ((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize))
+        (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
@@ -618,14 +624,16 @@ format has no rule). -/
   §3.5.7). The rounding is of the address, which is the offset's in a
   block aligned to 16, as the overflow area is; another pointer there
   (written into the structure by other means) has no step for a 16-byte
-  `T`. The slot and type checks are `vaArgReg`'s. -/
+  `T`. An ambiguous `overflow_arg_area` is read at its second block
+  (`VaCursor`), and the read commits it there, as an access does
+  (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
   | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo o' bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       (w = 2 → ∃ blo, m₁.blocks bo = some blo ∧ 16 ∣ blo.align) →
       o' = (if w = 2 then roundUp16 oo else oo) →
-      m₁.Load c 8 (.blk bo o') bq oq m₂ v →
+      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
       m₂.vaSlots bq oq = some (u, t, gp, bo, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)

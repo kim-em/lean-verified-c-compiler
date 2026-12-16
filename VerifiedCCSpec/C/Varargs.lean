@@ -182,6 +182,12 @@ def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
           if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, O, x.ovf⟩ else m'.vaSlots b' o' }
       R O r
 
+/-- Record that the `va_list` structure at offset `off` of block `b` is
+initialised (`x = true`, by `va_start` or `va_copy`) or ended
+(`Mem.vaLive`). -/
+def Mem.setLive (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Mem :=
+  { m with vaLive := fun b' o' => if b' = b ∧ o' = off then x else m.vaLive b' o' }
+
 /-- The eight fragments of the pointer `p`, as a store of it writes them. -/
 def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
 
@@ -249,17 +255,22 @@ def isCharPtr : CType → Bool
       q == {}
   | _ => false
 
-/-- `NamesEnum L u t`: the type `t`, as unit `u` writes it, names an
-enumerated type at any depth: through pointers, arrays, function types,
-and the members of the structures and unions of `u`'s table. -/
-inductive NamesEnum (L : Linked) (u : Nat) : CType → Prop
-  | enum {e} : NamesEnum L u (.enum e)
-  | pointer {q} : NamesEnum L u q.ty → NamesEnum L u (.pointer q)
-  | array {q n} : NamesEnum L u q.ty → NamesEnum L u (.array q n)
-  | ret {f} : NamesEnum L u f.ret.ty → NamesEnum L u (.function f)
-  | param {f q} : q ∈ f.params → NamesEnum L u q.ty → NamesEnum L u (.function f)
-  | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → NamesEnum L u mem.type.ty →
-      NamesEnum L u (.composite c)
+/-- `VaInexact L u t`: the type `t`, as unit `u` writes it, names, at
+any depth (through pointers, arrays, function types and the members of
+the structures and unions of `u`'s table), a type whose compatibility
+across units `tyCompatIn` decides more strictly than C11 6.2.7p1: an
+enumerated type (compared by table index, not by definition, nor with
+its compatible integer type, 6.7.2.2p4) or a union (whose members are
+compared in order, though two units may declare them in any order). -/
+inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
+  | enum {e} : VaInexact L u (.enum e)
+  | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
+  | pointer {q} : VaInexact L u q.ty → VaInexact L u (.pointer q)
+  | array {q n} : VaInexact L u q.ty → VaInexact L u (.array q n)
+  | ret {f} : VaInexact L u f.ret.ty → VaInexact L u (.function f)
+  | param {f q} : q ∈ f.params → VaInexact L u q.ty → VaInexact L u (.function f)
+  | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → VaInexact L u mem.type.ty →
+      VaInexact L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):
@@ -273,20 +284,20 @@ Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
 compared: the argument is a value, which has none.
 
 A model choice: two pointer types either of which names an enumerated
-type, also through the members of a structure or union (`NamesEnum`),
-always agree. `tyCompatIn` compares enumerated types by their units'
-table indices, not by their definitions (C11 6.2.7p1) or their
-compatible integer types (6.7.2.2p4), so it would make undefined a read
-that C defines (`enum E *`, or `struct S *` for a `struct S` with an
-`enum E` member, passed from one unit and read in another). Such a read
-is defined here instead, also when the pointed-to types are not
-compatible (a refinement), as GCC's is: a pointer loaded from its
-eightbyte. -/
+type or a union, also through the members of a structure or union
+(`VaInexact`), always agree. `tyCompatIn` decides their compatibility
+across units more strictly than C11 6.2.7p1 (enumerated types by table
+index, union members in order), so it would make undefined a read that
+C defines (`enum E *`, `union U *` with the members declared in another
+order, or `struct S *` for a `struct S` with such a member, passed from
+one unit and read in another). Such a read is defined here instead,
+also when the pointed-to types are not compatible (a refinement), as
+GCC's is: a pointer loaded from its eightbyte. -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
   L.CompatTy u u' t T ∨
   (∃ k k' x, ((t = .int k ∧ T = .int k') ∨ (t = .int k' ∧ T = .int k)) ∧ vaCorrUnsigned k = some k' ∧
     v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x) ∨
   (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true) ∨
-  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (NamesEnum L u t ∨ NamesEnum L u' T))
+  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (VaInexact L u t ∨ VaInexact L u' T))
 
 end VerifiedCC.C

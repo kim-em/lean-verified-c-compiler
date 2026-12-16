@@ -1506,9 +1506,16 @@ activation has none.
   `va_arg` at a type of the INTEGER class (the integer types and
   pointers) is of the slice, so one with no step is undefined; at
   another type it is stuck (`va_inSlice`).
-* `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a `va_list` (so `va_end`
-  of one never initialised, indeterminate or null, has no step,
-  7.16.1.3p2) and makes the
+* `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
+  `va_start` or `va_copy` initialised and no `va_end` ended since
+  (`Mem.vaLive`, the semantics' record of that abstract state), whatever
+  its bytes now hold: after `ap` is passed to a function that applies
+  `va_arg` to it, C makes it indeterminate and has the caller pass it to
+  `va_end` (7.16p3), and an external one may have written anything there
+  (`va_end_live`). A structure whose bytes read as a `va_list` (a copy of
+  one's bytes, the refinement below) will do too. Otherwise, as for one
+  never initialised, indeterminate or zero, there is no step
+  (7.16.1.3p2, `va_end_null_no_step`). It makes the
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
@@ -1549,14 +1556,16 @@ undefined or indeterminate, as GCC does on x86-64):
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type at any depth, also through the members of a
-  structure or union (`NamesEnum`), agrees whatever the pointed-to types
-  (`VaArgOK`, `ok_enum_ptr`, `ok_struct_enum_ptr`): the semantics
-  compares enumerated types by their units' table indices
-  (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
-  integer types (6.7.2.2p4), so the check would make undefined a read
-  that C defines, such as `enum E *`, or `struct S *` for a `struct S`
-  with an `enum E` member, passed from one unit and read in another. So
+  naming an enumerated type or a union at any depth, also through the
+  members of a structure or union (`VaInexact`), agrees whatever the
+  pointed-to types (`VaArgOK`, `ok_enum_ptr`, `ok_struct_enum_ptr`,
+  `ok_union_ptr`): across units the semantics compares enumerated types
+  by their table indices (`tyCompatIn`), not by their definitions
+  (6.2.7p1) or their compatible integer types (6.7.2.2p4), and union
+  members in order, though 6.2.7p1 lets two units declare them in any
+  order; so the check would make undefined a read that C defines, such
+  as `enum E *`, `union U *`, or `struct S *` for a `struct S` with an
+  `enum E` member, passed from one unit and read in another. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
   from its eightbyte, as GCC's is.
@@ -1586,8 +1595,12 @@ undefined or indeterminate, as GCC does on x86-64):
   environment's writes to an area do not change it. No `EnvOp` reads it,
   but a contract's precondition (`Contract.pre`) is given the view, so
   a contract could tell apart two `va_list`s with the same bytes by the
-  promoted types or units recorded. There is no contract for a function
-  taking a `va_list` (`vprintf`) yet; one should read only the bytes.
+  promoted types or units recorded. That is what a contract for a
+  function taking a `va_list` (`vprintf`, none yet) needs for its C
+  precondition, which is about the arguments' types: `%ld` asks a `long`
+  (7.21.6.1p9), and a `long` and a `long long` have the same bytes. The
+  environment's own reads of the list and the areas, the ABI's, are of
+  the bytes only.
 
 **The compiler** does not cover variadic functions yet: the intake
 refuses variadic definitions (`Slice.checkFunType`, `slice.function`;

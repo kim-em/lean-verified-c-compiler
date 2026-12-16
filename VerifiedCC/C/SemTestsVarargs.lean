@@ -101,7 +101,7 @@ def base : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blkOf 24 8 16) else if b = 1 then some (blkOf 176 16 128) else
       if b = 2 then some (blkOf 32 16 512) else if b = 3 then some (blkOf 24 8 48) else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none }
+    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
 
@@ -427,6 +427,24 @@ theorem ok_struct_enum_ptr (v : Val) :
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.member (mem := { name := some "e", type := .mk (.enum 0) {} none, offset := 0 }) rfl
     (by simp [LS, Linked.comps, unitS, compS]) .enum))⟩)))
 
+/-- `union U { int a; long b; }` in one unit, `union U { long b; int a; }`
+in another (C11 6.2.7p1: compatible, the members in any order). -/
+def unionU (swap : Bool) : Composite :=
+  let a : Member := { name := some "a", type := intTy, offset := 0 }
+  let b : Member := { name := some "b", type := longTy, offset := 0 }
+  { tag := some "U", isUnion := true, members := if swap then #[b, a] else #[a, b], size := 8, align := 8,
+    complete := true, hasFlexibleArray := false, packed := false }
+
+def LU : Linked :=
+  { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionU true] }] }
+
+/-- **And pointers naming a union:** `union U *` from one unit read as
+`union U *` in the other, which declares the members in the other order,
+which `tyCompatIn`'s in-order comparison does not relate. -/
+theorem ok_union_ptr (v : Val) :
+    VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.union rfl rfl))⟩)))
+
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
 The activation has the frame of the call: the areas 1 and 2, and
@@ -509,10 +527,12 @@ theorem ptrAdd_of {M : Mem} {b : BlockId} {blk : Block} (k : Nat) (hb : M.blocks
   simpa using h
 
 /-- **`va_start` sets `ap`** to the first variadic argument. -/
-theorem va_start_sets : Red X (startR ap) mVa (.val .void []) ((mVa.commit ap true).setAt 0 0 (vaListBytes frame)) :=
+theorem va_start_sets :
+    Red X (startR ap) mVa (.val .void []) (((mVa.commit ap true).setAt 0 0 (vaListBytes frame)).setLive 0 0 true) :=
   .vaStart rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
 
-theorem va_start_mem : (mVa.commit ap true).setAt 0 0 (vaListBytes frame) = apAt 8 0 := rfl
+theorem va_start_mem : ((mVa.commit ap true).setAt 0 0 (vaListBytes frame)).setLive 0 0 true = (apAt 8 0).setLive 0 0 true :=
+  rfl
 
 /-- **And `ap` then reads as the psABI's `va_list`**: `gp_offset` 8, the
 overflow area's start and the register save area's. -/
@@ -594,6 +614,51 @@ theorem va_arg_overflow_int128 :
   .vaArgOvf (w := 2) (o' := 16) rfl rfl (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (fun _ => ⟨_, rfl, by decide⟩) rfl
     (load_of (bytesOfInt 16 (2 ^ 70)) _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl
+
+/-- The call `h(1, 2, 3, 4, 5, 6, 7, 8L, 9L)` of
+`SemTestsVarargsFrontend.frontend_va_seven_named`: seven named `long`s
+take the six registers and 8 bytes of the stack (`vaFixed` = (48, 8)),
+so the variadic `long`s 8 and 9 are in the overflow area at 8 and 16. -/
+def mVa7 : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 48 8 [arg longTy 8, arg longTy 9] with | some (l, _) => l | none => [])
+
+/-- **`va_arg(ap, long)` reads 8 and then 9** from `va_start`'s cursor
+past the named stack bytes (`vaListBytes_frame`: `overflow_arg_area` at
+8), each from its own slot. -/
+theorem va_arg_seven_named :
+    Red X (argR longTy ap) (apAt 48 8 mVa7) (.val (.int 8) []) (afterOvf (apAt 48 8 mVa7) 16) ∧
+      Red X (argR longTy ap) (apAt 48 16 mVa7) (.val (.int 9) []) (afterOvf (apAt 48 16 mVa7) 24) :=
+  ⟨.vaArgOvf (w := 1) (o' := 8) rfl rfl (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)) (by decide) (.blk rfl) (fun h => by cases h) rfl
+    (load_of (b := 2) (off := 8) (s := true) [8, 0, 0, 0, 0, 0, 0, 0] 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    rfl (.inl (Linked.compatTy_none rfl)) rfl rfl,
+   .vaArgOvf (w := 1) (o' := 16) rfl rfl (get_ap 48 16 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)) (by decide) (.blk rfl) (fun h => by cases h) rfl
+    (load_of (b := 2) (off := 16) (s := true) [9, 0, 0, 0, 0, 0, 0, 0] 9 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    rfl (.inl (Linked.compatTy_none rfl)) rfl rfl⟩
+
+/-- `ap` holding `gp_offset` 48 and an unresolved ambiguous
+`overflow_arg_area`, one past the end of block 3 and the start of the
+overflow area (2). -/
+def apAmbHi : Mem :=
+  mVa.setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.amb 3 2 0) ++
+    ptrFrags (.blk 1 0))
+
+/-- **A read from the overflow area through an ambiguous pointer commits
+it** to the overflow area (`Mem.commit`), as an access does: the `int`
+11, and every copy of the pointer then resolves to block 2. -/
+theorem va_arg_ovf_commits :
+    Red X (argR intTy ap) apAmbHi (.val (.int 11) [])
+      ((apAmbHi.commit (.amb 3 2 0) true).setAt 0 8 (ptrFrags (.blk 2 8))) :=
+  .vaArgOvf (w := 1) (bo := 2) (oo := 0) (o' := 0) rfl rfl
+    (get_of (bytesOfInt 4 48) 48 (.amb 3 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (fun _ h => nomatch h))
+    (by decide) (.ambHi rfl) (fun h => by cases h) rfl
+    (load_of (b := 2) (off := 0) (s := true) [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    rfl (ok_compatible _) rfl rfl
 
 /-! #### Undefined uses of `va_arg` -/
 
@@ -809,39 +874,60 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       | ptrInts hw => rw [wholePtr_frags] at hw; cases hw
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
-    | vaEnd hg => exact hn hg
+    | vaEnd hR _ _ hl =>
+      cases hR
+      rcases hl with hl | ⟨_, _, _, _, hg⟩
+      · exact absurd hl (by decide)
+      · exact hn hg
   · cases h with
     | vaArgReg _ _ hg => exact hn hg
     | vaArgOvf _ _ hg => exact hn hg
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
 later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/
-theorem va_end_step : Red X (endR ap) (apAt 8 0) (.val .void []) ((apAt 8 0).setAt 0 0 (List.replicate vaListSize .undef)) :=
-  .vaEnd (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) rfl rfl
+theorem va_end_step :
+    Red X (endR ap) (apAt 8 0) (.val .void [])
+      (((apAt 8 0).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) :=
+  .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
+    (.inr ⟨_, _, _, _, get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)⟩)
 
-theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) (apAt 8 0) (.val .void []) m₁) (t : QualType)
-    (r' : RExpr) (m' : Mem) : ¬ Red X (argR t ap) m₁ r' m' ∧ ¬ Red X (endR ap) m₁ r' m' := by
+theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) ((apAt 8 0).setLive 0 0 true) (.val .void []) m₁)
+    (t : QualType) (r' : RExpr) (m' : Mem) : ¬ Red X (argR t ap) m₁ r' m' ∧ ¬ Red X (endR ap) m₁ r' m' := by
   cases h with
-  | vaEnd hg =>
-    obtain ⟨rfl, rfl, rfl, -⟩ := apAt_inv (by decide) (by decide) (by decide) (by decide) hg
+  | vaEnd hR _ _ _ =>
+    cases hR
     refine ⟨fun h => ?_, fun h => ?_⟩
     · cases h with
       | vaArgReg _ _ hg => exact get_undef (by decide) hg
       | vaArgOvf _ _ hg => exact get_undef (by decide) hg
     · cases h with
-      | vaEnd hg => exact get_undef (by decide) hg
+      | vaEnd hR _ _ hl =>
+        cases hR
+        rcases hl with hl | ⟨_, _, _, _, hg⟩
+        · exact absurd hl (by decide)
+        · exact get_undef (by decide) hg
+
+/-- **`va_end` of an initialised `va_list` steps whatever its bytes hold**
+(C11 7.16p3: after `ap` is passed to a function that applies `va_arg`
+to it, the caller passes it to `va_end`): here a helper left its
+`reg_save_area` null, so it reads as no `va_list`, but `va_start` set it
+(`Mem.vaLive`). -/
+theorem va_end_live :
+    Red X (endR ap) (apNull.setLive 0 0 true) (.val .void [])
+      ((((apNull.setLive 0 0 true).commit ap true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) :=
+  .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl (.inl rfl)
 
 /-- **`va_copy(ap2, ap)` makes `ap2` read the same arguments from the same
 one on**: here `gp_offset` 16 (C11 7.16.1.2). -/
 theorem va_copy_same :
     Red X (copyR (.blk 3 0) ap) (apAt 16 0) (.val .void [])
-      (((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)) :=
+      ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) :=
   .vaCopy (m := apAt 16 0) (m₁ := apAt 16 0) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
 
 theorem va_copy_reads :
-    ∃ b off m₁, VaListGet (((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)) (.blk 3 0) b off m₁ 16
+    ∃ b off m₁, VaListGet ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0) b off m₁ 16
       (.blk 2 0) (.blk 1 0) :=
   ⟨3, 0, _, .mk (m₁ := _) (m₂ := _) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
     (.int (ints := bytesOfInt 4 16) (noFrags _ _ (by decide)) (by decide)) (.ptrWhole (by decide))
@@ -861,7 +947,7 @@ theorem get_of_at {M : Mem} {blk : Block} (b : BlockId) (l : List (BitVec 8)) (g
   · rw [getBytes_at hb, hr]; exact .ptrWhole (wholePtr_frags _)
 
 /-- The memory after `va_copy(ap2, ap)` (`va_copy_same`). -/
-def mCopy : Mem := ((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)
+def mCopy : Mem := (((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true
 
 /-- **Advancing a copy does not advance its source** (C11 7.16.1.2:
 `va_copy` makes a copy of the state): `va_arg(ap2, long)` reads the
@@ -971,7 +1057,7 @@ def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
     died := none, kind := .function (some 0) "f" }
 
-def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
+def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The blocks below `N` are small, aligned to a divisor of 256 and
 unplaced. -/
