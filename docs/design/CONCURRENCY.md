@@ -248,15 +248,40 @@ anyway; section 5.3 and 7.2 give the argument.
    `atomic_signal_fence` between a thread and its handler, `fork`,
    asynchronous cancellation, memory-mapped I/O, and non-temporal or
    write-combining memory (5.4). `_Atomic` objects that are not
-   lock-free are accessed only through `libatomic` (1.1). A mix of
-   `libatomic` calls and inline atomic instructions on one object does
-   not arise from the frontend, which chooses by object size. Where it
-   arises otherwise, it is a mixed-size access (item 6). Dynamic TLS
+   lock-free are accessed only through `libatomic` (1.1). **A lock-free
+   object can be reached both inline and through `libatomic`**: the
+   sequential atomics PR sends an operation whose order is not a
+   constant to `libatomic`'s sized entry points (`__atomic_load_4` and
+   the rest), even for a lock-free object. Such a call's environment
+   operation (2.6) has the object's block, offset and width, so it is
+   the same location (3.2) as the inline accesses and shares their
+   modification order. It is not a mixed-size access. On the target,
+   the sized helpers implement the mapping of 7.1 for the order they are
+   given, so 5.2 interprets their operations by that order. Only an
+   access at another offset or width is mixed-size (item 6). Dynamic TLS
    (the general- and local-dynamic models that `docs/PROFILE.md` lists
    for shared libraries, where a module's block for a thread is
    allocated on first use) is left out of the first version: the
    theorem covers units linked into the executable, with static TLS
    (2.4, decision D11).
+10. **The end of an object's lifetime conflicts with every access to it
+   (restriction).** 6.2.4p2 makes a reference to an object outside its
+   lifetime undefined. In a multi-threaded execution, the machine reads
+   "inside the lifetime" as "happens before the end of the lifetime".
+   The end of a lifetime is the return or block exit for an automatic
+   object, `threadEnd` for a thread-local one, and the deallocation for
+   an allocated one. Each end is recorded as a write, with origin
+   `prog`, to every byte of the object, by the thread that ends it, and
+   race-checked like any access (3.3). So another thread's access to a
+   local, a thread-local or a heap object must happen before the
+   object dies. Otherwise the step that ends the object goes `wrong`.
+   C17 does not say how a lifetime's end is ordered with other threads,
+   so this is a documented restriction. x86-64 needs it: a store still
+   in another thread's buffer when the object dies could drain into
+   whatever reuses the storage, a later frame, a new thread's TLS
+   area, a new allocation, all of which the source gives fresh blocks.
+   Under the restriction that happens only after the source's undefined
+   behaviour (5.5).
 
 ### 1.3 Volatile is not atomic
 
@@ -325,7 +350,21 @@ call into the units at `start` with argument `arg`. So:
   destructor and an `atexit` handler registered, and check the order of
   the call-ins and that the handler cannot reach the thread's TLS;
 - `exit` on any thread ends the process: every thread stops, as now
-  (`Event.exit`, `State.halted`). Returning from `main` is still `exit`.
+  (`Event.exit`, `State.halted`). Returning from `main` is still `exit`;
+- **a thread the environment runs on its own** (a foreign worker, or any
+  thread with nothing pending, between call-ins) can act on shared
+  memory without a pending call. The sequential `envStep` needs a
+  pending external call (`C/Step.lean`). The concurrent machine adds
+  **`envTop`**: on a thread whose environment is in control with
+  nothing pending, the environment performs `Event.envStep ops`, as
+  `E.topLevel` allows (2.5), with the operations of 2.6, releases and
+  acquires included. Threads interleave between such steps. So a
+  foreign worker can publish a release, let a compiled worker observe it
+  and respond, and read the response, all before its next call-in or
+  its `threadEnd`. The target has the same rule (5.2). That keeps the
+  separately linked foreign components of PLAN.md's *Separate
+  compilation* in scope with their own threads. A validation test (8)
+  runs that exchange.
 
 The environment thereby keeps every choice the C library makes: thread
 identifiers, the order of thread start-up, scheduling, and when a joined
@@ -349,25 +388,28 @@ object of the program (7.1.4p5: implementations "may share their own
 internal objects between threads if the objects are not visible to users
 and are protected against data races"). So the model gives the
 environment **synchronisation channels**: two new operations,
-`EnvOp.syncRel (k : Nat)` and `EnvOp.syncAcq (k : Nat)`. `syncRel k`
+`EnvOp.syncRel (k : Key)` and `EnvOp.syncAcq (k : Key)`, where a
+`Key` is a name the environment chooses or a byte address (for the
+allocator, below). `syncRel k`
 joins the acting thread's snapshot (its clock and views, 3.5) into
 channel `k`. `syncAcq k` joins channel `k` into the acting thread. A
 channel is a release sequence that never breaks. The environment chooses
 the keys. The contracts use them like this:
 - `thrd_create`'s **completion** synchronizes with the start of the new
-  thread (7.26.5.1p2), so its contract orders the return's operations:
-  the write of the thread identifier through the `thrd_t *` argument,
-  then `syncRel` on the new thread's channel, then `spawn t`. The new
-  thread's first `callIn` performs `syncAcq` on that channel. The child
-  therefore starts only after the creating call has completed, the
-  identifier write included. On real systems the child can run before
-  `thrd_create` returns to its caller. Nothing it does is ordered with
-  the rest of the call, so each such run has the same accesses and
-  events, up to the order of independent steps, as one in which the
-  call returns first. That is a premise of the contract, recorded in
-  `docs/TRUST.md`. `pthread_create` gets a contract of the same shape.
-  Its synchronisation rule comes from POSIX, which is not a recorded
-  source (decision D10);
+  thread (7.26.5.1p2). The completion is not the caller-visible return.
+  The contract performs it as an `envStep` while the call is still
+  pending (C/Step.lean's `envStep`): the write of the thread identifier
+  through the `thrd_t *` argument, then `syncRel` on the new thread's
+  channel, then `spawn t`. The new thread's first `callIn`, which
+  performs `syncAcq` on that channel, can come any time after that,
+  before or after the parent's `extRet`. So a trace in which the child
+  enters compiled code, and makes `volatile` or I/O events, before
+  `thrd_create` returns to its caller is a trace of the semantics, as
+  it is of the hardware. The `extRet` itself has no memory operations.
+  A validation test (8) checks such an early-start trace on both sides.
+  `pthread_create` gets a contract of the same shape. Its
+  synchronisation rule comes from POSIX, which is not a recorded source
+  (decision D10);
 - `threadEnd` performs `syncRel` on the thread's join channel, and
   `pthread_join` performs `syncAcq` on it before it returns;
 - `pthread_mutex_unlock` and `pthread_mutex_lock` use a channel keyed by
@@ -385,14 +427,18 @@ the keys. The contracts use them like this:
   writes a plain predicate without holding the mutex and then signals
   gives the waiter no ordering, and the waiter's read of the predicate
   races, as in C17;
-- **every deallocation releases, every allocation acquires.** `free`,
-  and `realloc` when it deallocates the old object (7.22.3.5p2: the old
-  object is deallocated, whether or not the new one is at the same
-  address), perform `syncRel` on a channel keyed by the old region's
-  address. `malloc`, `calloc`, `realloc` and `aligned_alloc`, when they
-  return a region, perform `syncAcq` on its channel. A `realloc` that
-  moves the object both releases the old region and acquires the new
-  one. Race records are
+- **every deallocation releases, every allocation acquires, byte by
+  byte.** An allocator can split a freed region and return part of it
+  at another base address, so a channel keyed by the region's base
+  would miss 7.22.3p2's edge. The allocator's channels are therefore
+  keyed by byte address. `free`, and `realloc` when it deallocates the
+  old object (7.22.3.5p2: the old object is deallocated, whether or not
+  the new one is at the same address), perform `syncRel` on the channel
+  of every byte of the old region. `malloc`, `calloc`, `realloc` and
+  `aligned_alloc`, when they return a region, perform `syncAcq` on the
+  channel of every byte of it. A `realloc` both releases the old region
+  and acquires the new one, in place or not. A litmus test reuses a
+  subrange of a freed region at a different base address (3.7). Race records are
   kept per block (3.2), and a new allocation is a new block. So two
   objects at one address never race with each other, and the channel
   supplies the edges that 7.22.3p2 gives to *other* memory.
@@ -448,7 +494,8 @@ models for shared libraries allocate a module's block for a thread on
 first use, through `__tls_get_addr`. Modelling them needs a TLS map that
 the environment extends lazily, through that call's contract. That is
 decision D11. The
-environment provides both at spawn: `pthread_create` maps them. The
+environment provides the stack and the TLS area at spawn:
+`pthread_create` maps them. The
 target's `spawn` operation carries the stack region, the initial `rsp`,
 the thread pointer (`fsBase`), and the TLS area, laid out as the psABI's
 TLS supplement specifies (variant II: the TLS blocks below the thread
@@ -456,10 +503,11 @@ pointer). The loader assumption (`Open.LinkLoaded`) still describes only
 the initial thread. For later threads, the target semantics checks these
 facts at `spawn`. A `spawn` that violates them is the environment's
 contract violation (`envBad`), as an allocation over the image is today:
-- the stack region and the TLS area are mapped and writable, and are
-  disjoint from the image's footprint, from every live allocation of
-  the environment, and from every other live thread's stack and TLS
-  area;
+- the stack region and the TLS area are mapped and writable, are
+  disjoint from each other, and are disjoint from the image's
+  footprint, from every live allocation of the environment, and from
+  every other live thread's stack and TLS area. A validation test
+  rejects a `spawn` whose stack overlaps its own TLS area;
 - the TLS area holds, at each thread-local symbol's offset from
   `fsBase`, that symbol's initial image (its `.tdata` bytes, or zeros
   for `.tbss`);
@@ -468,7 +516,28 @@ contract violation (`envBad`), as an allocation over the image is today:
 
 While the thread lives, its stack and TLS area are **reserved**: an
 environment allocation, or another `spawn`, that meets them is a contract
-violation, as an allocation over the image's area is today. When the
+violation, as an allocation over the image's area is today.
+
+**The environment may not touch another thread's regions silently.**
+`Open.Step` lets the environment scribble on the bytes that `Private`
+allows (`Target/X64/Open.lean`): outside the image's one stack, its
+visible ranges and the heap. Taken per thread, that would let a
+foreign call on one thread overwrite or unmap another thread's live
+stack or TLS area, with no `EnvOp` for the source to match. The
+concurrent target's privacy predicate, `Tso.Private`, therefore also
+excludes every live thread's stack (all of it, except the free part
+below the acting thread's own bound, as now) and every live thread's
+TLS area. A test runs an unrelated foreign call on one thread and
+checks that another thread's live locals and TLS are unchanged.
+
+**The thread pointer is a boundary invariant.** `Open.Step.extRet` and
+`callIn` choose the new `MachineData` freely apart from the registers
+they constrain, and `fsBase` is not among them. The concurrent rules add
+`d'.fsBase = th.fsBase`: the environment returns to, and calls in on, a
+thread with the thread pointer that `spawn` registered for it. A
+foreign call that changed it would redirect `%fs`-relative accesses to
+another thread's TLS while the source keeps the old map. A test makes a
+TLS access after a foreign call and after a call-in. When the
 thread ends, they are released. The source's TLS blocks for the thread
 correspond to these addresses: the simulation reveals them there, as
 `Main.pins` does for static objects.
@@ -754,9 +823,17 @@ in the access journal (4.1). The concurrent rule then:
    (4.4, R9). The access is then recorded under its thread and kind;
 2. **updates the location's history** for an atomic store or RMW. The
    entry goes in at a position allowed by 3.4, with a fresh identity.
-   The bytes of `ℓ` in `m` are set to those of the last entry, which is
-   not this one if it was inserted before the end. A read by a thread
-   other than the entry's writer sets `published`;
+   A read by a thread other than the entry's writer sets `published`.
+   Then, **for every atomic access, read-only ones included**, the new
+   global memory is the step's output memory with the contents of `ℓ`
+   set back to the bytes of the last entry of `mo ℓ`. A stale load or a
+   failed compare-exchange ran on the view memory, whose bytes at `ℓ`
+   are an older entry's. Taking its output memory as it is would roll
+   `ℓ` back. Discarding it would lose what the step changed besides
+   contents (exposure, placement constraints, provenance picks from the
+   decode). So only the contents of `ℓ`'s bytes are restored, and every
+   other field of the output memory is kept. After a store inserted
+   before the end, the last entry is not the new one;
 3. **updates `t`'s clock, view, `relFence` and `acqPend`** (3.5, 3.6),
    and increments `t`'s own clock entry.
 
@@ -765,6 +842,11 @@ are taken by one thread and are tagged with it. Environment steps
 (`extRet`, `envStep`, `callIn`, `threadEnd`) apply the environment's
 operations as now, one after another, with the race checks, the history
 updates for the atomic operations of 2.6 and the channel updates of 2.2.
+**Each operation of the list is a point of its own in the thread's
+clock**: the thread's entry is incremented after each one. An event
+`write p; syncRel k; write q` releases the write of `p` and not that
+of `q`. A thread that acquires `k` and reads both races on `q` only,
+which a litmus row checks (3.7).
 
 **Who a race is charged to does not depend on which access comes
 second.** Every record keeps its origin (`Origin`, 3.2). A race between
@@ -876,7 +958,8 @@ one follows from the rules above and the paragraphs cited.
 | Shape | Orders | Machine | Reason |
 |---|---|---|---|
 | message passing | release store / acquire load | forbidden to read stale data | 5.1.2.4p11, p20 |
-| message passing | relaxed | stale data read is a race, so undefined | 5.1.2.4p35 |
+| message passing | relaxed | the payload read reaches `wrong` (a race), whatever value it would read | 5.1.2.4p35 |
+| message passing | release / acquire | the payload read does not reach `wrong` | 5.1.2.4p11, p35 |
 | store buffering (SB) | release / acquire | `r1 == r2 == 0` allowed | no rule forbids it |
 | SB | `seq_cst` | `r1 == r2 == 0` forbidden | 7.17.3p6 |
 | SB | relaxed, with `seq_cst` fences | forbidden | strengthening 1.2.5 |
@@ -901,6 +984,10 @@ one follows from the rules above and the paragraphs cited.
 | a plain predicate written without the mutex, then `cnd_signal` | `cnd_wait` | race on the predicate | 7.26.3.6, 2.2 |
 | a `realloc` that moves, then the old region allocated on another thread | `realloc`, `malloc` | no race on memory written before `realloc` | 7.22.3p2, 7.22.3.5p2 |
 | a write by the environment on its own account, then an unsynchronised read by a unit | env, plain | `envWrong` in both orders | 2.6, 3.3 |
+| one event `write p; syncRel k; write q`, another thread acquires `k` and reads `p` and `q` | channel | race on `q` only | 3.3 |
+| a freed region, a subrange of it allocated at another base on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2, 2.2 |
+| a runtime-order `libatomic` load and a constant-order inline store on one `_Atomic int` | `__atomic_load_4`, release / acquire | one modification order; message passing synchronizes | 1.2.9 |
+| another thread's write to a thread's automatic object, not ordered before the function returns | plain | race with the end of the lifetime | 1.2.10 |
 
 ## 4. How the sequential atomics and TLS PRs fit
 
@@ -925,10 +1012,17 @@ operation and fence one step of a labelled relation,
   (`some v` for a load, an RMW, an exchange and either outcome of a
   compare-exchange) and the value written (`some v` for a store, an RMW,
   an exchange and a successful compare-exchange);
+- `writeBack blk off size v`: the ordinary store of a failed
+  compare-exchange's observed value into `*expected`, a step of its own
+  after the atomic read (7.17.7.4p2);
 - `fence o`;
 - `signalFence o`.
 
 The concurrent machine refines `Step.atomic` by reading the label.
+- `writeBack` is an **ordinary store**: it is race-checked and recorded
+  as a non-atomic write (origin `prog`), and it has no modification
+  order and no synchronisation effect. Its journal entry is its only
+  access.
 - An `access` with `read = some v` is a load from the history: the
   machine plugs the chosen entry's bytes into the view memory (3.3, R3),
   and `v` is what `AtomicStep` decoded from them.
@@ -978,8 +1072,17 @@ cases on `AtomicStep`, that the journal of an atomic step is the
 label's entries plus the step's ordinary accesses
 (`AtomicStep.journal_split`), so the subtraction removes exactly the
 atomic access. A test in C4a runs a compare-exchange whose `expected`
-pointer aliases nothing else and checks that the journal yields one
-atomic RMW access and one ordinary read of `*expected`. The alternative is to change `Step`'s signature to return the
+pointer aliases nothing else, on both paths: on success the journal
+yields one atomic RMW access and one ordinary read of `*expected`; on
+failure, one atomic read, one ordinary read of `*expected`, and then
+the `writeBack` step's one ordinary write.
+
+**The journal is hidden from contracts.** `Contract.pre` sees
+`Mem.envView`, which already erases `extDefs` so that a contract cannot
+tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
+environment*). PR C3 erases `journal` in `envView` too, with the
+lemma `env_view_ignores_journal`. Otherwise a contract could
+distinguish two byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,
 and needs the coordinator's approval before it starts. The non-atomic
@@ -1175,8 +1278,9 @@ Steps:
   applied in order, one operation after another, within the one step.
   **An operation that needs an empty buffer first drains the acting
   thread's buffer into `mem`, oldest first, as part of the step.** So
-  an `extRet` that writes the `thrd_t` result (buffered) and then
-  performs `syncRel` drains that write first. The library code it
+  `thrd_create`'s completion step, which writes the `thrd_t` result
+  (buffered) and then performs `syncRel` (2.2), drains that write
+  first. The library code it
   stands for does the same: its locked instruction or `mfence` waits
   for the buffer to drain. Other threads take no steps inside the list.
   The source applies the list in one step as well (3.3), so the two
@@ -1186,7 +1290,18 @@ Steps:
   - a `seq_cst` store, an RMW, a `seq_cst` fence, any atomic operation
     on an object that is not lock-free (2.6), and `syncRel` and `syncAcq`
     (2.2) need an empty buffer and act on `mem`;
-  - acquire and release fences do nothing.
+  - acquire and release fences do nothing;
+  - **an operation that deallocates, allocates, or changes the mapping**
+    (`free`, `realloc` whether in place or not, an allocation, an
+    unmapping) also needs the acting thread's buffer empty, and drains
+    it first, whatever its position in the list. A store of the thread
+    to the old region is then in `mem` before the mapping or the
+    allocation identity changes, and cannot be discarded or land in a
+    new allocation.
+
+  The source's `envTop` (2.1) has a target counterpart: a thread with
+  no pending call and the environment in control may take
+  `Event.envStep ops`, interpreted as above.
 
   `spawn` adds a thread with an empty buffer and the registers the
   environment gives, checked as in 2.4. **`threadEnd` needs the ending
@@ -1284,7 +1399,12 @@ semantics is "built on the Kraken fork". The proposal reads this as
 should say so (decision D5).
 
 What the model's correctness rests on, and what the proofs need from
-the fork, is a **footprint theorem** about Kraken's step. Kraken's
+the fork, is a **footprint theorem** about Kraken's step, **as the
+lifting interprets it**. The raw `Effects` tree does not preserve the
+mapping: `nonmem_load` and `nonmem_store` take a replacement `DataMem`
+in their continuations. The lifting's `Out` interpreter
+(`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
+is stated for the successful `Out` outcomes, with `nonmem_*` terminal. Kraken's
 memory is partial: a load or store of a byte that is not in `dmem` is a
 `nonmem_load` or `nonmem_store` effect, and `MachineData.store` probes
 its destination with `Mem.loadInt` after it has issued the
@@ -1307,9 +1427,10 @@ definition. Mappings change only through the environment's allocations
 and deallocations, and the C lifetime and the target mapping are kept
 apart:
 - **a thread's own pending stores** are drained by its own
-  deallocation. `free` (and a `realloc` that moves the object) performs
-  `syncRel` (2.2), which needs the buffer empty and drains it first
-  (5.2). Writing to a heap object and then freeing it is not a race;
+  deallocation: a deallocation, a `realloc` in place or not, and a
+  change of mapping drain the acting thread's buffer first (5.2),
+  whatever their position in the operation list. Writing to a heap
+  object and then freeing it is not a race;
 - **another thread's pending stores** to the region are stores that do
   not happen before the deallocation. On x86-TSO, a store that happens
   before an operation of another thread has reached memory by then:
@@ -1317,7 +1438,12 @@ apart:
   instruction, after the store's FIFO predecessors. C7a proves this
   (`Tso.hb_drained`). The deallocation is an access with origin `prog`
   (2.6) to the whole region, so the source has already gone `wrong`
-  (3.3) at such a deallocation;
+  (3.3) at such a deallocation. The same holds for every end of a
+  lifetime (1.2.10): a thread's return or block exit, which frees stack
+  slots for reuse, and `threadEnd`, after which its stack and TLS area
+  may be given to a new thread. A store pending in another thread's
+  buffer to such storage does not happen before the end of the
+  lifetime, so the source has gone `wrong` there;
 - the target model is still total there. A drain of a byte that is no
   longer mapped is discarded. If the region has been mapped again for
   a new allocation, the drain writes into it, as the hardware would.
@@ -1350,12 +1476,18 @@ and the sequential target model has no second processor. So the
 statements say nothing about real executions once a second thread
 exists. `docs/TRUST.md` and the module documentation of
 `Correctness.lean` say so in PR C6. **The proposal is not to change
-their statements in this milestone** (decision D4). When the concurrency
-theorem is proved, the single-thread statements become corollaries of it
-(one thread, no `spawn`: TSO with one thread is sequential, since a
-thread's own buffer is transparent to it). The proposal is then to
-replace them, so that one family of statements remains (no
-compatibility shims).
+their statements in this milestone, and to keep them** (decision D4).
+They are not corollaries of the concurrent ones. Forbidding `spawn` does
+not make the two source semantics equal: the concurrent machine has
+undefined behaviour the sequential one lacks (mixed-size atomic access,
+1.2.6; `atexit` handlers that reach the last thread's TLS, 2.1), and a
+`wrong` state excuses the target. So the concurrent theorem says less
+about such a single-threaded program than the sequential theorem does.
+A corollary would need hypotheses that exclude exactly those cases, and
+it would be weaker than what is already proved. The two families state
+different things about different semantics, so keeping both is not a
+compatibility shim. What can be shared is the proof: the sequential
+simulation proofs are the per-thread part of 7.2.
 
 ### 6.2 The concurrency statements
 
@@ -1462,7 +1594,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 |---|---|---|
 | load, any order (`relaxed`, `acquire`, `seq_cst`) | `mov` | reads are not reordered with reads; writes not with older reads |
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
-| store, `seq_cst` | `xchg` (GCC and the asm library); `mov` then `mfence` is equivalent | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
+| store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order | `lock xadd`; `lock add`/`sub` when the result is unused | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
@@ -1472,6 +1604,14 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
 | `atomic_signal_fence`, any order | nothing | no signal handlers in the model |
 | objects that are not lock-free, sizes over 8 | calls to `libatomic` | external calls, under their contracts |
+
+`mov` followed by `mfence` is not used for a `seq_cst` store. It gives
+the same orderings among the processor's memory accesses, but its
+linearisation point (the `mfence`) and its event point (5.2: the `mov`,
+for a `volatile` atomic store) differ. Another thread could then make a
+`volatile` `seq_cst` load event that reads the old value after the
+store's event, which the source forbids (S follows the event order).
+With `xchg` the two points are one instruction.
 
 Two consequences for the proof and for interoperation:
 - **The barrier is on the store side.** GCC puts the `seq_cst` cost on
@@ -1632,6 +1772,17 @@ simulation proof, not of a particular pass:
   hardware. Every load must return one complete pattern. The scalar
   litmus shapes cannot catch a helper contract that splits one object
   into independently visible parts.
+- **Threads and the environment**: a child that makes a `volatile`
+  event before its parent's `thrd_create` returns (2.2); a foreign
+  worker with nothing pending that releases, lets a compiled worker
+  respond, and reads the response (2.1, `envTop`); a foreign call on
+  one thread that leaves another thread's locals and TLS unchanged, and
+  a TLS access after a foreign call and a call-in (2.4).
+- **Bit-fields (R9)**: two threads write distinct bit-fields of one
+  run with no synchronisation, which must race even when the fields
+  occupy different bytes; and two fields separated by a zero-width
+  bit-field, which must not race. The second is also compiled and run,
+  and both writes must survive, which catches a widened store.
 - **Thread and process end**: the last thread ends through `thrd_exit`
   with a TSS destructor and an `atexit` handler registered (2.1); a
   thread writes to a heap object and frees it at once (5.5); a volatile
@@ -1671,7 +1822,7 @@ base. Arrows show what each depends on.
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
 | **C7d** | the DRF composition theorem (7.2, 3(c)), and `ConcRefinesStatement` | no | C7b, C7c |
 | **C8** | per optimisation pass: its footprint obligation, as each lands (milestone 8) | no | C7b |
-| **C9** | `ConcNoStuck`, `ConcSafe`; the sequential statements as corollaries, then replaced (D4); exit tests | statements | C7d |
+| **C9** | `ConcNoStuck`, `ConcSafe`; exit tests | statements | C7d |
 
 C4 and C5 are independent and can run in parallel once C1 lands. The
 compiler side of atomics (milestone 9: lowering the atomic nodes to the
@@ -1694,7 +1845,8 @@ not part of this table.
   ordering relaxed accesses; the operators on `_Atomic` objects
   sequenced like calls (inherited from the atomics PR); mixed-size
   atomics and compare-exchange on read-only objects undefined; `atexit`
-  handlers without the last thread's TLS (2.1). (a) accept all (recommended); (b) model
+  handlers without the last thread's TLS (2.1); the end of a lifetime
+  as a conflicting access (1.2.10). (a) accept all (recommended); (b) model
   consume and drop the strengthenings, at a large cost in the machine
   and the proof.
 - **D3. Races involving the environment** (2.6, 3.3). (a) by origin:
@@ -1706,10 +1858,13 @@ not part of this table.
   another the environment's fault, against C17; (c) every such race is
   undefined, which charges the units for foreign code's own races.
 - **D4. Statements.** (a) add `ConcRefines`, `ConcNoStuck` and
-  `ConcSafe` alongside the sequential statements now, and replace the
-  sequential ones by corollaries once proved (recommended); (b) replace
-  the three statements now by their concurrent versions, unproved until
-  C7d; (c) keep both families for good.
+  `ConcSafe` alongside the sequential statements, and keep both families
+  for good, since the concurrent machine has undefined behaviour the
+  sequential one lacks (6.1) (recommended); (b) derive the sequential
+  ones later as corollaries under hypotheses excluding the
+  concurrent-only undefined behaviour, and replace them, which weakens
+  them; (c) replace the three statements now by their concurrent
+  versions, unproved until C7d.
 - **D5. Where the TSO model lives.** (a) in this repository, over the
   unchanged fork, with the footprint theorem requested from
   `lean-verified-asm` (recommended). PLAN.md's "built on the Kraken
@@ -1760,8 +1915,11 @@ To `kim-em/lean-verified-asm`, label `cross-repo`:
 > PLAN.md says. We need three things:
 >
 > 1. **A footprint theorem for `Executable.step` on x86-64**, in the fork
->    (and offered upstream): for every instruction and every resolution
->    of `undefined`, (a) the final `dmem` has the initial domain and
+>    (and offered upstream), for the outcomes that do not end in
+>    `nonmem_load` or `nonmem_store` (we treat those as faults, so their
+>    continuations, which take a replacement `DataMem`, are out of
+>    scope; `Effects.Footprint` makes them terminal): for every
+>    instruction and every resolution of `undefined`, (a) the final `dmem` has the initial domain and
 >    equals the initial `dmem` outside the spans of the
 >    `require_write_access` effects the step issued; (b) two memories
 >    that agree on the domain at every read and write span, and on the
