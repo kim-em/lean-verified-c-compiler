@@ -1824,3 +1824,33 @@ theorem replay_env : True := by
   run_tac do expectEq (← CUnit.replayGetEnv allSet "PATH") (some "x")
   run_tac do expectEq (← depEnvSet (CUnit.replayGetEnv allSet)) none
   trivial
+
+/-! Issue #79 (Codex's third review of PR #71): the frontend emits the
+initialisation steps of a designated initialiser in layout order, so a
+designator in the initialiser of an automatic object with a volatile part
+is refused (`Driver.VolInit`). -/
+
+/-- The positions (line, column) of the designators `VolInit.volDesignatorsIn`
+refuses in `src`. -/
+def volCols (src : String) : Option (List (Nat × Nat)) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((VolInit.volDesignatorsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+      fun q => (q.line, q.col))
+  | .error _ => none
+
+/-- Refused: designators out of order and in order, through a typedef,
+in a later declarator, in a compound literal and in a nested list of a
+volatile automatic array. Passed: no designator (a `?:` element too), no
+initialiser, an object without a volatile part, a block-scope static
+(its initialisation is not an event). -/
+theorem vol_designators : True := by
+  run_tac expectEq (volCols "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }") (some [(1, 38)])
+  run_tac expectEq (volCols "void f(void) { volatile int a[2] = { [0] = 1, [1] = 2 }; }") (some [(1, 38)])
+  run_tac expectEq (volCols "typedef volatile int vi;\nvoid f(void) { vi a[2] = { [1] = 2 }; }") (some [(2, 28)])
+  run_tac expectEq (volCols "void f(void) { volatile int x = 1, a[2] = { [1] = 1 }; }") (some [(1, 45)])
+  run_tac expectEq (volCols "void f(void) { (volatile int[2]){ [1] = 2, [0] = 1 }; }") (some [(1, 35)])
+  run_tac expectEq (volCols "void f(void) { volatile int a[2][2] = { { 1, 2 }, [1] = { 3 } }; }") (some [(1, 51)])
+  run_tac expectEq (volCols "void f(volatile int p) { volatile int a[2] = { p ? 1 : 2, 3 }; volatile int b; }") (some [])
+  run_tac expectEq (volCols "void f(void) { (volatile int[2]){ 1, 2 }; (int[2]){ [1] = 1 }; int a[2] = { [1] = 2, [0] = 1 }; }") (some [])
+  run_tac expectEq (volCols "void f(void) { static volatile int a[2] = { [1] = 2 }; }") (some [])
+  trivial

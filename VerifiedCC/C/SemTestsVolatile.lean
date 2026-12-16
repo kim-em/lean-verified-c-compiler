@@ -127,6 +127,15 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
   cases h with
   | load hv => revert hv; decide
 
+/-- **Nor is a volatile store** (issue #79): no redex rule has a step for
+`v = 5` (`Red.assign` asks a non-volatile left operand), so it cannot
+store without its event (`VolStep.store`, `vol_store_event`). -/
+theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (vstore v fp) (mem) r' m' := by
+  intro h
+  cases h with
+  | assign hv => revert hv; decide
+
 /-! `int *volatile p = &x; *p`, with `x` private: block 0 is `p` (8
 bytes, revealed at 16), holding the pointer to block 1, `x` (revealed at
 32, not exposed). -/
@@ -811,6 +820,97 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
   | initZero hs => exact absurd hs (s01_not_zero _ _)
   | initZeroVol hs => exact absurd hs (s01_not_zero _ _)
   | initZeroSplit hs => exact absurd hs (s01_not_zero _ _)
+
+/-! `volatile int a[3] = { [0] = 1, [2] = 2 };` (issue #123): explicit and
+implicit volatile writes mixed. The frontend's steps store `a[0]`, zero
+`a[1]` and store `a[2]`, in layout order
+(`SemTestsVolatileFrontend.frontend_mixed_designators`); the semantics
+makes the writes in that step order. Here layout order is also the list's
+order; for designators out of order (`{ [2] = 3, [0] = 1 }`) the two differ,
+and `lean-cc` refuses designators in such an initialiser
+(`Driver.VolInit`). -/
+
+def arr3Ty : QualType := .mk (.array vintTy (.fixed 3)) {} none
+def t2 : InitStep := .store #[.element 2] two
+
+/-- **`a[0]` is stored first**: no other step is taken from the three. -/
+theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
+    (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [s0, z1, t2] k) a [] m) l s) :
+    s = .expr (.src one) (.init b 0 vintTy) (.initRest b arr3Ty [z1, t2] k) a [] m := by
+  have h0 : volStep L.target (L.comps a.unit) arr3Ty s0 = true := rfl
+  cases h with
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
+    rcases i with _ | _ | _ | i
+    · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 0] = some (0, vintTy))
+      rfl
+    · simp [z1] at hs
+    · simp [t2] at hs; obtain ⟨rfl, rfl⟩ := hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 2] = some (8, vintTy))
+      exact absurd (hord rfl s0 (by simp)) (by rw [h0]; decide)
+    · simp at hs
+  | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
+    rcases i with _ | _ | _ | i
+    · simp [s0] at hs
+    · simp [z1] at hs; subst hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+      exact absurd hv (by decide)
+    · simp [t2] at hs
+    · simp at hs
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ hord =>
+    rcases i with _ | _ | _ | i
+    · simp [s0] at hs
+    · exact absurd (hord s0 (by simp)) (by rw [h0]; decide)
+    · simp [t2] at hs
+    · simp at hs
+  | @initZeroSplit _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub ht =>
+    rcases i with _ | _ | _ | i
+    · simp [s0] at hs
+    · simp [z1] at hs; subst hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+      cases ht
+    · simp [t2] at hs
+    · simp at hs
+
+/-- **Then `a[1]` is zeroed, a volatile write with its event at 20,** and
+that is the only step: `a[2]`'s store waits for it. -/
+theorem vol_mixed_zero (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ∃ m', Step L E log (.stmt .null (.initRest 0 arr3Ty [z1, t2] k) a [] (mem 12 fun _ => .undef))
+      (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arr3Ty [t2] k) a [] m') :=
+  ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
+    (.known rfl rfl rfl)⟩
+
+theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
+    (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [z1, t2] k) a [] m) l s) :
+    ∃ m', s = .stmt .null (.initRest b arr3Ty [t2] k) a [] m' := by
+  have h1 : volStep L.target (L.comps a.unit) arr3Ty z1 = true := rfl
+  cases h with
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
+    rcases i with _ | _ | i
+    · simp [z1] at hs
+    · simp [t2] at hs; obtain ⟨rfl, rfl⟩ := hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 2] = some (8, vintTy))
+      exact absurd (hord rfl z1 (by simp)) (by rw [h1]; decide)
+    · simp at hs
+  | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
+    rcases i with _ | _ | i
+    · simp [z1] at hs; subst hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+      exact absurd hv (by decide)
+    · simp [t2] at hs
+    · simp at hs
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ hord =>
+    rcases i with _ | _ | i
+    · exact ⟨_, rfl⟩
+    · simp [t2] at hs
+    · simp at hs
+  | @initZeroSplit _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub ht =>
+    rcases i with _ | _ | i
+    · simp [z1] at hs; subst hs
+      cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
+      cases ht
+    · simp [t2] at hs
+    · simp at hs
 
 /-! ### Volatile parameters -/
 
