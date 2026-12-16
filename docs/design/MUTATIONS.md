@@ -2822,6 +2822,8 @@ still refuses both.
 | `cl-agg-fresh` | C/Expr | Red.litStartAgg: a structure literal evaluated again in its object's lifetime starts whatever its steps | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
 | `cl-one-step-cover` | C/Subobject | oneStep: a single step need not cover the whole object | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
 | `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
+| `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
+| `cl-agg-const` | C/Expr | Red.litStartAgg: a writable literal with a const member starts | VerifiedCC/C/SemTestsCompLit `lit_const_member_stuck` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target

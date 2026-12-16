@@ -216,9 +216,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
-  | litStartAgg _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litString _ _ _ _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litStore _ _ _ _ _ hi => exact funBack_initialise hi
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))

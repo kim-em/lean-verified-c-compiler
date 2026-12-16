@@ -69,9 +69,21 @@ inductive VolPart (cs : Array Composite) : QualType → Prop
   | elem {e n q w} : VolPart cs e → VolPart cs (.mk (.array e n) q w)
   | member {c q w i mb} : memberOf cs c i = some mb → VolPart cs mb.type → VolPart cs (.mk (.composite c) q w)
 
+/-- The object type `t` has a `const`-qualified part at any depth: it is
+`const`, or an array of elements with one, or a structure or union with
+a member with one. A compound literal of a structure or union type that
+is not itself `const` but has such a part is outside the domain
+(`Red.litStartAgg`: writability is tracked per block, not per
+subobject). -/
+inductive ConstPart (cs : Array Composite) : QualType → Prop
+  | qual {t q w} : q.const = true → ConstPart cs (.mk t q w)
+  | elem {e n q w} : ConstPart cs e → ConstPart cs (.mk (.array e n) q w)
+  | member {c q w i mb} : memberOf cs c i = some mb → ConstPart cs mb.type → ConstPart cs (.mk (.composite c) q w)
+
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
-of the initialisation steps `steps` (a store or a zero step; a string
-step has no rule). The other bytes are padding, or bytes of the members
+of the initialisation steps `steps`, a store or a zero step (a string
+step's array is not counted: the start zeroes it, and the step then
+writes all of it). The other bytes are padding, or bytes of the members
 of a union other than the one initialised. -/
 def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
   steps.any fun

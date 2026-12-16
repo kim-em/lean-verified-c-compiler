@@ -249,8 +249,8 @@ def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
   | _ => (0, 1)
 
 /-- The writes of `n` bytes of block `b` from `off`, one byte each,
-settled: a compound literal's zeroing (`Red.litStartAgg`,
-`Red.litZero`), which writes every scalar subobject it covers, so that
+settled: a compound literal's zero step (`Red.litZero`) or string step
+(`Red.litString`), which writes every scalar subobject it covers, so that
 an access to any of them conflicts with it (`Touch.Same` matches a byte
 with the scalar holding it). -/
 def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
@@ -594,10 +594,14 @@ format has no rule). -/
   `Step.initAgg` sets them for a declared object (they take unspecified
   values, 6.2.6.1p6, p7, and zero is this semantics' choice). No member
   is written and no scalar is modified (no footprint). A literal with a
-  volatile part at any depth (`VolPart`) has no start, nor one evaluated
-  again with more than one step (as `Red.litStart`). -/
+  volatile part at any depth (`VolPart`) has no start, nor one with a
+  `const` member at any depth that is not itself `const` (`ConstPart`:
+  its block is writable, `localKind`, so a store to that member through a
+  cast pointer would not be undefined as 6.7.3p6 makes it; a refusal),
+  nor one evaluated again with more than one step (as `Red.litStart`). -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
+      (constObj lv.type = true ∨ ¬ ConstPart (X.L.comps X.act.unit) lv.type) →
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
       n ≤ blk.size →
       ((∀ j < n, blk.contents j = .undef) ∨ oneStep X.L.target (X.L.comps X.act.unit) lv.type n steps.toList = true) →
@@ -657,6 +661,20 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
         (.op (.compoundLit x ⟨zeroParts (X.L.comps X.act.unit) path sty.ty ++ rest⟩) ty [.val .void fp])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
+  /-- Initialise the character (or wide character) array of the first
+  pending step from a string literal (6.7.9p14, p15; the frontend's
+  `InitStep.string path units count`), all its elements in one step, as
+  `Step.initString` does for a declared array (`strInitBytes`: the units
+  copied, then zeros), with the writes in the footprint, byte by byte. -/
+  | litString {x steps rest ty fp m b lv path units count off sty q n ek blk} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .string path units count :: rest →
+      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
+      sty.ty = .array q (.fixed n) → q.ty = .int ek → hasVolatile sty = false →
+      count = min n units.size → units.size ≤ n + 1 →
+      m.blocks b = some blk → blk.alive → off + n * unitSize X.L.target ek ≤ blk.size →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ byteWrites b off (n * unitSize X.L.target ek))])
+        (m.update b (Mem.setBytes blk off (strInitBytes (unitSize X.L.target ek) units count n)))
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/
   | litDone {x ty fp m b} : X.act.locals x = some b →

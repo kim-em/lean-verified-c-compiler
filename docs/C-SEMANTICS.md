@@ -1536,6 +1536,12 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   store read the temporary before it is assigned, so the intake refuses
   that temporary, as for a declared object (`slice.range`;
   `frontend_lit_range_temp`).
+* **String steps** (6.5.2.5p6, 6.7.9p14). A character or wide array
+  initialised by a string literal, `((char[4]){"ab"})[1]`, is the
+  frontend's `.string` step. As `Step.initString` does for a declared
+  array, it writes the units copied and then zeros in one step
+  (`Red.litString`, `strInitBytes`), with its writes in the footprint,
+  byte by byte (`lit_string_runs`, `frontend_lit_single_steps`).
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
@@ -1612,8 +1618,11 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
     a bit-field write is outside the slice.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
-  * A `.string` step (a character array initialised by a string
-    literal), which has no rule, as for `init`.
+  * A literal of a structure or union type, not `const` itself, with a
+    `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
+    Writability is tracked per block (`localKind`), so a store to that
+    member through a cast pointer would not be undefined, as 6.7.3p6
+    makes it.
 
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
@@ -3195,7 +3204,8 @@ checked for compatibility (*Type compatibility*).
   lean-c-frontend evaluates `x` once, into a block-scope temporary
   `__range.N` that the first store of the range assigns and the later
   stores read. The semantics performs an initialiser's steps in any order
-  (`Step.initStore`, 6.7.9p23), so it could read the temporary before
+  (`Step.initStore`, and a compound literal's `Red.litPick`, 6.7.9p23),
+  so it could read the temporary before
   the assignment and reach undefined behaviour that the program does not
   have. Such an initialiser is outside the slice (the intake
   rejects any `__range.N` temporary, `slice.range`); a later slice can

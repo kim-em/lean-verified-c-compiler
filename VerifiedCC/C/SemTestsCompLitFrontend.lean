@@ -31,8 +31,8 @@ representation:
   (`frontend_lit_file_scope`, 6.5.2.5p5);
 * a GNU range designator with side effects in a literal uses the
   temporary the intake refuses (`frontend_lit_range_temp`);
-* `(union U){.i = 7}` is one store and `(int[2]){}` one zero step
-  (`frontend_lit_single_steps`);
+* `(union U){.i = 7}` is one store, `(int[2]){}` one zero step and
+  `(char[4]){"ab"}` one string step (`frontend_lit_single_steps`);
 * the frontend's own compound literal, in `++*q` with `q` a pointer to a
   pointer to a VLA (`frontend_lit_vla_incr`), and the statement
   expression that a VLA type name in an expression becomes
@@ -154,19 +154,22 @@ partial def stmtLitSteps : Stmt → List (Array InitStep)
 
 /-- `(union U){.i = 7}`, with `union U { int i; long l; }`, is the
 literal of a single store, into `i` (4 of its 8 bytes), and
-`(int[2]){}` the literal of a single zero step over the whole array: the
-shapes `SemTestsCompLit.lit_reeval_partial_stuck` and
-`lit_reeval_zero_runs` take. -/
+`(int[2]){}` the literal of a single zero step over the whole array, and
+`(char[4]){"ab"}` of a single string step: the shapes
+`SemTestsCompLit.lit_reeval_partial_stuck`, `lit_reeval_zero_runs` and
+`lit_string_runs` take. -/
 theorem frontend_lit_single_steps : True := by
   run_tac do
     for (src, want) in [("union U { int i; long l; }; int f(void) { union U *p = &(union U){.i = 7}; return 0; }",
-          "store [member 0]"), ("int f(void) { int *p = (int[2]){}; return 0; }", "zero []")] do
+          "store [member 0]"), ("int f(void) { int *p = (int[2]){}; return 0; }", "zero []"),
+        ("int f(void) { char *p = (char[4]){\"ab\"}; return p[1]; }", "string []")] do
       match bodyOf src with
       | .error e => throwError m!"{e}"
       | .ok b => match stmtLitSteps b with
         | [steps] => match steps.toList, want with
           | [.store #[.member _ 0] _], "store [member 0]" => pure ()
           | [.zero #[]], "zero []" => pure ()
+          | [.string #[] _ _], "string []" => pure ()
           | _, _ => throwError m!"{src}: {steps.size} steps"
         | ls => throwError m!"{src}: {ls.length} literals"
   trivial

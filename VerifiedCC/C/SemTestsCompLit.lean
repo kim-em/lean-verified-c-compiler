@@ -41,6 +41,10 @@ Compound literals:
   zeroes its subobject), `lit_zero_split`, `lit_zero_parts` (a zero step
   over a structure is split into its members', a union's into its first
   named member's);
+* `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
+  `lit_const_member_stuck` (a `const` member in a writable literal:
+  outside the domain), `lit_p15_twice` (6.5.2.5p15 run through: the same
+  object, initialised again);
 * `lit_const_init` (a `const` literal is initialised, its block
   read-only, so a later store is undefined, 6.7.3p6);
 * `lit_init_conflict_ub` (`(int){i++} + i`: the initialiser's write is
@@ -224,6 +228,7 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     · obtain ⟨rfl, ⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inr rfl, rfl⟩
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
 
 /-- Both steps, for `a = 1`: the first store's value or the second's. -/
 theorem lit_both_picks (a b : Ast.Expr) :
@@ -258,7 +263,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
   | litStart _ hl hc _ =>
     have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [e] at hl; cases hl; cases hc
-  | litStartAgg hb hl _ _ hn hblk _ _ =>
+  | litStartAgg hb hl _ _ _ hn hblk _ _ =>
     simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
     have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [e] at hl; cases hl
@@ -370,6 +375,47 @@ theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
+def char4Ty : QualType := .mk (.array SemTestsStructs.charTy (.fixed 4)) {} none
+
+/-- `((char[4]){"ab"})[1]` (6.5.2.5p6, 6.7.9p14): the string step
+initialises the whole array in one step, as `Step.initString` does,
+`'a'`, `'b'`, the terminating null and a zero, with its 4 byte writes in
+the footprint; element 1 is then `'b'`. -/
+theorem lit_string_runs :
+    ∃ m', Red (XL char4Ty) (.op (litN #[.string #[] #[97, 98, 0] 3]) char4Ty [.val .void []]) (litMem)
+        (.op (litN ⟨[]⟩) char4Ty [.val .void (byteWrites 0 0 4)]) m' ∧
+      (m'.blocks 0).map (fun blk => Mem.getBytes blk 1 1) = some [.int 98] :=
+  ⟨_, .litString (n := 4) (ek := .char) (off := 0) (sty := char4Ty) (b := 0) (blk := obj16 (fun _ => .undef))
+      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide), by decide⟩
+
+/-- A structure with a `const` member, `struct { const int c; }`, the
+literal's type not `const` itself. -/
+def cmComp : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "c", type := constIntTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def LC : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[cmComp] }] }
+def cmTy : QualType := .mk (.composite 0) {} none
+def XC : Ctx := { L := LC, act := actOf cmTy }
+
+/-- A literal with a `const` member, not `const` itself, has no start:
+its block would be writable (`localKind`), so a store to the member
+through a cast pointer would not be undefined as 6.7.3p6 makes it.
+Outside the domain: stuck. -/
+theorem lit_const_member_stuck (steps : Array InitStep) (m : Mem) :
+    ¬ ∃ r' m', Red XC (litSrc cmTy steps) m r' m' := by
+  rintro ⟨r', m', h⟩
+  have e : XC.act.localVar litName = some (lvOf cmTy) := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
+  | litStartAgg _ hl _ _ hc =>
+    rw [e] at hl; cases hl
+    rcases hc with hc | hc
+    · cases hc
+    · exact hc (.member (i := 0) rfl (.qual rfl))
+
 /-- A store the semantics cannot make, here of a whole structure value
 (no access, `accessOf`; also an `_Atomic` member's), is never picked:
 the literal is stuck, not undefined. -/
@@ -391,6 +437,7 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     cases hacc
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
 
 /-- A structure with a volatile member, `struct { volatile int v; }`, and
 a packed structure, `struct __attribute__((packed)) { char c; int x; }`
@@ -459,6 +506,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
 
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
 if (j < 2) goto again; return p == q && q->i == 1;`), with an `int`
@@ -480,6 +528,64 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl), ?_⟩,
     fun _ _ => .litDone rfl⟩
+  simp [Mem.update, Mem.commit]
+  decide
+
+/-- The memory after the first evaluation of `p15Lit` stores 0. -/
+def init0 : Mem :=
+  ((litMem).commit (.blk 0 0) true).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int))
+
+/-- The literal of C17 6.5.2.5p15 (EXAMPLE 8), `(struct s){ j++ }`, here
+of `int`, the object `x` of `actF` (block 0): one store of `e`. -/
+def p15Lit (e : Ast.Expr) : ExprNode := .compoundLit "x" #[.store #[] e]
+
+/-- C17 6.5.2.5p15 run through: `again: q = p, p = &((struct s){ j++ });
+if (j < 2) goto again;`. The first evaluation starts over the fresh
+object, stores `0` (the value of `j++`) and designates block 0 (`q`'s
+next value); the backward `goto` keeps block 0
+(`SemTestsJump.goto_back_keeps`); the second evaluation starts again over
+the initialised object (one covering store, `oneStep`), stores `1` into
+the same block and designates it again (`p`). So `p == q` (both
+`.blk 0 0`) and `q->i == 1`. -/
+theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : Ast.Expr) :
+    let X : Ctx := ⟨SemTestsR1.LU, actF⟩
+    let w : Touch := ⟨true, 0, 0, 4, true⟩
+    -- the first evaluation
+    Red X (.src (.mk (p15Lit e) intTy .lvalue default)) litMem (.op (p15Lit e) intTy [.val .void []]) litMem ∧
+    Red X (.op (p15Lit e) intTy [.val .void []]) litMem
+      (.op (.compoundLit "x" ⟨[]⟩) intTy [.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.src e)]) litMem ∧
+    Red X (.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.val (.int 0) [])) litMem (.val .void [w]) init0 ∧
+    Red X (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [w]]) init0 (.loc (.blk 0 0) [w]) init0 ∧
+    -- the jump back
+    Step SemTestsR1.LU E log (.stmt (.goto "B") kOuter actF stk init0) none
+      (.stmt (.label "B" sx) (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk init0) ∧
+    -- the second evaluation
+    Red X (.src (.mk (p15Lit e) intTy .lvalue default)) init0 (.op (p15Lit e) intTy [.val .void []]) init0 ∧
+    Red X (.op (p15Lit e) intTy [.val .void []]) init0
+      (.op (.compoundLit "x" ⟨[]⟩) intTy [.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.src e)]) init0 ∧
+    ∃ m₂, Red X (.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.val (.int 1) [])) init0 (.val .void [w]) m₂ ∧
+      (m₂.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) ∧
+      Red X (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [w]]) m₂ (.loc (.blk 0 0) [w]) m₂ := by
+  intro X w
+  have hb : init0.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int)) := by
+    simp [init0, Mem.update, Mem.commit]
+  have hal0 : Mem.Aligned (litMem) (.blk 0 0) 4 := al4 true
+  have pa : ∀ m, Mem.Aligned m (.blk 0 0) 4 → ∀ b, X.act.locals "x" = some b →
+      ∃ c al, accessOf X.L.target intTy = some (c, al) ∧ Mem.Aligned m (.blk b 0) al := by
+    intro m h b hb'
+    simp [X, actF] at hb'; subst hb'
+    exact ⟨_, _, rfl, h⟩
+  have hal1 : Mem.Aligned init0 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
+  refine ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl),
+    .litPick (pre := []) rfl rfl (pa _ hal0) rfl rfl,
+    .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal0) rfl rfl),
+    .litDone rfl,
+    SemTestsJump.goto_back_keeps log E stk init0,
+    .litStart (n := 4) (blk := Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int)) rfl rfl rfl
+      (noVol_int _) rfl hb (.inr rfl),
+    .litPick (pre := []) rfl rfl (pa _ hal1) rfl rfl,
+    _, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
+      (.mk (.blk hb rfl rfl (by decide) hal1) hb rfl), ?_, .litDone rfl⟩
   simp [Mem.update, Mem.commit]
   decide
 
@@ -546,7 +652,7 @@ theorem lit_reeval_partial_stuck :
   cases h with
   | unfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
-  | litStartAgg hb hl _ _ hn hblk _ _ hf =>
+  | litStartAgg hb hl _ _ _ hn hblk _ _ hf =>
     simp only [XU, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
     rw [e] at hl; cases hl
     have e' : objSize XU.L.target (XU.L.comps XU.act.unit) (lvOf ulTy).type.ty = some 8 := rfl
@@ -582,6 +688,16 @@ theorem noVol_s : ¬ VolPart (XS.L.comps XS.act.unit) sTy := by
     · cases hm; exact noVol_int _ hv
     · cases hm
 
+theorem noConst_s : ¬ ConstPart (XS.L.comps XS.act.unit) sTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm
+
 /-- C17 6.5.2.5p15 (EXAMPLE 8): `(struct s){ j++ }`, evaluated again by
 the backward `goto` (its object no longer fresh, `oldMem`), starts: its
 one store covers the whole object (`oneStep`), so it is taken at once
@@ -590,7 +706,8 @@ block, the new value stored) the example runs. -/
 theorem lit_reeval_one_store (e : Ast.Expr) :
     ∃ m', Red XS (litSrc sTy #[.store #[.member 0 0] e]) oldMem
       (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m' :=
-  ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s rfl rfl rfl (by decide)
+  ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
+    (by decide)
     (.inr rfl)⟩
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9: a literal in a loop body is a new object
@@ -709,6 +826,7 @@ theorem lit_volatile_stuck :
     simp [hasVolatile, volIntTy] at hv
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
 
 /-! ### Statement expressions -/
 
