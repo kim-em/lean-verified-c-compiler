@@ -4603,7 +4603,7 @@ each one costs, the recommendation, and where the document argues it.
   `Sem.Behaviour` does not have.
   (c) Both are trusted, with a proof that they are equivalent, at the
   cost of two trusted definitions.
-  *Recommended: (a).* Section 3.1.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Section 3.1.
 - **D2. Should the semantics adopt the deliberate departures from C17
   listed in 1.2?** These are: consume read as acquire; no load
   buffering or out-of-thin-air; no store placed before an entry that
@@ -4639,7 +4639,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–23).
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 1.2 (items 1–23).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
@@ -4654,7 +4654,7 @@ each one costs, the recommendation, and where the document argues it.
   library's fault, against C17, and `Safe` would not cover it.
   (c) Every such race is undefined. That is also simpler, but it
   charges the units for foreign code's own internal races.
-  *Recommended: (a).* Sections 2.6, 3.3.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Sections 2.6, 3.3.
 - **D4. How do the concurrency theorems relate to the existing
   single-thread statements?**
   (a) Add `ConcRefines`, `ConcNoStuck` and `ConcSafe` alongside
@@ -4667,7 +4667,7 @@ each one costs, the recommendation, and where the document argues it.
   replace them. That leaves one family, but weaker statements.
   (c) Replace the three statements now by their concurrent versions,
   which stay unproved until PR C7d.
-  *Recommended: (a).* Section 6.1.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Section 6.1.
 - **D5. Where does the x86-TSO target model live?**
   (a) In this repository (`VerifiedCCSpec/Target/X64/Tso.lean`), over
   the unchanged Kraken fork. A footprint theorem about Kraken's step is
@@ -4676,7 +4676,7 @@ each one costs, the recommendation, and where the document argues it.
   would be reworded to "built on the Kraken fork's semantics".
   (b) In the Kraken fork. That changes `lean-verified-asm`'s scope,
   whose PLAN says TSO is out of scope there.
-  *Recommended: (a).* Section 5.5, and the first request in section 11
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Section 5.5, and the first request in section 11
   (held unfiled until this design is reviewed).
 - **D6. How does the concurrent machine learn which ordinary (non-atomic)
   accesses a sequential step made?** Atomic ones come from
@@ -4687,7 +4687,7 @@ each one costs, the recommendation, and where the document argues it.
   definition, so it is its own PR and needs the coordinator's approval.
   (b) A new output of `Step` listing the accesses. That touches every
   rule.
-  *Recommended: (a).* Section 4.1.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Section 4.1.
 - **D7. Does the TSO model assume single-copy atomicity for every
   access of one instruction?**
   (a) Yes: every access of one instruction is one step, with the gap
@@ -4696,14 +4696,14 @@ each one costs, the recommendation, and where the document argues it.
   (b) No: split misaligned and wide plain accesses into byte accesses
   in the model, which costs simulation complexity for every such
   access.
-  *Recommended: (a).* Section 5.4.
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 5.4.
 - **D8. What does access to a thread-local or automatic object from
   another thread mean?** It is implementation-defined (6.2.4p4–5).
   (a) An ordinary access while the object lives, subject to the race
   rules, as GCC and glibc behave. This needs a `docs/PROFILE.md` entry.
   (b) Undefined, which refuses common programs that pass pointers to
   locals to worker threads.
-  *Recommended: (a).* Sections 2.3, 2.4.
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Sections 2.3, 2.4.
 - **D9. How is the C library's own synchronisation (thread creation and
   join, mutexes, `call_once`, the allocator, stream locks) modelled?**
   (a) Abstract environment channels, `syncRel`/`syncAcq` on keys:
@@ -4717,7 +4717,7 @@ each one costs, the recommendation, and where the document argues it.
   the purpose. That needs the library's private memory to be blocks of
   the source, and ties every contract to an implementation's
   algorithm.
-  *Recommended: (a).* Section 2.2.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Includes the coordinator's opaque-but-readable sub-ruling (D14). Section 2.2.
 - **D10. What is the source for the synchronisation rules of the
   `pthread_*` functions?** C17 specifies only `thrd_*`, `mtx_*` and
   `cnd_*`.
@@ -4728,7 +4728,7 @@ each one costs, the recommendation, and where the document argues it.
   without a source.
   (c) Support only the C17 thread functions in milestone 10, which
   leaves the milestone-12 programs out.
-  *Recommended: (a).* Section 2.2.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Section 2.2.
 - **D11. Is dynamic TLS (units in shared libraries) in milestone 10?**
   (a) No: static TLS only (local-exec and initial-exec, the models
   `docs/PROFILE.md` gives executables). Units in shared libraries come
@@ -4736,7 +4736,7 @@ each one costs, the recommendation, and where the document argues it.
   (b) Yes: model `__tls_get_addr` now, with a per-thread TLS map that
   the environment extends on first use, through that call's contract.
   That is a larger source and target change.
-  *Recommended: (a).* Sections 1.2 (item 9), 2.4.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 44.* Sections 1.2 (item 9), 2.4.
 - **D12. At what granularity are data races detected?**
   (a) Per byte, with bit-field runs as one location (R9). This is a
   strengthening, since writes to different bytes of one `int` through
@@ -4747,7 +4747,7 @@ each one costs, the recommendation, and where the document argues it.
   (b) C17's memory locations per scalar object (3.14). That needs
   effective types (6.5p6) in `Mem`, which the semantics does not
   model.
-  *Recommended: (a).* Section 1.2 (item 11).
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 1.2 (item 11).
 - **D13. Is `atomic_init` a non-atomic store, as 7.17.2.2p3 says, or a
   relaxed atomic store, as GCC 11's `<stdatomic.h>` and the frontend
   make it?**
@@ -4757,7 +4757,7 @@ each one costs, the recommendation, and where the document argues it.
   (b) A non-atomic store, as C17 says. That needs requirement R10: the
   frontend has to own `<stdatomic.h>`'s `atomic_init` macro, which is
   the conditional second item of the frontend request in section 11.
-  *Recommended: (a).* Sections 1.2 (item 12), 3.2, 4.5.
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Sections 1.2 (item 12), 3.2, 4.5.
 - **D14 (resolved by coordinator ruling). How closely must the library
   contracts follow the pinned glibc's internal paths?**
   (a) Path-exact everywhere: every glibc path's byte spans and locked
@@ -4793,7 +4793,7 @@ each one costs, the recommendation, and where the document argues it.
   3.4 throughout.
   (c) Transcribe the literal reading in `C17Exec` and exclude the
   executions it rules out from the corollary by hypothesis.
-  *Recommended: (a).* Nothing in the target can produce the outcome,
+  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Nothing in the target can produce the outcome,
   and (a) keeps 3.4 as it is. Section
   1.2 item 2.
 
