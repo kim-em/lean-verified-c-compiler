@@ -695,6 +695,10 @@ private def voidRetTrap : Program :=
   unit #[{ mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (bi .trap #[] voidQ))]) with
     type := .mk voidQ [] false true }]
 
+-- A discarded array decays (C17 6.3.2.1p3; the frontend emits
+-- `.arrayDecay`), so it is in, in each of the three discarded contexts.
+#guard ids? "int f(void) { int a[1] = {0}; a; for (;;a) break; (a, 0); return 0; }" = some []
+
 private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
 private def opAssign (op : ArithOp) (toC fromC : ConvKind) : Expr :=
   ex (.compoundAssign op (.signed 32) derefP i0 intQ toC fromC false) intQ
@@ -703,8 +707,8 @@ private def addAssign : ConvKind → ConvKind → Expr := opAssign .add
 /-- A compound assignment converts to its computation type by the usual
 arithmetic conversions or the integer promotions and back as if by
 assignment (`compoundConvOk`, an allowlist of conversion tags that does
-not look at the operator; issue #28: `WellTyped` admits any integer
-conversion kind); a byte swap has its operand's type
+not look at the operator; issue #28: `WellTyped` also admits other
+tags, such as `.cast`); a byte swap has its operand's type
 (`checkBuiltinTy`); `return e` with a `void` `e` is refused
 (`[slice.return-void]`). -/
 theorem compound_bswap_return_restricted :

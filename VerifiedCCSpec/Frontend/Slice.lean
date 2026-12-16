@@ -369,9 +369,10 @@ the result back by `assign`. The frontend emits these as C17 6.5.16.2p3
 makes them (the usual arithmetic conversions, or for a shift the integer
 promotions); that choice by operator is the frontend's, and it does not
 matter here because both tags lower to the same conversion to the
-computation type. The frontend's `WellTyped` admits any integer
-conversion kind for either (issue #28; docs/C-SEMANTICS.md,
-*Restrictions of the supported domain*). -/
+computation type. The frontend's `WellTyped` (`CompoundAssignOK`, by
+`ConvPairOK`) also admits other tags for each direction, such as
+`.cast` (issue #28; docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*). -/
 def compoundConvOk (toCompute fromCompute : ConvKind) : Bool :=
   (match toCompute with
     | .usualArith | .intPromotion => true

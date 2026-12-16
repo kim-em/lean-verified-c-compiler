@@ -21,10 +21,12 @@ definition (`Typed.func`) as the premise:
 * every function the unit uses and does not define is prototyped, with a
   signature of the slice (`Typed.usedDeclsOk`).
 
-The last two use the shared notion of "used" (issue #28, part 2): the
-slice checks the declarations its own references name, and those cover
-`C.usedSyms` (`SliceRefs.used_refs`), the notion `Typed` and the
-lowering use.
+The last two use the notion of "used" of `Typed` and the lowering,
+`C.usedSyms` (issue #28, part 2). The slice checks the declarations its
+own references name, and those include `C.usedSyms`
+(`SliceRefs.used_refs`). The coverage is one way: a reference the
+flattening of a static initializer drops (`_Bool b = &g;` is the byte
+`1`) is checked by the slice although `C.usedSyms` does not contain it.
 
 Owner: lane T (totality).
 -/

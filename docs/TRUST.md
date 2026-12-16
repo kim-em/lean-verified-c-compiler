@@ -265,10 +265,15 @@ far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
 symbols, positive sizes of the objects it defines or uses, the prototypes
 and slice signatures of the declarations it uses), whose premise is
 that each function definition has the facts of `Typed.func`; what is left
-is that premise, and `Scoped`. The notion of "used" is one: `Slice`
-checks the declarations its own references reach, and those references
-cover `C.usedSyms`, the notion of `Typed` and the lowering
-(`SliceRefs.used_refs`). The judgement admits an lvalue whose value is
+is that premise, and `Scoped`. On the notion of "used" (part 2 of
+the issue), the coverage is one way: `Slice` checks the declarations its
+own references reach, and those references include `C.usedSyms`, the
+notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
+inclusion). The converse fails and need not hold: in
+`extern int g; _Bool b = &g;` the slice sees `g` in the typed
+initializer, but the flattened initializer is the byte `1`, so `g` is
+not in `C.usedSyms`; the slice then checks a declaration that nothing
+uses, which only refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
 `for` loop's third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
