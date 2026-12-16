@@ -5,8 +5,8 @@
 # The register allocator's corpus test (RegallocTests.checkCorpus) run
 # against the C sources of tests/intake/accept as they are now (the
 # build does not track them, so the check is not part of the build).
-# The sources that may have a preprocessing directive are skipped and
-# listed: the check parses without preprocessing. Then two programs
+# The sources that preprocessing could change are skipped and listed:
+# the check parses without preprocessing. Then two programs
 # compiled with the allocator are run against the host compiler's
 # builds: tests/regalloc/call.c and RegallocTests.mxUnit. The build
 # restores the artifacts from Lake's cache into .lake/build, where
@@ -22,7 +22,7 @@ import VerifiedCC.Backend.X64.RegallocTests
 def main (args : List String) : IO Unit := do
   let dir := args.headD "."
   let (checked, skipped) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus
-  IO.println s!"regalloc corpus: ok ({checked.length} sources checked; skipped, with a possible directive: {", ".intercalate skipped})"
+  IO.println s!"regalloc corpus: ok ({checked.length} sources checked; skipped, as preprocessing could change them: {", ".intercalate skipped})"
   match VerifiedCC.Backend.X64.RegallocTests.allocAsm (← IO.FS.readFile "tests/regalloc/call.c") with
   | .error e => throw (IO.userError s!"tests/regalloc/call.c: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/call.s" s

@@ -228,8 +228,8 @@ theorem Func.index_mem (f : Func) {l : IR.Label} {b : Block} (h : f.index[l]? = 
 
 Liveness flows backward, so a round should visit a block after its
 successors: the blocks reachable from the entry in **postorder** of a
-depth-first walk (each block after every successor it enters), then
-the unreachable ones. The order affects the number of rounds only,
+depth-first walk (each block after every successor it enters), from
+the entry and then from every block not yet entered. The order affects the number of rounds only,
 never the solution's properties (the solver's post-fixpoint holds for
 any list that contains every block); a chain of jumps converges in two
 rounds however its blocks are stored. -/
@@ -265,11 +265,15 @@ decreasing_by
     · simpa using hv
     · simp [Std.HashSet.contains_insert]
 
-/-- The order of the rounds: the reachable blocks in postorder, then the
-others, in storage order. -/
+/-- The order of the rounds: the blocks in postorder of a walk from the
+entry, then from each block not yet entered, in storage order (so an
+unreachable chain is in postorder too). Every block is entered; the
+blocks the walk missed, if any, would follow (`mem_blockOrder` needs no
+proof that there are none). -/
 def blockOrder (f : Func) (ix : Std.HashMap IR.Label Block)
     (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) : List IR.Label :=
-  let po := (postGo ix (f.blocks.map (·.1)) hall {} [.enter f.entry] []).reverse
+  let roots := .enter f.entry :: f.blocks.map fun lb => .enter lb.1
+  let po := (postGo ix (f.blocks.map (·.1)) hall {} roots []).reverse
   let seen := Std.HashSet.ofList po
   po ++ (f.blocks.map (·.1)).filter fun l => !seen.contains l
 
@@ -278,7 +282,8 @@ theorem mem_blockOrder (f : Func) (ix : Std.HashMap IR.Label Block)
     (hl : l ∈ f.blocks.map (·.1)) : l ∈ blockOrder f ix hall := by
   unfold blockOrder
   simp only
-  by_cases h : (Std.HashSet.ofList (postGo ix (f.blocks.map (·.1)) hall {} [.enter f.entry] []).reverse).contains l
+  by_cases h : (Std.HashSet.ofList (postGo ix (f.blocks.map (·.1)) hall {}
+    (.enter f.entry :: f.blocks.map fun lb => .enter lb.1) []).reverse).contains l
   · rw [Std.HashSet.contains_ofList] at h
     exact List.mem_append_left _ (List.elem_iff.mp h)
   · exact List.mem_append_right _ (List.mem_filter.mpr ⟨hl, by simpa using h⟩)

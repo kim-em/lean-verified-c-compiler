@@ -38,8 +38,8 @@ is.
   (`diamonds`); a chain of a thousand blocks is solved in two rounds,
   and one of sixteen thousand in time linear in its length (`jumps`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
-  program of `tests/intake/accept` without a preprocessing directive
-  selects to
+  program of `tests/intake/accept` that preprocessing would leave
+  unchanged selects to
   units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
   least one; the script lists the programs skipped;
@@ -227,6 +227,17 @@ too takes two rounds (storage order, reversed, took 11 s for 2 000). -/
 def jumpsRev (n : Nat) : Mx.Func := let f := jumps n; { f with blocks := f.blocks.reverse }
 
 #guard (liveSol (jumpsRev 16000)).get 1 == [r 1]
+
+/-- An unreachable chain: the entry returns at once, and the chain
+`1 → 2 → ... → n + 1` after it is reached from no block. The walk
+continues from the first block not entered, so the chain too is in
+postorder (in storage order it took 10 s for 2 000). -/
+def deadJumps (n : Nat) : Mx.Func :=
+  let f := jumps n
+  { f with blocks := (0, { params := [], body := [], term := .ret (some (.b32, r 1)) }) :: f.blocks.drop 1 }
+
+#guard let sol := liveSol (deadJumps 16000)
+  (List.range 16001).all fun k => sol.get (k + 1) == [r 1]
 #guard let f := jumpsRev 1000; let sol := liveSol f
   (sol.get 0).isEmpty && (List.range 1001).all fun k => sol.get (k + 1) == [r 1]
 
@@ -294,10 +305,12 @@ the other. -/
 /-- An indirect call (`Mx.callInd`, which no C program of the slice
 makes: calls through function pointers are outside it) of the external
 `ext`, its address in a register, `a` live across the call:
-`indy(x) = ext(x + 7x) - 7x`. -/
+`indy(x) = ext(x + 7x) - 7x`, the target defined before the argument
+is computed. -/
 def indyBody : List Mx.Instr :=
-  [.alu .imul .b32 (r 1) (r 0) (.imm 7), .alu .add .b32 (r 2) (r 0) (.reg (r 1)),
-   .lea (r 3) { base := .sym { name := "ext" } }, .callInd (r 3) [⟨.b32, true, r 2⟩] (some (.b32, r 4)),
+  [.lea (r 3) { base := .sym { name := "ext" } },
+   .alu .imul .b32 (r 1) (r 0) (.imm 7), .alu .add .b32 (r 2) (r 0) (.reg (r 1)),
+   .callInd (r 3) [⟨.b32, true, r 2⟩] (some (.b32, r 4)),
    .alu .sub .b32 (r 5) (r 4) (.reg (r 1))]
 
 def indy : Mx.Func where
@@ -308,11 +321,15 @@ def indy : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := indyBody, term := .ret (some (.b32, r 5)) })]
 
-/- `a` (`r 1`) is live across the call, so it keeps a colour of its own. -/
+/- The target (`r 3`) is defined first and live across the writes of
+`a` (`r 1`) and the argument (`r 2`), so its colour differs from
+theirs; `a` is live across the call, so its colour differs from the
+result's. -/
 #guard let g := Regalloc.func indy
   match g.block 0 with
   | some b => match b.body with
-    | [.alu _ _ a _ _, _, _, .callInd t _ (some (_, res)), _] => a != t && a != res
+    | [.lea t _, .alu _ _ a _ _, .alu _ _ x _ _, .callInd t' _ (some (_, res)), _] =>
+      t == t' && t != a && t != x && a != res
     | _ => false
   | none => false
 
@@ -326,24 +343,32 @@ def mxUnit : Mx.Unit where
 
 /-! ## The corpus -/
 
-/-- Whether a source may have a preprocessing directive: a `#` or a
-`%:` (its digraph, C17 6.4.6p3) anywhere. The corpus check parses
-without preprocessing, so it checks only sources without either; that
-is conservative (a `#` in a string or a comment is enough to skip a
-source) but needs no account of comments, line splices or digraphs
-(`#/**/include`, `%:include`: translation phases 2 and 3, 5.1.1.2). -/
-def mayHaveDirective (src : String) : Bool :=
-  src.contains '#' || (src.splitOn "%:").length > 1
+/-- Whether preprocessing may change a source (C17 5.1.1.2): it has a
+`??` (a trigraph, phase 1), a backslash before a new line (a splice,
+phase 2), a `#` or a `%:` (a directive's start, or its digraph, 6.4.6p3).
+Without these, phases 1 and 2 leave the text as it is and phase 4 has
+no directive to run, so the raw parser sees what the compiler sees
+(macros aside, which need a `#define`). The corpus check parses
+without preprocessing and checks only such sources; the test is
+conservative (a `#` in a string is enough to skip a source) but needs
+no account of comments (`#/**/include`), splices (`%` newline-spliced
+to `:`) or trigraphs (`??=define`). -/
+def needsPreprocessing (src : String) : Bool :=
+  let has (t : String) := (src.splitOn t).length > 1
+  src.contains '#' || has "%:" || has "??" || has "\\\n" || has "\\\r\n"
 
-#guard mayHaveDirective "int x;\n#include <stdio.h>\n"
-#guard mayHaveDirective "  #  include \"a.h\"\n"
-#guard mayHaveDirective "/**/#/**/include <a.h>"
-#guard mayHaveDirective "%:include <a.h>"
-#guard mayHaveDirective "#define X 1\nint x = X;\n"
-#guard !mayHaveDirective "int include;\nint m(int a) { return a % 3; }\n"
+#guard needsPreprocessing "int x;\n#include <stdio.h>\n"
+#guard needsPreprocessing "  #  include \"a.h\"\n"
+#guard needsPreprocessing "/**/#/**/include <a.h>"
+#guard needsPreprocessing "%:include <a.h>"
+#guard needsPreprocessing "%\\\n:define X 1\n"
+#guard needsPreprocessing "??=define X 1\n"
+#guard needsPreprocessing "// a comment \\\nint hidden;\n"
+#guard needsPreprocessing "#define X 1\nint x = X;\n"
+#guard !needsPreprocessing "int include;\nint m(int a) { return a % 3; }\nchar *s = \"a\\n\";\n"
 
 /-- The corpus check: every source of `tests/intake/accept` without a
-preprocessing directive (`mayHaveDirective`) is parsed, lowered, selected and allocated; the allocated
+text that preprocessing could change (`needsPreprocessing`) is parsed, lowered, selected and allocated; the allocated
 unit must pass `Mx.Unit.check` and emit, no function may use more
 registers than before, and the allocator must save some. Returns the
 sources checked and those skipped. Run by tests/regalloc-corpus.sh,
@@ -359,7 +384,7 @@ def checkCorpus : IO (List String × List String) := do
   let mut skipped := []
   for f in cs do
     let src ← IO.FS.readFile f.path
-    if mayHaveDirective src then
+    if needsPreprocessing src then
       skipped := skipped ++ [f.fileName]
       continue
     match Lc.LowerTests.parse src with
@@ -380,7 +405,7 @@ def checkCorpus : IO (List String × List String) := do
           before := before + n
           after := after + n'
         checked := checked ++ [f.fileName]
-  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} without a preprocessing directive")
+  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} that needs no preprocessing")
   unless after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, skipped)
 
@@ -395,7 +420,7 @@ def allocAsm (src : String) : Except String String := do
   unless m.check do throw "the allocated unit fails Mx.Unit.check"
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
-  | .ok _ => return (emitUnit { unitTag := "ra" } m spillAll).asm.print
+  | .ok o => return o.asm.print
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
@@ -403,6 +428,6 @@ def mxAsm : Except String String := do
   unless m.check do throw "the allocated unit fails Mx.Unit.check"
   match emit { unitTag := "mx" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
-  | .ok _ => return (emitUnit { unitTag := "sw" } m spillAll).asm.print
+  | .ok o => return o.asm.print
 
 end VerifiedCC.Backend.X64.RegallocTests
