@@ -14,7 +14,8 @@ Tests of `__builtin_object_size` and `__builtin_dynamic_object_size`
 of the contract shape of the checking functions `__memcpy_chk` and the
 others (`Contract.chk`), and of what the pinned frontend does with the
 builtins it resolves itself (`__builtin_expect`, `__builtin_constant_p`)
-or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`).
+or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
+`__builtin_fabs` and `__builtin_sqrt` (`Red.fltBuiltin`).
 `scripts/mutation_check.py` checks that they reject their mutations:
 
 * object sizes: `objsize_values`, `objsize_step` (the unknown answer, the
@@ -28,9 +29,13 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`).
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
   unchecked function's), `chk_fires_aborts`, `chk_fits_no_abort`,
   `chk_content_known`, `chk_flag`;
+* `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
+  bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
+  `fabs_step`, `sqrt_step`, `fltb_indet_ub`, `fltb_kids`;
 * at the frontend boundary (checked when the file is elaborated):
   `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
-  `frontend_expect_constant_p`, `frontend_refused`.
+  `frontend_expect_constant_p`, `frontend_refused`,
+  `frontend_float_builtins`.
 -/
 
 namespace VerifiedCC.C.SemTestsBuiltins2
@@ -351,6 +356,132 @@ theorem frontend_refused : True := by
   run_tac do
     for src in ["void *f(void *p) { return __builtin_assume_aligned(p, 16); }",
         "void f(void *p) { __builtin_prefetch(p); }"] do
+      match SemTestsVolatileFrontend.parse src with
+      | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
+      | .ok _ => throwError m!"{src}: accepted"
+  trivial
+
+/-! ### Floating builtins (`__builtin_fabs`, `__builtin_sqrt`) -/
+
+def dblTy : QualType := .mk (.float .double) {} none
+def zero64 : BitVec 64 := 0
+def negZero64 : BitVec 64 := 0x8000000000000000
+def one64 : BitVec 64 := 0x3FF0000000000000
+def negOne64 : BitVec 64 := 0xBFF0000000000000
+def two64 : BitVec 64 := 0x4000000000000000
+def four64 : BitVec 64 := 0x4010000000000000
+def three64 : BitVec 64 := 0x4008000000000000
+/-- `sqrt(3.0)` correctly rounded: 1.7320508075688772. -/
+def sqrt3 : BitVec 64 := 0x3FFBB67AE8584CAA
+def inf64 : BitVec 64 := 0x7FF0000000000000
+def negInf64 : BitVec 64 := 0xFFF0000000000000
+def qnan64 : BitVec 64 := 0x7FF8000000000000
+def negQnan64 : BitVec 64 := 0xFFF8000000000000
+/-- A quiet NaN with a payload, negative. -/
+def negQnanP : BitVec 64 := 0xFFF8000000000123
+def snan64 : BitVec 64 := 0x7FF0000000000001
+def negSnan64 : BitVec 64 := 0xFFF0000000000001
+
+/-- `__builtin_fabs(x)` or `__builtin_sqrt(x)`, on an operand `x`. -/
+def fltbN (b : Builtin) : ExprNode := .builtin b ⟨[.mk (.var (.local "x")) dblTy .rvalue default]⟩ "" false
+
+/-- `fabs` is exact: the sign bit cleared, and nothing else changed, also
+for a NaN (its payload kept) and a signalling NaN (it stays signalling). -/
+theorem fabs_values :
+    X86Float.C.Double.UnPermitted .fabs negZero64 zero64 ∧ ¬ X86Float.C.Double.UnPermitted .fabs negZero64 negZero64 ∧
+      X86Float.C.Double.UnPermitted .fabs negOne64 one64 ∧ X86Float.C.Double.UnPermitted .fabs negInf64 inf64 ∧
+      X86Float.C.Double.UnPermitted .fabs negQnanP 0x7FF8000000000123 ∧
+      ¬ X86Float.C.Double.UnPermitted .fabs negQnanP qnan64 ∧
+      X86Float.C.Double.UnPermitted .fabs negSnan64 snan64 ∧ ¬ X86Float.C.Double.UnPermitted .fabs negSnan64 qnan64 := by
+  decide +kernel
+
+/-- `sqrt` is correctly rounded; `sqrt(-0.0)` is `-0.0` (F.10.4.5), and
+`sqrt(+inf)` is `+inf`; a negative operand gives any quiet NaN, of either
+sign, and no number (F.10.4.5: "invalid"); a signalling NaN anything. -/
+theorem sqrt_values :
+    X86Float.C.Double.UnPermitted .sqrt four64 two64 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt four64 four64 ∧
+      X86Float.C.Double.UnPermitted .sqrt three64 sqrt3 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt three64 (sqrt3 + 1) ∧
+      X86Float.C.Double.UnPermitted .sqrt negZero64 negZero64 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt negZero64 zero64 ∧
+      X86Float.C.Double.UnPermitted .sqrt inf64 inf64 ∧
+      X86Float.C.Double.UnPermitted .sqrt negOne64 qnan64 ∧ X86Float.C.Double.UnPermitted .sqrt negOne64 negQnan64 ∧
+      ¬ X86Float.C.Double.UnPermitted .sqrt negOne64 zero64 ∧
+      X86Float.C.Double.UnPermitted .sqrt negInf64 negQnan64 ∧
+      X86Float.C.Double.UnPermitted .sqrt snan64 one64 := by
+  decide +kernel
+
+/-- `__builtin_fabs(-0.0)` steps to `+0.0`, settling the operand's
+accesses, and to nothing else; the memory is unchanged. -/
+theorem fabs_step (m m' : Mem) (r : RExpr) :
+    Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false⟩]]) m
+        (.val (.f64 zero64) [⟨false, 0, 0, 8, true⟩]) m ∧
+      (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
+  refine ⟨.fltBuiltin rfl (by decide +kernel), fun h => ?_⟩
+  cases h with
+  | fltBuiltin hb hp =>
+    cases hb
+    simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
+      IEEEFloat.C.UnOp.isExact, ↓reduceIte] at hp
+    subst hp
+    have : IEEEFloat.C.UnOp.ref .binary64 .fabs negZero64 = zero64 := BitVec.eq_of_toNat_eq (by decide +kernel)
+    rw [this]; exact ⟨rfl, rfl⟩
+
+/-- `__builtin_sqrt(4.0)` steps to `2.0`; `__builtin_sqrt(-1.0)` to a
+quiet NaN, either one. -/
+theorem sqrt_step (m : Mem) :
+    Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 two64) []) m ∧
+      Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m (.val (.f64 negQnan64) []) m ∧
+      ¬ Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 four64) []) m :=
+  ⟨.fltBuiltin rfl (by decide +kernel), .fltBuiltin rfl (by decide +kernel), fun h => by
+    cases h with
+    | fltBuiltin hb hp => cases hb; exact absurd hp (by decide +kernel)⟩
+
+/-- An indeterminate operand has no step: the redex is in the slice, so
+this is undefined (C17 6.2.4p6, as for any use of it). -/
+theorem fltb_indet_ub (m : Mem) :
+    RedInSlice T (.op (fltbN .sqrt) dblTy [.val .undef []]) ∧
+      ¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val .undef []]) m r m' := by
+  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h
+
+/-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
+own operation. -/
+theorem fltb_kids :
+    kidsOf (fltbN .fabs) = some [.mk (.var (.local "x")) dblTy .rvalue default] ∧
+      kidsOf (fltbN .sqrt) = some [.mk (.var (.local "x")) dblTy .rvalue default] ∧
+      fltBuiltinOp .fabs = some .fabs ∧ fltBuiltinOp .sqrt = some .sqrt ∧ fltBuiltinOp .memcpy = none :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- At the frontend: `__builtin_fabs(f)` of a `float` converts it to
+`double`; `__builtin_inf()`, `__builtin_huge_valf()` and
+`__builtin_nan("")` are constants (positive infinity, the default quiet
+NaN, positive), which `Red.floatConst` evaluates; `__builtin_sqrtf`,
+`__builtin_fmin`, `__builtin_fmax` and `__builtin_copysign` are refused
+(`unsupported.builtin`). -/
+theorem frontend_float_builtins : True := by
+  run_tac do
+    let e ← firstExpr "double f(float x) { return __builtin_fabs(x); }"
+    match e.node with
+    | .builtin .fabs args _ _ =>
+      unless e.ty.ty == .float .double && args.size == 1 && (args[0]!).ty.ty == .float .double do
+        throwError m!"types {repr e}"
+    | _ => throwError m!"not fabs: {repr e}"
+    let e ← firstExpr "double f(double x) { return __builtin_sqrt(x); }"
+    match e.node with
+    | .builtin .sqrt _ _ _ => pure ()
+    | _ => throwError m!"not sqrt: {repr e}"
+    for (src, want) in [("double f(void) { return __builtin_inf(); }", FloatBits.binary64 0x7FF0000000000000),
+        ("double f(void) { return __builtin_huge_val(); }", .binary64 0x7FF0000000000000),
+        ("double f(void) { return __builtin_nan(\"\"); }", .binary64 0x7FF8000000000000),
+        ("float f(void) { return __builtin_huge_valf(); }", .binary32 0x7F800000),
+        ("float f(void) { return __builtin_nanf(\"\"); }", .binary32 0x7FC00000)] do
+      match (← firstExpr src).node with
+      | .floatConst n => unless n == want do throwError m!"{src}: {repr n}"
+      | n => throwError m!"{src}: {repr n}"
+    for src in ["float f(float x) { return __builtin_sqrtf(x); }",
+        "double f(double x, double y) { return __builtin_fmin(x, y); }",
+        "double f(double x, double y) { return __builtin_fmax(x, y); }",
+        "double f(double x, double y) { return __builtin_copysign(x, y); }"] do
       match SemTestsVolatileFrontend.parse src with
       | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: accepted"

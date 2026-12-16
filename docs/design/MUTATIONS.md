@@ -2353,13 +2353,14 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
-## builtins2: object sizes, overflow predicates and the checking functions
+## builtins2: object sizes, overflow predicates, the checking functions, fabs and sqrt
 
 `__builtin_object_size` and `__builtin_dynamic_object_size`
 (`objSizeUnknown`, `Red.objectSize`), the overflow predicates
-(`FitsBits`, `Red.overflowP`, `builtinKids`, `NodeInSlice`) and the
+(`FitsBits`, `Red.overflowP`, `builtinKids`, `NodeInSlice`), the
 contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
-`Contract.chk`), each killed by a test in
+`Contract.chk`), and `__builtin_fabs` and `__builtin_sqrt`
+(`fltBuiltinOp`, `Red.fltBuiltin`), each killed by a test in
 `VerifiedCC/C/SemTestsBuiltins2.lean`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2390,6 +2391,11 @@ contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
 | `b2-chk-extra-flag` | C/Builtins | ChkSpec.extra: the flag is kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
 | `b2-chk-table-memcpy` | C/Builtins | chkSpec?: __memcpy_chk checks its os against d | C/SemTestsBuiltins2 `chk_table` | not measured |
 | `b2-chk-table-snprintf` | C/Builtins | chkSpec?: __snprintf_chk has no flag | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-flt-fabs-op` | C/Builtins | fltBuiltinOp: __builtin_fabs negates | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-sqrt-op` | C/Builtins | fltBuiltinOp: __builtin_sqrt is fabs | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-settle` | C/Expr | Red.fltBuiltin: the operand's accesses stay unsettled | C/SemTestsBuiltins2 `fabs_step` | not measured |
+| `b2-flt-kids` | C/Expr | builtinKids: __builtin_fabs and __builtin_sqrt do not unfold | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs and __builtin_sqrt are not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 

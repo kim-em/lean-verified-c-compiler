@@ -619,8 +619,9 @@ expressions are refused), whose pointers are of slice types, and whose
 value is discarded (`docs/design/SLICES.md`, *`__builtin_memcpy`*).
 
 The object sizes and the overflow predicates have rules of their own
-(*Object sizes, overflow predicates and the checking functions*). The
-other builtins (the varargs and floating ones) are
+(*Object sizes, overflow predicates and the checking functions*), and so do `__builtin_fabs` and `__builtin_sqrt`
+(*Floating builtins*). The
+other builtins (the varargs ones, `__builtin_complex` and the embedder's) are
 outside the slice (`Slice`, `slice.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
@@ -674,7 +675,9 @@ since GCC may call `abort`), each after the same output.
 ### Object sizes, overflow predicates and the checking functions (`Builtins.lean`, `Red.objectSize`, `Red.overflowP`, `Contract.chk`)
 
 This part (builtins2) gives a semantics to the remaining builtins of the
-pinned frontend that are not floating-point, varargs or block copies.
+pinned frontend that are not varargs or block copies. The floating ones,
+`__builtin_fabs` and `__builtin_sqrt`, are under *Floating point*
+(*Floating builtins*).
 The intake still refuses all of them (`Frontend/Slice`: `slice.builtin`),
 so no compiled program reaches these rules yet. Semantics tests:
 `VerifiedCC/C/SemTestsBuiltins2.lean`.
@@ -1153,6 +1156,58 @@ trusted driver, planned and not part of this one, is to pass
 undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
+
+### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
+
+`__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
+`Builtin.sqrt`) are the frontend's only floating builtins with a node.
+The frontend converts the operand to `double`, and the result is a
+`double`. GCC's manual (*Other Builtins*) gives them the meaning of the
+library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
+`double` operand, `Red.fltBuiltin` gives a result the C view permits
+(`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
+signed-zero rules are docs/PROFILE.md's (*NaN results*):
+
+- **`fabs` is exact**: the sign bit is cleared, and nothing else changes.
+  `fabs(-0.0)` is `+0.0`, and a NaN keeps its payload and its quiet bit,
+  so a signalling NaN stays signalling (IEEE 754-2019 §5.5.1 `abs`, a
+  quiet operation; F.10.4.2).
+- **`sqrt` is correctly rounded** in the default environment.
+  `sqrt(-0.0)` is `-0.0`, and `sqrt(+inf)` is `+inf` (F.10.4.5). A
+  negative operand, including `-inf`, is an invalid operation. It gives a
+  quiet NaN, and the C view permits any quiet NaN, of either sign and with
+  any payload. A quiet NaN operand also gives any quiet NaN. A signalling
+  NaN operand may give anything. As for the arithmetic, the choice is
+  made at the operation, and the value is then data.
+- Neither is ever undefined, except on an indeterminate operand, which
+  is in the slice of the semantics (`NodeInSlice`) and has no step, as
+  for any use of an indeterminate value. The operand's accesses are
+  settled when the builtin returns, as for the other builtins (C17
+  6.5.2.2p10).
+- **Model choice: `errno` is not set.** With GCC's default
+  `-fmath-errno`, `__builtin_sqrt` of a negative number may call the
+  library's `sqrt`, which sets `errno` to `EDOM` (7.12.1p2: that is
+  `math_errhandling & MATH_ERRNO`). `errno` belongs to the environment,
+  and the semantics gives the builtin no environment effect. A program
+  that reads `errno` after such a call is outside what this rule
+  describes: it behaves as under `-fno-math-errno`, the behaviour of
+  `sqrtsd` alone, which 7.12.1p2 permits when `math_errhandling` lacks
+  `MATH_ERRNO`.
+- `__builtin_inf()`, `__builtin_huge_val()` and their `f` forms, and
+  `__builtin_nan("")` and `__builtin_nanf("")`, are constants for the
+  frontend: positive infinity, and the default quiet NaN, which is
+  positive. They are `floatConst` nodes, which `Red.floatConst`
+  evaluates. A `__builtin_nan` with a non-empty payload string is
+  refused by the frontend.
+- **Refused by the frontend** (`unsupported.builtin`), so they have no
+  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
+  `__builtin_copysign`. The C view already has their operations
+  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
+  when the frontend gives them nodes.
+- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+  Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
+  `sqrt_values`, `fabs_step`, `sqrt_step`, `fltb_indet_ub`,
+  `frontend_float_builtins`).
 
 ## Expressions (`Expr.lean`)
 

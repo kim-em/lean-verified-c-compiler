@@ -14,6 +14,8 @@ functions*):
 * `objSizeUnknown`: the value of `__builtin_object_size(p, type)` and
   `__builtin_dynamic_object_size(p, type)`, which the semantics fixes as
   GCC's "unknown" answer (`Red.objectSize`);
+* `fltBuiltinOp`: the C view's operation of `__builtin_fabs` and
+  `__builtin_sqrt` (`Red.fltBuiltin`);
 * `FitsBits`: the range check of `__builtin_add_overflow_p` and the
   others (`Red.overflowP`);
 * `ChkSpec`, `chkSpec?` and `Contract.chk`: the contract shape of the
@@ -52,6 +54,16 @@ def FitsBits (signed : Bool) (width : Nat) (x : Int) : Prop :=
 
 instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed width x) := by
   unfold FitsBits; split <;> infer_instance
+
+/-! ### Floating builtins -/
+
+/-- The C view's unary operation of a floating builtin: `__builtin_fabs`
+and `__builtin_sqrt`, on `double` (the frontend's only floating builtins
+with a node; it converts the operand to `double`). -/
+def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
+  | .fabs => some .fabs
+  | .sqrt => some .sqrt
+  | _ => none
 
 /-! ### The checking functions (`__*_chk`)
 

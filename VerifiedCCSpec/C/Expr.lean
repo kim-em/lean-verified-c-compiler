@@ -154,7 +154,9 @@ def KidsConflict (kids : List RExpr) : Prop :=
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps and
 bit counts at this slice's widths, `bitWidthOk`; the overflow-checking
-builtins; `__builtin_memcpy`; `__builtin_unreachable`; and
+builtins; `__builtin_memcpy`; the overflow predicates, without their
+third operand, and `__builtin_fabs` and `__builtin_sqrt` (builtins2);
+`__builtin_unreachable`; and
 `__builtin_trap`, which has none: it unfolds so that `Step.trap` sees
 it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
@@ -167,6 +169,7 @@ def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .overflowP .., args => match args.toList with
     | [a, b, c] => if c.effectFree then some [a, b] else none
     | _ => none
+  | .fabs, args | .sqrt, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -382,8 +385,10 @@ format has no rule). -/
       m.blocks bd = some blkd → blkd.isWritable →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settle) m
-  -- builtins2: `__builtin_object_size` and the overflow predicates
-  -- (docs/C-SEMANTICS.md, *Object sizes and the checking functions*).
+  -- builtins2: `__builtin_object_size`, the overflow predicates, and
+  -- `__builtin_fabs` and `__builtin_sqrt`
+  -- (docs/C-SEMANTICS.md, *Object sizes, overflow predicates and the
+  -- checking functions*, *Floating builtins*).
   /-- `__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
   type)` (GCC's manual, *Object Size Checking*): GCC's "unknown" answer,
   `(size_t)-1` for `type` 0 and 1 and 0 for 2 and 3 (`objSizeUnknown`),
@@ -402,6 +407,19 @@ format has no rule). -/
   | overflowP {o sg w args nm fe ty x y f₁ f₂ m} : NoConflict [f₁, f₂] →
       Red X (.op (.builtin (.overflowP o sg w) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂]) m
         (.val (.int (if FitsBits sg w (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂).settle) m
+  /-- `__builtin_fabs(x)` and `__builtin_sqrt(x)` on a `double` (GCC's
+  manual, *Other Builtins*: the library functions' meaning; C17 7.12.7.2,
+  7.12.7.5, F.10.4.2, F.10.4.5): a result the C view permits
+  (`X86Float.C.Double.UnPermitted`, `fltBuiltinOp`). `fabs` is exact, the
+  sign bit cleared, NaNs included (a signalling one stays signalling);
+  `sqrt` is correctly rounded, `sqrt(-0.0)` is `-0.0`, `sqrt(+inf)` is
+  `+inf`, and a negative operand or a quiet NaN gives any quiet NaN (any
+  sign and payload), a signalling NaN anything. Never undefined, except
+  on an indeterminate operand. The operand's accesses are settled when the
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). `errno` is
+  not set (docs/C-SEMANTICS.md: a model choice). -/
+  | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op → X86Float.C.Double.UnPermitted op a r →
+      Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -579,6 +597,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
+  -- builtins2: `__builtin_fabs` and `__builtin_sqrt` (`Red.fltBuiltin`).
+  | .builtin .fabs .., _ | .builtin .sqrt .., _ => True
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
