@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.ImageTests
 import Driver.CLinkCheck
+import VerifiedCC.C.SemTestsStrings
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -471,5 +472,30 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw
   simp [bYr, bY] at hc
+
+/-! ### String literals in the image's placement (`pins`, the strings slice)
+
+Two units tagged `u` and `v`, each `static const char *p = "..";`, whose
+literals have the same symbol `.str.0` (`SemTestsStrings.L2`), against a
+synthetic link placing `u.p`, `v.p`, `u..str.0` and `v..str.0` (the
+labels `Open.localLabel` gives the literals, as for internal symbols):
+the symbols' blocks 0 and 1 are pinned at their labels, and the
+literals' blocks 2 and 3, after them, each at its own unit's label. -/
+
+def unitsStr : List (Compile.Opts × CFrontend.Ast.Program) :=
+  [({ unitTag := "u" }, SemTestsStrings.unitS .internal),
+    ({ unitTag := "v" }, { (SemTestsStrings.unitS .internal) with strings := #[SemTestsStrings.sYo] })]
+
+def strL : Target.Link.Linked :=
+  { pieces := [Target.Link.Piece.mk false .rodata 0x402000 [⟨.label "u.p", 0⟩, ⟨.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩, ⟨.label "v.p", 0⟩, ⟨.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩,
+        ⟨.label "u..str.0", 0⟩, ⟨.byteArray ⟨#[104, 105, 0]⟩, 3⟩,
+        ⟨.label "v..str.0", 0⟩, ⟨.byteArray ⟨#[121, 111, 0]⟩, 3⟩]],
+    externs := [], exported := [], envRet := "" }
+
+theorem str_pins :
+    (Main.pins unitsStr strL).map (fun c => (c.p, c.q, c.eq)) =
+      [(.blk 0 0, .addr 0x402000, true), (.blk 1 0, .addr 0x402008, true),
+        (.blk 2 0, .addr 0x402010, true), (.blk 3 0, .addr 0x402013, true)] := by
+  decide
 
 end ImageStartTests

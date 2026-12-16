@@ -1907,9 +1907,14 @@ startup memory holds them like any other static initialiser.
   (`volatile char s[3] = "ab"`) has no rule
   (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
   The pending step still counts as a volatile one (`volStep`,
-  `vol_string_step_pending`), so a volatile store later in the list
-  cannot be made before it (6.7.9p19): in `struct { volatile char s[3];
-  volatile int n; } x = { "ab", 1 };` the write of `n` never happens.
+  `vol_string_step_pending`), so a volatile store after it among the
+  frontend's steps cannot be made before it: in `struct { volatile char
+  s[3]; volatile int n; } x = { "ab", 1 };` the write of `n` never
+  happens. The guard orders the elaborated steps, which are in layout
+  order, not the source list's order (6.7.9p19): with designators
+  (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
+  first. This is the existing designator limitation of *Volatile
+  accesses* (issues #79, #123), which `lean-cc` refuses.
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
@@ -1918,9 +1923,17 @@ startup memory holds them like any other static initialiser.
   through its enclosing object (`volatile struct { char s[3]; int n; } x
   = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
   everywhere in the semantics, where the events of a volatile structure
-  object are not modelled yet, *Volatile accesses*). It makes no event,
-  and the list gets stuck at the string step whatever the order, so the
-  behaviours are the same.
+  object are not modelled yet, *Volatile accesses*). That store itself
+  makes no event, and the list gets stuck at the string step whatever the
+  order. Evaluating the store's initialiser may still make events before
+  the declaration gets stuck (`{ "ab", external() }` calls `external`), as
+  it may for any refused construct reached after an effect.
+* An array of an enumerated type initialised from a wide literal (C17
+  6.7.9p15 allows one whose element type is compatible with `char32_t`,
+  say, and the frontend gives its `InitStep.string`) has no rule:
+  `Step.initString` asks for an integer element type, and an object of
+  enumerated type has no access anywhere in the semantics (`chunkOf`);
+  enumerated types are not types of the slice.
 * The intake refuses every unit with a string literal (`slice.string`,
   `InSlice.strings`), as it refuses their uses (`slice.expr`,
   `slice.init`): the compiler emits no literal objects yet. The check is

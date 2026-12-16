@@ -6259,6 +6259,13 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList", "    | some (_, sty) => false")],
          test=(C_TESTS_STR, "vol_string_step_pending")),
+    # Codex round 4.
+    dict(id="str-pins-index",
+         what="pins: a literal's pin is on block i of the literals, not after the symbols' blocks",
+         file=MAIN_CORR,
+         hunks=[("    pure ⟨.blk ((srcOf units).syms.length + i) 0, .addr (BitVec.ofNat 64 a), true⟩",
+                 "    pure ⟨.blk i 0, .addr (BitVec.ofNat 64 a), true⟩")],
+         test=("tests/lean/ImageStartTests.lean", "str_pins")),
 ]
 
 if __name__ == "__main__":

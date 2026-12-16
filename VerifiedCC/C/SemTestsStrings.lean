@@ -576,12 +576,13 @@ theorem init_string_zero_fill (E : EnvSpec) (log : List Event) (k : Cont) (a : A
 
 def wTy : QualType := .mk (.int .int) {} (some "wchar_t")
 
-/-- `wchar_t w[2] = L"ab"` (the null dropped): each unit in four bytes. -/
+/-- `wchar_t w[2] = L"\u1234b"` (the null dropped): each unit in four
+bytes, little-endian, the high bytes kept. -/
 theorem init_string_wide (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
-    Step LS E log (initSt (arrTy 2 wTy) (.string #[] #[97, 98, 0] 2) k a) none
-      (afterSt (arrTy 2 wTy) [.int 97, .int 0, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] k a) := by
-  have hb : strInitBytes (unitSize T .int) #[97, 98, 0] 2 2 =
-      [.int 97, .int 0, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
+    Step LS E log (initSt (arrTy 2 wTy) (.string #[] #[0x1234, 98, 0] 2) k a) none
+      (afterSt (arrTy 2 wTy) [.int 0x34, .int 0x12, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] k a) := by
+  have hb : strInitBytes (unitSize T .int) #[0x1234, 98, 0] 2 2 =
+      [.int 0x34, .int 0x12, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
   unfold afterSt; rw [← hb]
   exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
