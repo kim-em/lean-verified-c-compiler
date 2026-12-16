@@ -527,6 +527,38 @@ theorem asm_readonly_reg_output_late (log : List Event) (k : Cont) (a : Act) :
       | blk hb' _ =>
         simp only [mem, ↓reduceIte, Option.some.injEq] at hb hb'; subst hb; simp [blkAt, Block.isWritable] at hw
 
+/-- **The read of a read-write output is one of its operand's accesses**
+(6.5p2): `asm ("" : "+r"(x) : "r"(x = 1))` is undefined, the input
+writing `x` unsequenced with the block's read of it. -/
+theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false⟩])
+      (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) none .wrong := by
+  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
+  · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
+    cases ha with
+    | outW _ h => exact absurd h (by decide)
+    | outRW _ _ hres _ hacc hl _ ha =>
+      simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
+      have hacc2 : accessOf T intTy = some (.int 4 true, 4) := rfl
+      change accessOf T intTy = _ at hacc; rw [hacc2] at hacc; cases hacc
+      cases hl with
+      | mk hr =>
+        cases hr
+        cases ha with
+        | inVal _ _ _ ha =>
+          cases ha
+          refine hnc 0 1 _ _ (by decide) rfl rfl
+            ⟨⟨false, 0, 0, 4, false, false⟩, ?_, ⟨true, 0, 0, 4, false, false⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩ <;>
+            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size]
+        | outW h => exact absurd h (by decide)
+        | outRW h => exact absurd h (by decide)
+        | outMem h => exact absurd h (by decide)
+        | inMem _ h => cases h
+    | outMem _ h => exact absurd h (by decide)
+    | inVal h => exact absurd h (by decide)
+    | inMem h => exact absurd h (by decide)
+
+
 /-- **A memory input's object is the block's to read**: `asm ("" ::
 "m"(y))` starts with the address of `y` (32) and a read-only region of
 its 4 bytes. The address has escaped, so `y` is exposed (a block that

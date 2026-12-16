@@ -2400,8 +2400,13 @@ Undefined behaviour at the start, `Step.asmUB`:
 * a register or immediate input (an rvalue), or a read-write register
   output's value, is indeterminate or a dangling pointer (restriction 2: the block receives it as an ABI value,
   `asm_indet_input_ub`);
-* the read of a read-write output conflicts with another operand's
-  access (restriction 14);
+* the read of a read-write register output (`"+r"`), which the block's
+  entry makes and adds to that operand's footprint (`AsmArgs.outRW`),
+  conflicts with another operand's access (restriction 14;
+  `asm_rw_read_conflict_ub`). A read-write memory output (`"+m"`) has no
+  such read: its object is read, if at all, by the block itself, after
+  the operands (`AsmArgs.outMem` adds nothing to the footprint), so
+  `asm("incl %0" : "+m"(x) : "r"(x = 1))` has no conflict at entry;
 * the contract's precondition fails (`AsmContract.pre`, the units'
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
@@ -2459,7 +2464,14 @@ These kinds of block are refused, that is, stuck rather than undefined
   (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
   precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
   not its other operands can be prepared (`asm_overlap_indet_not_ub`:
-  with an indeterminate input as well).
+  with an indeterminate input as well). The refusal is of the block,
+  checked once every operand has been evaluated; it does not precede
+  the operands' evaluation. A conflict between operands' evaluations is
+  undefined as it happens (`asmConflictUB`, 6.5p2, as for any operator's
+  operands), even when the outputs evaluated so far overlap:
+  `asm("" : "=r"(a[i]), "=r"(a[i]) : "r"(i = 0))` with `i` 0, evaluated
+  outputs first, is undefined at the input's write of `i`, before any
+  overlap is checked.
 
 As for a volatile access (`volUB`), the start and the undefined cases
 are both checked, for blocks with operands and without (`asmEnter`,
@@ -2687,7 +2699,17 @@ template rather than through an operand. Two cases:
   the compiled program. Such a program is not covered past that use
   (restriction 15).
 
-Restriction 15 lists both. TODO: the symbols the units' templates name,
+A function named in a template is treated in the same way. A
+`"memory"` block that calls a `static` function of its unit directly
+(`call helper` in the template) makes a callback (`Event.callIn`), and
+a callback must go to a shared function block (`CallInTarget`). Naming
+the function in the template does not share it, so if its address
+never escaped, the call is the environment's contract violation
+(`envWrong`) in this model, even though the assembled call is valid.
+Passing the function's address as an operand (`"r"(helper)`) shares it
+with `"memory"` (`AsmShare`) and makes the call a permitted callback.
+
+Restriction 15 lists these cases. TODO: the symbols the units' templates name,
 as symbols of the link and roots of the memory a block may reach.
 
 **Explicit register variables** (`register long r asm("r10")`, the
@@ -3506,7 +3528,10 @@ justified*):
    `"=r"` output of `leaq s(%rip)`) gives a pointer that designates no
    object (`Mem.IntToPtr` finds only exposed objects), so a use of it
    is undefined in the semantics though not in the compiled program:
-   such an execution is not covered past that use.
+   such an execution is not covered past that use. A direct call from a
+   template to a private function of the units whose address never
+   escaped is likewise the environment's violation (`CallInTarget` asks
+   for a shared function block), and is not covered.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
