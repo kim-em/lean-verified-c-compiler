@@ -838,13 +838,13 @@ structure Rule where
   pat : Pat
   /-- Side conditions on the match, decidable (a constant fits 32 bits,
   a scale is 1, 2, 4 or 8, a constant is a power of two). -/
-  side : Match → Bool
+  side : Option (Match → Bool)
   /-- The `Mx` code, over the match, the holes' lowered operands and
   scratch registers from `k`, with the result: an expression rule's
-  result operand (`Res.opnd`), an instruction rule's write to its
-  destination (`Res.dest d`, given), or none (`Res.none`, an
+  result operand (`Out.opnd`), an instruction rule's write to its
+  destination (`Out.dest d`, given), or none (`Out.none`, an
   effect-only rule). -/
-  code : Match → Operands → Dest → Nat → List Mx.Straight × Res × Nat
+  code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
   /-- An instruction rule's code is never empty (below). -/
@@ -920,8 +920,8 @@ a field proved once per rule, as `Select.selInstr_ne_nil` is today):
 the simulation matches the source's instruction step with the tile's
 last `Mx` instruction, so an empty tile would leave the step with
 nothing to match. A zero-byte copy therefore keeps today's lowering,
-one scratch move (`selCopy` at size zero), and the selection tests
-include it. Below, "the destination" is an instruction rule's `d`, and for an
+one scratch move (`Rules.copyTile` at size zero), and the selection
+tests include it. Below, "the destination" is an instruction rule's `d`, and for an
 expression rule the result operand's register when it is a scratch
 register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
@@ -954,7 +954,7 @@ units, so a store or a copy that the flat semantics allows is allowed
 by `Mx.exec` and the rule's memory effect is the flat one) and
 in which each hole's **operand** (any operands, as `code` receives them) evaluates to the hole's flat
 value at its IR width. A subexpression hole's operand is what its own
-tiling returned (`Res`). A `?x` hole's operand is the temporary's own
+tiling returned. A `?x` hole's operand is the temporary's own
 register, `.reg (tempReg x)`, and a `?c` hole's is the immediate of its
 bit pattern; the tiler supplies both with no code. So the baseline rule
 for `.temp x` returns `?x`'s operand with empty code, as
@@ -1021,8 +1021,8 @@ assignment to `x₁ := x₁ + 1`. So every rule supports the aliased case
 on every path, and the selection tests keep such a case (an aliased
 destination before SSA, and the unreachable self-loop after it).
 
-Today's lowering of `IR.Instr.copy` (`__builtin_memcpy`, C17 7.24.2.1;
-`Select.selCopy` and `selPieces` on main) moves every chunk through one
+The lowering of `IR.Instr.copy` before the rules (`__builtin_memcpy`,
+C17 7.24.2.1; `Select.selCopy` and `selPieces`) moved every chunk through one
 scratch register, so a 16-byte copy writes it twice. Its baseline rule
 keeps the chunks exactly as they are, those of the flat semantics
 (`Cfg.copyBytes`): eight bytes at a time while at least eight remain,
@@ -1068,7 +1068,8 @@ instructions are proved against Kraken once, in emission.
 
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
-expression, but by `Select.selAddr`'s three cases, kept as they are: a
+expression, but by the three cases of the address lowering before the
+rules (`Select.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1120,7 +1121,7 @@ not per type. Two build-time theorems in the test library:
 
 ```lean
 theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all     -- and for `IR.Instr`, `Cfg.Inst`, `Cfg.Term`
-theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
+theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s && r.sideFree) := by decide
 ```
 
 `sigs_complete` is proved by cases on the constructor (with no
@@ -1148,8 +1149,8 @@ same checked link that `baselineFor` gives the table. A call, a
 terminator or a lifetime erasure is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
-= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
-at every type a baseline rule, of one kind or the other, which is
+= Sigs.table ++ Sigs.fixed ++ Sigs.refused` (the last the signatures selection does not lower, below), the two theorems give every IR operation
+at every type that selection lowers a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
 (PLAN.md, *Coverage*). The tiler has no separate fallback: its
@@ -1163,6 +1164,42 @@ a rule's code with that rule's proof, `coverage` follows from
 the table that PLAN.md names), and there is no second, unchecked
 lowering that could bypass a proved rule or emit a different
 sequence, for the table's operations or for the fixed ones. Selection's totality rests on `baselineFor` being total.
+
+**As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
+`s : TSig` (expressions and straight-line instructions), `.fixed s`
+with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
+the terminators) or `.refused s` with `s : RSig`; `sigOf` is a class
+(`HasSig`) with an instance for each of `Expr t`, `IR.Instr`,
+`Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
+(`FixedRule s`, whose lowering takes the signature's node type
+`FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`
+(`AFixed`), covering its own signature. **Refusal.** `RSig` is the type
+of the signatures selection does not lower, and `Sigs.refused` lists
+them: the floating-point operations (`fconst`, `fneg`, `fcmp`,
+`ftruth`, `itof`, `ftoi`, `farith`, `fconv` at each format), a call
+(direct or indirect) whose signature returns a floating value, and the
+return of a floating value. Selection stays total with no error type:
+the tiler gives a refused expression a placeholder tile that computes
+nothing, a refused instruction no code, and a refused return a
+placeholder `trap`. The pipeline never runs these, since it refuses a
+unit with such a node before selection (`FuncExtra.fltFree`, part of
+`ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
+`refuses_iff` (the selector refuses exactly the signatures of
+`Sigs.refused`) is proved over every `RSig`, and the refused
+signatures are exactly what that check refuses by a node's own
+constructor and recorded types: `fltFree_expr`, `fltFree_instr` and
+`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
+`termFltFree` as "no node has a refused signature" and, besides, no
+floating type where no signature records one (a call's parameter types,
+an edge's argument types); `funcFltFree` adds the function's and its
+blocks' parameter types. A floating temporary, `set`, `load`, `store`
+or `init` is a table signature: `fltFree` admits it, and its baseline
+tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage stays over the table and
+the fixed signatures, which are the non-refused ones. The tests
+(`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
+node and then on every type it records (`table_complete`,
+`refused_complete`, and `decide` for each fixed signature), and
+`coverage` and `fixed_coverage` by `decide`.
 
 ### 6.3 Tiling, termination and composition
 
@@ -1205,6 +1242,47 @@ contains the pattern. That fold, like every pattern that spans
 instructions (an address computed by one instruction and used by the
 next), needs the single-use facts SSA provides and belongs to the
 milestone-8 cross-instruction rules.
+
+**As implemented** (PR 6a; `Backend/X64/Select.lean`,
+`Proof/Select/Tiler.lean`). PR 6 is split in three: 6a the rule
+framework, the baseline rules and `Select.correct` over them, with
+generated code unchanged; 6b per-function scratch numbering and the
+entry zeroing of only the live temporaries (`solve_least`); 6c the
+optional rules, measured. Until 6b, scratch registers are numbered per
+instruction from 0, as before, and the entry block zeroes every
+temporary the function mentions, so machine SSA (the last bullet above)
+is not yet established. The settled details:
+
+* The tiler (`Select.selExpr`) takes the optional rules as a list
+  `opt`, tries them at each node largest pattern first (the first of the
+  largest, in list order), and otherwise takes `baselineFor` of the
+  node's signature; it is well-founded on the expression's size
+  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  so its operand is always its own register with no code (a branch's
+  edge arguments, temporaries, have no code whatever `opt` is).
+  `selectWith opt` is selection with the rules `opt`, and `select` is
+  `selectWith []`.
+* Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
+  register (`toReg`) at once, so that a constant child's move comes
+  right after the child's code, as the tiles before the rules had it.
+* `Legal i` is `ShapeExtra`'s fact on a single instruction (a
+  `ptrDiff`'s scale in `(0, 2 ^ 63)`), replacing the per-tile
+  `ScaleOk`.
+* `RuleSound` is stated for sources whose flat step is defined: the
+  register discipline that bounds an undefined source's code is
+  `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`
+  quantify over the matches that have the pattern's holes and metadata
+  in order (`Pat.Binds`), which every match does.
+* `Select.correct_with` is `Select.correct` for any list of sound
+  optional rules (every `Rule` carries its proofs), and `correct` is its
+  instance at `[]`. The simulation's relations take `opt`.
+* The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
+  come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
+  than tile by tile; a straight-line instruction's symbols are
+  `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
+  emission's.
+* The copy rule uses a fresh scratch register per chunk (6.1). After
+  register allocation the machine code is the same as before.
 
 ## 7. Liveness: one solver, two languages
 
@@ -1416,7 +1494,10 @@ generalisation is the largest proof, so the order is:
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
    `Select.correct` over rules, per-function scratch registers, entry
    zeroing of only the temporaries live at the entry (5.4) with
-   `solve_least`; the first optional rules, measured.
+   `solve_least`; the first optional rules, measured. Split as 6a (the
+   rules, the baseline and the tiler, code unchanged), 6b (per-function
+   scratch registers and live-entry zeroing) and 6c (optional rules); see
+   6.3, *As implemented*.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. The colouring changes
    only the visiting order. Optimality is guaranteed for the full

@@ -57,13 +57,15 @@ theorem abiArgs_eq {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHo
 section
 
 variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {S : List (Nat × Sty)}
+  {opt : List Rules.Rule}
 
 theorem selArgs_ok {fa : Cfg.FAct} :
     ∀ (es : List AExpr) {a : Act} (k : Nat) {vs : List FVal}, ActOn S fa a →
       (∀ p ∈ es.flatMap (·.2.temps), p ∈ S) → es.all aexprFltFree = true → fa.evalList FL es = some vs →
-      ∃ ρ', execs P FL R a m (selArgs es k).1 = .ok (ρ', m) ∧ Frame k (selArgs es k).2.2 a.regs ρ' ∧
-        k ≤ (selArgs es k).2.2 ∧ ArgsHold ρ' (selArgs es k).2.1 vs ∧
-        ∀ r ∈ (selArgs es k).2.1, ResOK (selArgs es k).2.2 (.reg r.reg)
+      ∃ ρ', execs P FL R a m (selArgs (ET opt) es k).1 = .ok (ρ', m) ∧
+        Frame k (selArgs (ET opt) es k).2.2 a.regs ρ' ∧
+        k ≤ (selArgs (ET opt) es k).2.2 ∧ ArgsHold ρ' (selArgs (ET opt) es k).2.1 vs ∧
+        ∀ r ∈ (selArgs (ET opt) es k).2.1, ResOK (selArgs (ET opt) es k).2.2 (.reg r.reg)
   | [], a, k, vs, _, _, _, hv => by
       simp only [Cfg.FAct.evalList, Expr.fevalList, Option.some.injEq] at hv; subst hv
       exact ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, trivial, by simp [selArgs]⟩
@@ -75,13 +77,14 @@ theorem selArgs_ok {fa : Cfg.FAct} :
       have h1 : ∀ p ∈ e.temps, p ∈ S := fun p hp => hS p (by simp [hp])
       have h2 : ∀ p ∈ es.flatMap (·.2.temps), p ∈ S := fun p hp =>
         hS p (by simp only [List.flatMap_cons]; exact List.mem_append_right _ hp)
-      have ha := toReg_ok (exprTile_on (P := P) (R := R) (m := m) h h1 hv hF.1.2 k)
-      obtain ⟨⟨ie, r, k₁⟩, ht⟩ : ∃ x, toReg (selExpr e k) = x := ⟨_, rfl⟩
+      have ha := toReg_ok (exprTile_on (P := P) (R := R) (m := m) (opt := opt) h h1 hv hF.1.2 k)
+      change TileOK _ _ _ _ _ (toRegT (ET opt t e k)) _ _ _ at ha
+      obtain ⟨⟨ie, r, k₁⟩, ht⟩ : ∃ x, toReg (ET opt t e k) = x := ⟨_, rfl⟩
       simp only [toRegT, ht] at ha
       obtain ⟨ρ₁, he₁, hval, hf₁, hr₁, hk₁⟩ := ha
       obtain ⟨ρ₂, he₂, hf₂, hk₂, hh₂, hr₂⟩ :=
         selArgs_ok es (a := { a with regs := ρ₁ }) k₁ (h.withRegs (h.regs.frame hf₁)) h2 hF.2 hvs
-      obtain ⟨⟨is, rs, k₂⟩, hs⟩ : ∃ x, selArgs es k₁ = x := ⟨_, rfl⟩
+      obtain ⟨⟨is, rs, k₂⟩, hs⟩ : ∃ x, selArgs (ET opt) es k₁ = x := ⟨_, rfl⟩
       rw [hs] at he₂ hf₂ hk₂ hh₂ hr₂
       simp only at he₁ hval hf₁ hr₁ hk₁ he₂ hf₂ hk₂ hh₂ hr₂
       simp only [selArgs, ht, hs]
@@ -97,14 +100,14 @@ theorem selArgs_ok {fa : Cfg.FAct} :
 end
 
 /-- Arguments that are temporaries have no code. -/
-theorem selArgs_temps : ∀ (es : List AExpr) (k : Nat), es.all isTempArg = true →
-    (selArgs es k).1 = [] ∧ (selArgs es k).2.2 = k
+theorem selArgs_temps (opt : List Rules.Rule) : ∀ (es : List AExpr) (k : Nat), es.all isTempArg = true →
+    (selArgs (ET opt) es k).1 = [] ∧ (selArgs (ET opt) es k).2.2 = k
   | [], _, _ => ⟨rfl, rfl⟩
   | ⟨t, e⟩ :: es, k, h => by
       simp only [List.all_cons, Bool.and_eq_true] at h
       cases e <;> simp only [isTempArg] at h <;> try exact absurd h.1 (by decide)
-      have := selArgs_temps es k h.2
-      simp only [selArgs, selExpr, toReg]
+      have := selArgs_temps opt es k h.2
+      simp only [selArgs, ET, selExpr_temp, toReg]
       exact this
 
 /-! ### Simultaneous assignment -/

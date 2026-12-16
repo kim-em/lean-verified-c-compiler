@@ -158,9 +158,9 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
   have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl hFL u
-    (Regalloc.unit (select g)) fi (Regalloc.func (Select.selFunc f))
+    (Regalloc.unit (select g)) fi (Regalloc.func (Select.selFunc [] f))
     (by show ((gs.map select).map Regalloc.unit)[u]? = _; rw [List.getElem?_map, List.getElem?_map, hg]; rfl)
-    (by show ((g.funcs.map Select.selFunc).map Regalloc.func)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
+    (by show ((g.funcs.map (Select.selFunc [])).map Regalloc.func)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
   refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ ?_⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds

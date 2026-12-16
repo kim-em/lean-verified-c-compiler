@@ -186,13 +186,13 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
 and the selection of the linearisation of each of its functions. -/
 theorem select_linearise (U : Lc.Unit) :
     (select (linearise U)).globals = U.globals ∧ (select (linearise U)).decls = U.decls ∧
-      (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc (lineariseFunc f) := by
+      (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc [] (lineariseFunc f) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [select, linearise, List.map_map, Function.comp_def]
+  simp [select, selectWith, linearise, List.map_map, Function.comp_def]
 
 theorem selFunc_lin (f : Lc.Func) :
-    (Select.selFunc (lineariseFunc f)).name = f.name ∧ (Select.selFunc (lineariseFunc f)).sig = f.sig ∧
-      (Select.selFunc (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
+    (Select.selFunc [] (lineariseFunc f)).name = f.name ∧ (Select.selFunc [] (lineariseFunc f)).sig = f.sig ∧
+      (Select.selFunc [] (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
 /-- The allocated selection of a unit's linearisation: its globals and
@@ -202,14 +202,14 @@ theorem unit_select_linearise (U : Lc.Unit) :
     (Regalloc.unit (select (linearise U))).globals = U.globals ∧
       (Regalloc.unit (select (linearise U))).decls = U.decls ∧
       (Regalloc.unit (select (linearise U))).funcs =
-        U.funcs.map fun f => Regalloc.func (Select.selFunc (lineariseFunc f)) := by
+        U.funcs.map fun f => Regalloc.func (Select.selFunc [] (lineariseFunc f)) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [Regalloc.unit, select, linearise, List.map_map, Function.comp_def]
+  simp [Regalloc.unit, select, selectWith, linearise, List.map_map, Function.comp_def]
 
 theorem funcA_lin (f : Lc.Func) :
-    (Regalloc.func (Select.selFunc (lineariseFunc f))).name = f.name ∧
-      (Regalloc.func (Select.selFunc (lineariseFunc f))).sig = f.sig ∧
-      (Regalloc.func (Select.selFunc (lineariseFunc f))).params.map (·.1) =
+    (Regalloc.func (Select.selFunc [] (lineariseFunc f))).name = f.name ∧
+      (Regalloc.func (Select.selFunc [] (lineariseFunc f))).sig = f.sig ∧
+      (Regalloc.func (Select.selFunc [] (lineariseFunc f))).params.map (·.1) =
         f.params.zipIdx.map fun p => Mx.width p.1.2 := by
   refine ⟨rfl, rfl, ?_⟩
   rw [Alloc.func_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
