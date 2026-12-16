@@ -472,6 +472,29 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) : Result :=
   | .functionDecay | .pointerToInt | .intToPointer | .toTransparentUnion =>
     reject "slice.conv" loc s!"a {ConvKind.show k} is outside the slice"
 
+/-- A size of `__builtin_memcpy` the slice admits: a `size_t` (`unsigned
+long`) from 0 to 4096. -/
+def memcpySize? (ty : QualType) (v : Int) : Option Int :=
+  if QualType.slice? ty == some (.int .ulong) && decide (0 ≤ v) && decide (v ≤ 4096) then some v else none
+
+/-- The size of `__builtin_memcpy(d, s, n)` the slice admits, as a
+number (`memcpySize?`): an integer constant or `sizeof` of type `size_t`
+(`16UL`, `sizeof x`), or an integer constant of another integer type
+converted to `size_t` as an argument or by a cast (`16`, `(size_t)16`).
+This is a pattern on the operand, not constant folding. The lowering
+copies that many bytes by a fixed sequence of moves. -/
+def memcpyLen? : Expr → Option Int
+  | .mk (.intConst v) ty _ _ => memcpySize? ty v
+  | .mk (.sizeofType _ v) ty _ _ => memcpySize? ty v
+  | .mk (.conv k (.mk (.intConst v) _ _ _) _ _) ty _ _ =>
+    if k == .assign || k == .cast then memcpySize? ty v else none
+  | _ => none
+
+/-- An unqualified pointer to `void`, `const` or not. -/
+def isVoidPtrTy : QualType → Bool
+  | .mk (.pointer (.mk .void _ _)) q _ => q.isNone
+  | _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. A string literal is reported as such also
 under its decay. -/
@@ -489,7 +512,6 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
   | .builtin .fabs .. | .builtin .sqrt .. => some ("slice.expr", "the floating builtins are outside the slice")
-  | .builtin .memcpy .. => some ("slice.expr", "__builtin_memcpy is outside the slice")
   | .builtin (.overflowP ..) .. =>
     some ("slice.builtin", "the overflow predicates (__builtin_add_overflow_p and the others) are outside the slice")
   | .builtin (.objectSize ..) .. =>
@@ -534,6 +556,9 @@ def checkExpr : Expr → Result
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      -- Of type `void *`, outside the slice's types; its value can only be
+      -- discarded (no conversion from `void *` is in the slice).
+      | .builtin .memcpy .. => checkNode loc ty node
       | _ =>
         if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
         else checkTy loc (ExprNode.what node) ty
@@ -580,6 +605,14 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
+  -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
+  -- `const void *` (the frontend's form), whose operands are checked, and
+  -- a constant size (`memcpyLen?`).
+  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ => checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
+      (if (memcpyLen? n).isSome then ok else
+        reject "slice.expr" loc
+          "the size of __builtin_memcpy must be an integer constant from 0 to 4096 (such as 16 or sizeof x)")
+  | .builtin .memcpy .. => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins
   -- (the others
@@ -592,6 +625,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .vmPtrDiff .. | .bitField _ _ _ | .complexPart .. | .intPtrAddAssign .. | .vaArg _ | .compoundLit _ _
   | .stmtExpr _ _ _ | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ => ok
+
+/-- A pointer operand of `__builtin_memcpy`: a pointer converted to
+`void *` or `const void *`; the pointer is checked as an expression
+(`Typed` checks that it has a pointer type of the slice). -/
+def checkMemcpyPtr (loc : SrcPos) : Expr → Result
+  | .mk (.conv .pointerToPointer e _ _) ty _ _ =>
+    if isVoidPtrTy ty then checkExpr e else
+      reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
+  | _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
 /-- The callee of a call: the decayed designator of a named function,
 called through a function type of the slice. -/

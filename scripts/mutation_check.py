@@ -4531,11 +4531,12 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("  | .builtin .unreachable .., _ => True\n", "")],
          test=(C_TESTS, "unreachable_inSlice")),
-    dict(id="m4-bi-slice1-memcpy",
-         what="Slice: __builtin_memcpy is not refused",
+    dict(id="m4-mc-slice-len",
+         what="Slice.memcpyLen?: a __builtin_memcpy of 4097 bytes is admitted",
          file=SLICE,
-         hunks=[("  | .builtin .memcpy .. => some (\"slice.expr\", \"__builtin_memcpy is outside the slice\")\n", "")],
-         test=(INTAKE_TESTS, "other_builtins_rejected")),
+         hunks=[("  if QualType.slice? ty == some (.int .ulong) && decide (0 ≤ v) && decide (v ≤ 4096) then some v else none\n",
+                 "  if QualType.slice? ty == some (.int .ulong) && decide (0 ≤ v) && decide (v ≤ 4097) then some v else none\n")],
+         test=(INTAKE_TESTS, "memcpy_sizes")),
     dict(id="m4-bi-slice1-args",
          what="Slice.checkNode: a builtin's operands are not checked",
          file=SLICE,
@@ -4707,8 +4708,8 @@ MUTATIONS += [
     dict(id="m4-trap-slice1",
          what="Slice: __builtin_trap is refused",
          file=SLICE,
-         hunks=[("  | .builtin .memcpy .. => some (\"slice.expr\", \"__builtin_memcpy is outside the slice\")\n",
-                 "  | .builtin .memcpy .. => some (\"slice.expr\", \"__builtin_memcpy is outside the slice\")\n"
+         hunks=[("  | .builtin .fabs .. | .builtin .sqrt .. => some (\"slice.expr\", \"the floating builtins are outside the slice\")\n",
+                 "  | .builtin .fabs .. | .builtin .sqrt .. => some (\"slice.expr\", \"the floating builtins are outside the slice\")\n"
                  "  | .builtin .trap .. => some (\"slice.expr\", \"__builtin_trap is outside the slice\")\n")],
          test=(INTAKE_TESTS, "trap_accepted")),
     # Milestone 4, the overflow-checking builtins (docs/design/MUTATIONS.md).
@@ -4778,8 +4779,8 @@ MUTATIONS += [
     dict(id="m4-ovf-slice-mul-refused",
          what="Slice: __builtin_mul_overflow is refused",
          file=SLICE,
-         hunks=[("  | .builtin .memcpy .. => some (\"slice.expr\", \"__builtin_memcpy is outside the slice\")\n",
-                 "  | .builtin .memcpy .. => some (\"slice.expr\", \"__builtin_memcpy is outside the slice\")\n"
+         hunks=[("  | .builtin .fabs .. | .builtin .sqrt .. => some (\"slice.expr\", \"the floating builtins are outside the slice\")\n",
+                 "  | .builtin .fabs .. | .builtin .sqrt .. => some (\"slice.expr\", \"the floating builtins are outside the slice\")\n"
                  "  | .builtin (.overflow .mul) .. => some (\"slice.expr\", \"__builtin_mul_overflow is outside the slice\")\n")],
          test=(INTAKE_TESTS, "overflow_builtins")),
     dict(id="m4-ovf-typed-mul-untyped",

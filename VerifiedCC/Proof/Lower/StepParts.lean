@@ -195,6 +195,14 @@ inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pro
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
 
+/-- **`__builtin_memcpy` at its own code**: its operands' code has run
+(`MR.memcpy`), and the `copy` is next. -/
+inductive CopyHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+      MArgs X G ρ m ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      CopyHead (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
+        (some ⟨.ptr, pd⟩) n₁
+
 end
 
 /-! ### The full-expression steps -/
@@ -257,6 +265,8 @@ structure StepParts : Prop where
   ptrConv : HeadSteps PtrConvHead
   /-- The `set`s and the store of the overflow-checking builtins. -/
   ovf : HeadSteps OvfHead
+  /-- The `copy` of `__builtin_memcpy`. -/
+  copy : HeadSteps CopyHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →

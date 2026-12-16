@@ -1,0 +1,55 @@
+/* In the slice since milestone 4 (original work, Apache-2.0):
+   __builtin_memcpy(d, s, n) with a constant size n from 0 to 4096 (an
+   integer literal, or sizeof): the n bytes at s are copied to d, as
+   bytes, so a pointer copied this way keeps its provenance. A copy of 0
+   bytes changes nothing, and a pointer just past an object is a valid
+   argument for it. */
+int putchar(int c);
+
+struct pt { int x; long y; char c; };
+
+int main(void) {
+  int a = 7, b = 0;
+  __builtin_memcpy(&b, &a, sizeof a);
+  if (b != 7) return 1;
+  /* A literal size: one 8-byte piece, then five 1-byte pieces. */
+  unsigned char src[20], dst[20];
+  for (int i = 0; i < 20; i++) { src[i] = (unsigned char)(i * 7 + 1); dst[i] = 0; }
+  __builtin_memcpy(dst, src, 13);
+  for (int i = 0; i < 13; i++) if (dst[i] != src[i]) return 2;
+  for (int i = 13; i < 20; i++) if (dst[i] != 0) return 3;
+  /* Within an array, at odd offsets, the ranges disjoint. */
+  __builtin_memcpy(dst + 11, dst + 1, 9);
+  for (int i = 0; i < 9; i++) if (dst[11 + i] != src[1 + i]) return 4;
+  /* Fewer than 8 bytes, and exactly 8. */
+  __builtin_memcpy(dst, src + 12, 3);
+  if (dst[0] != src[12] || dst[2] != src[14] || dst[3] != src[3]) return 5;
+  __builtin_memcpy(dst + 4, src + 4, 8UL);
+  /* 0 bytes: nothing changes, and a pointer just past the end is valid. */
+  __builtin_memcpy(dst + 20, src, 0);
+  __builtin_memcpy(dst, src + 20, 0);
+  if (dst[0] != src[12]) return 6;
+  /* A structure. */
+  struct pt p = { 1, 2, 3 }, q = { 0, 0, 0 };
+  __builtin_memcpy(&q, &p, sizeof p);
+  if (q.x != 1 || q.y != 2 || q.c != 3) return 7;
+  /* A pointer copied as bytes keeps its provenance. */
+  int *ip = &a, *jp = 0;
+  __builtin_memcpy(&jp, &ip, sizeof ip);
+  *jp = 9;
+  if (a != 9) return 8;
+  /* The largest size the slice admits. */
+  long big[512], big2[512];
+  for (int i = 0; i < 512; i++) { big[i] = i * 3 - 700; big2[i] = 0; }
+  __builtin_memcpy(big2, big, 4096);
+  for (int i = 0; i < 512; i++) if (big2[i] != i * 3 - 700) return 9;
+  /* The operands are evaluated once each. */
+  int k = 0;
+  int arr[4] = { 1, 2, 3, 4 };
+  __builtin_memcpy(&arr[k++], &arr[3], sizeof arr[0]);
+  if (k != 1 || arr[0] != 4 || arr[1] != 2) return 10;
+  putchar('0' + b);
+  putchar('0' + a);
+  putchar('\n');
+  return 0;
+}

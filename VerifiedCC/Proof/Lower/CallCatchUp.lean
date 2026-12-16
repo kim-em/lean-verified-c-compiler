@@ -71,6 +71,10 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     · rcases setsFrom_append_head (by simpa only [Overflow.code] using he) with h | h
       · rw [h] at hi; cases hi
       · cases h; simp [Cfg.isCall] at hi
+  case copy hp =>
+    exfalso
+    cases hp
+    simp at he; obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
   case logRight =>
     exfalso
     cases ‹TruthR _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi

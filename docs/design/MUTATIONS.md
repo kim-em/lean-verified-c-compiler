@@ -2188,7 +2188,6 @@ tests/lean/IntakeTests; `Proof/Progress/ScopeTests`).
 | `m4-bi-nis-width` | C/Expr | NodeInSlice: a builtin of any width is in the slice | C/SemTests `bswap128_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
-| `m4-bi-slice1-memcpy` | Frontend/Slice | forbidden?: `__builtin_memcpy` is not refused | tests/lean/IntakeTests `other_builtins_rejected` | not measured |
 | `m4-bi-slice1-args` | Frontend/Slice | checkNode: a builtin's operands are not checked | tests/lean/IntakeTests `bit_builtin_operand_checked` | not measured |
 | `m4-bi-typed1-width` | Frontend/Typed | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
 | `m4-bi-typed1-signed` | Frontend/Typed | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
@@ -2306,8 +2305,8 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
 `Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
-by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
-builtin yet.
+by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
+since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2337,6 +2336,20 @@ builtin yet.
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
+
+The intake of `__builtin_memcpy` of a constant size (`Slice.memcpyLen?`,
+`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`, the `void *` result of
+`Typed`'s `pointerToPointer` rule). `forbidden?` no longer refuses the
+builtin, so `m4-bi-slice1-memcpy` is gone, and `m4-trap-slice1` and
+`m4-ovf-slice-mul-refused` add their refusal after the floating builtins'
+instead. The lowering (`Compile.Lower`) is untrusted and has no
+mutations (*Scope*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 

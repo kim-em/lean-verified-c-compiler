@@ -456,3 +456,41 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
+
+### `__builtin_memcpy` (B-4b)
+
+`__builtin_memcpy(d, s, n)` is in the slice when `n` is an integer
+constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
+`Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
+
+* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
+  `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
+  an `intConst` under an assignment conversion or a cast to `size_t`, as
+  the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
+  pattern on the builtin's third operand, not constant folding:
+  `4096 + 1` or a `const` variable is refused (`slice.expr`, *the size of
+  __builtin_memcpy must be an integer constant from 0 to 4096*), and so
+  is a negative constant. A call of the library's `memcpy` stays a call,
+  of a function returning `void *`, outside the slice (`slice.type`).
+* The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
+  frontend converts each to `void *` or `const void *`
+  (`pointerToPointer`); the operand under that conversion must be a
+  pointer of the slice. `void *` itself is not a slice type, so a
+  `void *` variable is refused, and the builtin's value (a `void *`) can
+  only be discarded. `Typed`'s `pointerToPointer` rule admits an
+  unqualified `void *` or `const void *` result for this.
+* The lowering gives the pointers' code, then one `copy pd ps n`
+  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
+  as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
+  8-byte pieces, then `n % 8` 1-byte pieces, through a scratch register
+  (`selCopy`); a copy of 0 bytes is one `mov`, so no tile is empty.
+* In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
+  running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
+  `copy_heads`): C catches up on the operands, and the `copy`'s step is
+  C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
+  the C one). Operands that are not two pointers, or whose accesses
+  conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
+  shows the flat pieces (`Cfg.copyPieces`) are the copy.
+
+Missing: a size that is not a constant (a loop of byte copies, or a call
+to the C library), sizes above 4096, and uses of the value.

@@ -813,9 +813,29 @@ theorem inv_overflow {nm : String} {fe : Bool} {o a b p ty c l} (iha : AInv X [a
         exact .overflow hov hla ht hal hes
     · exact (run_fail k₃).elim
 
-/-- A builtin with two operands or more: an overflow-checking one with
-three is `inv_overflow`, every other fails. -/
-theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (iha : AInv X (x :: y :: tail)) :
+theorem inv_memcpy {nm : String} {fe : Bool} {d s k ty c l} (ihd : RInv X d) (ihs : RInv X s) :
+    RInv X (.mk (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · exact (run_fail h).elim
+  · rename_i v hv
+    obtain ⟨cd, pd, s₁, hemd, hld, k₁⟩ := bindRP ihd h
+    obtain ⟨cs, ps, s₂, hems, hls, k₂⟩ := bindRP ihs k₁
+    obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+    obtain ⟨rfl, rfl⟩ := run_pure k₃
+    refine ⟨_, (hemd.trans hems).trans (Em.push ho₃), ?_⟩
+    rw [hn₃]
+    have := LowR.memcpy (X := X) (ty := ty) (c := c) (l := l) (nm := nm) (fe := fe) hv
+      (.cons hld (.cons hls (.cons (.memcpyLen (n := s₂.next) hv) .nil)))
+    simpa using this
+
+/-- A builtin with two operands or more: an overflow-checking one or
+`__builtin_memcpy` with three is `inv_overflow` or `inv_memcpy`, every
+other fails. -/
+theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (ihx : RInv X x) (ihy : RInv X y)
+    (iha : AInv X (x :: y :: tail)) :
     RInv X (.mk (.builtin b ⟨x :: y :: tail⟩ nm fe) ty c l) := by
   cases b
   case overflow o =>
@@ -825,6 +845,11 @@ theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (iha : AInv X (x 
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
     | _ :: _ :: _ => exact inv_fail (fun _ _ h => by
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
+  case memcpy =>
+    match tail with
+    | [p] => exact inv_memcpy ihx ihy
+    | [] => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+    | _ :: _ :: _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   all_goals exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
 
 /-! ### The induction over expressions -/
@@ -890,7 +915,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
     | unreachable => exact inv_unreachable
     | trap => exact inv_trap
     | _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
-  | _, _, _, .builtin _ ⟨x :: y :: tail⟩ _ _ => inv_many (list_inv (x :: y :: tail))
+  | _, _, _, .builtin _ ⟨x :: y :: tail⟩ _ _ => inv_many (rvalue_inv x) (rvalue_inv y) (list_inv (x :: y :: tail))
   | _, _, _, .vaArg _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)

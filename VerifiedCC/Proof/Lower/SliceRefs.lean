@@ -71,6 +71,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {l : 
     split
     all_goals first
       | exact RC.skip (h hf)
+      | exact h hf
       | split
         · exact h hf
         · next hc =>
@@ -79,6 +80,27 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {l : 
           split at hr
           · next t ht => simp [ht] at hc
           · exact nomatch hr
+
+/-- The size of `__builtin_memcpy` names no symbol. -/
+theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
+  obtain ⟨nd, ty, c, l⟩ := k
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+    simp [C.exprRefs, C.nodeRefs]
+
+theorem memcpy_rc {nm : String} {fe : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr} (ha : RC (checkMemcpyPtr loc a) (C.exprRefs a))
+    (hb : RC (checkMemcpyPtr loc b) (C.exprRefs b)) :
+    RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
+  simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
+  split
+  · rename_i hk
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
+    rw [memcpyLen_refs hv, List.append_nil, ← List.append_nil (C.exprRefs a ++ C.exprRefs b)]
+    · have := (ha.app hb).app (RC.nil ok)
+      simpa [List.append_assoc] using this
+  · have := (ha.app hb).app (RC.reject (id := "slice.expr") (loc := loc)
+      (msg := "the size of __builtin_memcpy must be an integer constant from 0 to 4096 (such as 16 or sizeof x)")
+      (C.exprRefs k))
+    simpa [List.append_assoc] using this
 
 mutual
 theorem expr_rc : ∀ e : Expr, RC (checkExpr e) (C.exprRefs e)
@@ -113,7 +135,13 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .incDec _ _ a _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (list_rc args)
+  | .builtin bi ⟨args⟩ _ _, _, _, loc => rc_mk (by simp) fun _ => by
+    cases bi
+    case memcpy =>
+      match args with
+      | [a, b, k] => exact memcpy_rc (ptr_rc loc a) (ptr_rc loc b)
+      | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
+    all_goals exact RC.skip (list_rc args)
   | .vaArg _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -137,6 +165,19 @@ theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) : RC (checkCallee l
   split
   · exact RC.skipR (RC.refer _)
   · exact RC.reject _
+
+theorem ptr_rc (loc : SrcPos) : ∀ e : Expr, RC (checkMemcpyPtr loc e) (C.exprRefs e)
+  | .mk n ty c l => by
+    cases n with
+    | conv k e =>
+      cases k with
+      | pointerToPointer =>
+        simp only [checkMemcpyPtr]
+        split
+        · simpa [C.exprRefs, C.nodeRefs] using expr_rc e
+        · exact RC.reject _
+      | _ => simp only [checkMemcpyPtr]; exact RC.reject _
+    | _ => simp only [checkMemcpyPtr]; exact RC.reject _
 
 theorem list_rc : ∀ es : List Expr, RC (checkExprList es) (C.exprListRefs es)
   | [] => RC.nil _

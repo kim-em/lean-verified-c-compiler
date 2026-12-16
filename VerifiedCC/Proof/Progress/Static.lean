@@ -149,6 +149,19 @@ theorem ptr_ty {q : QualType} (h : Typed.qIsPtr q = true) : ∃ q', q.ty = .poin
     · exact ⟨_, rfl⟩
   · cases h
 
+theorem voidPtr_ty {q : QualType} (h : Typed.qIsVoidPtr q = true) : ∃ q', q.ty = .pointer q' := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t with
+  | pointer q' => exact ⟨q', rfl⟩
+  | _ => simp [Typed.qIsVoidPtr, fromVoidPtr, QualType.ty] at h
+
+/-- The type of a pointer conversion `Typed` admits is a pointer. -/
+theorem ptrConv_ty {q : QualType} (h : (Typed.qIsPtr q || Typed.qIsVoidPtr q) = true) :
+    ∃ q', q.ty = .pointer q' := by
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact ptr_ty h
+  · exact voidPtr_ty h
+
 theorem isInt_scalar {e : Ast.Expr} (h : Typed.isInt e = true) : (Slice.QualType.slice? e.ty).isSome = true := by
   simp only [Typed.isInt, Typed.tyOf, beq_iff_eq] at h; simp [h]
 
@@ -261,7 +274,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
   | ty, _, _, .conv .pointerToPointer e _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), ptr_ty h₁.2⟩)) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), ptrConv_ty h₁.2⟩)) rfl
       (ge_expr hc e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | ty, _, _, .conv .intPromotion e _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc e) rfl h₁ h₂ h₃
   | ty, _, _, .conv .usualArith e _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc e) rfl h₁ h₂ h₃
@@ -441,6 +454,17 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
         · exact ge_expr hc _ hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
         · exact ge_expr hc _ hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
       · cases hok
+    case memcpy =>
+      simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+      obtain ⟨hx, hy, hz, -⟩ := h₁
+      simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
+      simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
+      refine .node rfl (.inl trivial) (fun e he => ?_) (by simp [seqRest])
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
+      rcases he with rfl | rfl | rfl
+      · exact ge_expr hc _ hx h₂.1 (refs_sub h₃).1
+      · exact ge_expr hc _ hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
+      · exact ge_expr hc _ hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
     all_goals simp [Typed.node'] at h₁
   | _, _, _, .builtin _ ⟨[_, _]⟩ _ _, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _ => by simp [Typed.node'] at h
