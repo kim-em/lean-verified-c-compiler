@@ -780,9 +780,10 @@ the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
 nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), the copy and its
-private directory are still removed, identified in the process (PR #74's
-first review). Every published mode is the linker's (`linkerMode`) for
+the copy is written (`info` throws from then on), nothing is published
+and the private directory is left, with the copy in it: it cannot be
+identified, so it is not removed (issue #82; PR #74's first review
+removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -880,7 +881,9 @@ def stagingPublish : IO (List Bool) := do
       entryInfo p
     let failed ← try g.publish (info := info); pure false catch _ => pure true
     g.cleanup
-    let nine := failed && (← broken.get) && (← ls (d ++ "/st")) == []
+    let left ← ls (d ++ "/st")
+    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
+      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
     return [one, two, three, four, five, six, seven, eight, nine]
   finally
     chmod "0700" (d ++ "/w")
@@ -2296,4 +2299,98 @@ def refusalCases : IO (List Bool) := do
 
 theorem prescan_refusals : True := by
   run_tac do expectEq (← refusalCases) (List.replicate 32 true)
+  trivial
+
+/-- Issue #82: the output is pinned and classified before its directory
+must be stable, and only a published output needs one. In a directory
+other users can write (0777, not sticky), a link to `/dev/null` is
+discarded, not refused, and a new name there is refused; the pinned path
+is recorded before it is classified, so a FIFO, which `publishMode`
+refuses, is still recorded (for the time report's check). -/
+def outputTargetUnstable : IO (List Bool) := do
+  let d ← scratchDir "unstable"
+  try
+    IO.FS.createDirAll (d ++ "/open")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
+    let (_, _, m) ← outputTarget (d ++ "/open/app")
+    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
+    let rec_ ← IO.mkRef (none : Option String)
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+      catch _ => pure true
+    let real := (← IO.FS.realPath d).toString
+    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+  finally
+    IO.FS.removeDirAll d
+
+theorem output_target_unstable : True := by
+  run_tac do expectEq (← outputTargetUnstable) [true, true, true]
+  trivial
+
+/-- Issue #82: the time report is appended through the file opened, and
+only if that file is none of the forbidden ones (`writeTiming`'s
+`forbidden`): through a link to the output it is not written and the
+output is unchanged; to its own file it is written; through a dangling
+link elsewhere it is written there (the target created, PR 21's eighth
+review); through a dangling link to a forbidden file that does not exist
+(the output of a failed build) it is not written, and that file is not
+created. Codex round 1 on PR #143: a line longer than an argument may be
+(128 KiB) is written, given on the script's input; and with a forbidden
+file whose identity cannot be read (in a directory this process may not
+search; not when this process may search it anyway, as root may), the
+report is not written. Round 2: forbidden names longer in all than a
+process's arguments may be (800 of 4000 bytes) are compared, given in a
+file; eight invocations appending at once to one report each write a
+whole line; a new report named as the output with a trailing newline is
+not taken for it. -/
+def timingThroughHandle : IO (List Bool) := do
+  let d ← scratchDir "timing"
+  try
+    IO.FS.writeFile (d ++ "/app") "image"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
+    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
+    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
+    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
+    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
+    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
+    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
+    let big := "".pushn 'a' 200000
+    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
+    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
+    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
+    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
+    let denied := (← IO.Process.output { cmd := "stat", args := #[d ++ "/nox/f"] }).exitCode != 0
+    let before ← IO.FS.readFile (d ++ "/t.json")
+    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
+    let after6 ← IO.FS.readFile (d ++ "/t.json")
+    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
+    let comp := "".pushn 'c' 249
+    let long := (List.range 800).map fun i => d ++ "/gone" ++ toString i ++ String.join (List.replicate 16 ("/" ++ comp))
+    let w7 ← writeTiming (d ++ "/many.json") ["x"] {} (forbidden := long ++ [d ++ "/app"])
+    let manyWritten := (← IO.FS.readFile (d ++ "/many.json")).startsWith "{\"args\":[\"x\"]"
+    let tasks ← (List.range 8).mapM fun i =>
+      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {} (forbidden := [d ++ "/app"]))
+    let mut allNone := true
+    for tk in tasks do
+      match ← IO.wait tk with
+      | .ok none => pure ()
+      | _ => allNone := false
+    let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
+    let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
+    let w8 ← writeTiming (d ++ "/app\n") ["x"] {} (forbidden := [d ++ "/app"])
+    let nl := w8.isNone && (← System.FilePath.pathExists (d ++ "/app\n")) && (← IO.FS.readFile (d ++ "/app")) == "image"
+    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
+      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
+      !denied || (w6 == some "whether the file opened is the output or one the build reads cannot be told" && after6 == before),
+      w7.isNone && manyWritten, allNone && whole, nl]
+  finally
+    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
+    IO.FS.removeDirAll d
+
+theorem timing_through_handle : True := by
+  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial
