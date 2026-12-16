@@ -2346,6 +2346,37 @@ The intake of `__builtin_add_overflow` and `__builtin_sub_overflow`
 | `m4s-rb69-comp-switch-ctl` | Frontend/Slice | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
 | `m4s-rb69-comp-label` | Frontend/Slice | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
 
+## Issue #85: separate-link follow-ups from Codex round 6 on PR 61
+
+A link in place to `/dev/null` counts as written (`Driver.linkProduced`,
+`discardsOutput`); the pre-scan's files are reads of the build before
+any refusal; the `-l` search passes over a thin archive's gone member
+and skips a linker script whose `OUTPUT_FORMAT` is a 32-bit x86 one
+(`UnitRecord.compatible`, `scriptFormat`, `scriptFormatCompat`), and
+searches GNU ld's default `SEARCH_DIR`s after every `-L`, read against
+the sysroot (`ldSearchDirs`, `ldDefaultDirs`); GCC's temporary directory
+is the first candidate this process may read, write and search
+(`gccTempDirWith`, `accessRWX`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i85-devnull-stamp` | Driver/Build | linkProduced: a link to /dev/null judged by its stamp | tests/lean/DriverTests `link_produced` | tests/run.sh (`-pie … -o /dev/null`) |
+| `i85-script-comments` | Driver/UnitRecord | scriptFormat: an OUTPUT_FORMAT in a comment counts | tests/lean/DriverTests `script_format` | not measured |
+| `i85-script-x32` | Driver/UnitRecord | scriptFormatCompat: an elf32-x86-64 script linked | tests/lean/DriverTests `script_format` | not measured |
+| `i85-search-dir-sysroot` | Driver/UnitRecord | ldSearchDirs: `=DIR` not read against the sysroot | tests/lean/DriverTests `ld_search_dirs` | tests/run.sh (a library under the sysroot) |
+| `i85-discard-none` | Driver/Build | discardsOutput: no output a discard | tests/lean/DriverTests `discards_output` | tests/run.sh (`-pie … -o /dev/null`) |
+| `i85-script-format-ignored` | Driver/UnitRecord | compatible: every linker script linked | tests/lean/DriverTests `compatible_cases` | tests/run.sh (a 32-bit `-l` script) |
+| `i85-thin-gone-judged` | Driver/UnitRecord | compatible: a gone thin member's file read | tests/lean/DriverTests `compatible_cases` | tests/run.sh (`-l` of a thin archive with a gone member) |
+| `i85-tmp-by-existence` | Driver/UnitRecord | gccTempDirWith: a directory that exists, writable or not | tests/lean/DriverTests `gcc_temp_dir` | tests/run.sh (`gcc -flto` with an unwritable `TMP`) |
+
+Applied once each by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` (and its freestanding `main` tests) run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
+|---|---|---|---|
+| pre-scan reads recorded late | Driver/Main | the pre-scan's files recorded in `replayReads` only | 1 failure (a refused link's time report over `libf.a`) |
+| no default directories | Driver/UnitRecord | prescan: ld's `SEARCH_DIR`s not searched | 1 failure (a library under the sysroot's `/usr/local/lib64`) |
+
 ## Issue 70 (the one-pass branch check)
 
 `imageProblems` checks our direct branches with `callTargetProblemsFast`:

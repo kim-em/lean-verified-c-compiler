@@ -1394,6 +1394,22 @@ def publishMode (final : String) : IO Publish := do
   if md.type == .file then return .file
   die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
 
+/-- Whether the output `final` is `/dev/null`, where a link discards what
+it writes (`publishMode`'s `.discard`); `false` if there is no entry. -/
+def discardsOutput (final : String) : IO Bool := do
+  unless ← System.FilePath.pathExists final do return false
+  return (← canonicalPath final) == "/dev/null"
+
+/-- Whether a link wrote its output (PR 61's first review: a linker query
+such as `-Wl,--version` writes none): for a staged link, whether the
+staged file exists (`exists`); for one writing in place, whether the
+output's stamp changed from the one taken before the link (`before`,
+`after`), except at `/dev/null` (`discard`), whose stamp a write does not
+change, so a link there counts as written (Codex round 6 on PR 61:
+`lean-cc -pie main.c -o /dev/null`). -/
+def linkProduced (staged discard «exists» : Bool) (before after : Option String) : Bool :=
+  if staged then «exists» else if discard then true else after.isSome && after != before
+
 /-- Whether the time report `f` may be written after a build that
 recorded `t` (PR #74's first review): not if it names the output as the
 build resolved it (`Timing.output`), where it would append to the

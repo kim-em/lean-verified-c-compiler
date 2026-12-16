@@ -328,30 +328,6 @@ def isArchive (b : ByteArray) : Bool :=
   let m := String.fromUTF8? (b.extract 0 8)
   m == some "!<arch>\n" || m == some "!<thin>\n"
 
-/-- Whether ld can link the file at `path` into an x86-64 link, as it
-decides for a `-l` candidate, which it skips when it cannot (PR 61's
-second review): an ELF file if it is for the target (`elfForTarget`), an
-archive by its ELF members (`archiveCompat`), and any other file (a
-linker script, such as a `libc.so` that is one) can. `none` when the scan
-cannot tell (a file or member that cannot be read, an archive of both). -/
-def compatible (path : String) : IO (Option Bool) := do
-  let b ← try IO.FS.readBinFile path catch _ => return none
-  if isElf b then return some (elfForTarget b)
-  if !isArchive b then return some true
-  match members b with
-  | .error _ => return none
-  | .ok ms =>
-    let mut flags : List Bool := []
-    for m in ms do
-      let d ← try memberData path m catch _ => return none
-      if isElf d then flags := elfForTarget d :: flags
-    return archiveCompat flags
-
-/-- The kind of a link input, as read from its bytes. -/
-inductive Kind where
-  | object | executable | shared | archive | other
-  deriving BEq, Repr
-
 /-- The file a thin archive's member `m` of the archive at `path` is read
 from (none for a member held in the archive). -/
 def memberFile (path : String) (m : Member) : Option String :=
@@ -360,6 +336,75 @@ def memberFile (path : String) (m : Member) : Option String :=
   | none =>
     let dir := (System.FilePath.mk path).parent.getD "."
     some (if m.name.startsWith "/" then m.name else (dir / m.name).toString)
+
+/-- The text `t` without its C comments (`/* … */`, as a linker script
+has them; an unterminated one runs to the end). -/
+def stripComments (t : String) : String :=
+  let rec go : List Char → Bool → List Char → List Char
+    | [], _, acc => acc.reverse
+    | '*' :: '/' :: r, true, acc => go r false (' ' :: acc)
+    | _ :: r, true, acc => go r true acc
+    | '/' :: '*' :: r, false, acc => go r true acc
+    | c :: r, false, acc => go r false (c :: acc)
+  String.ofList (go t.toList false [])
+
+/-- The first argument of a linker script's `OUTPUT_FORMAT` (its default
+format, which ld compares with the link's when it finds the script for a
+`-l`), unquoted, or `none` if the script has none (`t` with its comments,
+`stripComments`). -/
+def scriptFormat (t : String) : Option String :=
+  let t := stripComments t
+  match t.splitOn "OUTPUT_FORMAT" with
+  | _ :: rest :: _ =>
+    let r := rest.trimAsciiStart.toString
+    if !r.startsWith "(" then none else
+    let arg := ((dropS r 1).takeWhile (fun c => c != ',' && c != ')')).trimAscii.toString
+    let arg := if arg.startsWith "\"" && arg.endsWith "\"" && arg.length ≥ 2 then ((dropS arg 1).dropEnd 1).toString else arg
+    if arg.isEmpty then none else some arg
+  | _ => none
+
+/-- Whether ld links a linker script of `OUTPUT_FORMAT` `f` found for a
+`-l` into an x86-64 link: `elf64-x86-64` it does; the 32-bit x86 formats
+(`elf32-i386`, `elf32-x86-64`, `elf32-iamcu`) it skips ("skipping
+incompatible", Codex round 6 on PR 61); of another the scan cannot tell. -/
+def scriptFormatCompat : String → Option Bool
+  | "elf64-x86-64" => some true
+  | "elf32-i386" | "elf32-x86-64" | "elf32-iamcu" => some false
+  | _ => none
+
+/-- Whether ld can link the file at `path` into an x86-64 link, as it
+decides for a `-l` candidate, which it skips when it cannot (PR 61's
+second review): an ELF file if it is for the target (`elfForTarget`), an
+archive by its ELF members (`archiveCompat`), and any other file (a
+linker script, such as a `libc.so` that is one) can, unless its
+`OUTPUT_FORMAT` is another target's (`scriptFormatCompat`; Codex round 6
+on PR 61). A thin archive's member whose file is gone is passed over, as
+when the archive is named (`memberNotes`: an error only if the link
+includes it). `none` when the scan cannot tell (a file or member that
+cannot be read, an archive of both, a script of a format it does not
+know). -/
+def compatible (path : String) : IO (Option Bool) := do
+  let b ← try IO.FS.readBinFile path catch _ => return none
+  if isElf b then return some (elfForTarget b)
+  if !isArchive b then
+    match (String.fromUTF8? b).bind scriptFormat with
+    | some f => return scriptFormatCompat f
+    | none => return some true
+  match members b with
+  | .error _ => return none
+  | .ok ms =>
+    let mut flags : List Bool := []
+    for m in ms do
+      if let some f := memberFile path m then
+        unless ← System.FilePath.pathExists f do continue
+      let d ← try memberData path m catch _ => return none
+      if isElf d then flags := elfForTarget d :: flags
+    return archiveCompat flags
+
+/-- The kind of a link input, as read from its bytes. -/
+inductive Kind where
+  | object | executable | shared | archive | other
+  deriving BEq, Repr
 
 /-- The unit records of the member `m` of the archive at `path`, and
 whether it is GCC LTO bytecode, or `none` when it is a thin archive's
@@ -454,6 +499,41 @@ def gccLibraryDirs (tools : Array String := #[]) : IO (List String) := do
   | some l => return ((dropS l "libraries: =".length).splitOn ":").filter (· != "")
   | none => return []
 
+/-- The directories of the `SEARCH_DIR` commands in GNU ld's default
+linker script (`verbose`, its `--verbose` output), in order, which ld
+searches for `-l` after every `-L` (Codex round 6 on PR 61:
+`/usr/local/lib64`, say); a directory written `=DIR` is read against
+`sysroot`. -/
+def ldSearchDirs (verbose sysroot : String) : List String :=
+  ((verbose.splitOn "SEARCH_DIR(\"").drop 1).filterMap fun piece =>
+    match piece.splitOn "\")" with
+    | d :: _ :: _ =>
+      if d.isEmpty || d.contains '"' || d.contains '\n' then none
+      else some (if d.startsWith "=" then sysroot ++ dropS d 1 else d)
+    | _ => none
+
+/-- GNU ld's default search directories for this link (`ldSearchDirs`):
+from the default script of the linker gcc runs (`gcc -print-prog-name=ld`
+with the user's `-B` and `--sysroot=`, `tools`) for x86-64, in the C
+locale, against the sysroot the link gives ld (the last `--sysroot=`, else
+the linker's own, `--print-sysroot`). None when that linker reports no
+default script (not GNU ld). -/
+def ldDefaultDirs (tools : Array String := #[]) : IO (List String) := do
+  let env := #[("LC_ALL", some "C")]
+  let p ← IO.Process.output { cmd := "gcc", args := tools ++ #["-print-prog-name=ld"], env }
+  if p.exitCode != 0 then return []
+  let ld := p.stdout.trimAscii.toString
+  if ld.isEmpty then return []
+  let v ← try IO.Process.output { cmd := ld, args := #["-m", "elf_x86_64", "--verbose"], env } catch _ => return []
+  if v.exitCode != 0 then return []
+  let sysroot ← match (tools.toList.filterMap fun a =>
+      if a.startsWith "--sysroot=" then some (dropS a "--sysroot=".length) else none).getLast? with
+    | some r => pure r
+    | none =>
+      let r ← try IO.Process.output { cmd := ld, args := #["--print-sysroot"], env } catch _ => return []
+      pure (if r.exitCode == 0 then r.stdout.trimAscii.toString else "")
+  return ldSearchDirs v.stdout sysroot
+
 /-- The file `-lNAME` (or `-l:FILE`) names, as ld finds it: in each
 directory of `dirs` in order, `libNAME.so` then `libNAME.a`, or only
 `libNAME.a` when linking statically (`-static`, `-Bstatic`); `-l:FILE` is
@@ -507,7 +587,8 @@ ld resolves it: in the order of the `-L` options gcc gives ld, which
 ld applies all of them to every `-l` in: the driver's `-L`, then the host
 gcc's own directories (`gccLibraryDirs`, its `-B` directories among
 them), then the linker's `-Wl,-L`, which gcc passes where they appear,
-after its own (PR 61's third review), in the effective state of the link: static from the
+after its own (PR 61's third review), then the default script's
+directories (`ldDefaultDirs`; Codex round 6 on PR 61), in the effective state of the link: static from the
 start when `static0` (the driver's `-static`, or the `-static` that
 `freestandingLink` adds), then `-Bstatic` and `-Bdynamic` (and their
 other spellings) where they appear, `--push-state` saving the state and
@@ -533,7 +614,10 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
     | _ => none
   let needLibs := ld.any fun a => a.name? == some "-l" || a.name? == some "--library"
   let tools := (o.tools.filter fun ws => ws.any fun a => a.startsWith "-B" || a.startsWith "--sysroot=").flatten
-  let dirs := driverL ++ (← if needLibs then gccLibraryDirs tools else pure []) ++ ldL
+  -- Then the default script's directories, after every `-L` (Codex
+  -- round 6 on PR 61).
+  let dirs := driverL ++ (← if needLibs then gccLibraryDirs tools else pure []) ++ ldL ++
+    (← if needLibs then ldDefaultDirs tools else pure [])
   let mut unmodelled : Option String :=
     (driverL ++ ldL).find? (fun d => d.startsWith "=" || d.startsWith "$SYSROOT") |>.map
       fun d => s!"the library directory '{d}' is read against the sysroot"
@@ -644,16 +728,28 @@ def mapLoads (text : String) : Array String :=
   ((text.splitOn "\n").filterMap fun l =>
     if l.startsWith "LOAD " then some (dropS l 5) else none).toArray
 
+/-- Whether this process may read, write and search `d` (`access(d,
+R_OK|W_OK|X_OK)`, as `test -r`, `-w` and `-x` decide it). -/
+def accessRWX (d : String) : IO Bool := do
+  let r ← IO.Process.output { cmd := "sh", args := #["-c", "test -r \"$1\" && test -w \"$1\" && test -x \"$1\"", "sh", d] }
+  return r.exitCode == 0
+
 /-- The directory GCC writes its temporary files to (libiberty's
-`choose_tmpdir`): the first of `TMPDIR`, `TMP` and `TEMP` that names a
-directory, else `/tmp`, `/var/tmp` or `/usr/tmp`, else `.`. -/
-def gccTempDir : IO String := do
+`choose_tmpdir`): the first of `TMPDIR`, `TMP` and `TEMP`, then `/tmp`,
+`/var/tmp` and `/usr/tmp`, that this process may read, write and search
+(`accessRWX`: so an unwritable `TMP` falls back to `/tmp`, as GCC's does;
+Codex round 6 on PR 61), else `.`; the variables read by `getEnv`
+(`gccTempDir` reads the process's). -/
+def gccTempDirWith (getEnv : String → IO (Option String)) : IO String := do
   for v in ["TMPDIR", "TMP", "TEMP"] do
-    if let some d ← IO.getEnv v then
-      if !d.isEmpty && (← System.FilePath.isDir d) then return d
+    if let some d ← getEnv v then
+      if !d.isEmpty && (← accessRWX d) then return d
   for d in ["/tmp", "/var/tmp", "/usr/tmp"] do
-    if ← System.FilePath.isDir d then return d
+    if ← accessRWX d then return d
   return "."
+
+/-- `gccTempDirWith` of this process's environment. -/
+def gccTempDir : IO String := gccTempDirWith (fun v => IO.getEnv v)
 
 /-- Whether `name` is GCC's name for an LTO partition's object in its
 temporary directory `tmp` (`TMP/ccXXXXXX.ltransN.ltrans.o`, which

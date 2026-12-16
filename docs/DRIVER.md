@@ -101,9 +101,11 @@ escapes it (`makeWords`, PR 61's fourth review: a space or tab after
 name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
 exist (a name the dependency syntax cannot spell back) refuses the
 build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed; nor are the
-libraries `-l` finds by searching, or gcc's own start files and
-libraries. `-` is standard output where the tool reads it
+read only once, so the headers it includes are not listed; nor are
+gcc's own start files and libraries, which no input names. The libraries
+`-l` finds and the members of thin archives are listed for a link the
+pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
+fifth review); in other builds they are not. `-` is standard output where the tool reads it
 so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
 named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
 `--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
@@ -717,15 +719,22 @@ a regular archive, `/NAMEOFFSET:MEMBEROFFSET`) and shared library, each
 in the order gcc gives them to ld: the driver's `-L`, then gcc's library
 path (`gcc -print-search-dirs`, with the user's `-B` and `--sysroot=`;
 a `-B` directory is among them), then the linker's `-Wl,-L`, which gcc
-passes where they appear, after its own (PR 61's third review), in the
+passes where they appear, after its own (PR 61's third review), then the
+`SEARCH_DIR`s of GNU ld's default script, read against the link's sysroot
+(`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`, say), which ld searches
+after every `-L` (Codex round 6 on PR 61), in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,
 then `-Bstatic` and `-Bdynamic` (and their other spellings) where they
 appear, `--push-state` saving the state and `--pop-state` restoring it.
 A candidate ld cannot link into an x86-64 link is skipped, as ld skips
 it (`UnitRecord.compatible`): an ELF file of another class, byte order
-or machine, or an archive whose ELF members all are; a linker script (a
-`libc.so` that is one) can be linked. What the scan cannot model (a
+or machine, or an archive whose ELF members all are (a thin archive's
+member whose file is gone passed over, as when the archive is named); a
+linker script (a `libc.so` that is one) can be linked, unless its
+`OUTPUT_FORMAT` is a 32-bit x86 one (`UnitRecord.scriptFormat`, which ld
+skips as incompatible; another format it does not know the scan cannot
+judge; Codex round 6 on PR 61). What the scan cannot model (a
 `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, a candidate it cannot judge, such as an archive of both 32- and
 64-bit members, which it does not read) refuses a link with records. ELF files

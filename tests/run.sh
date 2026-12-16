@@ -363,6 +363,13 @@ printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/lib7/m.c"
 (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib m.o -L. -lfoo -o free 2>"$out/stage.err") && "$sl/lib7/free"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: a freestanding link scans libfoo.a, which its -static selects over libfoo.so" \
   || fail "separate link: freestanding -l: exit $rc, $(head -3 "$out/stage.err")"
+#     ld also searches its default script's SEARCH_DIRs, after every -L,
+#     read against the sysroot (Codex round 6 on PR 61): a recorded
+#     archive in SYSROOT/usr/local/lib64 is scanned, not refused.
+mkdir -p "$sl/srt/usr/local/lib64" && rm -f "$sl/srt/usr/local/lib64/libsrfoo.a" && ar rcs "$sl/srt/usr/local/lib64/libsrfoo.a" "$sl/lib7/foo.o"
+(cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib --sysroot="$sl/srt" m.o -lsrfoo -o srapp 2>"$out/stage.err") && "$sl/lib7/srapp"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a recorded archive in ld's default directory under the sysroot is scanned" \
+  || fail "separate link: -l from ld's SEARCH_DIR: exit $rc, $(head -3 "$out/stage.err")"
 (cd "$sl/lib7" && "$cc" -fvcc-require-image-check m.o -L. -Wl,--push-state,-Bstatic -Wl,--push-state,-Bdynamic -Wl,--pop-state -lfoo -Wl,--pop-state -o pop 2>"$out/stage.err") \
   && "$sl/lib7/pop"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: --pop-state restores the static state the scan resolves -lfoo in" \
@@ -608,6 +615,15 @@ for c in "-L. -lf -Wl,-Map=libf.a:libf.a" "thin.a -Wl,-Map=foo.o:foo.o"; do
   else fail "separate link: $args: $(cmp "$sl/res/$f" "$sl/res/$f.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
   cp "$sl/res/$f.keep" "$sl/res/$f"; rm -f "$sl/res/app"
 done
+#     A link refused before it runs (-pie under -fvcc-require-image-check)
+#     writes no time report over a file the pre-scan read (Codex round 6
+#     on PR 61).
+if (cd "$sl/res" && "$cc" -fvcc-require-image-check -pie m.o -L. -lf --time-report=libf.a -o app 2>"$out/stage.err"); then
+  fail "separate link: -pie under -fvcc-require-image-check must be refused"
+elif grep -q "fvcc-require-image-check" "$out/stage.err" && cmp -s "$sl/res/libf.a" "$sl/res/libf.a.keep"; then
+  pass "separate link: a refused link writes no time report over a library the pre-scan read"
+else fail "separate link: early refusal and --time-report=libf.a: $(cmp "$sl/res/libf.a" "$sl/res/libf.a.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
+cp "$sl/res/libf.a.keep" "$sl/res/libf.a"
 #     GCC's LTO: a foreign object of gcc -flto is compiled at the link to
 #     a temporary object gcc removes, which the map loads; the checked
 #     link takes it for foreign code.
@@ -617,6 +633,14 @@ printf 'int g(void) { return 4; }\n' > "$sl/lto/g.c"; printf 'int g(void);\nint 
 (cd "$sl/lto" && "$cc" -fvcc-require-image-check m.o g.o -o app 2>"$out/stage.err") && "$sl/lto/app"; rc=$?
 [ "$rc" -eq 4 ] && pass "separate link: a lean-cc object with a gcc -flto object is checked (gcc's ltrans object is foreign)" \
   || fail "separate link: lean-cc with gcc -flto: exit $rc, $(head -3 "$out/stage.err")"
+#     With TMP a directory gcc cannot write, gcc's temporaries go to /tmp
+#     (libiberty's choose_tmpdir), and so does the driver's expectation
+#     of them (Codex round 6 on PR 61).
+mkdir -p "$sl/lto/ro"; chmod 0500 "$sl/lto/ro"
+(cd "$sl/lto" && env -u TMPDIR -u TEMP TMP="$sl/lto/ro" "$cc" -fvcc-require-image-check m.o g.o -o app-ro 2>"$out/stage.err") && "$sl/lto/app-ro"; rc=$?
+[ "$rc" -eq 4 ] && pass "separate link: gcc -flto with an unwritable TMP (gcc's temporaries in /tmp) is checked" \
+  || fail "separate link: gcc -flto with an unwritable TMP: exit $rc, $(head -3 "$out/stage.err")"
+chmod 0700 "$sl/lto/ro"
 #     A link that fails before the members' probes writes no time report
 #     over a member's header (the reads are not all known yet).
 printf 'INPUT(%s)\n' "$sl/dso/libfs.so" > "$sl/dso/fs-abs.ld"
@@ -637,15 +661,34 @@ printf 'int unused_fn(void) { return 9; }\n' > "$sl/res/un.c"
   && (cd "$sl/res" && "$cc" -fvcc-require-image-check m.o thin2.a -o app-thin 2>"$out/stage.err") && "$sl/res/app-thin"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: a thin archive's member that is gone and not needed is no error" \
   || fail "separate link: thin archive with a gone member: exit $rc, $(head -3 "$out/stage.err")"
+#     The same through -l (Codex round 6 on PR 61): the -l search passes
+#     over the gone member, as the link by name does.
+(cd "$sl/res" && cp thin2.a libthin2.a && "$cc" -fvcc-require-image-check m.o -L. -lthin2 -o app-lthin 2>"$out/stage.err") \
+  && "$sl/res/app-lthin"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: -l of a thin archive with a gone, unneeded member is no error" \
+  || fail "separate link: -l thin archive with a gone member: exit $rc, $(head -3 "$out/stage.err")"
+#     A linker script found for -l whose OUTPUT_FORMAT is 32-bit is skipped,
+#     as ld skips it ("skipping incompatible"), and the search goes on.
+(cd "$sl/res" && rm -rf sa sb && mkdir sa sb && printf '/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n' > sa/libf.so \
+  && cp libf.a sb/libf.a && "$cc" -fvcc-require-image-check m.o -Lsa -Lsb -lf -o app-script 2>"$out/stage.err") \
+  && "$sl/res/app-script"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a -l script of a 32-bit OUTPUT_FORMAT is skipped, the next library found" \
+  || fail "separate link: -l script of an incompatible format: exit $rc, $(head -3 "$out/stage.err")"
 #     A plain -c asks gcc for its plan once per host step (one assembly),
 #     as before the alias checks grew.
 mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo x >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
-PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
-[ "$n" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once" || fail "separate link: a plain -c asked gcc -### $n times: $(head -3 "$out/stage.err")"
+#     Each must also succeed and write what it was asked to (Codex round 6
+#     on PR 61), so that a count of one is not a build that stopped early.
+rm -f "$sl/cnt/foo.o" "$sl/cnt/u.map" "$sl/cnt/t.json" "$sl/cnt/app"
+PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; rc=$?; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] && [ -s "$sl/cnt/foo.o" ] && [ "$n" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once" \
+  || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times: $(head -3 "$out/stage.err")"
 rm -f "$sl/cnt/log"
-PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
-[ "$n" -eq 1 ] && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once" || fail "separate link: a checked link asked gcc -### $n times: $(head -3 "$out/stage.err")"
+PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 1 ] \
+  && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once" \
+  || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times: $(head -3 "$out/stage.err")"
 #     A recorded unit's replay makes its private directory in the stable
 #     root, as every scratch directory (PR #43's fourth review): with
 #     TMPDIR a directory other users can write (not sticky), nothing of
@@ -667,6 +710,15 @@ if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,--version -o "$sl/app-q" > /dev/null 2>"$o
 elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/app-q" "$sl/app-q.keep"; then
   pass "separate link: a -pie (unstaged) linker query is no output, the earlier one unchanged"
 else fail "separate link: -pie linker query: $(head -3 "$out/stage.err")"; fi
+#     A link in place to /dev/null changes no stamp, and is no linker
+#     query (Codex round 6 on PR 61): -pie of C here and of objects with
+#     records both link, with their note.
+for args in "$fx/a.c $fx/b.c" "$sl/a.o $sl/b.o"; do
+  # shellcheck disable=SC2086
+  if "$cc" -pie $args -o /dev/null 2>"$out/stage.err" && grep -q "the linked-image check was not run: -pie" "$out/stage.err"; then
+    pass "separate link: -pie ${args##*/} -o /dev/null links, unchecked"
+  else fail "separate link: -pie ${args##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
+done
 #     A -l candidate ld cannot link (32-bit) is skipped, as ld skips it;
 #     an archive the scan cannot judge (32- and 64-bit members) refuses a
 #     link with records.

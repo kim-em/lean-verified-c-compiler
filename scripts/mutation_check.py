@@ -4765,6 +4765,50 @@ MUTATIONS += [
          test=(VOL_TESTS, "vol_mixed_first")),
 ]
 
+# #85 (Codex round 6 on PR 61): a link in place to /dev/null.
+MUTATIONS += [
+    dict(id="i85-devnull-stamp",
+         what="linkProduced: a link in place to /dev/null judged by its stamp (taken for a linker query)",
+         file="Driver/Build.lean",
+         hunks=[("  if staged then «exists» else if discard then true else", "  if staged then «exists» else if false then true else")],
+         test=(DTESTS, "link_produced")),
+    dict(id="i85-script-comments",
+         what="scriptFormat: an OUTPUT_FORMAT inside a comment taken for the script's",
+         file=UREC,
+         hunks=[("  let t := stripComments t\n  match t.splitOn \"OUTPUT_FORMAT\" with", "  match t.splitOn \"OUTPUT_FORMAT\" with")],
+         test=(DTESTS, "script_format")),
+    dict(id="i85-script-x32",
+         what="scriptFormatCompat: an elf32-x86-64 (x32) script taken for one ld links",
+         file=UREC,
+         hunks=[("  | \"elf32-i386\" | \"elf32-x86-64\" | \"elf32-iamcu\" => some false", "  | \"elf32-i386\" | \"elf32-iamcu\" => some false")],
+         test=(DTESTS, "script_format")),
+    dict(id="i85-search-dir-sysroot",
+         what="ldSearchDirs: a =DIR SEARCH_DIR not read against the sysroot",
+         file=UREC,
+         hunks=[("then sysroot ++ dropS d 1 else d", "then dropS d 1 else d")],
+         test=(DTESTS, "ld_search_dirs")),
+    dict(id="i85-discard-none",
+         what="discardsOutput: no output a discard, so a link in place to /dev/null is taken for a linker query",
+         file="Driver/Build.lean",
+         hunks=[("  return (← canonicalPath final) == \"/dev/null\"\n", "  return false\n")],
+         test=(DTESTS, "discards_output")),
+    dict(id="i85-script-format-ignored",
+         what="compatible: every linker script taken for one ld links, whatever its OUTPUT_FORMAT",
+         file=UREC,
+         hunks=[("    match (String.fromUTF8? b).bind scriptFormat with", "    match (none : Option String) with")],
+         test=(DTESTS, "compatible_cases")),
+    dict(id="i85-thin-gone-judged",
+         what="compatible: a thin archive's gone member read, so the -l candidate cannot be judged",
+         file=UREC,
+         hunks=[("        unless ← System.FilePath.pathExists f do continue", "        unless true do continue")],
+         test=(DTESTS, "compatible_cases")),
+    dict(id="i85-tmp-by-existence",
+         what="gccTempDirWith: TMPDIR, TMP or TEMP taken if it is a directory, writable or not",
+         file=UREC,
+         hunks=[("      if !d.isEmpty && (← accessRWX d) then return d", "      if !d.isEmpty && (← System.FilePath.isDir d) then return d")],
+         test=(DTESTS, "gcc_temp_dir")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

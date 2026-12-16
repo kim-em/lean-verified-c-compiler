@@ -1951,3 +1951,113 @@ theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(void) { (volatile int[2]){ 1, 2 }; (int[2]){ [1] = 1 }; int a[2] = { [1] = 2, [0] = 1 }; }") (some [])
   run_tac expectEq (volCols "void f(void) { static volatile int a[2] = { [1] = 2 }; }") (some [])
   trivial
+
+/-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
+61): a staged link by its staged file; one in place by its output's
+stamp, except at `/dev/null`, whose stamp does not change. -/
+theorem link_produced : True := by
+  run_tac expectEq (linkProduced true false true none none) true
+  run_tac expectEq (linkProduced true false false none none) false
+  run_tac expectEq (linkProduced false true true (some "s") none) true
+  run_tac expectEq (linkProduced false false true (some "s") (some "s")) false
+  run_tac expectEq (linkProduced false false true (some "s") (some "t")) true
+  run_tac expectEq (linkProduced false false true none (some "t")) true
+  run_tac expectEq (linkProduced false false false none none) false
+  trivial
+
+/-- A linker script's `OUTPUT_FORMAT` (`UnitRecord.scriptFormat`): its
+first argument, quoted or not, outside comments; and whether ld links a
+script of that format for a `-l` into an x86-64 link
+(`scriptFormatCompat`; Codex round 6 on PR 61). -/
+theorem script_format : True := by
+  run_tac expectEq (UnitRecord.scriptFormat "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( /l/a.so )") (some "elf32-i386")
+  run_tac expectEq (UnitRecord.scriptFormat "OUTPUT_FORMAT ( \"elf64-x86-64\" , \"elf32-i386\", x )") (some "elf64-x86-64")
+  run_tac expectEq (UnitRecord.scriptFormat "/* OUTPUT_FORMAT(elf32-i386) */ GROUP ( a.so )") none
+  run_tac expectEq (UnitRecord.scriptFormat "GROUP ( a.so )") none
+  run_tac expectEq (UnitRecord.scriptFormat "OUTPUT_FORMAT()") none
+  run_tac (expectEq (["elf64-x86-64", "elf32-i386", "elf32-x86-64", "elf32-iamcu", "binary"].map UnitRecord.scriptFormatCompat)
+    [some true, some false, some false, some false, none])
+  trivial
+
+/-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
+each `SEARCH_DIR` of its default script in order, `=DIR` read against
+the sysroot (Codex round 6 on PR 61). -/
+theorem ld_search_dirs : True := by
+  run_tac (expectEq (UnitRecord.ldSearchDirs "SEARCH_DIR(\"=/usr/lib64\"); SEARCH_DIR(\"=/usr/local/lib64\"); SEARCH_DIR(\"/opt/l\");" "")
+    ["/usr/lib64", "/usr/local/lib64", "/opt/l"])
+  run_tac (expectEq (UnitRecord.ldSearchDirs "x SEARCH_DIR(\"=/usr/local/lib64\"); y" "/sr") ["/sr/usr/local/lib64"])
+  run_tac expectEq (UnitRecord.ldSearchDirs "no script here" "/sr") []
+  trivial
+
+/-- Whether a link in place discards its output (`discardsOutput`; Codex
+round 6 on PR 61): at `/dev/null`, also through a symbolic link to it,
+and not at a regular file or a name with no entry. -/
+def discardsCases : IO (List Bool) := do
+  let d ← scratchDir "discard"
+  try
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/null"] }
+    IO.FS.writeFile (d ++ "/f") "x"
+    return [← discardsOutput "/dev/null", ← discardsOutput (d ++ "/null"),
+      ← discardsOutput (d ++ "/f"), ← discardsOutput (d ++ "/none")]
+  finally IO.FS.removeDirAll d
+
+theorem discards_output : True := by
+  run_tac do expectEq (← discardsCases) [true, true, false, false]
+  trivial
+
+/-- The ELF header of an x86-64 relocatable object (`elfForTarget`). -/
+def x64ElfHeader : ByteArray := Id.run do
+  let mut b := ByteArray.mk (Array.replicate 64 0)
+  for (i, v) in [(0, 0x7f), (1, 0x45), (2, 0x4c), (3, 0x46), (4, 2), (5, 1), (6, 1), (16, 1), (18, 62)] do
+    b := b.set! i v
+  return b
+
+/-- Which `-l` candidates ld can link (`UnitRecord.compatible`; Codex
+round 6 on PR 61): a linker script by its `OUTPUT_FORMAT` (32-bit x86
+not, x86-64 and none yes); a thin archive whose x86-64 member is there
+and whose other member is gone, which is passed over (it is an error only
+if the link includes it). -/
+def compatibleCases : IO (List (Option Bool)) := do
+  let d ← scratchDir "compat"
+  try
+    IO.FS.writeFile (d ++ "/s32.so") "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/s64.so") "OUTPUT_FORMAT(\"elf64-x86-64\")\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/s.so") "GROUP ( libnone.so )\n"
+    IO.FS.writeBinFile (d ++ "/a.o") x64ElfHeader
+    IO.FS.writeBinFile (d ++ "/b.o") x64ElfHeader
+    let ar ← IO.Process.output { cmd := "ar", args := #["rcST", "thin.a", "a.o", "b.o"], cwd := d }
+    if ar.exitCode != 0 then throw (IO.userError s!"ar: {ar.stderr}")
+    IO.FS.removeFile (d ++ "/b.o")
+    return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
+      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a")]
+  finally IO.FS.removeDirAll d
+
+theorem compatible_cases : True := by
+  run_tac do expectEq (← compatibleCases) [some false, some true, some true, some true]
+  trivial
+
+/-- GCC's temporary directory (`UnitRecord.gccTempDirWith`; Codex round 6
+on PR 61): the first of `TMPDIR`, `TMP` and `TEMP` this process may read,
+write and search, so a missing `TMPDIR` and an unwritable `TMP` (0500)
+are passed over for `TEMP`; with none usable, `/tmp` (if it is usable).
+As a user who may write anywhere (root), the unwritable case is not
+judged. -/
+def gccTempCases : IO (List Bool) := do
+  let d ← scratchDir "gcctmp"
+  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
+  try
+    IO.FS.createDirAll (d ++ "/ro"); IO.FS.createDirAll (d ++ "/rw"); chmod "0500" (d ++ "/ro")
+    let root ← UnitRecord.accessRWX (d ++ "/ro")
+    let env (m : List (String × String)) (v : String) : IO (Option String) := pure (m.lookup v)
+    let pick ← UnitRecord.gccTempDirWith (env [("TMPDIR", d ++ "/none"), ("TMP", d ++ "/ro"), ("TEMP", d ++ "/rw")])
+    let fallback ← UnitRecord.gccTempDirWith (env [("TMP", d ++ "/ro"), ("TEMP", "")])
+    let tmpOk ← UnitRecord.accessRWX "/tmp"
+    return [root || pick == d ++ "/rw", root || !tmpOk || fallback == "/tmp",
+      (← UnitRecord.gccTempDirWith (env [("TMP", d ++ "/rw")])) == d ++ "/rw"]
+  finally
+    chmod "0700" (d ++ "/ro")
+    IO.FS.removeDirAll d
+
+theorem gcc_temp_dir : True := by
+  run_tac do expectEq (← gccTempCases) [true, true, true]
+  trivial
