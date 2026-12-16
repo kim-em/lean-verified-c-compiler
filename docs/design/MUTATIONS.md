@@ -2862,6 +2862,8 @@ not look at other declarations).
 | `la-alias-gone` | C/LinkAttrs | Linked.funAliasDef: a function alias definition is not counted | C/SemTestsLinkAttrs `alias_gone_decls_refused` | not measured |
 | `la-null-same-cast` | C/LinkAttrs | nullAddr: a cast to the same pointer type loses the null address | C/SemTestsLinkAttrs `weak_array_same_cast_null` | not measured |
 | `la-main-ext` | C/LinkAttrs | Linked.noInlineMain: an internal function with the symbol main counts | C/SemTestsLinkAttrs `static_main_helper_allowed` | not measured |
+| `la-null-typed` | C/LinkAttrs | ResolveOK.nullTyped: a typed initialiser may refer to a null symbol other than as &w | C/SemTestsLinkAttrs `null_typed_refused` | not measured |
+| `la-ext-alias` | C/LinkAttrs | ResolveOK.extKept: an unreferenced function alias the environment overrides is not checked | C/SemTestsLinkAttrs `env_alias_kept_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

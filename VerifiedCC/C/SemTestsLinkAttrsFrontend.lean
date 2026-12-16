@@ -32,7 +32,8 @@ the forms resolution relies on and its results on them:
   units resolve to the strong one;
 * `frontend_weak_alias`: glibc's `weak_alias (__g, g)`: another unit's
   call of `g` calls `__g`, and `g` is no symbol of its own;
-* `frontend_weak_null`: `&w ? w : 0` for an undefined weak `w` no longer
+* `frontend_weak_null`: `int *p = ((int *)&w) + 0;` is refused and
+  `int *p = &w;` is not (`nullTyped`); `&w ? w : 0` for an undefined weak `w` no longer
   refers to `w`, nor `xs != 0`, `(*&xs) != 0` and `int *p = xs;` for an
   undefined weak array;
 * `frontend_weak_static`: a weak block-scope `static` is recorded weak,
@@ -178,6 +179,16 @@ theorem frontend_weak_null : True := by
     let a ← parseOk (kE ++ " int xs[] __attribute__((weak)); int g(void) { return (*&xs) != 0; }")
     let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
     check "*&xs: no reference to xs" (refsIn L' 0 "g" == [])
+    -- `((int *)&w) + 0` in a static initialiser: a typed scalar that
+    -- refers to the null `w` other than as `&w`, refused (`nullTyped`).
+    let a ← parseOk (kE ++ " int w __attribute__((weak)); int *p = ((int *)&w) + 0;")
+    let r := (linked [a]).refMap ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl 0 a
+    check "cast plus 0: not nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
+      (staticScalars i.typed).any fun e => (exprRefs e).any r.null && !nullInitOK r e)
+    let a ← parseOk (kE ++ " int w __attribute__((weak)); int *p = &w;")
+    let r := (linked [a]).refMap ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl 0 a
+    check "&w: nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
+      (staticScalars i.typed).all fun e => nullInitOK r e)
     -- A cast to the same pointer type is `.cast` (`nullAddr`).
     let a ← parseOk (kE ++ " int xs[2] __attribute__((weak)); int h(void) { return (*(int (*)[2])&xs) != 0; }")
     let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl

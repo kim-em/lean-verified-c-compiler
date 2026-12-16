@@ -9100,6 +9100,16 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[('f.symbol == "main" && f.linkage == .external && (f.isInline || f.noreturn)', 'f.symbol == "main" && (f.isInline || f.noreturn)')],
          test=(C_TESTS_LA, "static_main_helper_allowed")),
+    dict(id="la-null-typed",
+         what="ResolveOK.nullTyped: a typed initialiser may refer to a null symbol other than as &w",
+         file=C_LINK_ATTRS,
+         hunks=[("      nullInitOK (L.refMap LE ch u P) e = true", "      True")],
+         test=(C_TESTS_LA, "null_typed_refused")),
+    dict(id="la-ext-alias",
+         what="ResolveOK.extKept: an unreferenced function alias the environment overrides is not checked",
+         file=C_LINK_ATTRS,
+         hunks=[("extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true)", "extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ False)")],
+         test=(C_TESTS_LA, "env_alias_kept_refused")),
 ]
 
 if __name__ == "__main__":

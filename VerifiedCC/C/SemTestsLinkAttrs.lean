@@ -62,6 +62,7 @@ reject their mutations. The frontend-parsed tests are in
   `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
   `null_kind_refused`, `weak_static_refused`, `alias_string_refused`,
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
+  `env_alias_kept_refused`, `null_typed_refused`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
@@ -384,6 +385,17 @@ theorem weak_static_refused :
   rintro ⟨ch, h⟩
   exact absurd ((h.weakExt 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
 
+/-- `int *p = (int *)&w;` with the frontend's same-type `.cast`: refused
+(only `&w` itself, or a weak array's decay, may refer to a null symbol
+in a typed initialiser). -/
+theorem null_typed_refused :
+    ¬ ∃ ch, (LOf [unitOf #[wDecl, { pW with init := some { pInitW with
+      typed := .scalar (.mk (.conv .cast addrW false false) ptrTy .rvalue default) } }] #[]]).ResolveOK
+      (undefEnv "w") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.nullTyped 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) _ rfl _ List.mem_cons_self
+    (of_decide_eq_true rfl)) (of_decide_eq_true rfl)
+
 /-- `int *p = &w;` holds a null pointer: eight zero bytes. -/
 theorem weak_flat_null :
     (((LP.resolveWith (undefEnv "w") noInl).units[0]?).bind fun P =>
@@ -672,6 +684,13 @@ theorem alias_gone_decls_refused : ¬ ∃ ch, LAliasGone.ResolveOK (overEnv "h")
   change tyCompatIn R (.function mainTy) (.function (.mk intTy [intTy] false true)) = true at h
   simp [tyCompatIn, funCompatIn, paramsCompatIn, mainTy, intTy] at h
 
+/-- A weak alias `h` of `g` that the environment overrides, and that no
+unit names: refused (the environment's `h` would have no block). -/
+theorem env_alias_kept_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[hAliasW, gFun]]).ResolveOK (overEnv "h") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.extKept "h" (.inr (by decide)) (by decide) (by decide)) (of_decide_eq_true rfl)
+
 /-- A `static inline` helper whose assembler name is `main`, beside the
 external `main` of another unit: not the startup symbol, so the closed
 start is not refused for it. -/
@@ -858,7 +877,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -877,6 +896,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => by
       rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht⟩
   · intro P hP g hg; exact (mix_glob (mix_unit hP) hg).elim
+  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; rcases mix_unit hQ with rfl | rfl <;> revert n <;> decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LMix.resolveWith LinkEnv.plain ch).units, typedRefs Q = [] := by
@@ -900,7 +920,9 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     intro s h1 _; exact this _ h1
   · have : ∀ x ∈ LMix.syms, x ∈ (LMix.resolveWith LinkEnv.plain ch).syms := by
       rcases hch with rfl | rfl <;> decide
-    intro s h1 _ _; exact this _ h1
+    intro s h1 _ _; rcases h1 with h1 | h1
+    · exact this _ h1
+    · first | (rw [funAliasDef_false (L := LMix) (by decide) s] at h1; cases h1) | exact h1.elim
   · intro u P hP f hf _ hdr
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
   · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
@@ -1109,7 +1131,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
     fun h => List.mem_of_getElem? h
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
-    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1127,6 +1149,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro P hP
     exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; obtain rfl := hidden_unit hQ; revert n; decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LHidden.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
@@ -1144,7 +1167,9 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
     intro s h1 _; exact this _ h1
   · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
-    intro s h1 _ _; exact this _ h1
+    intro s h1 _ _; rcases h1 with h1 | h1
+    · exact this _ h1
+    · first | (rw [funAliasDef_false (L := LHidden) (by decide) s] at h1; cases h1) | exact h1.elim
 
 /-- Only definitions are a section's contents, and a `const volatile`
 object is modifiable data: neither of these is a conflict (GCC accepts
@@ -1215,7 +1240,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1236,6 +1261,7 @@ theorem noop_attrs_dropped :
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
       fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; obtain rfl := noop_unit hQ; revert n; decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LNoop.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
@@ -1254,7 +1280,9 @@ theorem noop_attrs_dropped :
   · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
     intro s h1 _; exact this _ h1
   · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
-    intro s h1 _ _; exact this _ h1
+    intro s h1 _ _; rcases h1 with h1 | h1
+    · exact this _ h1
+    · first | (rw [funAliasDef_false (L := LNoop) (by decide) s] at h1; cases h1) | exact h1.elim
   · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
     simp [Linked.dropped, mainD, mainFd, fd] at hdr
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi

@@ -362,6 +362,13 @@ may occur, is never used: every call uses the external definition). -/
 def inlineUsable (P : Program) (f : String) : Bool :=
   P.functions.toList.any fun g => g.symbol == f && g.definition == .inlineOnly && !g.type.variadic
 
+/-- A scalar of a typed static initialiser that may refer to a null
+symbol: `&w`, or the decay of an undefined weak array (`nullArr`). -/
+def nullInitOK (r : RefMap) : Ast.Expr → Bool
+  | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
+  | .mk (.conv .arrayDecay e _ _) _ _ _ => nullArr r e
+  | _ => false
+
 /-- The references' rewriting of unit `u`. -/
 def Linked.refMap (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : RefMap where
   ren s := if declLinkage P s == some .external then (L.aliasOf? LE s).getD s else s
@@ -628,6 +635,15 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   the typed initialiser does not always reach. -/
   nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, ∀ i, g.init = some i → ∀ s off,
     DataItem.addr s off ∈ i.flat.toList → declLinkage P s = some .external → L.nullSym LE s = true → off = 0
+  /-- A scalar of a typed static initialiser that refers to a null
+  symbol is `&w` itself or the decay of the weak array (`nullInitOK`).
+  Anything else (`(int *)&w + 0`) would be arithmetic on, or a
+  conversion of, a null pointer that the typed initialiser does not
+  always reach (a same-type `.cast` is outside the slice's
+  conversions), while the flat form would boot with a null pointer. -/
+  nullTyped : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+    ∀ e ∈ staticScalars i.typed, (exprRefs e).any (L.refMap LE ch u P).null = true →
+      nullInitOK (L.refMap LE ch u P) e = true
   /-- No component of the environment refers to the bounds of a section
   of the units: it could reach the section's contents through them,
   which the semantics does not model. -/
@@ -668,7 +684,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   or referred to only in a dropped weak body), would have no block
   (`InitBlock.fnEnv`, `objEnv`), and a foreign object's pointer to it
   (`p = f`, called as `p()` by a unit) would have none to point to. -/
-  extKept : ∀ s, ⟨none, s⟩ ∈ L.syms → L.nullSym LE s = false → L.aliasOf? LE s = none →
+  extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → L.nullSym LE s = false → L.aliasOf? LE s = none →
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
@@ -858,6 +874,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       · rw [e] at ht; cases ht
       · rw [ht] at e; cases e
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ i _ e _ hn
+    simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
   · intro u P' _ s _ hr; first | (rw [hres]; exact hr) | trivial
   · intro s h1 h2; rw [hres] at h2
@@ -872,7 +890,10 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
   · intro s h1 _; first | (rw [hres]; exact h1) | trivial
-  · intro s h1 _ _; first | (rw [hres]; exact h1) | trivial
+  · intro s h1 _ _
+    rcases h1 with h1 | h1
+    · first | (rw [hres]; exact h1) | trivial
+    · first | (rw [hna s] at h1; cases h1) | exact h1.elim
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2

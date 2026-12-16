@@ -4516,7 +4516,9 @@ overrides: `weak_alone_kept`) is the unit's, not the environment's. A
 symbol of the environment is in the startup memory only if a unit
 still names it, so an external symbol of the units must still be one
 after resolution, unless it is null or an alias renamed to its target
-(`ResolveOK.extKept`). Without that, a weak `f` that the environment
+(`ResolveOK.extKept`; also a function defined only by an unreferenced
+weak alias that the environment overrides, which has no body,
+`Linked.funAliasDef`, `env_alias_kept_refused`). Without that, a weak `f` that the environment
 overrides and that no other unit names (`env_kept_refused`), or a
 foreign `f` that only a dropped weak body names
 (`foreign_kept_refused`), would have no block, and a foreign object's
@@ -4576,7 +4578,13 @@ meets.
   pointer rule), so such an initialiser is refused instead
   (`ResolveOK.nullItems`: an external reference to a null symbol only
   with offset 0, a unit's own `static` of that name being another
-  entity; `weak_null_offset_refused`). Resolution removes a null
+  entity; `weak_null_offset_refused`). For the same reason a typed
+  initialiser's scalar may refer to a null symbol only as `&w` itself
+  or as the decay of the weak array (`ResolveOK.nullTyped`,
+  `nullInitOK`; `null_typed_refused`). `int *p = ((int *)&w) + 0;`,
+  whose same-type cast the frontend gives as `.cast`, outside the
+  slice's conversions, is refused, and so is `_Bool b = &w;`
+  (**model restriction**: GCC folds both). Resolution removes a null
   symbol, so `Linked.WF` of the resolved units no longer checks its
   declarations; `ResolveOK` makes the same checks of them first: one
   kind, object or function (`ResolveOK.goneKind`, `null_kind_refused`),
@@ -4852,9 +4860,17 @@ attributes does not check that constraint.
 
 An inline-only definition with a symbol attribute is refused
 (`ResolveOK.inlineAttrs`), and so is one without a prototype, or with a
-K&R body (`ResolveOK.inlineProto`): a call of the copy would then not
-convert its arguments as a call of the external definition with its
-prototype does. So is one with an assembler name
+K&R body (`ResolveOK.inlineProto`): the body moves to the copy's fresh
+internal symbol, so `Linked.WF.knrProto` would no longer check it
+against the declarations of the external symbol (6.7.6.3p15, 6.2.7p2).
+A call's argument conversions depend on the type of the called
+expression at the call, which the copy's call keeps.
+
+An external function declared `inline` without a definition in its unit
+violates 6.7.4p7, which the frontend diagnoses except in a system
+header. There, as GCC does, it is an ordinary declaration: a call of it
+calls the external definition (**extension**, GCC's behaviour; no rule
+of `ResolveOK` looks at `isInline` on a declaration). So is one with an assembler name
 (`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
 `inline_asm_refused`): the frontend keys a call by symbol, so a direct
 call of another declaration of that symbol would look like a call of
@@ -4909,7 +4925,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a symbol that resolution removes declared both an object and a function | `goneKind` | `null_kind_refused` |
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
-| an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused` |
+| an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w` or the weak array's decay | `nullTyped` | `null_typed_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
