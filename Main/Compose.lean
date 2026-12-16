@@ -97,7 +97,7 @@ open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR
 what `compileUnit` does, pass by pass. -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
-    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.select (middle p.2))) X64.spillAll) = .ok objs ∧
+    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.select (middle p.2))) X64.place) = .ok objs ∧
     units.length = lcs.length ∧
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
     ∀ U ∈ lcs, X64.Select.ShapeExtra (middle U) ∧ progExtra (middle U) = true
@@ -270,7 +270,7 @@ options, zipped with the allocated selected outputs of the middle end. -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
     ((units.map (·.1)).zip (((lcs.map middle).map X64.select).map X64.prepare)).mapM
-        (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs ∧
+        (fun p => X64.emit p.1 p.2 X64.place) = .ok objs ∧
       (units.map (·.1)).length = (((lcs.map middle).map X64.select).map X64.prepare).length := by
   obtain ⟨-, he, hl, -⟩ := hp
   refine ⟨?_, by simp [hl]⟩
@@ -492,8 +492,8 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
     have hmx : ∀ m ∈ ((lcs.map middle).map X64.select).map X64.prepare, m.Ok := fun m hm => by
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
-    have hE := Proof.Emit.emitCorrect _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
-      (emit_of_pipeline hp).2 hb hbs hf hl hld hI
+    have hE := Proof.Emit.emitCorrect _ _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
+      (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
     have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
@@ -607,7 +607,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
       X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true)
     (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (middle q)))
-    (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.prepare m) X64.spillAll = .ok obj) :
+    (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
     TotalStatement compileObj Accepted := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
@@ -627,7 +627,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
       X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true)
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (middle q)))
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
-      ∃ obj, X64.emit o (X64.prepare m) X64.spillAll = .ok obj) :
+      ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
     TotalStatement compileObj Accepted :=
   total_of_passes lower_total intake (fun _ h => middle_ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total

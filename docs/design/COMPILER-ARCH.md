@@ -46,7 +46,7 @@ exists, and otherwise the names the owning lane must use.
    │  block parameters to moves
    ▼
  Mx.Unit  (prepared)                  no block parameters (the two passes are X64.prepare)
-   │  then X64.emit: spillAll,  ────  Backend/X64/{Alloc,Emit}    (lane E)
+   │  then X64.emit: place,     ────  Backend/X64/{Place,Emit}    (lane E)
    │  frames, calls, sequences, asm check
    ▼
  Obj = VerifiedAsm.Program x86_64     the asm library's checked program (the artifact of
@@ -131,7 +131,8 @@ are about.
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
 | `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |
 | `Backend/X64/Mx.lean` | `Mx.VReg`, `Addr`, `Opnd`, `Instr` (flags fused, fixed-register instructions as pseudo-instructions), `Term`, `Block`, `Func`, `Unit` |
-| `Backend/X64/Alloc.lean` | `Loc`, `Assignment`, `spillAll` (the milestone-3 allocator; real) |
+| `Backend/X64/Alloc.lean` | `Loc`, `Assignment`, `Assignment.Valid`, `spillAll` (the milestone-3 allocator, kept for tests; real) |
+| `Backend/X64/Place.lean` | `place`, `place_valid` (milestone 7: colours by spill weight into the allocatable callee-saved registers, the rest to spill slots; real) |
 | `Backend/X64/Obj.lean` | `Obj` (checked asm program + model sections + symbol definitions), `Obj.component` (real) |
 | `Compile/Error.lean` | `CompileError` (`rejected`, `internal`), `Opts` (`unitTag`) |
 | `Compile/{Lower,Linearise}.lean`, `Backend/X64/{Select,Emit}.lean` | the passes' signatures with **placeholder bodies, marked `PLACEHOLDER (lane X)`** |
@@ -509,7 +510,10 @@ the target of its simulation).
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
 
 * **What it does.** For each function and its assignment (`spillAll`
-  in milestone 3: every virtual register its own spill slot): the frame
+  in milestone 3: every virtual register its own spill slot; from
+  milestone 7, `place` on the allocated unit's colours: the heaviest in
+  the allocatable callee-saved registers, saved by the prologue and
+  restored by each return, the rest in spill slots): the frame
   (`frameOf`: slots at their offsets, spill slots, the return address at
   `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
@@ -537,16 +541,30 @@ the target of its simulation).
   the instruction's sequence, the callee-saved registers and the
   pending boundary crossings (`ctl`) are related as in the spike; index
   = Kraken instructions left in the current sequence.
-* **Statements** *(to prove)*: `Emit.correct`: if `emit` succeeds on
-  every unit, the objects link with foreign components into `L`, and
-  `LinkLoaded L st s₀`, then with `FL := Emit.layout L objs st`,
-  `FL.WF gs` and `Refines (Open.lts (L.toImage st) (sigsOf …)) (.wait s₀
-  []) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` for every valid
-  assignment; `Emit.data` (our data bytes are the `DataItem`s'
-  encodings at `L`'s addresses); `Assignment.Valid (spillAll f)`.
-* **Totality.** `Emit.total` *(to prove)*: `Mx.Ok m → ∃ o', emit o m
-  spillAll = .ok o'`, through `emit_check` (the asm library's checker
-  accepts every emitted program).
+* **Statements.** `Emit.correct` (`EmitCorrectStatement`,
+  Proof/Emit/Correct.lean; proved, `emitCorrect` in Proof/Emit/Gaps.lean):
+  for every assignment `al` valid for each function of the units, if
+  `emit` succeeds on every unit (giving `objs`), every unit is `Mx.Ok`
+  (a separate premise: emission's success does not imply it), there is
+  one option per unit, one base list per object and one base per section
+  of each object (a link alone does not ensure this: `Obj.component`
+  drops a section with no base), the foreign components are foreign,
+  the placed objects link with them into `L`, `Open.LinkLoaded L st F
+  s₀`, and the interface matches the units (`IfaceMx`), then
+  `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
+  (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the
+  layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
+  encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
+  `Assignment.Valid (place f)` (`place_valid`).
+* **Totality.** `Emit.total'` (Proof/Emit/TotalText.lean): from the
+  checker's specification on emission's fragment (`CheckSpec`),
+  `Mx.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections =
+  true → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
+  pipeline uses `place` on the allocated unit). `Mx.Ok` alone is not
+  enough: `unitChecks` refuses, whatever the assignment, a unit that
+  emission's call sequences cannot carry, such as a function with seven
+  parameters. `Main.total_intake` discharges these premises for the
+  compiler's own pipeline.
 
 ### 3.6 Output, linking and the linked-image check (lane F)
 
@@ -795,19 +813,19 @@ first PR and agreed with lane G before its proof starts.
   each proves. The renaming and destruction are wired in:
   `Backend.x64.emit` runs `prepare` (`Regalloc.unit`, then
   `Destruct.unit`, `Backend/X64/Prepare.lean`) before emitting with
-  `spillAll`, whose spill slots are indexed by register id (a frame has
-  one slot per id up to the largest, `Frame.spillCount`): one per colour,
-  and one more for a parallel copy's scratch colour, above them all;
-  dropping a self-move can leave a colour unused without renumbering the
-  others, and its slot stays. Placement in registers is
-  later work. SSA construction (`Compile.ssa`, SSA.md section 3) runs
+  `place`, which puts the heaviest colours in the allocatable
+  callee-saved registers and the rest in spill slots, numbered densely
+  by rank (a parallel copy's scratch colour is placed like any other);
+  `Emit.correct` holds for every valid assignment (SSA.md section 5.6).
+  SSA construction (`Compile.ssa`, SSA.md section 3) runs
   between `linearise` and `select`, and `checkLinearised` after it:
   `Proof.Ssa.correct` is a `BSim` on `Cfg.lts` whose relation replays a
   certificate of renaming environments, proved consistent for every
   well-formed input with distinct block parameters; construction keeps
   `Cfg.Ok`, `ShapeExtra`, `progExtra` and the bridge's premises
   (`Proof/Ssa/Preserve.lean`, `Proof/Ssa/Fresh.lean`). SSA form is
-  `Cfg.Ssa` (`IR/Cfg/Ssa.lean`), decided soundly by `Cfg.Ssa.check`. Destruction's proof (`Proof/Destruct/*`) is a `BSim` with
+  `Cfg.Ssa` (`IR/Cfg/Ssa.lean`), decided soundly by `Cfg.Ssa.check`.
+  Destruction's proof (`Proof/Destruct/*`) is a `BSim` with
   an index under which the destructed code runs the sequentialised
   moves one per step and the source runs the edge at their end; the
   argument that the moves are the parallel copy is

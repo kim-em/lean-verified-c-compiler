@@ -8,7 +8,8 @@ import VerifiedAsm.Program.Print
 /-!
 # Emission tests
 
-Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`:
+Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`,
+and one with explicit register assignments (`regsAl`):
 the asm library's checker accepts the program, every instruction
 encodes with a nonzero size, and the model's directives agree with the
 program's items. `tests/emit/` (the shell harness) assembles the printed
@@ -142,7 +143,6 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/
 theorem term_trap_ud2 (c : SCtx) (n : Nat) : c.term n .trap = ([i64 (w := .W64) .ud2], []) := rfl
-
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests
@@ -480,5 +480,274 @@ theorem undeclared_call_unchecked :
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, v 1))] [declN 1]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, v 1))]) [] = true := by
   decide
+
+/-! ## Registers shared across a call
+
+A caller's value live across an inner call and the callee's own write
+share the callee-saved register `rbx`, under explicit valid assignments
+(`regsAl`): `inner x = 3x + 1` computes `3x` in `rbx`; `outer a` keeps
+`a + 1000` in `rbx` across `inner a`, and returns their sum (so
+`outer 5 = 1021`, and `31` if `inner` clobbered the caller's `rbx`).
+`tests/emit/smoke.sh` runs `outer` from a foreign caller
+(`tests/emit/regs-shim.s`, called from `tests/emit/regs-harness.c`) that
+puts sentinels in `rbx`, `r12` and `r13` and checks them after the
+return. `six x = 6x + 21` holds `x + 1`…`x + 6` in all six allocatable
+registers at once (`sixAl`); the shim's second entry puts a sentinel in
+each of the six, calls it and checks all six after the return.
+`viaCb a` keeps `a + 1000` in `rbx` (under `outerAl`) across a call of
+the foreign `regs_cb`, which puts its own value in `rbx` and calls back
+into `inner`: `regs_cb` returns `-1` if its `rbx` value did not survive
+the callback, and `viaCb 5 = 1021` only if the caller's survived
+`regs_cb`. `swap a b n` swaps a register home with a spill slot on a
+back edge, `n` times (`swapAl`). -/
+
+def regsInner : Mx.Func where
+  name := { name := "regsInner" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .imul .b64 (v 1) (v 0) (.imm 3),
+    .alu .add .b64 (v 2) (v 1) (.imm 1)], term := .ret (some (.b64, v 2)) })]
+
+def regsOuter : Mx.Func where
+  name := { name := "regsOuter" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1000),
+    .call { name := "regsInner" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
+    .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
+
+def regsSix : Mx.Func where
+  name := { name := "regsSix" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1), .alu .add .b64 (v 2) (v 0) (.imm 2), .alu .add .b64 (v 3) (v 0) (.imm 3), .alu .add .b64 (v 4) (v 0) (.imm 4), .alu .add .b64 (v 5) (v 0) (.imm 5), .alu .add .b64 (v 6) (v 0) (.imm 6),
+    .alu .add .b64 (v 7) (v 1) (.reg (v 2)), .alu .add .b64 (v 8) (v 7) (.reg (v 3)),
+    .alu .add .b64 (v 9) (v 8) (.reg (v 4)), .alu .add .b64 (v 10) (v 9) (.reg (v 5)),
+    .alu .add .b64 (v 11) (v 10) (.reg (v 6))], term := .ret (some (.b64, v 11)) })]
+
+/-- The loop's branch: done when the count is 0, else round again with
+`x` and `y` swapped. -/
+def swapBr : Mx.Term := .br .b64 .e (v 4) (.imm 0) ⟨2, [v 2, v 3]⟩ ⟨1, [v 3, v 2, v 5]⟩
+
+/-- `viaCb a` keeps `a + 1000` in `rbx` across a call of the foreign
+`regs_cb` (`tests/emit/regs-shim.s`), which itself puts a value in
+`rbx` and calls back into `regsInner` before returning. -/
+def regsViaCb : Mx.Func where
+  name := { name := "regsViaCb" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1000),
+    .call { name := "regs_cb" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
+    .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
+
+/-- `swap a b n` swaps `x` and `y` `n` times on its loop's back edge (a
+parallel copy `x, y ← y, x` that emission's edge moves must not
+sequentialise naively) and returns `1000 x + y`. Under `swapAl`, `x`
+is in `rbx` and `y` spilled, so the swap is between a register and a
+spill slot; the unit is emitted as it stands (not through `prepare`,
+which would turn the edge arguments into moves first). -/
+def regsSwap : Mx.Func where
+  name := { name := "regsSwap" }
+  sig := { params := [.int .b64 true, .int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0), (.b64, v 1), (.b64, v 9)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, [v 0, v 1, v 9]⟩ }),
+    (1, { params := [v 2, v 3, v 4], body := [.alu .sub .b64 (v 5) (v 4) (.imm 1)], term := swapBr }),
+    (2, { params := [v 6, v 7], body := [.alu .imul .b64 (v 8) (v 6) (.imm 1000),
+      .alu .add .b64 (v 10) (v 8) (.reg (v 7))], term := .ret (some (.b64, v 10)) })]
+
+def regsUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) } }]
+  funcs := [regsInner, regsOuter, regsSix, regsViaCb, regsSwap]
+
+/-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/
+def innerAl : Assignment := ⟨fun r => match r.id with
+  | 1 => .reg .rbx
+  | 2 => .reg .r12
+  | k => .spill k⟩
+
+/-- `outer`: the parameter in `r13`, `a + 1000` in `rbx` (live across the
+call), the call's result spilled, the sum in `r12`. -/
+def outerAl : Assignment := ⟨fun r => match r.id with
+  | 0 => .reg .r13
+  | 1 => .reg .rbx
+  | 2 => .spill 0
+  | 3 => .reg .r12
+  | k => .spill (k + 1)⟩
+
+/-- `six`: `x + 1`…`x + 6` in the six allocatable registers, the rest
+spilled. -/
+def sixAl : Assignment := ⟨fun r => match r.id with
+  | 1 => .reg .rbx
+  | 2 => .reg .rbp
+  | 3 => .reg .r12
+  | 4 => .reg .r13
+  | 5 => .reg .r14
+  | 6 => .reg .r15
+  | k => .spill k⟩
+
+/-- `swap`: `x` in `rbx`, `y` and the rest spilled. -/
+def swapAl : Assignment := ⟨fun r => match r.id with
+  | 2 => .reg .rbx
+  | k => .spill k⟩
+
+def regsAl (f : Mx.Func) : Assignment :=
+  if f.name.name == "regsInner" then innerAl else if f.name.name == "regsOuter" then outerAl
+  else if f.name.name == "regsSix" then sixAl else if f.name.name == "regsViaCb" then outerAl
+  else if f.name.name == "regsSwap" then swapAl else spillAll f
+
+/-- A home inside `allocatable`, as a function. -/
+def allocLoc : Loc → Bool
+  | .reg .rbx | .reg .rbp | .reg .r12 | .reg .r13 | .reg .r14 | .reg .r15 | .spill _ => true
+  | .reg _ => false
+
+/-- Validity from a decidable check of the homes. -/
+theorem valid_of_check {a : Assignment} {f : Mx.Func}
+    (hi : ∀ v ∈ f.vregs, ∀ w ∈ f.vregs, a.loc v = a.loc w → v = w)
+    (hr : ∀ v ∈ f.vregs, allocLoc (a.loc v) = true) : a.Valid f where
+  inj := hi
+  regs v hv r h := by
+    have := hr v hv; rw [h] at this
+    cases r <;> first | exact absurd this (by decide) | simp [allocatable]
+
+theorem innerAl_valid : innerAl.Valid regsInner := valid_of_check (by decide) (by decide)
+theorem outerAl_valid : outerAl.Valid regsOuter := valid_of_check (by decide) (by decide)
+theorem sixAl_valid : sixAl.Valid regsSix := valid_of_check (by decide) (by decide)
+theorem viaCbAl_valid : outerAl.Valid regsViaCb := valid_of_check (by decide) (by decide)
+theorem swapAl_valid : swapAl.Valid regsSwap := valid_of_check (by decide) (by decide)
+
+/-- The assignments are valid, so `Emit.correct` covers the unit. -/
+theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
+  intro f hf
+  simp only [regsUnit, List.mem_cons, List.not_mem_nil, or_false] at hf
+  rcases hf with rfl | rfl | rfl | rfl | rfl
+  · exact innerAl_valid
+  · exact outerAl_valid
+  · exact sixAl_valid
+  · exact viaCbAl_valid
+  · exact swapAl_valid
+
+def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs" }
+
+def emittedRegs := emitUnit regsOpts regsUnit regsAl
+
+#guard regsUnit.check
+#guard (emit regsOpts regsUnit regsAl).toOption.isSome
+-- Both functions save and restore `rbx`, `outer` also `r12` and `r13`.
+#guard (Frame.ofFunc regsInner (regsAl regsInner)).saves.map (·.1) == [.rbx, .r12]
+#guard (Frame.ofFunc regsOuter (regsAl regsOuter)).saves.map (·.1) == [.rbx, .r12, .r13]
+#guard (Frame.ofFunc regsSix (regsAl regsSix)).saves.map (·.1) == [.rbx, .rbp, .r12, .r13, .r14, .r15]
+
+/-! ## Placement: which colours get registers
+
+`placeFn` has nine colours, more than the six allocatable registers.
+The entry defines `v1`…`v8` from the parameter `v0` and jumps to block
+2, stored last, which jumps back to block 1, stored between them, a
+self-loop. In storage order the edge from 2 to 1 is retreating, but in
+reverse postorder (0, 2, 1) only the self-loop is a back edge, so block 1
+alone has depth 1 (`Place.depths`). The weights: `v8` is 1 + 2·8 = 17
+(its definition, and two mentions in the loop), `v0` 1 + 8 = 9 (the
+parameter, and eight uses), `v7` 1 + 3 = 4 (block 2 mentions it three
+times at depth 0), and `v1`…`v6` 1 each. So `v8`, `v0`, `v7` take the
+first three registers in that order (with block 2 at depth 1, `v7` would
+weigh 25 and come before `v0`), the tie among `v1`…`v6` goes to the lower
+ids, `v1`…`v3` taking the remaining registers, and `v4`…`v6` spill in
+rank order. -/
+
+def placeFn : Mx.Func where
+  name := { name := "placeFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1), .alu .add .b64 (v 2) (v 0) (.imm 2), .alu .add .b64 (v 3) (v 0) (.imm 3), .alu .add .b64 (v 4) (v 0) (.imm 4),
+        .alu .add .b64 (v 5) (v 0) (.imm 5), .alu .add .b64 (v 6) (v 0) (.imm 6), .alu .add .b64 (v 7) (v 0) (.imm 7), .alu .add .b64 (v 8) (v 0) (.imm 8)], term := .jmp ⟨2, []⟩ }),
+    (1, { params := [], body := [.alu .add .b64 (v 8) (v 8) (.imm 1)], term := .jmp ⟨1, []⟩ }),
+    (2, { params := [], body := [.alu .add .b64 (v 7) (v 7) (.reg (v 7))], term := .jmp ⟨1, []⟩ })]
+
+#guard Place.depths placeFn == [0, 1, 0]
+#guard (List.range 9).map (fun k => (place placeFn).loc (v k)) ==
+  [.reg .rbp, .reg .r13, .reg .r14, .reg .r15, .spill 0, .spill 1, .spill 2, .reg .r12, .reg .rbx]
+#guard Place.order placeFn == [(8, 17), (0, 9), (7, 4), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1)]
+
+/-! Every kind of mention counts, once per mention: in `termFn` the
+parameter `v0` counts once as a parameter and once in the body (2), `v1`
+once defined and once in the branch (2), `v2` once as the branch's
+operand (1), `v3` once in each of the branch's edge arguments (2), and
+`v4` once as block 1's parameter and once in its return (2). -/
+
+def termBr : Mx.Term := .br .b64 .e (v 1) (.reg (v 2)) ⟨1, [v 3]⟩ ⟨1, [v 3]⟩
+
+def termFn : Mx.Func where
+  name := { name := "termFn" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1)], term := termBr }),
+    (1, { params := [v 4], body := [], term := .ret (some (.b64, v 4)) })]
+
+#guard Place.order termFn == [(0, 2), (1, 2), (3, 2), (4, 2), (2, 1)]
+
+/-! A back edge's span ends at its source. In `spanFn` (0 → 1 → 2, 2
+back to 1 or on to 4, 4 to itself or on to 3; reverse postorder
+0, 1, 2, 4, 3) the loop of `2 → 1` is blocks 1 and 2. Block 4, after
+that span, has depth 1 from its own self-loop only, and block 3, after
+both spans, depth 0: a count that never ended would give both 2. -/
+
+def spanFn : Mx.Func where
+  name := { name := "spanFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨2, []⟩ ⟨2, []⟩ }),
+    (2, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨1, []⟩ ⟨4, []⟩ }),
+    (4, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨4, []⟩ ⟨3, []⟩ }),
+    (3, { params := [], body := [], term := .ret none })]
+
+#guard Place.depths spanFn == [0, 1, 1, 1, 0]
+
+/-! Overlapping spans add up, to the cap. In `capFn` the chain 1 → 2 → …
+→ 9 has a back edge to 1 from each of 2…8, so block `j` lies in the
+spans of the `9 - j` edges from blocks `j`…8 (all seven for block 1):
+seven for blocks 1 and 2, capped at `maxDepth` = 6, then 6, 5, …, 1,
+and 0 for the exit 9. -/
+
+def capFn : Mx.Func where
+  name := { name := "capFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .jmp ⟨2, []⟩ }),
+    (2, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨3, []⟩ ⟨1, []⟩ }),
+    (3, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨4, []⟩ ⟨1, []⟩ }),
+    (4, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨5, []⟩ ⟨1, []⟩ }),
+    (5, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨6, []⟩ ⟨1, []⟩ }),
+    (6, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨7, []⟩ ⟨1, []⟩ }),
+    (7, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨8, []⟩ ⟨1, []⟩ }),
+    (8, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨9, []⟩ ⟨1, []⟩ }),
+    (9, { params := [], body := [], term := .ret none })]
+
+#guard Place.depths capFn == [0, 6, 6, 6, 5, 4, 3, 2, 1, 0]
 
 end VerifiedCC.Proof.Emit.Tests

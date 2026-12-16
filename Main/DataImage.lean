@@ -490,7 +490,7 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
 semantics resolves `sym` to in unit `u` is at the address of the label
 `refLabel` gives it. -/
 theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked} {st : Target.Link.Linked.Stack}
-    (he : (os.zip (((lcs.map middle).map select).map prepare)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (he : (os.zip (((lcs.map middle).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
     (hlen : os.length = (((lcs.map middle).map select).map prepare).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : (srcL ps).WF) (hst : (srcL ps).strs = []) {sym : String}
