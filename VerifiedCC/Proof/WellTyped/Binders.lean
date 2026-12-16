@@ -9,8 +9,9 @@ import VerifiedCC.Proof.WellTyped.Locals
 
 `Typed.func` asks that the parameters and the objects of the blocks of a
 body (`Typed.blockVars`, each occurrence) have distinct names. The
-judgement asks that each local be bound once in the body (`bodyBinders`,
-`FunctionBodyWT.bindersUnique`), whose binders include the blocks'
+judgement asks that each local be bound at most once in the body
+(`bodyBinders`, `FunctionBodyWT.bindersUnique`: the binders have no
+duplicates; a local no block binds is not among them), whose binders include the blocks'
 (`grows_S`), and that a block bind no object in scope (`BlockLocalsOK`),
 the parameters among them (`fresh_of`).
 

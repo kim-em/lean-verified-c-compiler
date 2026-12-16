@@ -22,8 +22,11 @@ namespace VerifiedCC.Proof.WellTyped
 open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
 
 mutual
-/-- **Every `break` and `continue` of a well-typed statement has a
-target**, in it or, as the environment says, around it. -/
+/-- **`Typed.jumps` of a well-typed statement**: every `break` and
+`continue` it visits has a target, in it or, as the environment says,
+around it. `Typed.jumps` does not look inside `vlaExit` (a jump leaving
+the scope of a variable length array), so a jump there is not covered;
+the slice refuses `vlaExit`. -/
 theorem jumps_of : ∀ (s : Stmt) {Γ : Env}, StmtWT Γ s → Typed.jumps Γ.canBreak Γ.canContinue s = true
   | .break, _, hw => by cases hw with | «break» h _ => simpa [Typed.jumps] using h
   | .continue, _, hw => by cases hw with | «continue» h _ => simpa [Typed.jumps] using h

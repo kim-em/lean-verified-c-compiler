@@ -52,7 +52,10 @@ theorem args_wt {Γ : Env} (hin : Γ.inlineOnly = false) {fn : Expr} {args : Arr
   exact hw a ha (hp a (by rw [heq]; exact ha))
 
 mutual
-/-- **The locals a well-typed expression names are in scope.** -/
+/-- **The locals a well-typed expression names are in scope**: those
+`Typed.exprLocals` enumerates. A compound literal or statement expression
+contributes none (`Typed.nodeLocals`), so this says nothing of its
+objects; the slice refuses both. -/
 theorem locals_expr {Γ : Env} (hvm : NoVLA Γ) : ∀ e : Expr, ExprWT Γ e ∨ ExprWT Γ e.argOperand →
     ∀ x ∈ Typed.exprLocals e, x ∈ Γ.scope
   | .mk n ty c loc, hw => locals_node hvm n ty c loc hw
