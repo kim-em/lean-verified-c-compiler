@@ -324,7 +324,11 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   an original temporary of the same type: its index modulo `N` is an
   original index (`Temp t` keeps the type by construction). And the
   certificate's environments own their entries: **`envIn l x` is a
-  version of `x`**, for every block `l` and temporary `x`. (Without
+  version of `x`**, for every block `l` and every **original** temporary
+  `x`, one of the input function's finitely many temporaries (index
+  below `N`). Entries for other temporaries are unconstrained: the
+  input never reads them, and a version of an index `N` or above is
+  not defined. (Without
   this, a block with no predecessor, whose `envIn` no edge constrains,
   could map a live-through `y` to the version its own assignment to `x`
   writes; C4 checks no incoming edge there, and the assignment would
@@ -361,7 +365,8 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   temporary `envOut l x`; and for every `x` live at the start of `c`
   that is neither in `φ c` nor an original parameter of `c`, `envIn c x
   = envOut l x`.
-* **C5 (entry).** `envIn entry x` is version 0 of `x` for every `x`.
+* **C5 (entry).** `envIn entry x` is version 0 of `x`, that is `x`
+  itself, for every original `x` (as in C1).
 * **C6 (headers).** The output unit has the input's target, its ordered
   symbol list (`Cfg.Unit.syms`: `Cfg.resolve` gives each symbol the
   startup-memory block at its position in that list, so reordering it
@@ -398,7 +403,7 @@ Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 as a `BSim` with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, the output's remaining code is
-the rewriting of the input's from `σ`, **`σ` maps every temporary `x`
+the rewriting of the input's from `σ`, **`σ` maps every original temporary `x`
 to a version of `x`** (true of `envIn l` by C1, and kept by each
 definition, which C2 makes a version of the temporary it defines), and
 **for every temporary `x` live at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
@@ -410,8 +415,8 @@ equality for it). The step cases:
 
 * an instruction defining `x` as version `x_k`: its operands are live
   before it, so they evaluate to equal values; afterwards `x` maps to
-  `x_k`, which holds the new value, and every other live `y` maps to a
-  version of `y` (the relation's ownership invariant), which `x_k` is
+  `x_k`, which holds the new value, and every other live `y` (original, as
+  every temporary the input mentions is) maps to a version of `y` (the relation's ownership invariant), which `x_k` is
   not (versions of different temporaries are different), so its value
   is untouched;
 * an edge from `l` to `c`: the version of an original parameter `x`
@@ -565,7 +570,11 @@ totality would have to prove unreachable, which is the same proof again.
    * at each instruction, each register it defines interferes with each
      register live after it, except that a 64-bit register copy
      `mov .b64 d (.reg s)` does not make `d` interfere with `s` (they
-     hold the same value afterwards);
+     hold the same value afterwards). A narrower move is not a copy:
+     `mov .b8 d (.reg s)` zero-extends the low byte, so with `s = 256`
+     live afterwards, merging `d` with `s` would make `s` read 0. PR 2's
+     direct tests include this case (`narrowMove`, #166: `s := 256; d := s`
+     at 8 bits; `ret s` at 64 bits, which must give 256);
    * the registers one instruction defines interfere with each other
      (`div`'s quotient and remainder);
    * a block's parameters interfere with each other and with every
@@ -882,8 +891,13 @@ refuses a store by the machine unit's symbol metadata and heap
 units, so a store or a copy that the flat semantics allows is allowed
 by `Mx.exec` and the rule's memory effect is the flat one) and
 in which each hole's **operand** (any operands, as `code` receives them) evaluates to the hole's flat
-value at its IR width: a hole's operand is what its own tiling
-returned (`Res`), an immediate (`Opnd.imm`, which evaluates to its bit
+value at its IR width. A subexpression hole's operand is what its own
+tiling returned (`Res`). A `?x` hole's operand is the temporary's own
+register, `.reg (tempReg x)`, and a `?c` hole's is the immediate of its
+bit pattern; the tiler supplies both with no code. So the baseline rule
+for `.temp x` returns `?x`'s operand with empty code, as
+`Select.selExpr` does today, and the result invariant below admits it
+as a hole's operand. In general an operand is an immediate (`Opnd.imm`, which evaluates to its bit
 pattern in every state, so a child that returns the constant `1`
 without materialising it is covered) or a register; a register operand
 is **outside the scratch range from `k`** (a temporary's register, or a
@@ -906,7 +920,8 @@ also allows. That is the backward simulation's own discipline: a source that
 goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination (if any) and
 the scratch registers in `[k, k')`, the destination not among them, so
 a sibling tiled from `k'` cannot overwrite it. An expression rule's
-result operand is an immediate, one of the holes' operands, or a
+result operand is an immediate, one of the holes' operands (a `?x`
+hole's register among them), or a
 scratch register in `[k, k')` that the code writes. This is a property
 of the code (part of `Rule.ScratchSsa`), so it also holds when the
 source is undefined: a rule cannot return `tmpReg k` with empty code
@@ -1269,9 +1284,9 @@ fixtures) and the difftest generator's programs at seeds 1 to 50, with default f
 `+loops,+switch,+goto`. Per file it records whether `lean-cc` accepts
 it, the object's `.text` size, and the median over three compilations of
 the `compileUnit` pass (`--time-report`) and of the whole invocation.
-The result at the base of this series is
-`bench/results/codegen-baseline.tsv`, summarised in docs/BENCHMARKS.md,
-*Code size and compile time on the test corpus*. Every later PR in the
+The result at the base of this series, `bench/results/codegen-baseline.tsv`
+and its summary in docs/BENCHMARKS.md (*Code size and compile time on
+the test corpus*), are #184's deliverables, together with the script. Every later PR in the
 series reruns it and reports the change; `compileUnit` is one pass in
 the time report, so the per-pass split inside it is a follow-up for the
 driver.
@@ -1304,7 +1319,12 @@ generalisation is the largest proof, so the order is:
 3. **Emission with registers**: `EmitCorrectStatement` and emission's
    totality for every `Assignment.Valid` assignment; `place` (A5). In
    the pipeline: colours in callee-saved registers. The first large
-   code-size change.
+   code-size change. Its tests include an emitted `Mx` fixture with
+   explicit valid assignments in which a caller's value live across an
+   inner call and the callee's write share one callee-saved register.
+   The fixture checks the caller's value after the inner call, and a
+   foreign (C) caller's sentinel in that register after the outer
+   return.
 4. **Destruction**: edge splitting, sequentialised parallel copies,
    coalesced copies dropped, `Destruct.correct`. `Linearise` produces no
    block parameters and no edge arguments today, so no C program reaches
