@@ -1277,6 +1277,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     · exact hw h
     cases h with
     | exprStep _ hp hr =>
+      obtain ⟨_, hp⟩ := hp.plug
       cases hp with
       | here => cases hr with | load hv | loadNullptr hv => exact absurd hv (by decide)
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
@@ -1310,6 +1311,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     · exact hw h
     cases h with
     | exprStep _ hp hr =>
+      obtain ⟨_, hp⟩ := hp.plug
       cases hp with
       | here => cases hr <;> exact absurd ‹(ex _ vcdTy).ty.quals.volatile = false› (by decide)
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hr
