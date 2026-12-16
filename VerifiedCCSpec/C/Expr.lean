@@ -907,27 +907,6 @@ format has no rule). -/
       Red X (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
         (.val (.int (if pre then bfWrap bf (convInt X.L.target kl r) else v))
           (fp ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₂
-
-/-- A bit-field access with its operands evaluated, of a non-volatile
-bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
-`bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
-ordinary counterparts, so `FltCompoundInSlice` for a floating
-computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
-inductive BFRedex (T : Target) : RExpr → Prop
-  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
-      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
-  | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
-      BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
-  | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
-      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
-      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
-  | incDec {pre inc l k ct fe ty x c i bty p fp kb} : bty.quals.volatile = false → bty.ty = .int kb →
-      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
-      BFRedex T (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
-  | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
-      FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
-      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
-
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- `va_start(ap, parmN)` (C11 7.16.1.4), with `ap` pointing to the
   `va_list` structure: in an activation of a variadic definition, the
@@ -1054,6 +1033,27 @@ inductive BFRedex (T : Target) : RExpr → Prop
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+
+
+/-- A bit-field access with its operands evaluated, of a non-volatile
+bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
+ordinary counterparts, so `FltCompoundInSlice` for a floating
+computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
+inductive BFRedex (T : Target) : RExpr → Prop
+  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | incDec {pre inc l k ct fe ty x c i bty p fp kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
