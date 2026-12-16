@@ -608,6 +608,27 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a warning that mentions PANIC is not a panic" \
     || fail "codegen-baseline took a warning for a panic (rc=$rc)"
+  # A source's own warning text that reads like a bug report.
+  stub bugwarn "echo 'x.c:1:9: warning: this is a bug in this fixture [cpp.failed] [cpp.pragma-warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun bugwarn --seeds 0 --reps 1 --out "$cb/bugwarn.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/bugwarn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning whose text reads like a bug report is not one" \
+    || fail "codegen-baseline took a warning's text for a bug report (rc=$rc)"
+  # pasteof: a valid ELF header, its .text section's offset past the end.
+  python3 -I - "$cb/tiny.o" "$cb/pasteof.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum, shstrndx = u(40, 8), u(60, 2), u(62, 2)
+stroff = u(shoff + 64 * shstrndx + 24, 8)
+for k in range(shnum):
+    h = shoff + 64 * k
+    n = u(h, 4)
+    if b[stroff + n:stroff + n + 6] == b".text\0":
+        b[h + 24:h + 32] = (len(b) + 4096).to_bytes(8, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   # usetmp: accepts only if it can create a file in its TMPDIR (the
   # compiler runs in its source's directory, not the caller's).
   stub usetmp "mktemp \"\$TMPDIR/u.XXXXXX\" > /dev/null || exit 3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -639,7 +660,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky nopass badjson boolns panic0"
+  fstubs="flaky nopass badjson boolns panic0 pasteof"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=

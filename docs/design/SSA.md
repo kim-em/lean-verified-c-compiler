@@ -728,8 +728,13 @@ scale that fits the tile, say (`ptrAdd` needs no bound: its tile
 multiplies modulo `2^64`, as the flat semantics does); a `ptrDiff` with
 scale `2^64`
 evaluates in the flat semantics while today's tile truncates the divisor
-to zero and traps), and every `Mx` state whose registers hold the holes'
-flat values (`Select.correct`'s register relation) **in registers
+to zero and traps), and every `Mx` state related to the flat `Cfg`
+state by `Select.correct`'s simulation relation (`Proof/Select/Rel.lean`:
+the same memory, the activation's and the suspended frames'
+reservations equal (`ARel.reserved`, `StkRel.reserved`, so a load or a
+store that the flat semantics allows is not refused by `Mx.exec` as
+touching a reserved address, nor the reverse), the same layout) and
+whose registers hold the holes' flat values **in registers
 outside the scratch range from `k`** (temporaries' registers, or scratch
 registers below `k` holding operands already computed; the tiler
 establishes this by tiling the holes first and threading `k` past
@@ -758,8 +763,14 @@ once, by the tile's **last instruction**, and every read of a hole
 happens in or before that instruction (an `Mx` instruction reads its
 operands before it writes; today's tiles end in `mov d o` or a
 three-address `alu`/`setcc` into `d`). After SSA construction no
-destination is a hole's register (each temporary is defined once), so
-the aliased case arises only on the baseline path.
+destination in reachable code is a hole's register (each temporary is
+defined once, and every use is dominated by its definition). Unreachable
+code may still alias: in an unreachable self-loop containing
+`x := x + 1`, the loop's parameter for `x` has only the assignment's
+result as incoming value, and removing it as trivial rewrites the
+assignment to `x₁ := x₁ + 1`. So every rule supports the aliased case
+on every path, and the selection tests keep such a case (an aliased
+destination before SSA, and the unreachable self-loop after it).
 
 A separate property, `Rule.ScratchSsa`, says that in the code of every
 instance each register it writes is written exactly once: the
@@ -938,11 +949,19 @@ definition.
   declarations, slots, calls' signatures and returns' types are the
   same, so `ProgOk`, `FuncSymsUnique`, `InitRel` and `ImageAreaOK` are
   transported by lemmas that the functions' "skeletons" are equal.
-  `FreshAllocs'` is about reachable states, and follows from
-  `Ssa.correct`'s relation (a reachable output state is related to a
-  reachable input state with the same memory and the same slot
-  instances, at the same `alloc`), as `Linearise.freshAllocs` follows
-  from `Linearise.reach`.
+  `FreshAllocs'` is about every reachable output state, but a
+  backward simulation alone does not relate them all: `BSim.star` may
+  stop matching once the source goes wrong (undefined behaviour, or a
+  broken environment contract, `VerifiedCCSpec/Sem/Behaviour.lean`), and
+  the target may run on. So PR 5 owes an explicit **reachability lemma**,
+  `Ssa.reach`: every state reachable in the output is related, by
+  `Ssa.correct`'s relation, to a state reachable in the input with the
+  same memory and the same slot instances at the same `alloc` (the
+  output takes a step only where the input takes the matching one:
+  construction changes no memory operation), and likewise for the
+  separate `Ssa.addEntry`, whose new entry block only jumps. It gives
+  `FreshAllocs'` on the output from `FreshAllocs'` on the input, as
+  `Linearise.freshAllocs` follows from `Linearise.reach`.
 * **Selection on `gs'`** takes `Cfg.Ok` and `ShapeExtra` of `gs'`:
   construction keeps `Cfg.Ok` (new parameters at their arguments' types)
   and `ShapeExtra` (distinct parameters, edge arguments that are

@@ -30,12 +30,15 @@
 # violation `violates a constraint (C17 ...)`, as its last diagnostic,
 # no missing include and no bug or infrastructure diagnostic), or
 # `failed` (anything else: a crash, a Lean panic (`PANIC at ...`) or a
-# bug or infrastructure diagnostic (a preprocessor failure
-# `[cpp.failed]`, an internal error `[internal....]`, `this is a bug`,
-# as tests/build-systems/lib.sh counts them) whatever the exit status,
-# an assembler failure, a missing include, a missing or unreadable object or one that is not an
-# ELF relocatable object, a time report without a valid positive integer `compileUnit:`
-# reading, or repetitions that disagree on the outcome or on the size).
+# bug or infrastructure diagnostic (an error identified as a
+# preprocessor failure `[cpp.failed]`, an internal error
+# `[internal....]` and the like, as tests/build-systems/lib.sh counts
+# them, or a `lean-cc:` line reporting a bug) whatever the exit status
+# and even before a rejection, an assembler failure, a missing include,
+# a missing object or one that is not an ELF64 relocatable object or
+# whose section table or sections extend past its end, a time report
+# without a valid positive integer `compileUnit:` reading, or
+# repetitions that disagree on the outcome or on the size).
 # A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
 # table, so that a later PR that accepts more is visible. If any file
 # failed, the script prints its diagnostics and exits 1 after writing the
@@ -106,15 +109,40 @@ with open(err, "w") as e:
     print(time.perf_counter_ns() - t)
 sys.exit(r if r >= 0 else 128 - r)
 PY
-# elf.py OBJ: OBJ is one ELF relocatable object (not an archive, not an
-# executable), so that `size -A` reports exactly one section table.
+# elf.py OBJ: OBJ is one ELF64 relocatable object (not an archive, not an
+# executable) whose section table and sections lie inside the file;
+# prints the sizes of its sections named `.text` (an object may have
+# several, COMDAT ones), summed.
 cat > "$work/elf.py" <<'PY'
 import sys
-b = open(sys.argv[1], "rb").read(18)
-if len(b) < 18 or b[:4] != b"\x7fELF":
+b = open(sys.argv[1], "rb").read()
+if len(b) < 64 or b[:4] != b"\x7fELF":
     sys.exit("the object is not an ELF file")
-if int.from_bytes(b[16:18], "little" if b[5] == 1 else "big") != 1:
+if b[4] != 2 or b[5] not in (1, 2):
+    sys.exit("the object is not ELF64")
+o = "little" if b[5] == 1 else "big"
+u = lambda at, n: int.from_bytes(b[at:at + n], o)
+if u(16, 2) != 1:
     sys.exit("the object is not ELF relocatable (ET_REL)")
+shoff, shentsize, shnum, shstrndx = u(40, 8), u(58, 2), u(60, 2), u(62, 2)
+if shentsize != 64 or shnum == 0 or shstrndx >= shnum or shoff + shnum * 64 > len(b):
+    sys.exit("the object's section table is missing or extends past its end")
+secs = []
+for k in range(shnum):
+    h = shoff + 64 * k
+    name, typ, off, size = u(h, 4), u(h + 4, 4), u(h + 24, 8), u(h + 32, 8)
+    if typ != 8 and off + size > len(b):  # SHT_NOBITS has no file data
+        sys.exit("section %d extends past the end of the object" % k)
+    secs.append((name, typ, off, size))
+_, _, stroff, strsize = secs[shstrndx]
+def name(n):
+    if n >= strsize:
+        sys.exit("a section name is outside the section-name table")
+    e = b.find(b"\0", stroff + n, stroff + strsize)
+    if e < 0:
+        sys.exit("a section name is not terminated")
+    return b[stroff + n:e]
+print(sum(size for (n, _, _, size) in secs if name(n) == b".text"))
 PY
 # report.py REPORT: the sum of the `compileUnit:` passes' ns.
 cat > "$work/report.py" <<'PY'
@@ -136,10 +164,13 @@ rows="$work/rows"
 : > "$rows"
 : > "$work/failures"
 # A bug of lean-cc or a failure of its infrastructure, anywhere in its
-# diagnostics (tests/build-systems/lib.sh's `bug_line`, without its bare
-# `PANIC`, which the Lean panic check below matches precisely): never a
-# rejection, whatever follows.
-bug='\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]|a bug (in|of) lean-cc|this is a bug|uncaught exception|internal compiler error|preprocessor probe failed|the host gcc failed to answer|Segmentation fault|core dumped|terminated (by|with) signal|Killed signal'
+# diagnostics: never a rejection, whatever follows. Only the driver's
+# own formats count, since warning text is the source's to choose (a
+# `#pragma GCC warning "this is a bug"` is not one): an error whose
+# identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
+# bug identifiers; a `lean-cc:` line reporting a bug or an infrastructure
+# failure; Lean's uncaught exception. (A Lean panic: below.)
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(a bug (in|of) lean-cc|this is a bug|internal compiler error|preprocessor probe failed|the host gcc failed to answer|terminated (by|with) signal)|^uncaught exception'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
@@ -177,12 +208,8 @@ while IFS= read -r f; do
       fi
     else
       this=ok
-      if ! python3 -I "$work/elf.py" "$obj" 2> "$work/perr"; then
+      if ! t=$(python3 -I "$work/elf.py" "$obj" 2> "$work/perr"); then
         fail "$(cat "$work/perr")"; break
-      fi
-      # Every section named `.text` (an object may have several, COMDAT ones), summed.
-      if ! t=$(size -A "$obj" 2> "$work/perr" | awk '$1 == ".text" {s += $2} END {printf "%.0f\n", s}'); then
-        fail "unreadable object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then
         fail "the repetitions disagree on the .text size ($text, then ${t:-0})"; break

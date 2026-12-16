@@ -381,13 +381,18 @@ the object's `.text` bytes (every section of that name, summed), and the medians
 (`--time-report`) and of the whole invocation's wall time on a monotonic
 clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
-rejection, *outside the slice*, *rejected by lean-c-frontend* or a
-deliberate refusal *outside the verified subset*, as its last
-diagnostic, and no missing include), or `failed` (anything else: a
-crash, a Lean panic (`PANIC at`) whatever the exit status, a missing include, an
-unreadable object or one that is not a single ELF relocatable object, a
-time report without a
-positive integer `compileUnit:` reading, repetitions that disagree); a
+rejection, *outside the slice*, *rejected by lean-c-frontend*, a
+deliberate refusal *outside the verified subset* or a constraint
+violation *violates a constraint (C17 ...)*, as its last diagnostic, no
+missing include and no bug or infrastructure diagnostic), or `failed`
+(anything else: a crash; a Lean panic (`PANIC at`) or a bug or
+infrastructure diagnostic (an error whose identifier is
+`[cpp.failed]`, `[internal....]` and the like, or a `lean-cc:` line
+reporting a bug), whatever the exit status, and even when a rejection
+follows it; a missing include; an object that is not a single ELF64
+relocatable object or whose section table or sections extend past
+its end; a time report without a positive integer `compileUnit:`
+reading; repetitions that disagree); a
 run with a failed file prints its diagnostics and exits 1, so a crash
 cannot pass for a smaller, faster table. Without `--out` the table goes
 to the inherited standard output. `tests/bench-smoke.sh` tests these
