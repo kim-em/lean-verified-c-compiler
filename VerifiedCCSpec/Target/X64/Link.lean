@@ -186,11 +186,13 @@ def mentions (c : Component) : List Label :=
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)
 
 /-- The labels of `c`'s pieces each directly followed by an instruction
-of the same piece. -/
+of the same piece, at its address: the label directive has size zero (a
+sized label would put the instruction after it; Codex's fourth review of
+PR #142). -/
 def instrLabels (c : Component) : List Label :=
   c.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (d, e) =>
     match d.directive, e.directive with
-    | .label l, .instr _ => some l
+    | .label l, .instr _ => if d.size = 0 then some l else none
     | _, _ => none
 
 /-- The entries of `c`'s table that stay at their instruction through

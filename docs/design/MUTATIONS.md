@@ -2520,16 +2520,17 @@ order, and that `lean-cc` refuses those initialisers (issue #79).
 The open process (`Open.Step`) has a table of volatile accesses
 (`Image.vol`, from the units' objects through `Link.Linked.vols`) and the
 volatile ranges of the image (`Image.volRanges`, the objects of
-`Iface.vols` at their addresses). An instruction of the table steps only
-by `Step.vol`, whose event is its one data access (`OutA`), matching the
-entry's kind and width, with the bytes before (a read) or after (a write)
-the step. An instruction outside the table that touches a volatile range,
+`Iface.vols` at their addresses). An instruction of the table steps to a
+running state only by `Step.vol`, whose event is its one data access
+(`OutA`), matching the entry's kind and width, with the bytes before (a
+read) or after (a write) the step; it may still fault before any data
+access (a `ud2`, by `Step.trap`). An instruction outside the table that touches a volatile range,
 on any outcome, has no step (`Ordinary` on `exec`), and so has any
 instruction whose outcome is a fault after a touching access
 (`FaultOk` on the fault rules), as has an instruction of the table whose
 outcome is a fault after any access. A component's entries at its symbols'
-labels, which resolution erases when preempted, and at labels of no
-instruction of its own, are dropped (`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
+labels, which resolution erases when preempted, at labels of no
+instruction of its own, and at labels of nonzero size, are dropped (`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
 mutant was run once while writing its rule. `Bounds.checkGlobal` refuses
 an object with a volatile part, so that lowering, which lowers none yet
 (volatile part (c)), stays total.
@@ -2552,12 +2553,18 @@ an object with a volatile part, so that lowering, which lowers none yet
 | `m4vb-image-vol` | Target/X64/Open | image: an empty table | OpenVolTests `image_vol` | not measured |
 | `m4vb-range-size` | Target/X64/Open | volRangesOf: no symbol size fallback | OpenVolTests `image_volRanges` | not measured |
 | `m4vb-volsfit` | Target/X64/Open | volsFit: a zero-size symbol allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-elems` | Target/X64/Open | volsFit: a symbol size not a whole number of elements allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-func` | Target/X64/Open | volsFit: a function symbol allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-piece` | Target/X64/Open | volsFit: an extent outside a foreign data piece allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-unused` | Target/X64/Open | volsOf: unused declarations kept | OpenVolTests `iface_vols` | not measured |
 | `m4vb-link-foreign` | Target/X64/Link | link: foreign components' entries kept | OpenVolTests `link_vols_ours` | not measured |
 | `m4vb-ownvols-symbol` | Target/X64/Link | ownVols: entries at symbols' labels kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at labels of no instruction kept | OpenVolTests `own_vols` | not measured |
+| `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |

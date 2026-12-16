@@ -1076,9 +1076,11 @@ a volatile access, a label of the unit at the instruction (a zero-size
 label just before it) with the access's kind (write or read) and width
 in bytes. The link keeps our components' entries, in link order, and
 ignores a foreign component's. Of a component's entries it keeps those
-at a label of the component directly followed by an instruction of the
-same piece (`instrLabels`: a label at the end of a piece is the address
-of whatever follows it, another component's instruction say) that is no
+at a label of the component, of size zero, directly followed by an
+instruction of the same piece (`instrLabels`: a label at the end of a
+piece is the address of whatever follows it, another component's
+instruction say, and a sized label is not the address of the instruction
+after it) that is no
 symbol the component defines (`ownVols`): a symbol's label is erased when
 its definition is preempted, and the name then resolves to the winner, so
 an entry there would mark another instruction; every other label of the
@@ -1092,8 +1094,9 @@ link only: the linked-image check (`Target.ImageCheck`, the driver's
 `CompiledUnit`) does not carry or check it, so a passing check says
 nothing about a table; until volatile part (c) every compiled unit's
 table is empty (`emit_vols`). An entry that is not at an instruction of
-ours making exactly the access it describes gives the program no step
-there (below).
+ours making exactly the access it describes gives the program no step to
+a running state there (below); a fault before any data access, a `ud2`
+say, is still a step.
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
 `Open.Image.volRanges`). The interface lists the objects with static
@@ -1102,17 +1105,24 @@ volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, as in the C semantics, and the
 slice has no volatile member) that a unit defines, or declares and uses,
 at their labels (the symbol for external linkage, `localLabel` of the
-unit's tag otherwise), with their sizes (`C.objSize`; an array of unknown
-length takes the size a complete declaration of the same object in any
-unit gives it, `completeSize`). The open process's volatile ranges are
-their extents at their labels' addresses; an array of unknown length
-that no declaration completes takes its symbol's size in the symbol
-table, which the loader assumption asks to be positive
-(`LinkLoaded.volsFit`: the C semantics gives such an object a positive
-size the environment chooses, so a symbol of size zero would leave its
-bytes to untagged accesses; it holds when the units have no volatile
-object, and the linked-image check does not check it). These are taken
-from the source and the link, not from the compiler.
+unit's tag otherwise), with their extents (`Open.VolExtent`): `size n`,
+the size `C.objSize` gives (an array of unknown length takes the size a
+complete declaration of the same object in any unit gives it,
+`completeSize`), or, for an array of unknown length that no declaration
+completes, `elems k`, its element size (`C.scalarSize`, as
+`C.InitBlock.objEnv` reads it; `1` for another element). The open
+process's volatile ranges are their extents at their labels' addresses;
+an `elems` object takes its symbol's size in the symbol table, of which
+the loader assumption (`LinkLoaded.volsFit`) asks: a positive multiple
+of `k` (the C semantics gives such an object a positive whole number of
+elements the environment chooses, so a symbol of size zero would leave
+its bytes to untagged accesses, and an oversized or misshapen one would
+not be the object), an object symbol, and, at an address, an extent
+inside one foreign piece that is not `.text` (so neither our units'
+storage nor the stack) disjoint from every other object of `Iface.objs`
+and every other `elems` object. It holds when the units have no
+volatile object, and the linked-image check does not check it. These are
+taken from the source and the link, not from the compiler.
 
 **The steps.**
 
@@ -1141,10 +1151,14 @@ from the source and the link, not from the compiler.
   no step. An instruction of the table whose access is refused faults
   silently (a refused access is not made, and `OutA` does not list it).
 
-So every access to the bytes of an object with a volatile part is made by
-an instruction of the table, and is its event; an instruction outside
-the table that would access them, on any of its outcomes, and one of the
-table whose access is followed by a fault, has no step,
+So every access a unit's instruction makes to the bytes of the volatile
+ranges (`Image.volRanges`: the objects with a volatile part and static
+storage duration) is made by an instruction of the table, and is its
+event; an instruction of ours outside the table that would access them,
+on any of its outcomes, and one of the table whose access is followed by
+a fault, has no step. (While the environment has control, its reads and
+writes of those bytes, `Open.Ops.read` and `Open.Ops.write`, are its own
+operations, `EnvOp`s, not volatile events.)
 so a compiled program making an unlisted access to volatile storage has
 no behaviour the refinement theorem allows (it would not be stuck at the
 source). An instruction of the table never steps silently to a running
