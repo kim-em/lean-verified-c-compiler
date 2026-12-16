@@ -72,6 +72,9 @@ import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
+import VerifiedCC.Backend.X64.Rules
+import VerifiedCC.Backend.X64.Rules.Code
+import VerifiedCC.Backend.X64.Rules.Baseline
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Alloc
 import VerifiedCC.IR.Live
@@ -143,6 +146,7 @@ import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
+import VerifiedCC.Backend.X64.RulesTests
 import VerifiedCC.Proof.Select.Exec
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.OkTests
@@ -168,7 +172,11 @@ import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Emit.DataLink
-import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Select.Match
+import VerifiedCC.Proof.Select.Sound
+import VerifiedCC.Proof.Select.Scratch
+import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SimInstr

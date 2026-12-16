@@ -27,16 +27,6 @@ namespace VerifiedCC.Backend.X64.Select
 
 open VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 
-/-- A flat value of type `t` at `Mx`'s width of `t`. -/
-def toW : {t : Sty} → BitVec t.width → BitVec (width t).n
-  | .int _ _, v => v
-  | .ptr, v => v
-  | .flt .f32, v => v
-  | .flt .f64, v => v
-
-/-- Lane C's temporaries as `flatVal`'s. -/
-def ofFTemps (env : FTemps) : TempVals := fun _ x => toW (env.get x)
-
 /-! ### Integers and their bit patterns -/
 
 theorem ofInt_ival {n : Nat} (s : Bool) (x : BitVec n) : BitVec.ofInt n (ival s x) = x := by
