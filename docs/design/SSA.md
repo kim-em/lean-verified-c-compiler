@@ -692,7 +692,7 @@ totality would have to prove unreachable, which is the same proof again.
    postorder contains the block, capped at 6, computed in one sweep over
    the spans' endpoints. A span can miss some of a loop's blocks and
    include blocks outside it (Place.lean's docstring has an example); a function parameter
-   counts once; the spill slots are numbered by rank after the
+   counts 1 as such, whatever the entry block's depth; the spill slots are numbered by rank after the
    registers, so the frame has one slot per spilled colour. The weight
    only orders the colours, so the approximation costs registers, never
    correctness: `place_valid` holds for any ranking.

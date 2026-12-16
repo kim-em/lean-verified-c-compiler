@@ -498,7 +498,8 @@ each of the six, calls it and checks all six after the return.
 the foreign `regs_cb`, which puts its own value in `rbx` and calls back
 into `inner`: `regs_cb` returns `-1` if its `rbx` value did not survive
 the callback, and `viaCb 5 = 1021` only if the caller's survived
-`regs_cb`. -/
+`regs_cb`. `swap a b n` swaps a register home with a spill slot on a
+back edge, `n` times (`swapAl`). -/
 
 def regsInner : Mx.Func where
   name := { name := "regsInner" }
@@ -530,6 +531,10 @@ def regsSix : Mx.Func where
     .alu .add .b64 (v 9) (v 8) (.reg (v 4)), .alu .add .b64 (v 10) (v 9) (.reg (v 5)),
     .alu .add .b64 (v 11) (v 10) (.reg (v 6))], term := .ret (some (.b64, v 11)) })]
 
+/-- The loop's branch: done when the count is 0, else round again with
+`x` and `y` swapped. -/
+def swapBr : Mx.Term := .br .b64 .e (v 4) (.imm 0) ⟨2, [v 2, v 3]⟩ ⟨1, [v 3, v 2, v 5]⟩
+
 /-- `viaCb a` keeps `a + 1000` in `rbx` across a call of the foreign
 `regs_cb` (`tests/emit/regs-shim.s`), which itself puts a value in
 `rbx` and calls back into `regsInner` before returning. -/
@@ -543,11 +548,29 @@ def regsViaCb : Mx.Func where
     .call { name := "regs_cb" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
     .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
 
+/-- `swap a b n` swaps `x` and `y` `n` times on its loop's back edge (a
+parallel copy `x, y ← y, x` that emission's edge moves must not
+sequentialise naively) and returns `1000 x + y`. Under `swapAl`, `x`
+is in `rbx` and `y` spilled, so the swap is between a register and a
+spill slot; the unit is emitted as it stands (not through `prepare`,
+which would turn the edge arguments into moves first). -/
+def regsSwap : Mx.Func where
+  name := { name := "regsSwap" }
+  sig := { params := [.int .b64 true, .int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0), (.b64, v 1), (.b64, v 9)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, [v 0, v 1, v 9]⟩ }),
+    (1, { params := [v 2, v 3, v 4], body := [.alu .sub .b64 (v 5) (v 4) (.imm 1)], term := swapBr }),
+    (2, { params := [v 6, v 7], body := [.alu .imul .b64 (v 8) (v 6) (.imm 1000),
+      .alu .add .b64 (v 10) (v 8) (.reg (v 7))], term := .ret (some (.b64, v 10)) })]
+
 def regsUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
   decls := [{ name := { name := "regs_cb" }, sig := { params := [.int .b64 true], ret := some (.int .b64 true) } }]
-  funcs := [regsInner, regsOuter, regsSix, regsViaCb]
+  funcs := [regsInner, regsOuter, regsSix, regsViaCb, regsSwap]
 
 /-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/
 def innerAl : Assignment := ⟨fun r => match r.id with
@@ -575,9 +598,15 @@ def sixAl : Assignment := ⟨fun r => match r.id with
   | 6 => .reg .r15
   | k => .spill k⟩
 
+/-- `swap`: `x` in `rbx`, `y` and the rest spilled. -/
+def swapAl : Assignment := ⟨fun r => match r.id with
+  | 2 => .reg .rbx
+  | k => .spill k⟩
+
 def regsAl (f : Mx.Func) : Assignment :=
   if f.name.name == "regsInner" then innerAl else if f.name.name == "regsOuter" then outerAl
-  else if f.name.name == "regsSix" then sixAl else if f.name.name == "regsViaCb" then outerAl else spillAll f
+  else if f.name.name == "regsSix" then sixAl else if f.name.name == "regsViaCb" then outerAl
+  else if f.name.name == "regsSwap" then swapAl else spillAll f
 
 /-- A home inside `allocatable`, as a function. -/
 def allocLoc : Loc → Bool
@@ -597,16 +626,18 @@ theorem innerAl_valid : innerAl.Valid regsInner := valid_of_check (by decide) (b
 theorem outerAl_valid : outerAl.Valid regsOuter := valid_of_check (by decide) (by decide)
 theorem sixAl_valid : sixAl.Valid regsSix := valid_of_check (by decide) (by decide)
 theorem viaCbAl_valid : outerAl.Valid regsViaCb := valid_of_check (by decide) (by decide)
+theorem swapAl_valid : swapAl.Valid regsSwap := valid_of_check (by decide) (by decide)
 
 /-- The assignments are valid, so `Emit.correct` covers the unit. -/
 theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
   intro f hf
   simp only [regsUnit, List.mem_cons, List.not_mem_nil, or_false] at hf
-  rcases hf with rfl | rfl | rfl | rfl
+  rcases hf with rfl | rfl | rfl | rfl | rfl
   · exact innerAl_valid
   · exact outerAl_valid
   · exact sixAl_valid
   · exact viaCbAl_valid
+  · exact swapAl_valid
 
 def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs" }
 

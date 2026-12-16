@@ -18,7 +18,9 @@ only `allocatable` (`place_valid`, SSA.md's A5), whatever the ranking.
 
 **Spill weight.** Each mention of a colour (a function parameter, or a
 block's parameter, instruction operand or terminator operand) adds
-`8 ^ d`, where `d` approximates the loop depth of its block: the number
+`8 ^ d`, where `d` approximates the loop depth of its block (a
+function parameter, as such, adds a fixed 1, whatever the depth of the
+entry block; its mentions inside blocks are weighted as any other): the number
 of back edges whose span contains it, capped at `maxDepth`. The back
 edges are those of the depth-first walk liveness uses (`Mx.blockOrder`):
 an edge to a block at or before its source in reverse postorder. For the
@@ -206,10 +208,12 @@ def placeTable (u : Mx.Unit) : Std.HashMap String (Mx.Func × Assignment) :=
 /-- A function's assignment from the table: the entry under its name if
 that entry is for this very function, else `place` (a function not in
 the unit, or one whose name another function of the unit shares). One
-hash lookup and one comparison of the function with the entry's. -/
+hash lookup and one comparison of the function with the entry's, which
+`withPtrEq` cuts short when the two are the same object, as they are
+when emission passes the unit's own functions. -/
 def placeFrom (t : Std.HashMap String (Mx.Func × Assignment)) (g : Mx.Func) : Assignment :=
   match t[g.name.name]? with
-  | some p => if p.1 = g then p.2 else place g
+  | some p => if withPtrEq p.1 g (fun _ => decide (p.1 = g)) (fun h => by simp [h]) then p.2 else place g
   | none => place g
 
 theorem placeTable_mem : ∀ (l : List Mx.Func) (m : Std.HashMap String (Mx.Func × Assignment))
@@ -232,6 +236,7 @@ theorem placeFrom_table (u : Mx.Unit) : placeFrom (placeTable u) = place := by
   · rename_i p h
     split
     · rename_i he
+      have he : p.1 = g := of_decide_eq_true he
       rcases placeTable_mem _ _ h with h | h
       · rw [h, he]
       · simp at h
