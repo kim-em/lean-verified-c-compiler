@@ -140,6 +140,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .forCond cond step body i | .forStep cond step body i => GoodS P a B (.for cond step body i)
   | .switchCond body => GoodS P a B body
   | .asmOp .. => False
+  | .initBF .. => False
 
 /-! ### Activations, frames and scopes -/
 
