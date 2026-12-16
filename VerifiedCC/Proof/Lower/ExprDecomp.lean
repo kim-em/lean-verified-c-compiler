@@ -93,9 +93,9 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
       ReadsBelow n₀ vp → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j)) →
-      n₀ ≤ n₃ → WritesIn n₀ n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
+      n₀ ≤ n₃ → WritesIn n₀ n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       Own (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-        [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
+        [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
   | ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} : MR X G ρ m ka n [] (some ⟨.ptr, pa⟩) n₁ →
       MR X G ρ m kb n₁ [] (some ⟨.ptr, pb⟩) n₂ → styOf? X.T ty.ty = some .offset →
       Own (.op (.ptrDiff x y sz) ty [ka, kb]) n [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)] (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -130,7 +130,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       ML X G ρ m kl n [] a n₁ → C.alignOf X.T lv.ty.ty = some al →
       Own (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- A call, its operands' code all run: its own statement is the call,
@@ -145,8 +145,9 @@ whose result goes to the temporary `n₂` after the operands'
 own statement is the `ptrAdd` of the member's offset (C's `Red.member`). -/
 inductive OwnL : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   | member {e c i ty k n p n₁ mb} : ML X G ρ m k n [] p n₁ → C.memberOf X.P.composites c i = some mb →
-      OwnL (.op (.member e c i) ty [k]) n [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)] (.temp ⟨n₁⟩)
-        (n₁ + 1)
+      OwnL (.op (.member e c i) ty [k]) n [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1
+        (memberWhole X.P.composites c))]
+        (.temp ⟨n₁⟩) (n₁ + 1)
 
 end
 
@@ -610,7 +611,7 @@ theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : ML X G ρ m kl 
     (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TR Y (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
     Decomp L a X G Y ρ m (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
       (MRP X G n (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)) :=
   dec_oneL d (fun _ _ _ _ h => .ptrIncDec h hal) (fun h0 => by subst h0; exact .ptrIncDec hl hal) hg ht

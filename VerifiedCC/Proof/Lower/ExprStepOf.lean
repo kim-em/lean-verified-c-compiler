@@ -152,6 +152,19 @@ theorem ptrAdd_nat_small {m : C.Mem} (hw : MInv m) {q q' : C.Ptr} {k : Nat} (h :
   | ambUp hb _ _ h₂ => have := block_size_le hw hb; omega
   | ambDown _ _ h₁ => omega
 
+/-- A member's `ptrAdd` commits by the structure's size (`memberWhole`),
+as `Red.member` does, also when that size is 0 (then by the offset, which
+is 0 too). -/
+theorem ptrAddCommit_member {cs : Array Ast.Composite} {c sz off : Nat} (hsz : C.compSize cs c = some sz)
+    (hle : off ≤ sz) : ptrAddCommit (memberWhole cs c) (off : Int) = sz := by
+  by_cases h0 : 0 < sz
+  · simp [memberWhole, hsz, Option.filter, h0, ptrAddCommit]
+  · have : sz = 0 := by omega
+    subst this
+    have : off = 0 := by omega
+    subst this
+    simp [memberWhole, hsz, Option.filter, ptrAddCommit]
+
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
@@ -182,28 +195,37 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
   · cases hs with
     | instr hi =>
     cases hi with
-    | @ptrAdd _ _ _ _ q₁ j q' _ hp hj hpa =>
+    | @ptrAdd _ _ _ _ q₁ j q' _ _ hp hj _ hpa =>
     rw [hq] at hp; cases hp
     by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.member e cc i) ty [.loc q fp]) m r' m''
     · obtain ⟨r', m'', hr⟩ := hr
       cases hr with
-      | member hmb' hsz hfit hpa' =>
+      | member hmb' hsz hfit hle hpa' =>
         have hmb₂ := hmb'
+        have hsz₂ := hsz
         rw [hcs, hmb] at hmb'; cases hmb'
+        rw [hcs] at hsz
         have hsm := ptrAdd_nat_small hw hpa'
         rw [eval_constOf_off hsm] at hj; cases hj
         rw [show ((1 : Nat) : Int) = 1 from rfl, Int.mul_one] at hpa ⊢
+        rw [ptrAddCommit_member hsz hle]
         cases ptrAdd_det hpa hpa'
-        exact .inr ⟨.loc q' fp, hsk'.trans (.single (RStep.red (.member hmb₂ hsz hfit hpa'))),
+        exact .inr ⟨.loc q' fp, hsk'.trans (.single (RStep.red (.member hmb₂ hsz₂ hfit hle hpa'))),
           by simpa [flatS] using ML.loc eval_temp_set (.temp (by omega)) (by omega)⟩
       | _ => simp_all
     · exact .inl (hnr hr)
   · refine hnr ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
-    | member hmb' _ _ hpa' =>
+    | member hmb' hsz hfit hle hpa' =>
       rw [hcs, hmb] at hmb'; cases hmb'
-      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa')) (by simpa using hpa')⟩
+      rw [hcs] at hsz
+      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
+        (fun _ h => by
+          simp only [memberWhole, hsz, Option.filter] at h
+          split at h <;> cases h
+          rename_i h0
+          exact ⟨by simpa using h0, ⟨_, hfit⟩, by simp, by simpa using hle⟩) (by simpa using hpa')⟩
     | _ => simp_all
 
 end

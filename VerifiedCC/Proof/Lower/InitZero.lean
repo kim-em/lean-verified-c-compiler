@@ -378,9 +378,9 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
       have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := o₀) (k := ((j * es : Nat) : Int)) hbL
         (by simpa using hal) (by simpa using hob) (by simp; omega) (by omega) (by simp; omega)
       rwa [show ((o₀ : Int) + ((j * es : Nat) : Int)).toNat = o₀ + j * es by omega] at this
-    refine zgood_instr rfl ⟨_, _, .ptrAdd hbase hk hpa⟩ fun ρ₁ mL₁ hst₁ => ?_
+    refine zgood_instr rfl ⟨_, _, .ptrAdd hbase hk (fun _ h => by cases h) hpa⟩ fun ρ₁ mL₁ hst₁ => ?_
     cases hst₁ with
-    | ptrAdd hs' hk' hpa' =>
+    | ptrAdd hs' hk' _ hpa' =>
     rw [hbase] at hs'; cases hs'
     rw [hk] at hk'; cases hk'
     cases ptrAdd_det hpa hpa'
@@ -490,9 +490,9 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
     have hpa : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
       have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
       rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
-    refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) hpa⟩ fun ρ' mL' hst => ?_
+    refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
     cases hst with
-    | ptrAdd hs' hk' hpa' =>
+    | ptrAdd hs' hk' _ hpa' =>
     rw [hslot] at hs'; cases hs'
     rw [eval_constOf_off hsm] at hk'; cases hk'
     cases ptrAdd_det hpa hpa'

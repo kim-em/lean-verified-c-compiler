@@ -221,7 +221,7 @@ def selInstr : Instr → List Mx.Instr
       let (ip, a, k) := selAddr p 0
       let (iv, o, _) := selExpr v k
       ip ++ iv ++ [.store (Mx.width t) a o]
-  | .ptrAdd x p n scale =>
+  | .ptrAdd x p n scale _ =>
       let (ip, rp, k₁) := toReg (selExpr p 0)
       let (iN, rn, k₂) := toReg (selExpr n k₁)
       let t := tmpReg k₂

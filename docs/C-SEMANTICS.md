@@ -695,6 +695,7 @@ old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 | members of a structure at increasing offsets, of a union at offset 0; size and alignment with padding (System V) | 6.7.2.1p15–p17, 6.2.8 | the frontend's table (`compSize`, `memberOf`) |
 | `e.f` and `p->f` (the frontend's `(*p).f`): the member's designator, at the entry's offset within the object designated by `e` | 6.5.2.3p3, p4 | `Red.member` |
 | the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
+| an ambiguous `e` (TS 6010: an integer converted to a pointer that is both one past the end of one object and the start of the next) is committed to the object after it: the access is defined only if a whole structure fits there from its address (one past the end of the object before holds none), and commits by the structure's size (`Mem.commitAdd`), so also for a member at offset 0 (the member's offset is at most that size, 6.7.2.1p15, p16), and `&p->f - 1` cannot reach back into the object before it (`member_amb_ok`, `member_amb_sub_ub`). Without the member access, `p - 1` may pick the object before, when one `struct` fits in it (`Mem.PtrAdd.ambDown`, `amb_sub_ok`) | 6.5.2.3p4, 6.5.6p8 | `Red.member` |
 | the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
 | arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
 | a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
@@ -3123,6 +3124,24 @@ checked for compatibility (*Type compatibility*).
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
 
+* The decay of an array designated through an ambiguous pointer does not
+  commit it (`Red.arrayDecay` checks the array with `Mem.Resolve`, which
+  takes the object after the pointer, but leaves the memory unchanged).
+  Given `int (*p)[2]` both one past one object and the start of an
+  `int[2]` after it, `*p - 1` may still pick the end of the first
+  object, although `*p` designates the second (6.5.3.2p4, 6.5.6p8). This
+  is outside the compiler's slice (pointers to arrays are not slice
+  types; the operand of a decay there is a variable or a member, which
+  `Red.member` has committed). The fix is for `Red.arrayDecay` to commit
+  an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
+  resolves it to (`Resolve.amb`: the object after it), and to leave a
+  pointer `Mem.norm` has already resolved (a candidate dead) as it is;
+  not to commit by the extent it checks, which can be 0 (an array of
+  fixed length of arrays: `arrayExtent` has no element size for an array
+  element; for an outer bound that is not fixed, it asks one byte), and
+  committing by 0 commits nothing. It needs the compiler's proof to know
+  that the operand of a decay in the slice is never an unresolved
+  ambiguous pointer.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another
