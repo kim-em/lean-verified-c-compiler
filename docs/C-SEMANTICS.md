@@ -2020,11 +2020,14 @@ exposed and revealed exactly when the environment can reach it
 external shares the literal (`str_exported_shared`,
 `str_exported_witness`), and a literal that no exported pointer reaches
 stays private (`str_startup_witness`). `InitMem` fixes no particular
-address. The statements' startup memories (`Main.ImageMem`, `Main.pins`)
-put a revealed literal at the load address of its unit's label
-`tag..str.N` (`Open.localLabel`, as for an internal symbol), and pin
-every literal there (`str_pins`, `str_image_mem` in
-tests/lean/ImageStartTests).
+address. The statements' initial states (`Main.ImageStart`, through
+`Main.ImageMem`) ask only that a literal already revealed at startup be
+at the load address of its unit's label `tag..str.N` (`Open.localLabel`,
+as for an internal symbol; `str_image_mem` in
+tests/lean/ImageStartTests). `Main.pins` (groundwork that the statements
+do not use yet) would also pin the unrevealed ones there, each literal
+whose label the link places (`str_pins`). Today nothing fixes where a
+private literal is revealed later.
 
 **Evaluation** (`Red.stringLit`). A literal designates its array, an
 lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
@@ -2097,7 +2100,8 @@ steps of the declaration's list (*Statements*, the semantics' reading of
 or not. That is the existing treatment of every initialisation step, not
 one particular to strings, and it admits more than C17 does. 6.7.9p19
 puts the initialisations in list order, and only the evaluations of the
-initialiser expressions are unsequenced (p23, footnote 152). So
+initialiser expressions are indeterminately sequenced (p23, footnote
+152). So
 `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
 int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
 semantics allows (*Known imprecisions*).

@@ -6400,6 +6400,15 @@ MUTATIONS += [
          hunks=[("    blk.addr = some a → ∃ l, imageLabel units ⟨some x.1, x.2.symbol⟩ = some l ∧ Open.addrNat L l = some a) ∧",
                  "    blk.addr = some a → True) ∧")],
          test=("tests/lean/ImageStartTests.lean", "str_image_mem")),
+    # Codex round 7.
+    dict(id="str-init-drop-siblings",
+         what="Step.initString: the other pending steps of the declaration are dropped",
+         file=C_STEP,
+         hunks=[("        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk\n"
+                 "          (m.update b (Mem.setBytes blk off (strInitBytes",
+                 "        (.stmt .null (.initRest b ty ((steps.eraseIdx i).take 0) k) a stk\n"
+                 "          (m.update b (Mem.setBytes blk off (strInitBytes")],
+         test=(C_TESTS_STR, "init_string_keeps_siblings")),
 ]
 
 if __name__ == "__main__":

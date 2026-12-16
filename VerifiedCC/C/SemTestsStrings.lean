@@ -751,6 +751,15 @@ theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (by decide), ?_⟩
   decide
 
+/-- `struct S x = { 0, "ab" }` with the zero step of `a` still pending:
+the string step writes `s` and leaves the other step to be taken. -/
+theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0) :
+    ∃ m', Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .zero #[.member 0 0]] k) a [] mC) none
+      (.stmt .null (.initRest 0 sTy [.zero #[.member 0 0]] k) a [] m') :=
+  ⟨_, .initString (i := 0) rfl (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+    (by decide)⟩
+
 /-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so the
 string step has no rule (`volAbove`). -/

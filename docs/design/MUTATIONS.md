@@ -2824,6 +2824,7 @@ tests/lean/IntakeTests).
 | `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
 | `str-volstep-string` | C/Step | volStep: a string step is never volatile | `vol_string_step_pending` | |
 | `str-imagemem-addr` | VerifiedCCSpec/Correctness | ImageMem: a revealed literal at any address | tests/lean/ImageStartTests `str_image_mem` | statement-deps (golden) |
+| `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
 | `str-pins-index` | VerifiedCCSpec/Correctness | pins: a literal's pin on block `i`, not `syms.length + i` | tests/lean/ImageStartTests `str_pins` | statement-deps (golden) |
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
@@ -2832,7 +2833,8 @@ enclosing object, and the literals of pruned header definitions;
 `str-volstep-string` from its second (a later volatile store must not
 pass a pending volatile string step, C11 6.7.9p19); `str-pins-index`
 from its fourth (the image's placement of two units' `.str.0`), and
-`str-imagemem-addr` from its fifth.
+`str-imagemem-addr` from its fifth, and `str-init-drop-siblings` from its
+seventh.
 
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
