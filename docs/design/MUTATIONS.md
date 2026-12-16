@@ -2806,7 +2806,7 @@ Each was run once with
 | `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
 | `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
 | `asm-outmem-dead` | C/Step | Step.asmEnter: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
-| `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_mem_in_read_ok` | not measured |
+| `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_frag_read_exposes` | not measured |
 | `asm-kill-inputs` | C/Asm | asmKill: a write-only memory output's bytes are dead even where a memory input covers them | VerifiedCC/C/SemTestsAsm `asm_kill_spares_inputs` | not measured |
 | `asm-s0-reveal` | C/Step | Step.asmS0UB: the precondition is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement` | not measured |
 | `asm-s0-enter-reveal` | C/Step | Step.asmS0: a block starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_enter` | not measured |

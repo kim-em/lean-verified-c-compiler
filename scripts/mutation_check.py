@@ -6369,7 +6369,7 @@ MUTATIONS += [
          file=C_ASM,
          hunks=[("      AsmShare mem [] m₁ m₂ → AsmOps A mem rs m₂ ops m' → AsmOps A mem rs m (.read a v :: ops) m'",
                  "      AsmShare true [] m₁ m₂ → AsmOps A mem rs m₂ ops m' → AsmOps A mem rs m (.read a v :: ops) m'")],
-         test=(ASM_TESTS, "asm_mem_in_read_ok")),
+         test=(ASM_TESTS, "asm_frag_read_exposes")),
     dict(id="asm-kill-inputs",
          what="asmKill: a write-only memory output's bytes are dead even where a memory input covers them",
          file=C_ASM,
