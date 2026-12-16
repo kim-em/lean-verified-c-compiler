@@ -438,6 +438,23 @@ anyway; section 5.3 and 7.2 give the argument.
    `val` and `ret` to be disjoint, and its failure is the program's
    undefined behaviour (`wrong`). A regression uses a 24-byte object
    with buffers one byte apart.
+18. **A non-lock-free RMW is the frontend's helper load and
+   compare-exchange loop (strengthening).** `casLoop`
+   (`CFrontend/Elab/Body.lean` at `82abe900d`) lowers `x op= v` on an
+   `_Atomic` object that is not lock-free into an `__atomic_load` with
+   the RMW's order less its release part, then a loop of
+   `__atomic_compare_exchange` calls. So the program the semantics sees
+   has more reads than C17's one RMW: for an acquire RMW, the initial
+   load can read a release store and acquire its payload, and the
+   final compare-exchange can then read a later relaxed store of
+   another thread that broke that release sequence. The lowered
+   program reads the payload without a race, while C17's single RMW,
+   reading the later store, does not acquire it. The extra edges are
+   happens-before edges C17 does not give, so the lowering finds fewer
+   races and is more defined, and it restricts only the compiler, whose
+   code is that loop. The C17 corollary is stated for the program after
+   this lowering (3.1). A litmus case (8) runs it, through the driver:
+   a payload read after the RMW is race-free in the lowered program.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -521,7 +538,19 @@ call into the units at `start` with argument `arg`. So:
   destructor and an `atexit` handler registered, and check the order of
   the call-ins and that the handler cannot reach the thread's TLS;
 - `exit` on any thread ends the process: every thread stops, as now
-  (`Event.exit`, `State.halted`). Returning from `main` is still `exit`;
+  (`Event.exit`, `State.halted`). **Returning from `main` is still
+  `exit`** (5.1.2.2.3: "a return from the initial call to the main
+  function is equivalent to calling the exit function with the value
+  returned"). The closed wrappers do that conversion today; the open
+  machines see only a `retOut`. So the initial thread's first `callIn`
+  is the **startup call-in**, marked in the thread's state, and the
+  startup contract answers its `retOut` by starting exit processing
+  with the returned status, as an `exit` call would, on that thread.
+  A `retOut` of any other activation, and the end of any other thread
+  (`threadEnd`), are unchanged. A test returns from `main` while a
+  worker is still live, and checks that exit processing starts (the
+  worker stops, the `atexit` handlers run) and that no `threadEnd` is
+  emitted for the initial thread;
 - **a thread the environment runs on its own** (a foreign worker, or any
   thread with nothing pending, between call-ins) can act on shared
   memory without a pending call. The sequential `envStep` needs a
@@ -586,7 +615,7 @@ payload, locks a private mutex and relaxed-stores a flag would
 publish the payload to a thread that acquire-loads the flag, which
 C17 does not do. A litmus row keeps that payload read a race (3.7). **The barrier belongs to
 the path the call takes, not to the function's name**, so a contract
-can give one function several operation lists. glibc's mutex lock and
+can give one function several operation lists. glibc's (the build pinned in `docs/SOURCES.md`) mutex lock and
 unlock take a locked compare-exchange or an exchange on first
 acquisition and final release, and their lists have the barrier. A
 recursive mutex already owned by the caller is locked again by
@@ -632,7 +661,18 @@ The contracts use them like this:
   thread (7.26.5.1p2). The completion is not the caller-visible return.
   The contract performs it as an `envStep` while the call is still
   pending (C/Step.lean's `envStep`): the write of the thread identifier
-  through the `thrd_t *` argument, then `spawn t`. **`spawn t` gives
+  through the `thrd_t *` argument, then `spawn t`. **The model's `TId`
+  and the C handle are different things.** `spawn` takes a fresh `TId`
+  every time, so no clock record or `thread t` release of an old thread
+  is ever inherited. The value written to `*thr` is a handle the
+  contract chooses, and the library may reuse a handle once its thread
+  has terminated and been joined or detached (7.26.5.1p2). The
+  contract's history keeps a map from each live handle to its `TId`;
+  `thrd_join`, `thrd_detach` and `thrd_equal` resolve the handle
+  through it, and joining or detaching removes the entry. A test runs
+  two successive create-and-join cycles in which the contract returns
+  the same handle, and checks that the second join acquires only the
+  second thread's end. **`spawn t` gives
   the new thread the creating thread's snapshot at that point as its
   initial clock and views**, so everything that happens before the
   completion happens before the child's first action, whatever it is:
@@ -1007,12 +1047,22 @@ kept. A regression compares a stored null pointer with a zeroed
 buffer. **Bytes with no bits.** A padding byte that was never written
 is `AByte.undef`, and its value is unspecified (6.2.6.1p6), while the
 pinned helper compares whatever bits the target holds there. The
-comparison treats each such byte, on either side, as unknown: `ok`
-may be true only if every byte that has bits matches, and may be
-false whenever some byte differs or has none; the source chooses, and
-the target's concrete padding makes one of the allowed choices. A
-test compares a heap structure whose members are all assigned and
-whose padding was never written, and allows both outcomes. `ok` must be the result: true exactly when the bits are equal.
+comparison **resolves** each such byte it meets, on either side: the
+source chooses concrete bits for it, and the chosen bits replace the
+`AByte.undef` in the history entry and in `*pe` from then on. That is
+the choice of an unspecified value, which 6.2.6.1p6 allows and which
+the target's concrete padding has already made, not a modification:
+it adds no entry to the modification order and is not an access for
+race detection beyond the read of `*pe` the call already makes. So
+`ok` is true exactly when the resolved bits are equal. A failure then
+writes the entry's resolved bytes to `*pe`, and a second strong
+compare-exchange on the unchanged object compares equal bits and
+succeeds, as the pinned helper does. It needs no change to `AByte`.
+Tests: a heap structure whose members are all assigned and whose
+padding was never written allows both outcomes of a first
+comparison; two strong compare-exchanges in a row on the unchanged
+object, the second with the `expected` the first wrote back, must
+not both fail. `ok` must be the result: true exactly when the bits are equal.
 **The generic helper is strong**: its ABI has no `weak` argument, the
 frontend sends weak and strong fallbacks to the same entry point, and
 the pinned helper does not fail spuriously, so the contract rejects a
@@ -1043,7 +1093,14 @@ drains, loads the word, and compares the snapshot with `*pe`; on a
 match it reads `*pd` and attempts the `lock cmpxchg`, which a store
 of another thread to the word can make fail. So the contract's first
 `envStep` is the snapshot, an observation of an entry of `a`'s
-history. On a mismatch that observation is the failing `acas`'s read,
+history, made by a shared operation of its own, **`EnvOp.aobserve a
+n`** (C2e): neither `aload`, which would enter `acqPend`, nor `acas`,
+which completes the comparison. In the source it chooses an entry
+coherence-at-or-after the thread's view of `a`, advances only that
+coherence view, and keeps the entry's bytes in a copy register for
+the comparison; on the target it is the plain load of the containing
+word through the thread's buffer, and the call stays pending between
+the steps as `cnd_wait` does. On a mismatch that observation is the failing `acas`'s read,
 with no `*pd` read, and the call ends. On a match the call continues,
 other threads may step, and the second `envStep` reads `*pd` and
 performs the `acas` against the history as it then is: a success, or
@@ -1254,7 +1311,8 @@ every execution it allows. Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
 atomic operators sequenced like calls (1.2.8), `atomic_init` as a
 relaxed store (1.2.12), and the runtime orders the frontend makes
-`seq_cst` (1.2.14). And they use **byte-level memory locations**
+`seq_cst` (1.2.14), and the non-lock-free RMWs lowered to a helper
+load and a compare-exchange loop (1.2.18). And they use **byte-level memory locations**
 (1.2.11): the transcription `C17Exec.Consistent` takes as memory
 locations the bytes, and the runs of adjacent bit-fields (3.14's
 second case), not C17's scalar objects. The validation theorem states
@@ -1745,7 +1803,15 @@ one. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
 otherwise leave no trace. The sequential semantics ignores the journal,
 and its rules do not change. The concurrent step clears it before the step and reads
-it after.
+it after. **Lifetime ends are journalled too.** A block exit or a
+function return can end a block's lifetime without touching its
+contents, so the journal also records an entry `MemAccess.kill blk`
+for every block a step frees (`Mem.free`, which the scope exits, the
+return rule and `free`'s contract all go through), and the concurrent
+wrapper checks it as a conflicting write on the whole block (1.2.10).
+Tests cover an escaped local whose block ends at a block exit and one
+whose block ends at the function's return, each with an unordered
+access from another thread.
 
 **Atomic accesses are also in the journal**, since `AtomicStep`
 implements them with `Mem.Load` and `Mem.Store`. The machine does not
@@ -1825,19 +1891,32 @@ One requirement is new:
   given memory is undefined (`x += 1` on an `_Atomic int` that holds
   `INT_MAX`, 6.5.16.2p3). In the concurrent machine the memory is the
   view memory, and the value an atomic read sees is chosen from the
-  history (3.4), not taken from the latest bytes. So `Step.atomicUB`
-  must carry the label of the access whose value makes it undefined
-  (location, order, and the value read), and the concurrent rule
+  history (3.4), not taken from the latest bytes. **Two kinds of
+  undefined behaviour are kept apart.** (i) *Access failures*, which do
+  not depend on any value read: a null, dead or misaligned operand, an
+  access outside its object, a store or compare-exchange on an object
+  that is not writable (1.2.7). These need no history entry; the label
+  names only the operation and its address (`AtomicUB.access o a n`),
+  and the concurrent rule checks them against the view memory's blocks
+  and permissions, as the sequential rule does today. (ii)
+  *Value-dependent* undefined behaviour: an overflow in the update of
+  an RMW, or entry bytes that do not decode at the access's type (an
+  invalid representation). The label carries the location, the order
+  and the **entry's bytes**, not a decoded value (`AtomicUB.value o
+  loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
   entry's bytes into the view memory as for a load (R3), and goes to
   `wrong` when the operation is undefined for that entry. Since
   undefined behaviour of one execution is enough (4p2), the source goes
-  `wrong` if any eligible entry makes the operation undefined. A
-  fixed-schedule regression: `x` starts at `INT_MAX`, another thread
-  stores 0 with a relaxed store, and `x += 1` may still read
-  `INT_MAX`, so the source goes `wrong` even though the operation is
-  defined against the latest bytes. This goes to the coordinator for
-  the `atomics` PR.
+  `wrong` if any eligible entry makes the operation undefined.
+  Regressions: an atomic load through a dangling pointer goes `wrong`
+  with no entry chosen; `x` starts at `INT_MAX`, another thread stores
+  0 with a relaxed store, and `x += 1` may still read `INT_MAX`, so
+  the source goes `wrong` even though the operation is defined against
+  the latest bytes; and the same program after the incrementing thread
+  has acquired the store of 0, where `INT_MAX` is no longer eligible,
+  does not go `wrong`. This goes to the coordinator for the `atomics`
+  PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
 
@@ -2133,7 +2212,15 @@ Steps:
     16-byte atomic. Any larger object, or one that no aligned
     16-byte word contains, takes the **lock path** for every
     operation: the helper takes a lock with a locked instruction, so
-    the operation needs an empty buffer.
+    the operation needs an empty buffer. **It also unlocks with one**,
+    after the result copy: a failed 24-byte `__atomic_compare_exchange`
+    copies the observed value into `*pe` and then calls
+    `pthread_mutex_unlock`, which for the default mutex type is an
+    `xchg` on the lock word in the pinned glibc (`libc.so.6` of
+    `glibc-2.34-231.amzn2023.0.8.x86_64`). So the lock path's list ends
+    with a `drain` after its last write, and the helper never returns
+    with its result copy buffered. A test checks that the thread's
+    buffer is empty at the helper's return.
     **The supported placements are decided by containment, not by
     size** (restriction 1.2.13). An object is supported when every
     operation on it takes one indivisible family of paths: (i) it lies
@@ -2587,10 +2674,10 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order | `lock xadd`; `lock add`/`sub` when the result is unused | locked |
+| fetch-add/sub, any order; `++`, `--`, `+=` and `-=` on an integer or pointer object (on a pointer, GCC scales the operand by the pointee's size: `lock xaddq` with the size, `lock addq` when the result is unused) | `lock xadd`; `lock add`/`sub` when the result is unused | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; any operator on a floating, pointer-scaled or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types the loop does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator on a floating or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types the loop does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
@@ -2604,6 +2691,20 @@ for a `volatile` atomic store) differ. Another thread could then make a
 `volatile` `seq_cst` load event that reads the old value after the
 store's event, which the source forbids (S follows the event order).
 With `xchg` the two points are one instruction.
+
+**A fault inside a compare-exchange loop.** The loop computes the
+candidate before its `lock cmpxchg`, so for signed `/=` with a runtime
+divisor, `idiv` can fault on `INT_MIN / -1` after another thread has
+already replaced the sampled value: there is no successful
+`cmpxchg` to match, and the sampled entry may no longer be eligible
+at the fault. The proof matches such a fault to the source's undefined
+behaviour **at the sample**: when the loop's `mov` read the value, that
+entry was the latest the RMW could read (an RMW reads the entry just
+before its own, 3.4), so the source can take the RMW's value-dependent
+`wrong` step there (R12), and everything the target does after that
+point, the fault included, is allowed. A fixed-schedule regression
+samples `INT_MIN`, lets another thread store 5, and then divides by
+-1: the source goes `wrong` at the sample.
 
 Two consequences for the proof and for interoperation:
 - **The barrier is on the store side.** GCC puts the `seq_cst` cost on
@@ -2858,7 +2959,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `astore`, `armw`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
@@ -2903,8 +3004,9 @@ each one costs, the recommendation, and where the document argues it.
   frontier; `seq_cst` fences order relaxed accesses too; the operators
   on `_Atomic` objects are sequenced like calls (from the atomics PR);
   races are found per byte; `atomic_init` is a relaxed store; runtime
-  orders that the frontend makes `seq_cst`, and the read of a runtime
-  order variable that it drops. The implementation choice is that
+  orders that the frontend makes `seq_cst`, the read of a runtime
+  order variable that it drops, and a non-lock-free RMW lowered to a
+  helper load and a compare-exchange loop. The implementation choice is that
   `atomic_fetch_add` on an atomic pointer adds bytes, as GCC does. The
   restrictions are:
   mixed-size atomics are undefined, compare-exchange on a read-only
@@ -2922,7 +3024,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–17).
+  *Recommended: (a).* Section 1.2 (items 1–18).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
