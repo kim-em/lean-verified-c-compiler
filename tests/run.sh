@@ -58,9 +58,11 @@ for dir in "$root"/tests/fixtures/*/; do
   # A PIE of lean-cc's objects, linked by gcc (docs/design/CODE-MODELS.md):
   # the code is PC-relative and the address words become R_X86_64_RELATIVE
   # relocations of writable data, so no text relocation; with a gcc -fPIE
-  # unit too.
-  gcc -fPIE -O0 -c "$fx/b.c" -o "$o/gcc-pie-b.o" || fail "$name: gcc -fPIE -c"
-  for combo in "lean-a.o lean-b.o" "lean-a.o gcc-pie-b.o"; do
+  # unit too, either way round (gcc's code reading a relocated address
+  # word of ours, and ours reading gcc's).
+  gcc -fPIE -O0 -c "$fx/a.c" -o "$o/gcc-pie-a.o" && gcc -fPIE -O0 -c "$fx/b.c" -o "$o/gcc-pie-b.o" \
+    || fail "$name: gcc -fPIE -c"
+  for combo in "lean-a.o lean-b.o" "lean-a.o gcc-pie-b.o" "gcc-pie-a.o lean-b.o"; do
     set -- $combo
     # readelf's output (in the C locale, as it is parsed) goes to files
     # first, so that readelf failing fails the test (a failing pipeline

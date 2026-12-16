@@ -53,7 +53,10 @@ GCC puts such objects in `.data.rel.ro`, which `ld` makes part of
 
 Emission will put such an object in `.data` instead, whatever the code
 model. So objects keep linking both ways, and an object compiled
-`-fno-pie` can still go into a PIE. The model then maps it writable,
+`-fno-pie` can still go into a PIE that the check accepts. (`ld` links
+the `.rodata` placement into a PIE too, with `DT_TEXTREL` and a
+warning, and the program runs; it is the reader's refusal of text
+relocations that rules it out.) The model then maps it writable,
 which is less protection than GCC's RELRO gives but sound. The C
 semantics makes a store to a `const` object undefined, and the units
 never make one. Lowering keeps it read-only (`Lc.Global.readOnly`), so
@@ -73,7 +76,8 @@ pointer to such an object (section 2). No C unit reaches the case yet,
 since `const` is outside the intake. When `const` enters the intake, the
 choice is between this refusal and a placement that depends on the code
 model (`.rodata` under `-fno-pie`, as GCC does), which would stop an
-object compiled `-fno-pie` from linking into a PIE.
+object compiled `-fno-pie` from going into a PIE the check accepts (`ld`
+would link it, with a text relocation, which the reader refuses).
 
 ## 2. GOT accesses and PLT calls
 
@@ -225,10 +229,14 @@ checked:
 * **glibc uses the bias from `PT_PHDR`.** `ld.so` computes the
   executable's bias from its `PT_PHDR` entry as it walks the program
   headers, and uses it for the entries after it (`PT_DYNAMIC`,
-  `PT_INTERP`). It also adds the bias to the address-valued entries of
-  `.dynamic` in place (`elf_get_dynamic_info`), so the dynamic section
-  must be writable. The reader requires both (section 4). Those writes
-  are to the loader's metadata, outside our pieces.
+  `PT_INTERP`). When `PT_DYNAMIC`'s segment is writable, it also adds
+  the bias to the address-valued entries of `.dynamic` in place
+  (`elf_get_dynamic_info`); when it is not, it adds the bias on each
+  read instead. The reader requires the first program header to be
+  `PT_PHDR`, and, conservatively, a writable dynamic section (section 4),
+  so only the in-place case is trusted: that is a restriction of the
+  reader, not a requirement of glibc's. Those writes are to the loader's
+  metadata, outside our pieces.
 * **The loader's memory.** The reader's loader view stays `toRawImage`,
   read at the link addresses. For a PIE it is the memory at bias 0: the
   file's bytes, except that every bias relocation's field holds its
@@ -306,13 +314,18 @@ each with its own `ImageCheck.Problem` and its own mutant:
    the encoding at the model's addresses shifted by `β` is the encoding
    at link time, since `S + β + A − (P + β) = S + A − P`, and the range
    checks are the same. `ld` refuses the narrow absolute code
-   relocations (`R_X86_64_32`, `_32S`) in a PIE. An `R_X86_64_64` in
-   code (`movabs $sym`) it links, with a dynamic relocation of the code
-   and `DT_TEXTREL`, which the reader refuses before the check runs. So
-   the rule verifies what `ld` and the reader already ensure, rather
-   than trusting them, and is exercised directly on hand-built models
-   (`Target/ElfTests.lean`). Our emission satisfies it by construction
-   (section 1).
+   relocations (`R_X86_64_32`, `_32S`) in a PIE against a symbol that
+   needs rebasing. An `R_X86_64_64` in code (`movabs $sym`) against such
+   a symbol it links, with a dynamic relocation of the code and
+   `DT_TEXTREL`, which the reader refuses before the check runs. Against
+   an absolute symbol (`SHN_ABS`, say from `--defsym`), `ld` resolves
+   `movabs $sym` statically: no dynamic relocation and no `DT_TEXTREL`,
+   only the retained `R_X86_64_64` under `--emit-relocs`. So the absence
+   of `DT_TEXTREL` does not establish the rule; the rule is checked on
+   our units' encodings, not inferred from the dynamic section. It is
+   exercised directly on hand-built models (`Target/ElfTests.lean`).
+   Our emission satisfies it by construction (section 1): lean-cc emits
+   no `movabs $sym`.
 2. **Every absolute data word of ours is relocated, and nothing else of
    ours is** (`relative`). Every data word of our pieces whose value is
    `sym + off` (`wordShape .abs`) is 8 bytes: a narrower one
@@ -412,12 +425,15 @@ Each implementation PR links with GCC's toolchain and runs the result:
   `optind`, section 2). A unit that only takes the address is refused;
 * corruptions, each refused for its reason: a `RELATIVE` addend changed,
   a `RELATIVE` removed or moved off our word, a `RELATIVE` added onto a
-  constant of ours, a `DT_RELACOUNT` larger than the leading relative
+  constant of ours, and, passing, a `RELATIVE`'s field in the file
+  changed with its addend kept (the loader writes `β + r_addend`
+  whatever the file holds, so the reader uses the addend, not the file's
+  word), a `DT_RELACOUNT` larger than the leading relative
   run or given twice, a missing or late `PT_PHDR`, a read-only dynamic
   section, `DF_1_PIE` cleared (a shared library), no interpreter (a
   static PIE), and a text relocation (`movabs $sym` in code). Rules 1
-  and 3 cannot be reached through `ld` (an absolute code relocation is a
-  text relocation, and `loadAlign` is at least the page, above any
+  and 3 cannot be reached from lean-cc's output (it emits no absolute
+  code relocation, and `loadAlign` is at least the page, above any
   alignment our units ask), so they are tested on hand-built models;
 * `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file;
   `Target/ImageTests.lean`: the four rules against the fixture, and
@@ -435,7 +451,7 @@ Each implementation PR links with GCC's toolchain and runs the result:
    addresses in `.data` (section 1, `Proof/Emit/Tests.lean`
    `globalKind_cases`). `tests/run.sh` links every two-unit fixture's
    lean-cc objects with `gcc -pie -Wl,-z,now`, alone and with a gcc
-   `-fPIE` unit, checks that there is no text relocation, and runs the
+   `-fPIE` unit in either position, checks that there is no text relocation, and runs the
    result. A new fixture, `tests/fixtures/addr-data`, holds address
    words. No trusted change.
 2. **TRUSTED**: the reader's PIE view (section 4), the loader's memory
