@@ -26,10 +26,11 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
+| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
+| `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsFloatFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -1517,14 +1518,140 @@ must keep that combination out: PR "volatile c1" adds a volatile flag to `Mem.Bl
 and a rule `RedUB.volObj` for this (Codex's seventh review of PR #142;
 the intake refuses every volatile object until then, so no accepted
 program is affected).
-Compound assignment and `++`/`--` of a volatile lvalue (a read and a
-write, so two events) have no rules yet: they are stuck, outside the
-semantics, as constructs outside the slice are. The target's events for
+Compound assignment and `++`/`--` of a volatile lvalue are a read and a
+write, so two events in one step (*Multi-event steps*, *Volatile
+read-modify-write* below). The target's events for
 these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
 *Volatile accesses*: `Open.Step.vol` for an instruction of the link's
 table of volatile accesses). The intake does not accept volatile yet,
 and the compiler lists no access: the intake and the lowering come with
 part (c).
+
+## Multi-event steps (`Step.lean`, `State.emit`)
+
+Some single steps of C make more than one observable event: a volatile
+compound assignment or `++`/`--` reads and writes its object (*Volatile
+read-modify-write*), and later slices add others (a volatile bit-field
+store reads and writes its storage unit; a volatile atomic
+read-modify-write, exchange or compare-and-exchange; an overflow builtin
+storing through a volatile pointer; the zeroing of a structure or union
+with volatile parts). `Step` keeps at most one event per step
+(`Option Event`, as every LTS of `VerifiedCCSpec/Sem/Behaviour.lean`
+has), and such a step is made in two parts:
+
+* **The step.** A silent step (label `none`) makes the step's whole
+  effect on memory and reaches `.emit evs s`: the events `evs`, in the
+  order C makes the accesses, are pending, before the state `s` the step
+  reached. Its events are recorded in `s`'s frames at once, in the same
+  order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
+  contract of a pending external call.
+* **The drain.** `Step.emitCons` makes the next pending event, one per
+  step, and `Step.emitNil` resumes `s` once none is left
+  (`emit_drain`). These are the only steps of a state with pending
+  events (`emit_cons_only`, `emit_nil_only`): **a drain never
+  interleaves with anything** (no other redex, no call, no return, no
+  environment step), so the events of one step are consecutive in the
+  trace, and a state with pending events is neither final nor undefined
+  (`emit_not_final`).
+
+**The trace order is the C access order.** The open semantics appends
+each step's event to the trace (`openLTS`), and the drain makes the
+pending events first to last, with nothing between them, so the trace
+has them in the order the step lists them, which is the order of the
+accesses (the read, then the write). Their recording in the frames is
+made at the step, but no step looks at the frames of `s` before the
+drain ends (the drain's are the only steps of `.emit evs s`), and by
+then the trace has every event; the history the contracts see therefore
+has the events in the same order as the trace, after the same earlier
+events (`vol_add_step_trace`).
+
+**Undefined behaviour after some events.** A step that is undefined
+after some of its accesses reaches `.emit evs .wrong`, with the events
+of the accesses made before the undefined part, so the execution is
+undefined after the trace that has them: a target may deviate only
+after that prefix (PLAN.md, *The correctness theorems*). `v += INT_MAX`
+with `v` holding 7 reads `v` and then overflows, so its trace is the
+read, then undefined behaviour (`vol_add_overflow_step`,
+`vol_add_overflow_trace`), and it has no execution that is undefined
+before the read (`vol_add_overflow_has_read`).
+
+**Why a pending-events state, and not a list of events per step.** A
+step labelled with a list would break the matching of the refinement
+proofs: a backward simulation (`BSim.step`) matches each target step
+with a source execution with exactly that step's trace, and the target
+makes one event per instruction, so a target load matched against a
+source step with the read and the write has no source execution whose
+trace is the read alone. With the pending events, a target load matches
+the silent step and the read's `emitCons`, and the target store the
+write's `emitCons` and `emitNil`. The memory effect of the whole step is
+made at the silent step, before the events, which the relation of such a
+proof accounts for (the target's memory catches up at its store). The
+proof invariants treat `.emit evs s` as `s` (`SInv`, `JInv`, `TInv`,
+`ActsOK`, `StateObjs`, `Lower.memOf`).
+
+**Concurrency.** With threads (milestone 10, the concurrency design of
+PR #149, docs/design/CONCURRENCY.md, *Steps with several events*), other threads may step between the events
+of a thread's drain: the memory effect, and what records it, are made at
+the silent step, so a conflicting access by another thread in between
+is a race either way, and an access to other memory commutes with the
+remaining events. That is a volatile non-atomic read-modify-write, which
+the target makes as two instructions with an event each; a locked atomic
+read-modify-write makes its events in one target step, the interleaving
+with nothing between them.
+
+### Volatile read-modify-write (`VolRMW.lean`, `Step.volRMW`, `Step.volRMWUB`)
+
+`l op= r` evaluates `l` once (C11 6.5.16.2p3), and `++l`, `--l`, `l++`,
+`l--` are compound assignments of 1 (6.5.3.1p2, 6.5.2.4p2), so for a
+volatile `l` the step is one read of the object and one write of it, two
+accesses of its full width, each an event (5.1.2.3p6; docs/PROFILE.md,
+*Volatile*: GCC loads, computes in a register and stores, for `v += x`,
+`v++`, `p += 2`, `p++` and `c += 200` on `volatile unsigned char c`).
+`VolRMW` is `Red.compound`, `Red.ptrCompound`, `Red.incDec` and
+`Red.ptrIncDec` with the read made as `VolStep.load` makes it (the load,
+the block's address revealed, the value as an ABI value, `VolAbi`) and
+the write as `VolStep.store` makes it (the store, its value as an ABI
+value), both at the object's address; the events are the read's, then
+the write's (`vol_add_events`, `vol_add_only`, `vol_postinc_events`,
+`vol_predec_events`, `vol_ptr_postinc_events`, `vol_ptr_add_events`).
+`Step.volRMW` takes it at any evaluable position, as `Step.vol` does, and
+reaches the pending events (*Multi-event steps*). No `Red` rule has a
+step for it (the ordinary rules ask a non-volatile lvalue), so it is
+never silent (`vol_add_not_silent`).
+
+* **The value** of a compound assignment is the stored value (6.5.16p3),
+  not read again: the value of the left operand after the assignment is
+  the value the write stored, and GCC does not read the object again
+  (`int h(void) { return c += 200; }` returns the register it stored).
+  This is a model choice for a volatile object, whose value after the
+  write C does not otherwise pin down. A postfix operator's value is the
+  value read (6.5.2.4p2).
+* **The footprint** has the read and the write, as for the ordinary
+  forms, so the unsequenced-access checks are theirs (`NoConflict` with
+  the read, `WriteClash`).
+* **The frontend** gives these expressions the nodes `VolRMW` covers,
+  with the left operand not converted, so the rule's read is the only
+  one (`SemTestsVolRMWFrontend.frontend_rmw_forms`,
+  `frontend_rmw_no_extra_read`).
+* **Undefined behaviour** (`Step.volRMWUB`). A volatile read-modify-write
+  (`VolRMWRedex`: the integer forms at the types `Red.compound` and
+  `Red.incDec` cover, and the pointer forms) with no step, also once
+  more addresses are revealed (`Mem.RevealMore`, as `Step.volUB`), is
+  undefined: an access that is dead, out of bounds or misaligned, a read
+  of an indeterminate value or a dangling pointer (restriction 2), an
+  overflow (6.5p5), pointer arithmetic outside the object (6.5.6p8), a
+  conflict. It is undefined after the read's event if the read can be
+  made (`VolRMWReadEvs`: `vol_add_overflow_step`), and with no event if
+  it cannot (`vol_add_misaligned_ub`). As for the other redexes, not once
+  a conflict is there (`exprConflictUB` takes it).
+* **Outside the semantics.** A floating compound assignment or `++`/`--`
+  of a volatile object (`volatile double d; d += 1.0;`) is no
+  `VolRMWRedex` and has no rule, as its non-volatile form has none
+  (`Red.compound` and `Red.incDec` are integer only;
+  `frontend_rmw_float_outside`);
+  the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
+  or not. The intake refuses every volatile object, so the compiler and
+  its proofs are unchanged (`GR.not_volRMW`).
 
 ## The environment (open semantics)
 
@@ -2031,7 +2158,7 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
    undefined). Kept, applied uniformly: the ABI boundary has no
    representation of an indeterminate value, and internal calls are
