@@ -363,6 +363,22 @@ theorem mFill_consistent (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
       simp [mFill, Mem.allocArg, Mem.update, mF0, mainBlk1, mainBlk] at hb hb' hne <;>
       subst hb hb' <;> simp [plFill, hs]
 
+/-- The startup memory of `SemTestsR2.LPA` (`int a[2]; int *p = a + 3;`,
+whose initialiser is undefined, 6.5.6p8, 6.6p9), and the same with the
+arguments placed (none: only `argv`, block 1, at `0x2000`). -/
+def mPA : Mem := mem1 (blk0 8 4 (.object true) .unit none false)
+def mPZ : Mem := (mPA.allocArg 8 8 (argvBytes []) 0x2000).1
+
+theorem mPZ_grid : Grid mPZ := by
+  intro b blk hb
+  rcases b with _ | _ | b <;> simp [mPZ, mPA, mem1, blk0, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+
+/-- **Undefined static initialisers** with the arguments placed: the
+start is undefined (`CStep.bootUB`), checked in the memory with the
+arguments, `mPZ`. -/
+theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mPA []) none (.run .wrong []) :=
+  .bootUB (.mk .nil ⟨_, consistent_grid _ mPZ_grid rfl⟩) (fun h => SemTestsR2.static_init_ops_ub mPZ rfl h.2)
+
 /-- **Startup is undefined when the parameters of `main` cannot be
 placed** (`CStep.bootParamsUB`, "object too large to place"): the
 argument fills the address space, so no placement holds `argc`. -/

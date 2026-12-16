@@ -2606,8 +2606,8 @@ numbers here are C17's (unchanged from C11).
     may read or write them whenever it has control, as its contracts
     allow, and an integer-to-pointer conversion of their addresses finds
     them;
-  * an object of its own (disjoint from the others: a host whose
-    argument strings share storage is outside the guarantee,
+  * an object of its own (a host whose argument strings share storage
+    or an array object is outside the guarantee,
     *Restrictions*, 13), exactly as large as its string with the null
     character (a model choice). The null character ends the string, not
     necessarily the array that holds it (7.1.1p1): the standard does not
@@ -2886,8 +2886,11 @@ justified*):
    The model's strings are also distinct objects: 5.1.2.2.1p2 does not
    require `argv[1]` and `argv[2]` to point to different strings, but
    `ArgStrs` gives each its own block, so `argv[1] == argv[2]` is false
-   in every start. The guarantee is for hosts that supply disjoint
-   argument strings, as Linux's `execve` does.
+   in every start, and `argv[2] - argv[1]` is undefined (6.5.6p9: not
+   the same array object), although a host that put `"a\0b"` in one
+   array and pointed `argv[1]` and `argv[2]` into it would make it 2.
+   The guarantee is for hosts that supply each argument string in an
+   array object of its own, as Linux's `execve` does.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,

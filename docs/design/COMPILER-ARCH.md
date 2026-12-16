@@ -695,7 +695,12 @@ the same bytes, the same addresses, revealed to the environment). The
 arguments must match even for `main(void)`: the environment can observe
 them (glibc's `program_invocation_name`, library contracts during
 `exit`). Proved from Theorem 2 by a lemma that closing both sides
-preserves refinement.
+preserves refinement, and one that adding the matching argument blocks
+to both startup memories preserves it. Theorem 2 starts from an
+`InitMem` memory, which the memory with the arguments is not (the
+arguments, even none, allocate blocks and advance the clock), so the
+closed start needs either an argument-aware startup relation in the
+open statement or this second lemma.
 
 `scripts/main-theorems.txt` then lists `compile_total` (proved for
 `TotalIntakeStatement`, listed in `scripts/main-proved.txt`),
