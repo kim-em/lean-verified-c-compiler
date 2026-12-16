@@ -2382,7 +2382,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-alloc-exposed` | C/Args | Mem.allocArg: the arguments' objects are not exposed | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-alloc-addr` | C/Args | Mem.allocArg: the arguments' objects are not at the addresses the environment chose | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-params-int` | C/Args | ArgvParams: argc may have any type | C/SemTestsMainArgv `long_argc_not_booted` | not measured |
-| `ma-params-vol` | C/Args | ArgvParams: argc may be volatile | C/SemTestsMainArgv `vol_argc_not_booted` | not measured |
+| `ma-boot-vol` | C/Closed | CStep.boot: volatile parameters of main are not initialised by volatile writes | C/SemTestsMainArgv `vol_argc_booted` | not measured |
 | `ma-params-const` | C/Args | ArgvParams: the characters may be qualified (const char **argv) | C/SemTestsMainArgv `const_argv_not_booted` | not measured |
 | `ma-params-envp` | C/Args | ArgvParams: further parameters (char **envp) are allowed | C/SemTestsMainArgv `envp_main_not_booted` | not measured |
 

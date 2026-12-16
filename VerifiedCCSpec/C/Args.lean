@@ -105,15 +105,14 @@ and the second of type `char **` (the adjusted type of `char *argv[]`,
 6.7.6.3p7), with any names. "Or equivalent" (footnote 10): a typedef name
 for either type (the type is the same, whatever name it was written
 with), and qualifiers of the parameters themselves (`const int argc`,
-`char **const argv`, `char **restrict argv`: the function's type is the
-same, 6.7.6.3p15), but not `volatile` ones (refused, an obscure corner:
-the volatile writes of their binding would be events at startup), nor
+`volatile int argc`, `char **const argv`, `char **restrict argv`: the
+function's type is the same, 6.7.6.3p15; a `volatile` parameter is
+initialised by a volatile write at startup, `CStep.boot`), but not
 qualified or aligned pointee types (`const char **argv` is another type).
 A K&R definition `int main(argc, argv) int argc; char **argv; { ... }`
 has these parameters, unpromoted. -/
 def ArgvParams (ps : Array Param) : Prop :=
-  ∃ pc pv q q', ps = #[pc, pv] ∧ pc.var.type.ty = .int .int ∧ pc.var.type.quals.volatile = false ∧
-    pv.var.type.ty = .pointer q ∧ pv.var.type.quals.volatile = false ∧ q.ty = .pointer q' ∧ q.quals = {} ∧
-    q'.ty = .int .char ∧ q'.quals = {}
+  ∃ pc pv q q', ps = #[pc, pv] ∧ pc.var.type.ty = .int .int ∧ pv.var.type.ty = .pointer q ∧
+    q.ty = .pointer q' ∧ q.quals = {} ∧ q'.ty = .int .char ∧ q'.quals = {}
 
 end VerifiedCC.C

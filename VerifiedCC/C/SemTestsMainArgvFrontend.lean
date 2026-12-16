@@ -17,11 +17,11 @@ pinned frontend on C source and check, with `argvParamsB`, a decision of
 `ArgvParams` (`argvParamsB_iff`), which forms of `main` it boots:
 
 * booted: `char *argv[]`, `char **argv`, a typedef name for `int` and for
-  `char *`, `const` and `restrict` parameters, and a K&R definition
+  `char *`, `const`, `volatile` and `restrict` parameters, and a K&R definition
   (`frontend_argv_forms`);
 * refused: a third parameter `char **envp`, `const char **argv`,
-  `char *const *argv`, `unsigned char **argv`, `long argc`, `volatile int
-  argc`, and a single parameter (`frontend_argv_refused`);
+  `char *const *argv`, `unsigned char **argv`, `long argc`, and a single
+  parameter (`frontend_argv_refused`);
 * reaching the `}` of such a `main` returns 0: the frontend appends
   `return 0;` (5.1.2.2.3), with parameters as without
   (`frontend_main_returns_zero`).
@@ -50,7 +50,7 @@ def argvParamsB (ps : Array Param) : Bool :=
   | [pc, pv] =>
     (match pc.var.type.ty with
       | .int .int => true
-      | _ => false) && !pc.var.type.quals.volatile && !pv.var.type.quals.volatile &&
+      | _ => false) &&
     (match pv.var.type.ty with
       | .pointer (.mk (.pointer (.mk (.int .char) q' _)) q _) => decide (q = {}) && decide (q' = {})
       | _ => false)
@@ -66,18 +66,18 @@ theorem argvParamsB_iff (ps : Array Param) : argvParamsB ps = true ↔ ArgvParam
       simp only at hl
       subst hl
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-      obtain ⟨⟨⟨hc, hvc⟩, hvv⟩, hv⟩ := h
+      obtain ⟨hc, hv⟩ := h
       split at hc
       next hc' =>
         split at hv
         next q' w q w1 hv' =>
           simp only [decide_eq_true_eq, Bool.and_eq_true] at hv
-          exact ⟨pc, pv, .mk (.pointer (.mk (.int .char) q' w)) q w1, .mk (.int .char) q' w, rfl, hc', hvc, hv', hvv,
+          exact ⟨pc, pv, .mk (.pointer (.mk (.int .char) q' w)) q w1, .mk (.int .char) q' w, rfl, hc', hv',
             rfl, hv.1, rfl, hv.2⟩
         next => cases hv
       next => cases hc
     next => cases h
-  · rintro ⟨pc, pv, q, q', h, hc, hvc, hv, hvv, hq, hqq, hq', hqq'⟩
+  · rintro ⟨pc, pv, q, q', h, hc, hv, hq, hqq, hq', hqq'⟩
     simp only [Array.mk.injEq] at h
     subst h
     rcases q with ⟨qt, qq, qw⟩
@@ -87,7 +87,7 @@ theorem argvParamsB_iff (ps : Array Param) : argvParamsB ps = true ↔ ArgvParam
     unfold argvParamsB
     dsimp only
     rw [hc, hv]
-    simp [hvc, hvv]
+    simp
 
 /-- `argvParamsB` of the parameters of `main` in a C source. -/
 def mainArgv (src : String) : Except String Bool :=
@@ -112,6 +112,7 @@ theorem frontend_argv_forms : True := by
     expect "int main(const int argc, char **const argv) { return 0; }" true
     expect "int main(int argc, char **restrict argv) { return 0; }" true
     expect "int main(argc, argv) int argc; char **argv; { return 0; }" true
+    expect "int main(volatile int argc, char **argv) { return 0; }" true
   trivial
 
 /-- The forms that are refused. -/
@@ -122,7 +123,6 @@ theorem frontend_argv_refused : True := by
     expect "int main(int argc, char *const *argv) { return 0; }" false
     expect "int main(int argc, unsigned char **argv) { return 0; }" false
     expect "int main(long argc, char **argv) { return 0; }" false
-    expect "int main(volatile int argc, char **argv) { return 0; }" false
     expect "int main(int argc) { return 0; }" false
     expect "int main(void) { return 0; }" false
   trivial

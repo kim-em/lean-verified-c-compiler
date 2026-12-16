@@ -36,9 +36,14 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
   strings or do not fit in the address space), `args2_mem` (the objects of
   `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
   exposed and at their addresses: `Mem.allocArg`);
+* `volatile int argc`: `vol_argc_booted` (booted, the parameter written
+  by a volatile write first, `volEntry`);
+* no arguments: `boot_no_args` (from an initial state of the closed
+  program, `closedInit`, with the startup memory `startup_mem` of the
+  linking units `LAV_wf`: `argc` is 0 and `argv[0]` a null pointer);
 * refused forms: `envp_main_not_booted` (a third parameter `char **envp`),
-  `const_argv_not_booted` (`const char **argv`), `vol_argc_not_booted`
-  (`volatile int argc`), `long_argc_not_booted` (`long argc`).
+  `const_argv_not_booted` (`const char **argv`), `long_argc_not_booted`
+  (`long argc`).
 -/
 
 namespace VerifiedCC.C.SemTestsMainArgv
@@ -74,12 +79,16 @@ def unitAV (ps : Array Param := #[pArgc, pArgv]) : Program where
 
 def LAV (ps : Array Param := #[pArgc, pArgv]) : Linked := { target := T, units := [unitAV ps] }
 
+def volIntTy : QualType := .mk (.int .int) { volatile := true } none
+
 /-- `main`'s function block. -/
 def mainBlk : Block :=
-  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, shared := false, kind := .function (some 0) "main", owner := .unit }
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
 
-/-- The startup memory: `main`'s function block (block 0). -/
+/-- The startup memory: `main`'s function block (block 0), shared with
+the environment and at `0x1000`, as `main` has external linkage
+(`InitMem`, `startup_mem`). -/
 def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1 }
 
 /-- The arguments `"a"` and `"xy"`. -/
@@ -154,7 +163,7 @@ theorem blockOf_main (ps : Array Param) : (LAV ps).blockOf ⟨none, "main"⟩ = 
 
 /-- `int main(int argc, char **argv)` is booted (`MainDef`, `ArgvParams`). -/
 theorem argv_main_booted : MainDef (LAV) m₀ 0 (avMain) (avBody) :=
-  ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+  ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 /-- `int main(void)` still is, and gets no arguments (`mainArgs`). -/
 theorem void_main_booted : MainDef (LAV #[]) m₀ 0 (avMain #[]) (avBody #[]) ∧ mainArgs (avBody #[]) args2 3 = [] :=
@@ -225,6 +234,92 @@ theorem void_main_boot_defined (E : EnvSpec) : ¬ CStep (LAV #[]) E (.start m₀
       cases hdef
       exact hn ⟨_, _, _, .nil⟩
   | bootUB hs => exact hs (startupOK_LAV _ _)
+
+/-- `int main(volatile int argc, char **argv)` is booted (the parameter's
+qualifier does not change `main`'s type, 6.7.6.3p15): its parameter is
+initialised by a volatile write before the body (`volEntry`). -/
+theorem vol_main_def : MainDef (LAV #[pArgc volIntTy, pArgv]) m₀ 0 (avMain #[pArgc volIntTy, pArgv])
+    (avBody #[pArgc volIntTy, pArgv]) :=
+  ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
+theorem vol_argc_booted (E : EnvSpec) :
+    ∃ a m₂, CStep (LAV #[pArgc volIntTy, pArgv]) E (.start m₀ args2) none
+      (.run (.stmt (volEntry (avBody #[pArgc volIntTy, pArgv])) (.endBlock [4, 5] .stop) a [] m₂) []) := by
+  have g1 : Grid (mA.alloc 4 4 (localKind volIntTy)).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  exact ⟨_, _, .boot (startupOK_LAV _ _) vol_main_def args2_mem
+    (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+          (by decide) (by decide) (by decide)) rfl⟩
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil))⟩
+
+/-! ### No arguments, from an initial state of the closed program -/
+
+/-- The units link. -/
+theorem LAV_wf : (LAV).WF := by
+  have hs : (LAV).syms = [⟨none, "main"⟩] := rfl
+  have ho : (LAV).objDecls ⟨none, "main"⟩ = [] := rfl
+  have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
+  have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
+  have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro P hP; simp only [LAV, List.mem_singleton] at hP; subst hP; rfl
+  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
+  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
+    implies_true, List.length_nil, List.length_singleton]
+  all_goals first | decide | trivial | exact Linked.compatTy_none (by decide) | (intro h; exact absurd h (by decide))
+
+/-- `m₀` is a startup memory of the program (`InitMem`). -/
+theorem startup_mem : InitMem (LAV) m₀ := by
+  have hs : (LAV).syms = [⟨none, "main"⟩] := rfl
+  have hg : Grid m₀ := by
+    intro b blk hb
+    rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
+  refine ⟨by rw [hs]; decide, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    ⟨_, consistent_grid _ hg rfl⟩⟩
+  · intro b s h
+    rw [hs] at h
+    rcases b with _ | b
+    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    · simp at h
+  · intro b h1 h2; rw [hs] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
+  · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> simp
+  · intro b blk h
+    rcases b with _ | b <;> simp [m₀, mainBlk] at h
+    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
+
+/-- The array `argv` with no arguments: block 1, at `0x2000`. -/
+def mZ : Mem := (m₀.allocArg 8 8 (argvBytes []) 0x2000).1
+
+theorem mZ_grid : Grid mZ := by
+  intro b blk hb
+  rcases b with _ | _ | b <;> simp [mZ, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+
+/-- **`argc = 0`** (5.1.2.2.1p2 allows it): the start with no arguments
+is an initial state of the closed program, and its boot binds `argc` to
+0 and `argv` to the array, whose only element `argv[0]` is a null
+pointer. -/
+theorem boot_no_args (E : EnvSpec) :
+    closedInit (LAV) (.start m₀ []) ∧
+    ∃ a m₂, CStep (LAV) E (.start m₀ []) none (.run (.stmt (avBody).body (.endBlock [2, 3] .stop) a [] m₂) []) ∧
+      m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
+      m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
+  have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩
+  have g1 : Grid (mZ.alloc 4 4 (localKind intTy)).1 := grid_alloc _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
+  refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
+    .boot (startupOK_LAV _ _) argv_main_booted hm
+    (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+          (by decide) (by decide) (by decide)) rfl⟩
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+    load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
+      rfl (by decide),
+    (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl),
+    (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl)⟩
 
 /-! ### Reads -/
 
@@ -352,7 +447,6 @@ theorem argStrs_shared : ∃ blk, mA.blocks 1 = some blk ∧ blk.owner = .env �
 def envpParam : Param := ⟨{ name := "envp", type := argvTy, align := 8, loc := default }, argvTy, false⟩
 def constCharPtrTy : QualType := .mk (.pointer (.mk (.int .char) { const := true } none)) {} none
 def constArgvTy : QualType := .mk (.pointer constCharPtrTy) {} none
-def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 def longTy : QualType := .mk (.int .long) {} none
 
 theorem not_booted_of (ps : Array Param) (h : ¬ ps = #[] ∧ ¬ ArgvParams ps) (m : Mem) (u : Nat) (d : FunctionDecl)
@@ -376,19 +470,10 @@ theorem envp_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Func
 theorem const_argv_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     ¬ MainDef (LAV #[pArgc, pArgv constArgvTy]) m u d body := by
   refine not_booted_of _ ⟨by decide, ?_⟩ m u d body
-  rintro ⟨pc, pv, q, q', h, -, -, hv, -, hq, -, hq', hq''⟩
+  rintro ⟨pc, pv, q, q', h, -, hv, hq, -, hq', hq''⟩
   simp only [List.toArray, Array.mk.injEq, List.cons.injEq, and_true] at h
   obtain ⟨-, rfl⟩ := h
   cases hv; cases hq; cases hq''
-
-/-- `int main(volatile int argc, char **argv)` is refused. -/
-theorem vol_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
-    ¬ MainDef (LAV #[pArgc volIntTy, pArgv]) m u d body := by
-  refine not_booted_of _ ⟨by decide, ?_⟩ m u d body
-  rintro ⟨pc, pv, q, q', h, -, hvol, -⟩
-  simp only [List.toArray, Array.mk.injEq, List.cons.injEq, and_true] at h
-  obtain ⟨rfl, -⟩ := h
-  cases hvol
 
 /-- `int main(long argc, char **argv)` is not booted. -/
 theorem long_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :

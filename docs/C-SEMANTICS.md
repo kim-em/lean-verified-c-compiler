@@ -2614,18 +2614,27 @@ numbers here are C17's (unchanged from C11).
     defined reading).
 * **The parameters** (`ArgvParams`). The frontend gives `char *argv[]`
   adjusted to `char **` (6.7.6.3p7). "Or equivalent" (footnote 10) is
-  read as: any names; a typedef name for `int` or for `char *`; `const`
-  or `restrict` on the parameters themselves (`const int argc`,
-  `char **const argv`), which do not change the function's type
-  (6.7.6.3p15); and a K&R definition with these parameters, which are not
-  promoted. Refused, and so not booted (implementation-defined forms,
-  5.1.2.2.1p1, outside the supported domain): `volatile` parameters (an
-  obscure corner: binding them would be volatile writes, events, at
-  startup), and any other type, among them `const char **argv`,
+  read as: any names; a typedef name for `int` or for `char *`;
+  qualifiers on the parameters themselves (`const int argc`,
+  `volatile int argc`, `char **const argv`, `char **restrict argv`),
+  which do not change the function's type (6.7.6.3p15); and a K&R
+  definition with these parameters, which are not promoted. A `volatile`
+  parameter is initialised by a volatile write of its value, an event,
+  before the body runs (`volEntry`, as for a call with volatile
+  parameters; `vol_argc_booted`). Refused, and so not booted
+  (implementation-defined forms, 5.1.2.2.1p1, outside the supported
+  domain): any other type, among them `const char **argv`,
   `char *const *argv`, `unsigned char **argv` and `long argc`
-  (`const_argv_not_booted`, `vol_argc_not_booted`, `long_argc_not_booted`;
-  at the frontend boundary `frontend_argv_forms`,
-  `frontend_argv_refused`).
+  (`const_argv_not_booted`, `long_argc_not_booted`; at the frontend
+  boundary `frontend_argv_forms`, `frontend_argv_refused`).
+* **`char *argv[static n]`** (a known imprecision). With `static`, 6.7.6.3p7
+  makes the call undefined unless `argv` points to an array of at least
+  `n` elements, so `int main(int argc, char *argv[static 3])` started
+  with one argument (`argc + 1 = 2` elements) is undefined. The frontend
+  drops the `static` minimum when it adjusts the parameter's type, so the
+  semantics cannot see it and boots such a `main` as `char **argv`: more
+  defined than C for those starts. The same holds of every function with
+  a `[static n]` parameter (*Known imprecisions*).
 * **`envp`.** A third parameter `char **envp` (J.5.1, a common
   extension) is refused (`envp_main_not_booted`): it does not fall out of
   the two-parameter form, since the environment strings would need a
@@ -2960,6 +2969,14 @@ checked for compatibility (*Type compatibility*).
   writes of all steps, while still evaluating the expressions in any
   order. It changes the existing rules, so it is a follow-up for all of
   them together.
+
+* **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
+  `T a[static n]` to `T *a` and keeps no record of the minimum, so a
+  call whose argument points to fewer than `n` elements is defined in
+  the semantics, where C makes it undefined; in particular `int
+  main(int argc, char *argv[static n])` with `argc + 1 < n` (*The
+  program's arguments*). TODO: the frontend to keep the minimum, or the
+  intake to refuse it.
 
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined

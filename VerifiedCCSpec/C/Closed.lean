@@ -93,10 +93,13 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   in memory (`ArgsMem`, at addresses the environment chooses), and the
   parameters of `main`, if any, are bound to `argc` and `argv`
   (`mainArgs`; automatic objects of `main`, freed when it returns, as
-  any function's). -/
+  any function's). A `volatile` parameter is initialised by a volatile
+  write, an event, before the body runs (`volEntry`, as for a call,
+  `CallStep.internalVol`). -/
   | boot {m args u d body m₁ argv a m₂ bs} : StartupOK L m → MainDef L m u d body → ArgsMem m args m₁ argv →
       BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs →
-      CStep L E (.start m args) none (.run (.stmt body.body (.endBlock bs .stop) a [] m₂) [])
+      CStep L E (.start m args) none
+        (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
   /-- The parameters of `main` cannot be placed once the arguments are
   in memory (explicit restriction, "object too large to place", as for a
   callback, `Step.callInUB`): undefined from startup. -/
