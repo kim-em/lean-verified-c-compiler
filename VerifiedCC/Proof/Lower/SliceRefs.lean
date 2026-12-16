@@ -101,7 +101,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .ptrDiff _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .logAnd a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .logOr a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
-  | .comma a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .comma a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .assign a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
@@ -113,7 +113,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .incDec _ _ a _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => list_rc args
+  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (list_rc args)
   | .vaArg _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -170,12 +170,12 @@ theorem steps_rc (loc : SrcPos) (steps : Array InitStep) :
 
 mutual
 theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtRefs st)
-  | _, .expr e => expr_rc e
+  | _, .expr e => RC.skip (expr_rc e)
   | loc, .init _ steps => steps_rc loc steps
   | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
-  | _, .ret (some e) => expr_rc e
+  | _, .ret (some e) => RC.skip (expr_rc e)
   | _, .ret none => RC.nil _
   | _, .null => RC.nil _
   | _, .doWhile b c => RC.app (stmt_rc _ b) (expr_rc c)
@@ -185,7 +185,7 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
       | some c => exact expr_rc c
       | none => exact RC.nil _
     · cases st with
-      | some e => exact expr_rc e
+      | some e => exact RC.skip (expr_rc e)
       | none => exact RC.nil _
   | _, .switch e b => RC.skipR (RC.app (expr_rc e) (stmt_rc _ b))
   | loc, .case _ _ s => stmt_rc loc s
