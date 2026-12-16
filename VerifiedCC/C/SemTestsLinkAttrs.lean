@@ -62,7 +62,8 @@ reject their mutations. The frontend-parsed tests are in
   `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
   `null_kind_refused`, `weak_static_refused`, `alias_string_refused`,
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
-  `env_alias_kept_refused`, `null_typed_refused`,
+  `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
+  `weak_scalar_cast_not_null`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
@@ -320,6 +321,18 @@ def sameCastAddrXs : Ast.Expr :=
 theorem weak_array_same_cast_null :
     isNullConst (mainBodyOf ((LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr sameCastAddrXs }]]).resolveWith
       (undefEnv "xs") noInl)) = true := by
+  decide
+
+/-- `*(int (*)[1])&w` for an undefined weak *scalar* `w`: not a weak
+array, so its decay is not made null (the indirection of the null
+address stays, and goes wrong). -/
+def castScalarW : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer addrW false false)
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+
+theorem weak_scalar_cast_not_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[wDecl] #[mainFd { mainRet0 with body := .expr castScalarW }]]).resolveWith
+      (undefEnv "w") noInl)) = false := by
   decide
 
 theorem weak_array_cast_null :
@@ -837,6 +850,13 @@ theorem inline_main_refused (c : Linked × CState) :
       (LOf [unitOf #[] #[{ sqInl with name := "main", symbol := "main", definition := .external }]]) c :=
   ⟨fun h => absurd h.2.1 (by decide), fun h => absurd h.2.1 (by decide)⟩
 
+/-- A function `entry` whose assembler name is `main`: the frontend keeps
+only it, dropping a `_Noreturn int main(void);` declaration's specifier,
+so the closed start refuses it. -/
+theorem main_asm_refused (c : Linked × CState) :
+    ¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ mainFd mainRet0 with name := "entry" }]]) c :=
+  fun h => absurd h.2.1 (by decide)
+
 /-- So does a `_Noreturn` `main` (C17 6.7.4p4). -/
 theorem noreturn_main_refused (c : Linked × CState) :
     ¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ mainFd mainRet0 with noreturn := true }]]) c :=
@@ -1077,7 +1097,8 @@ theorem section_names :
       sectionOK false false "" = false ∧ sectionOK false false ".data.rel.ro" = false ∧
       sectionOK false false ".data.rel.ro.local" = false ∧ sectionOK false true ".data.rel.ro" = true ∧
       sectionOK false false ".data.relx" = true ∧ sectionOK false false ".data.rel.ro.localfoo" = false ∧
-      sectionOK false true ".data.rel.ro.localfoo" = true := by
+      sectionOK false true ".data.rel.ro.localfoo" = true ∧ sectionOK true false ".text.foo bar" = false ∧
+      sectionOK false false ".data.x-y" = false := by
   decide
 
 /-- An object in `.init_array` is refused. -/

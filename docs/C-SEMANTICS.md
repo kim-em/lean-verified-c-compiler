@@ -4686,6 +4686,11 @@ resolution drops them.
   * for either, a name of letters, digits and underscores (a user
     section).
 
+  Every name is made of letters, digits, underscores and dots only:
+  GCC writes it unquoted in a `.section` directive, and GNU `as`
+  rejects `.text.foo bar` (`section_names`; **model restriction**:
+  names with other characters that `as` would accept are refused too).
+
   `.data.rel.ro` is made read-only after relocation (RELRO), so a
   modifiable object there would fault on a write that C allows. The
   rest is refused (`.init_array` and `.ctors`, whose function
@@ -4755,7 +4760,8 @@ restriction**). The
   does not say a call through a pointer cannot use it, but GCC inlines
   only calls it can see as calls of `f`). The address `&f`, or a call
   through a pointer, is the external definition's: the inline
-  definition provides no function of its own.
+  definition provides no function of its own (`frontend_inline_copy`:
+  with every call position choosing the copy, `&sq` is still `sq`).
 
 **Model choice**: the choice is made per call position, not per
 evaluation. 6.7.4p7 allows a different choice at each evaluation of a
@@ -4849,7 +4855,11 @@ A unit declaring the external `main` `inline` or `_Noreturn` has no closed start
 of `main`"; `Linked.noInlineMain` in `closedInitA`;
 `inline_main_refused`, `noreturn_main_refused`; a `static inline`
 helper whose assembler name is `main` is another symbol,
-`static_main_helper_allowed`). The frontend records
+`static_main_helper_allowed`). So does an external `main` whose C name
+is not `main` (`int entry(void) __asm__("main")`, `main_asm_refused`):
+the frontend merges a `_Noreturn int main(void);` declaration into that
+entry and drops the specifier, so the check could miss it (**model
+restriction**: such an entry point is refused even without one). The frontend records
 GNU's `noreturn` attribute as `_Noreturn`, so it is refused on `main`
 too. This
 covers an inline-only `main`, which would leave startup to another
@@ -4870,9 +4880,11 @@ An external function declared `inline` without a definition in its unit
 violates 6.7.4p7, which the frontend diagnoses except in a system
 header. There, as GCC does, it is an ordinary declaration: a call of it
 calls the external definition (**extension**, GCC's behaviour; no rule
-of `ResolveOK` looks at `isInline` on a declaration). So is one with an assembler name
-(`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
-`inline_asm_refused`): the frontend keys a call by symbol, so a direct
+of `ResolveOK` looks at `isInline` on a declaration).
+
+An inline-only *definition* with an assembler name, on the other hand, is
+refused (`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
+`inline_asm_refused`; an ordinary declaration with one is not): the frontend keys a call by symbol, so a direct
 call of another declaration of that symbol would look like a call of
 the inline definition. That check sees only the merged entry: the pinned
 frontend merges `int g(void) __asm__("f");` into a later inline-only

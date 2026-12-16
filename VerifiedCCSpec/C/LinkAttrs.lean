@@ -145,7 +145,7 @@ mutual
 that is its address (`nullAddr`), as in `*&xs` or
 `*(volatile int (*)[])&xs`. -/
 def nullArr (r : RefMap) : Ast.Expr → Bool
-  | .mk (.var (.global s)) _ _ _ => r.null s
+  | .mk (.var (.global s)) (.mk (.array _ _) _ _) _ _ => r.null s
   | .mk (.deref p _) _ _ _ => nullAddr r p
   | _ => false
 
@@ -457,16 +457,20 @@ for a function, `.text` or `.text.*`; for an object, `.data` or
 make read-only after relocation, `PT_GNU_RELRO`), and for a `const`
 object also those and `.rodata` or `.rodata.*`; for
 either, a name made of letters, digits and underscores (a user section).
-Others (`.init_array`, `.ctors`, `.bss` with nonzero data, `.tdata`, ...)
-are interpreted by the linker or the runtime, and refused. -/
+Every name is made of letters, digits, underscores and dots only (GCC
+writes it unquoted in a `.section` directive, which GNU `as` rejects
+with, say, a space in it). Others (`.init_array`, `.ctors`, `.bss` with
+nonzero data, `.tdata`, ...) are interpreted by the linker or the
+runtime, and refused. -/
 def sectionOK (fn isConst : Bool) (n : String) : Bool :=
   let pre (p : String) : Bool := n.toList == p.toList || (p ++ ".").toList.isPrefixOf n.toList
   -- GNU ld's RELRO input sections: `.data.rel.ro`, `.data.rel.ro.*` and
   -- `.data.rel.ro.local*`, all of which this prefix covers.
   let relro : Bool := ".data.rel.ro".toList.isPrefixOf n.toList
-  (!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
+  (n.toList.all fun c => c.isAlphanum || c == '_' || c == '.') &&
+  ((!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
   (if fn then pre ".text"
-   else (pre ".data" && !relro) || (isConst && (pre ".rodata" || relro)))
+   else (pre ".data" && !relro) || (isConst && (pre ".rodata" || relro))))
 
 /-- An object of type `t` that GCC places in read-only data: `const`
 and not `volatile`. -/
@@ -753,7 +757,7 @@ specifier on `main` in a hosted environment. An inline-only `main` would
 also leave startup to another unit's `main`. -/
 def Linked.noInlineMain (L : Linked) : Bool :=
   L.units.all fun P => P.functions.toList.all fun f =>
-    !(f.symbol == "main" && f.linkage == .external && (f.isInline || f.noreturn))
+    !(f.symbol == "main" && f.linkage == .external && (f.isInline || f.noreturn || f.name != "main"))
 
 /-- The initial states of the whole program: those of a resolution,
 when the environment does not override `main` (a foreign `main`

@@ -216,6 +216,11 @@ theorem frontend_inline_copy : True := by
     let L' := (linked [a, b]).resolveWith LinkEnv.plain mixed
     check "first copy, second external" (refsIn L' 0 "use" == ["sq@inline", "sq"])
     check "external in unit 1" ((L'.funDefs ⟨none, "sq"⟩).map (·.1) == [1])
+    -- The address `&sq`, called through, is the external definition's:
+    -- only the direct call uses the copy.
+    let a ← parseOk "inline int sq(int x) { return x * x; } int use(void) { int (*p)(int) = &sq; return sq(3) + p(4); }"
+    let L' := (linked [a, b]).resolveWith LinkEnv.plain allInl
+    check "address external, call copy" (refsIn L' 0 "use" == ["sq", "sq@inline"])
   trivial
 
 /-- A weak block-scope `static` is accepted and recorded as a weak
