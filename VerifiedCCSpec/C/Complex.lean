@@ -138,7 +138,7 @@ def cplxTruth : Val → Option Bool
   | .c64 a b => some (X86Float.C.Double.ne a 0 || X86Float.C.Double.ne b 0)
   | _ => none
 
-/-- Equality of complex values of format `f` (C11 6.5.9p3, p4, G.5.2):
+/-- Equality of complex values of format `f` (C11 6.5.9p4):
 both parts equal (`fltCmp`: a NaN part is unequal to everything, `-0.0 ==
 +0.0`). -/
 def cplxEq (f : FFmt) (x y : Val) : Option Bool :=

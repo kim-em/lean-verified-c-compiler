@@ -327,7 +327,7 @@ theorem truth_values (m : Mem) :
       truth m (.c32 nz32 0) = some false := by
   simp only [truth]; decide +kernel
 
-/-- Equality is of both parts (6.5.9p3, G.5.2): `-0 + 0i == 0 - 0i`, `1 +
+/-- Equality is of both parts (6.5.9p4): `-0 + 0i == 0 - 0i`, `1 +
 2i != 1 + 1i`, and a NaN part is unequal to itself. -/
 theorem eq_values :
     cplxEq .f64 (.c64 nz64 z64) (.c64 z64 nz64) = some true ∧
@@ -478,9 +478,9 @@ def cObj (size : Nat) : Mem := mem1 (blk0 size 8 (.object true) .unit none false
 the one at offset 0. -/
 theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
     Red X (.op (.complexPart true zLv) dblTy [.loc (.blk 0 0) []]) (cObj 16)
-      (.loc (.blk 0 8) []) ((cObj 16).commitAdd (.blk 0 0) 8) ∧
+      (.loc (.blk 0 8) []) ((cObj 16).commitAdd (.blk 0 0) 16) ∧
       Red X (.op (.complexPart false zLv) dblTy [.loc (.blk 0 0) []]) (cObj 16)
-        (.loc (.blk 0 0) []) (cObj 16) := by
+        (.loc (.blk 0 0) []) ((cObj 16).commitAdd (.blk 0 0) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
@@ -770,6 +770,103 @@ theorem vol_cplx_outside (p : Ptr) (fp : Footprint) :
   refine ⟨fun h => h.2.2 rfl, fun h => ?_, ⟨rfl, rfl, fun h => h⟩⟩
   exact absurd h.2.1 (by decide)
 
+/-! ### Unsequenced accesses of a complex object and its parts -/
+
+/-- An unsequenced read of a whole `double _Complex` (16 bytes) and a
+write of its real part (8 bytes at its start), as in `z + (__real__ z =
+3.0)`, conflict (C11 6.5p2: the part is a location of the object), and
+so do a write of the whole and a read of the imaginary part; the two
+parts do not conflict with each other. -/
+theorem part_conflicts :
+    Conflict [⟨false, 0, 0, 16, false⟩] [⟨true, 0, 0, 8, false⟩] ∧
+      Conflict [⟨true, 0, 0, 16, false⟩] [⟨false, 0, 8, 8, false⟩] ∧
+      ¬ Conflict [⟨true, 0, 0, 8, false⟩] [⟨true, 0, 8, 8, false⟩] := by
+  refine ⟨⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩, ?_⟩
+  rintro ⟨x, hx, y, hy, hs, -⟩
+  simp only [List.mem_singleton] at hx hy; subst hx; subst hy
+  exact absurd hs (by unfold Touch.Same; decide)
+
+/-- So `z + (__real__ z = 3.0)` has no step: the sum's operands
+conflict. -/
+theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.arith .add .complexDouble a b false) cdTy
+      [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | carith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- **Model choice:** accesses of overlapping union members are to the
+same location: a write of a `long` member (8 bytes) and an unsequenced
+read of the second `int` of an `int[2]` member over it (4 bytes at
+offset 4) conflict. -/
+theorem union_overlap_conflicts :
+    Conflict [⟨true, 0, 0, 8, false⟩] [⟨false, 0, 4, 4, false⟩] :=
+  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩
+
+/-- A memory of two adjacent live objects, block 0 of 16 bytes and block
+1 of 16, and an ambiguous pointer `amb 0 1 0` (one past block 0, or the
+start of block 1) whose choice is not made yet. -/
+def ambMem : Mem :=
+  { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 16 8 (.object true) .unit none false) else none,
+    next := 2, clock := 1 }
+
+/-- `__real__ *p` with `p` ambiguous commits it to the object after it,
+the only one that holds a whole `double _Complex` from `p`: later
+arithmetic on `&__real__ *p` cannot pick the object before it. -/
+theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' : Mem)
+    (h : Red X (.op (.complexPart false zLv) dblTy [.loc (.amb 0 1 0) []]) ambMem r m') :
+    m'.ambChoice 0 = some true := by
+  cases h with
+  | complexPartLoc _ _ hsz =>
+    rw [hX] at hsz
+    have e : scalarSize T zLv.ty.ty = some 16 := rfl
+    rw [e] at hsz; cases hsz
+    simp [Mem.commitAdd, Mem.commit, ambMem]
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- Invalid volatile accesses of a complex object stay undefined
+(`RedUB.volCplxLoad`, `volCplxStore`, through `Step.exprUBSome`): a
+read of `*(volatile double _Complex *)0`, and a store of `1 + 2i` to it,
+which no load or store can make (C11 6.5.3.2p4). A valid one has no
+event yet and is outside the domain (`vol_cplx_outside`). -/
+theorem vol_cplx_null_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : Ast.Expr) :
+    Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+      [.loc (.addr 0) []]) c k a stk m) none .wrong ∧
+      Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
+        [.loc (.addr 0) [], .val (.c64 one64 two64) []]) c k a stk m) none .wrong := by
+  have hc : IsCplx L.target (ex (.var (.local "z")) vcdTy).ty.ty := by rw [hT]; exact rfl
+  have hacc : accessOf L.target (ex (.var (.local "z")) vcdTy).ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
+    .exprUBSome (r' := .hole []) .here (.volCplxStore rfl hc hacc .refl ?_)⟩
+  · rintro ⟨_, _, _, _, ⟨hr, _, _⟩⟩; cases hr
+  · rintro ⟨_, _, _, _, ⟨hr, _, _, _⟩, _⟩; cases hr
+
+/-- A complex argument, parameter or result is passed as any scalar is:
+it is passable (`Passable`, which calls and returns require, unless
+indeterminate), and its bytes, stored by the parameter's initialisation
+or a store (`Mem.encode`), read back as the same value through the
+decoding rule (`Decode.cplx`), a NaN part's sign and payload included. -/
+theorem cplx_round_trip (m : Mem) :
+    Passable m (.c64 one64 0xFFF8000000000001) ∧
+      Mem.encode (.cplx .f64) (.c64 one64 0xFFF8000000000001) =
+        some ((bytesOfInt 8 one64.toNat ++ bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat).map .int) ∧
+      Mem.Decode m (.cplx .f64)
+        ((bytesOfInt 8 one64.toNat ++ bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat).map .int) m
+        (.c64 one64 0xFFF8000000000001) := by
+  refine ⟨by simp [Passable, Val.Indet], rfl, ?_⟩
+  have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat) =
+      .c64 one64 0xFFF8000000000001 := by decide
+  have hx : ∀ (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
+    intro ns
+    induction ns with
+    | nil => exact .nil
+    | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
+  rw [← hv]
+  exact .cplx (hx _) rfl
+
 /-- The calls and returns that pass a complex value to or from the
 environment are outside the domain, as a floating one's are
 (`isFltTy`; docs/C-SEMANTICS.md, *Complex types*). -/
@@ -802,7 +899,7 @@ theorem initZeroVol_cplx_none (L : Linked) (E : EnvSpec) (log : List Event) (hT 
     have e : ∀ (i : Nat) (path : Array SubobjectStep), [InitStep.zero #[]][i]? = some (InitStep.zero path) → path = #[] := by
       intro i path h; rcases i with _ | i <;> simp_all
     cases e _ _ hs
-    simp only [subobject, Array.toList_empty, Option.some.injEq, Prod.mk.injEq] at hsub
+    simp only [subobject, Option.some.injEq, Prod.mk.injEq] at hsub
     obtain ⟨-, rfl⟩ := hsub
     exact hc (by rw [hT]; exact rfl)
   | _ => first | contradiction | simp_all

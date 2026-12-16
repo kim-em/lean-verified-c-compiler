@@ -68,16 +68,19 @@ abbrev Footprint := List Touch
 sequenced before what follows. -/
 def Footprint.settle (fp : Footprint) : Footprint := fp.map fun t => { t with settled := true }
 
-/-- Two accesses are to the same scalar object (C11 6.5p2): the same
-bytes of the same object, accessed with the same size, or one of them a
-byte access (through a character type, 6.5p7, or `_Bool`) to a byte of
-the scalar the other accesses: `(x = 1) + (*(unsigned char *)&x = 2)`
-modifies the representation of `x` twice, unsequenced. Accesses to
-different bytes, and to distinct elements of an array, which do not
-overlap, are to different objects. -/
+/-- Two accesses are to the same memory location for C11 6.5p2: their
+bytes overlap in the same object. So a byte access (through a character
+type, 6.5p7, or `_Bool`) to a byte of a scalar is to that scalar: `(x =
+1) + (*(unsigned char *)&x = 2)` modifies the representation of `x`
+twice, unsequenced; and an access of a whole complex object is to each
+of its parts: `z + (__real__ z = 3.0)` (6.2.5p13). **Model choice:**
+accesses of overlapping union members are to the same location too,
+whatever their types (`u.l = 1` unsequenced with a read of `u.i[1]`, for
+an `int i[2]` over a `long l`), as the byte rule already makes them for
+a character member. Accesses to different bytes, and to distinct
+elements of an array, which do not overlap, are to different objects. -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
-    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
+  x.blk = y.blk ∧ x.off < y.off + y.size ∧ y.off < x.off + x.size
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside
@@ -531,15 +534,18 @@ format has no rule). -/
       cplxConst f re im = some v → Red X (.src (.mk (.complexConst re im) ty cat loc)) m (.val v []) m
   /-- `__real__ e` and `__imag__ e` of a complex lvalue (GNU C; lean-c-frontend
   `docs/AST.md`, *Parts*): the part's object, the real part at offset 0
-  and the imaginary part after it (C11 6.2.5p13: a complex object is an
-  array of two elements of the real type). As for a member (`Red.member`),
-  the part is found by pointer arithmetic within the object, and `e` must
-  designate a whole complex object (`Mem.PtrAdd` by its size): undefined
-  otherwise. Whether the part may be accessed is decided by the access. -/
+  and the imaginary part after it (C11 6.2.5p13: a complex type has the
+  representation and alignment of an array of two elements of the real
+  type). As for a member (`Red.member`), the part is found by pointer
+  arithmetic within the object, and `e` must designate a whole complex
+  object (`Mem.PtrAdd` by its size): undefined otherwise. That check
+  commits an ambiguous `p` (one past one object and the start of
+  another) to the object after it, for either part (`commitAdd` by the
+  size). Whether the part may be accessed is decided by the access. -/
   | complexPartLoc {imag e ty p fp m fk f sz q p'} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
       scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
       m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
-      Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p (if imag then f.bytes else 0))
+      Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
   /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/
   | complexPartVal {imag e ty v fp m r} : (if imag then cplxIm v else cplxRe v) = some r →
       Red X (.op (.complexPart imag e) ty [.val v fp]) m (.val r fp) m
@@ -559,7 +565,7 @@ format has no rule). -/
   /-- `-z` (C11 6.5.3.3p3, `cplxNeg`): both parts negated. -/
   | cneg {k e ty v fp m f r} : cplxArithOf X.L.target k = some f → f.partsOf v ≠ none → cplxNeg v = some r →
       Red X (.op (.unary .neg k e) ty [.val v fp]) m (.val r fp) m
-  /-- `z == w` and `z != w` (C11 6.5.9p3, G.5.2, `cplxEq`): equal when both
+  /-- `z == w` and `z != w` (C11 6.5.9p4, `cplxEq`): equal when both
   parts are. -/
   | cmpCplx {o k a b fe ty x y f₁ f₂ m f t} : (o = .eq ∨ o = .ne) → cmpCplxOf X.L.target k = some f →
       NoConflict [f₁, f₂] → cplxEq f x y = some t →
@@ -646,6 +652,24 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
+  -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
+  /-- A volatile access of a complex object has no event yet, so it is
+  outside the domain (`VolRedex`), except where the access itself is
+  undefined: a read that no load can make (a null, dangling, misaligned
+  or out-of-bounds designator, C11 6.5.3.2p4, 6.5.6p8), for some
+  placement (as `placed`). -/
+  | volCplxLoad {e cst fe ty p fp m m₁ c al} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
+      accessOf X.L.target e.ty = some (c, al) → Mem.RevealMore m m₁ →
+      (¬ ∃ b off m' v, m₁.Load c al p b off m' v) →
+      RedUB X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+  /-- ... and a store that no store can make (also to a read-only
+  object, 6.7.3p6), or whose operands conflict (6.5p2), as for
+  `Red.assign`. -/
+  | volCplxStore {l r ty p v f₁ f₂ m m₁ c al} : l.ty.quals.volatile = true → IsCplx X.L.target l.ty.ty →
+      accessOf X.L.target l.ty = some (c, al) → Mem.RevealMore m m₁ →
+      (¬ ∃ b off m', NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧
+        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩) →
+      RedUB X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

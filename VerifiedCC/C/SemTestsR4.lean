@@ -222,7 +222,7 @@ no call is made, so none can end the process normally (C11 6.5p2). -/
 theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event)
     (s' : State) (h : Step L2 E log (.expr confE c k actA stk m) l s') : s' = .wrong := by
   have hc : ExprConflict confE := ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩⟩
+    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], by unfold Touch.Same; decide, .inl rfl⟩⟩⟩
   cases h with
   | exprStep hn => exact absurd hc hn
   | call hn => exact absurd hc hn
@@ -236,8 +236,7 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
 /-- The write of `int x` and a write of one of its bytes are to the same
 scalar object (C11 6.5p2). -/
 theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 1, 1, false⟩] :=
-  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
-    .inl rfl⟩
+  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, .inl rfl⟩
 
 /-- Distinct elements of an array, and a byte of another element, are
 not. -/

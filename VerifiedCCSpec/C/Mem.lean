@@ -199,8 +199,9 @@ def fltOfBytes : FFmt → List (BitVec 8) → Val
   | .f32, bs => .f32 (BitVec.ofNat 32 (natOfBytes bs))
   | .f64, bs => .f64 (BitVec.ofNat 64 (natOfBytes bs))
 
-/-- A complex value from its little-endian bytes (C11 6.2.5p13: an array
-of two elements of the real type, the real part first): the two bit
+/-- A complex value from its little-endian bytes (C11 6.2.5p13: the
+representation of an array of two elements of the real type, the real
+part first): the two bit
 patterns, unchanged. -/
 def cplxOfBytes : FFmt → List (BitVec 8) → Val
   | .f32, bs => .c32 (BitVec.ofNat 32 (natOfBytes (bs.take 4))) (BitVec.ofNat 32 (natOfBytes (bs.drop 4)))

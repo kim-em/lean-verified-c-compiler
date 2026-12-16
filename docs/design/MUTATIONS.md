@@ -2687,7 +2687,14 @@ of `muldiv` reaches that recovery), `cx-arith-parts` names
 `cx-part-whole` checks an offset of 0 instead of dropping the premise
 (which left a variable of the rule unused), and `cx-carith-kind` keeps
 the format complex (with any format, `Red.carith` applied to integer
-kinds and broke `SemTests`).
+kinds and broke `SemTests`). The four after Codex round 1 on PR #167
+(`cx-volub-load`, `cx-volub-store`, `cx-part-commit`, `cx-same-overlap`)
+cover the undefined invalid volatile accesses, the commit of an
+ambiguous pointer by `__real__`, and `Touch.Same` as byte overlap; all
+killed in their named tests. That change of `Touch.Same` also retargeted
+`c-r4-char-alias` (now: a byte access must start where the other does)
+and `c-r4-char-alias-span` (now: any two accesses to one block), both
+rerun and killed in their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2752,6 +2759,10 @@ kinds and broke `SemTests`).
 | `cx-vol-redex` | C/Step | VolRedex: a volatile complex read is a volatile access (so undefined, having no event) | C/SemTestsComplex `vol_cplx_outside` | not measured |
 | `cx-initvolub` | C/Step | Step.initVolUB: the initialisation of a volatile complex object is undefined | C/SemTestsComplex `initVol_cplx_not_ub` | not measured |
 | `cx-initzerovol` | C/Step | Step.initZeroVol: the implicit zero of a volatile complex object is a volatile write | C/SemTestsComplex `initZeroVol_cplx_none` | not measured |
+| `cx-volub-load` | C/Expr | RedUB.volCplxLoad: an invalid volatile complex read is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
+| `cx-volub-store` | C/Expr | RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
+| `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
+| `cx-same-overlap` | C/Expr | Touch.Same: only accesses of the same bytes and size are to the same location (a part is not its complex object's) | C/SemTestsComplex `part_conflicts` | not measured |
 | `cx-fltty` | C/Float | isFltTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `isFltTy_complex` | not measured |
 
 ## The CFrontend repin (lean-c-frontend's current AST)

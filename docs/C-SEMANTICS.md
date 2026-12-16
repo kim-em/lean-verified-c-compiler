@@ -998,9 +998,10 @@ with a test that checks the two paths' macros together
 
 ## Complex types (`Complex.lean`, milestone 4)
 
-`float _Complex` and `double _Complex` (C17 6.2.5p11) are each an array
-of two elements of the corresponding real type, the real part first
-(6.2.5p13): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
+`float _Complex` and `double _Complex` (C17 6.2.5p11) have the
+representation and alignment of an array of two elements of the
+corresponding real type, the real part first (6.2.5p13; they are not
+array types): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
 `Target.complexLayout`; `layout`). A value is its two parts' bit patterns
 (`Val.c32`, `Val.c64`), each a value of the real type's format
 (*Floating point*); a load reads the bytes as the two patterns, real
@@ -1012,7 +1013,10 @@ The operations follow Annex G as GCC applies it by default (`-O0`, no
 `-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), as
 lean-c-frontend's `docs/AST.md` (*Complex arithmetic*) and `docs/INTERP.md`
 (*Complex multiplication and division*, the agreed profile entry,
-lean-c-frontend issue #11) describe them. The semantics does not claim
+lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
+x86-64 (the frontend's tests); older GCCs differ: GCC 11's libgcc divides
+`double _Complex` without the scaling, so `(DBL_MAX + DBL_MAX i)/(DBL_MAX
++ DBL_MAX i)` is `NaN + 0i` there and `1 + 0i` here. The semantics does not claim
 Annex G conformance (docs/PROFILE.md); like the floats' operations, its
 results are those of a GCC-compiled program in the profile's dialect.
 
@@ -1028,8 +1032,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   whole complex object (`Mem.PtrAdd` by its size, within the object):
   `__real__ *p` with `p` pointing to an 8-byte object is undefined, as
   `(*p)` designates no `double _Complex` (6.5.3.2p4, 6.5.6p8;
-  `complexPart_small_ub`). The frontend gives `__real__` and `__imag__`
-  of a real operand as the operand itself and as `0` (no `complexPart`).
+  `complexPart_small_ub`). An ambiguous `p` (one past one object and the
+  start of another) is committed to the object after it, the one that
+  holds the whole complex object (`complexPart_amb_commits`). The
+  frontend gives `__real__ e` of a real operand as `e` itself, and
+  `__imag__ e` as `(void)e, 0` (a comma expression: `e` is still
+  evaluated, so `__imag__ f()` calls `f`), with no `complexPart`.
 * **`__builtin_complex(x, y)`** (GCC's manual, *Other Builtins*): the
   complex value with parts `x` and `y`, of one real type, without
   arithmetic (`Red.builtinComplex`, `builtinComplex_pair`). Its operands
@@ -1102,7 +1110,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   (`differential`).
 * **Unary minus** (6.5.3.3p3): both parts' signs flipped, NaNs included
   (`cplxNeg`, `Red.cneg`): `-(0 + 0i)` is `-0 - 0i` (`neg`, `cneg_zero`).
-* **Equality** (6.5.9p3, G.5.2; `Red.cmpCplx`, `cplxEq`): two complex
+* **Equality** (6.5.9p4; `Red.cmpCplx`, `cplxEq`): two complex
   values are equal when both parts are (a NaN part is unequal to
   everything, `-0 == +0`; `eq_values`, `cmpCplx_nan`, `cmpCplx_zero`); a
   real operand is converted to the complex type first (`usualArith`,
@@ -1112,7 +1120,8 @@ results are those of a GCC-compiled program in the profile's dialect.
   nonzero (a NaN part is nonzero, `-0` is zero; `truth`, `cplxTruth`,
   `truth_values`), so `!z`, `if (z)`, `z && w` take it.
 * **Calls within the units**: a complex parameter is bound and a complex
-  value returned as any scalar is (`bind_complex_param`).
+  value passed and returned as any scalar is (`bind_complex_param`;
+  its bytes read back as the value, `cplx_round_trip`).
 * **Static initialisers**: the frontend gives a complex object's
   initialiser as its two parts' items, real first (`frontend_static`,
   `init_complex_bytes`).
@@ -1135,7 +1144,13 @@ defined:
 * volatile accesses of a complex object, and the initialisation of a
   volatile one (implicit zeros included): they have no event yet
   (`VolRedex`, `Step.initVolUB`, `Step.initZeroVol`;
-  `vol_cplx_outside`, `initVol_cplx_not_ub`, `initZeroVol_cplx_none`);
+  `vol_cplx_outside`, `initVol_cplx_not_ub`, `initZeroVol_cplx_none`).
+  An access that would be undefined without the volatile qualifier
+  stays undefined: a read that no load can make, or a store that no
+  store can make or whose operands conflict, for some placement
+  (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
+  `*(volatile double _Complex *)0`, `vol_cplx_null_ub`), and an
+  initialisation that cannot be stored (`Step.initUB`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`).
 
@@ -1214,17 +1229,21 @@ the right operand; `compound_read_conflict_ub`). The footprints of a callee are 
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
-"The same scalar object" (`Touch.Same`): the same bytes of the same
-object accessed with the same size, or a byte access (through a
-character type, which 6.5p7 permits, or `_Bool`) to one of the bytes of
-the scalar the other access covers: it reads or modifies the
-representation of that scalar, so `(x = 1) + (*(unsigned char *)&x = 2)`
-is undefined (`char_alias_conflicts`; PR 10's fourth review). Accesses
-that do not overlap, such as distinct elements of an array, or a byte of
-one element and another element, are to different objects
-(`elements_independent`). Overlapping accesses of different sizes wider
-than a byte (an `int` and a `short` inside it) are not in conflict, which
-is more defined than a byte-overlap reading.
+"The same scalar object" (`Touch.Same`): accesses whose bytes overlap in
+the same object. A byte access (through a character type, which 6.5p7
+permits, or `_Bool`) to one of the bytes of a scalar reads or modifies
+the representation of that scalar, so `(x = 1) + (*(unsigned char *)&x
+= 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review); an
+access of a whole complex object is an access of each of its parts, so
+`z + (__real__ z = 3.0)` is undefined (`SemTestsComplex.part_conflicts`,
+`carith_part_conflict_ub`). **Model choice:** accesses of overlapping
+union members of any sizes are to the same location too (`u.l = 1`
+unsequenced with a read of `u.i[1]`, for an `int i[2]` over a `long l`;
+`union_overlap_conflicts`), as for a character member; this is the
+conflict notion the concurrency model needs. Accesses that do not
+overlap, such as distinct elements of an array, or a byte of one element
+and another element, or the two parts of a complex object, are to
+different objects (`elements_independent`).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -2682,6 +2701,17 @@ checked for compatibility (*Type compatibility*).
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
 
+* A member access does not resolve an ambiguous base pointer when the
+  member is at offset 0 (`Red.member` commits by the member's offset,
+  `commitAdd p mb.offset`). Given `struct s { int x; int y; } a, b;`
+  placed adjacently, with `p` both one past `a` and the start of `b`
+  (`Ptr.amb`), `p->x` checks that a whole `struct s` fits from `p`,
+  which holds only for `b`, but `&p->x` stays ambiguous: `&p->x - 1`
+  may still pick `a`'s end, although `p` designates `b` (C17 6.5.2.3p4).
+  The fix is for `Red.member` to commit by the structure's size, as
+  `Red.complexPartLoc` does, with the compiler's lowering committing
+  the same way (the lowered member access is a `ptrAdd` by the offset,
+  which commits nothing at offset 0).
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

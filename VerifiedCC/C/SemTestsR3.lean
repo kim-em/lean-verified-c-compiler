@@ -123,7 +123,7 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
     Step L2 E log (.expr (.op plusNode intTy [.seqd commaNode intTy [wI] (.src callE),
       .seqd commaNode intTy [wI] (.src callE)]) c k actA stk m) none .wrong :=
   .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩
+    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], by unfold Touch.Same; decide, .inl rfl⟩⟩
 
 /-! ### Observable operations before a call diverges -/
 
