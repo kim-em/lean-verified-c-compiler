@@ -730,6 +730,26 @@ These are new cases plus one changed parameter type, so the
 statement-deps goldens change. The commit is marked TRUSTED and explains
 this.
 
+**Status (floats PR 2, the ABI at the target).** Landed:
+- `AbiVal.sse`, `AbiSlot`, `argVals`/`retVal` over the `%xmm` registers,
+  `AbiSig.fitsRegs` in `extOf`, both boundary steps and `Boundary`;
+- `abiSlot` for the interface;
+- the TRUST.md premises of section 3;
+- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
+
+Deferred:
+- to the C side's PR: the C semantics' `ToAbi`/`OfAbi` cases. Until
+  then no successful transfer of the C semantics encodes or decodes a
+  floating value as an `AbiVal.sse` (a rejected environment event,
+  `Step.envBad`, and the event of a callback `Step.callInFltUB` makes
+  undefined, whose floating arguments `ArgsReadable` does not decode,
+  may carry one);
+- to the compiler's ABI PR, which first passes a floating value:
+  `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
+  link check's per-class bound, and emission's per-class caps. The
+  intake refuses floating point, so these see INTEGER-only signatures,
+  for which a count and the slots agree.
+
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →
 List CType → CallLayout`. It already handles every scalar:
@@ -846,13 +866,18 @@ operation and the conversion back in one step must not hide an
 undefined choice. In `int i = 1; i += sNaN;` the permitted results of
 `1.0 + sNaN` include `1.0`, which converts back, and NaNs, whose
 conversion back is undefined (4p2 with 6.3.1.4p1, section 5). As for
-placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*), a new
-case `RedUB.compoundFloat` makes the step undefined when **some**
-permitted result of the operation has no `fromCompute` result.
-`Red.compound` fires only when every permitted result converts back,
-and then may pick any of them. `incDec` gets the same case. Lowering may
-then take any choice. Checked in implementation (a semantics test of
-the example, and a mutation block).
+placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*),
+`RedUB.fcompoundBack` makes the redex undefined when **some** permitted
+result of the operation has no `fromCompute` result. `Red.fcompound`
+still steps with a result that converts back, and `Step.exprUBSome`
+adds an alternative step to `.wrong` beside those normal steps; it does
+not remove them. Because some source execution goes wrong there, the
+refinement guarantee may be relaxed after that trace prefix, and
+lowering may take any choice (implemented with the
+semantics of floating compound assignment: `fcompound_snan_ub`, the
+mutations `fc-back-ub` and `fc-back-slice`). A floating `++`/`--`
+computes in its operand's own type, with no conversion back, so it needs
+no such case.
 
 Note the distinction: the lvalue's *designation* (its address) is not
 ordered before or after the call; only its *read* is. And the rule

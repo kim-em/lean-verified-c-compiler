@@ -175,6 +175,7 @@ theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
     | mk hr _ _ =>
       cases hr with
       | blk => exact hcl (by unfold WriteClash Touch.Same; decide)
+  | fincDec _ _ hf => simp [arithFltOf] at hf
 
 def ptrTy : QualType := .mk (.pointer intTy) {} none
 

@@ -816,7 +816,7 @@ theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm
   have hf : fltFmt T .float = some .f32 := rfl
   have hz : zLv.ty.ty = .complex .double := rfl
   simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, cmpCplxOf, cmpFltOf, cmpIsInt, hd, hf,
-    IsCplx, cplxFmt, hz]
+    IsCplx, cplxFmt, hz, FltCompoundInSlice]
 
 /-- The operands of a part and of `__builtin_complex` are evaluated first
 (`Plug` unfolds them). -/

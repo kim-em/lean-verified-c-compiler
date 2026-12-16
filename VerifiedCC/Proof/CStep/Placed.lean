@@ -703,7 +703,7 @@ result `m₁`, `x`, which has no completion, so the redex has no step. -/
 theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hnc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
     · rintro ⟨r', m', hred⟩
@@ -712,6 +712,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, _, _, _, _, _, hc₁, ha, hi, hc₂, hs, hwc⟩
+      | fcompound _ _ _ _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
@@ -725,7 +726,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
     · rintro ⟨r', m', hred⟩
@@ -734,6 +735,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, _, _, _, _, hl₁, hc₁, ha, rfl, hi, hs, hwc⟩
+      | fincDec _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} hw hpos hv hacc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)

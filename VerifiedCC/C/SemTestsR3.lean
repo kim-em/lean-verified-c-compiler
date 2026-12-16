@@ -395,7 +395,7 @@ theorem compound_placement_ub :
     RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
     ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
-    ⟨by simp [RExpr.done], rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ ?_
+    ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *
     · simp [fragMem, h0, hne] at hb
@@ -431,5 +431,6 @@ theorem compound_placement_ub :
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)
+    | fcompound _ _ _ _ _ _ ha => cases ha
 
 end VerifiedCC.C.SemTestsR3

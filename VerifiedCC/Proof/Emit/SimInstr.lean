@@ -87,7 +87,7 @@ theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVe
     {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) : FrameOK E a := by
   cases h <;> assumption
 
-theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Nat)
+theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Open.AbiSlot)
     (ctl : List Open.Ctl) : Open.bound I (.ext g sv ra w :: ctl) = sv.rsp.toNat + 8 := rfl
 
 mutual

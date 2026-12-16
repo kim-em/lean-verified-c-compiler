@@ -180,6 +180,7 @@ theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩
   intro h
   cases h with
   | compound hv => revert hv; decide
+  | fcompound hv => revert hv; decide
 
 /-! ### `Step.volRMW`: the events pending, in order, recorded in order -/
 
@@ -365,7 +366,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   cases h with
   | exprStep _ hp hr =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hr
-    exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
+    all_goals exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
   | exprUB hp hin =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd hin.2.1 (by decide)
@@ -381,6 +382,9 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
       · exact absurd hin.2.1 (by decide)
       · simp [RedInSlice] at hin
       · simp [RedInSlice] at hin
+    | fcompoundBack _ hv =>
+      rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+      exact absurd hv (by decide)
   | exprConflictUB hp hk =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk

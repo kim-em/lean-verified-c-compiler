@@ -242,7 +242,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl <;> rfl
       · subst hT
-        refine ⟨hv, by rw [hacc]; rfl, ?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩
+        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
       · rintro ⟨r', m', hr⟩
         cases hr with
@@ -251,6 +251,9 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
           rw [hacc] at hacc'; cases hacc'
           obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
           exact hnc hnc'
+        | fcompound _ _ _ _ _ hf =>
+          have hk := kindR_arith hty.kind
+          cases k <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
 /-- **A `set` of the stages continues them.** -/
 theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} {i : Instr} {m'' : C.Mem}
