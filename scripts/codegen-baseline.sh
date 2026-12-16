@@ -140,7 +140,14 @@ runner=
 launching=
 pending=
 cancel() {
-  if [ -n "$runner" ]; then kill -TERM "$runner" 2> /dev/null || true; wait "$runner" 2> /dev/null || true
+  if [ -n "$runner" ]; then
+    # Signalled only while bash still lists it as a running job: once
+    # bash has reaped it (it may exit just as the signal arrives), its
+    # PID could be another process's.
+    local live
+    live=$(jobs -rp)
+    case $'\n'"$live"$'\n' in *$'\n'"$runner"$'\n'*) kill -TERM "$runner" 2> /dev/null || true ;; esac
+    wait "$runner" 2> /dev/null || true
   elif [ -n "$launching" ]; then pending=$1; return 0
   fi
   exit "$1"

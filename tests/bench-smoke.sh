@@ -453,12 +453,17 @@ if [ -x "$cc" ]; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
   # codegen-baseline's classification against the real driver's wording
-  # and time report: one compiled, one outside the slice (the first
-  # intake rejection fixture), one with a missing include.
+  # and time report: one compiled, one outside the slice (seven
+  # parameters, [bounds.params]), one with a missing include.
   rc_=$t/codegen-real; mkdir -p "$rc_/tests"
   echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
-  cp "$(ls tests/intake/reject/*.c | head -n 1)" "$rc_/tests/rej.c"
+  printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a + h; }\nint main(void) { return 0; }\n' > "$rc_/tests/rej.c"
   printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
+  # The fixture's rejection is the one meant (the script keeps no
+  # diagnostics for a rejected row, so the compiler is asked directly).
+  rejok=1
+  if ! (cd "$rc_/tests" && "$root/.lake/build/bin/lean-cc" -c rej.c -o "$rc_/rej.o") 2> "$rc_/rej.err" \
+    && grep -q '^rej.c:.*\[bounds\.params\]$' "$rc_/rej.err"; then rejok=0; fi
   # A header found through a CPATH relative to where the script starts.
   mkdir -p "$rc_/inc"; echo 'int seven(void) { return 7; }' > "$rc_/inc/cpath-only.h"
   printf '#include "cpath-only.h"\nint main(void) { return seven(); }\n' > "$rc_/tests/hdr.c"
@@ -496,13 +501,13 @@ if [ -x "$cc" ]; then
   [ $rcb -eq 1 ] && grep -q $'^tests/lo.c\tfailed' "$rc2/t.tsv" \
     && pass "codegen-baseline with lean-cc: an empty CPATH adds no directory" \
     || fail "codegen-baseline with lean-cc and an empty CPATH (rc=$rcb)"
-  [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
+  [ $rc -eq 1 ] && [ $rejok -eq 0 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"

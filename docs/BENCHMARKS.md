@@ -415,8 +415,10 @@ driver reports as *outside the slice*: counting it as a failure is this
 benchmark's choice, so that a corpus file at the size limit is looked
 at, not filed with the slice's refusals); not
 `[decl.array-size-overflow]`, an array
-bound whose constant expression overflows, C17 6.6p4, which is a
-rejection): the frontend's
+bound whose constant expression has no valid value (it overflows, C17
+6.6p4, or its evaluation is undefined, as for `(-1) << 1`, 6.5.7p4),
+which is a rejection: the bound is not an integer constant expression,
+whatever the size limits): the frontend's
 or the target's own limit. C17 5.2.4.1 asks only that an implementation
 translate and execute one program reaching all its minima (the
 65 535-byte object minimum for hosted implementations only); it sets no
