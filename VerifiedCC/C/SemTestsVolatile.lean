@@ -100,7 +100,7 @@ reads 7, the event has the address 20 (the block's 16 plus the offset
 theorem vol_read_stored_value :
     VolStep L vload (mem 8 seven) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, .plain⟩]) (mem 8 seven) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
 
 /-- **A volatile read has no other value:** every read of `v` holding 7
 yields 7 (the environment does not choose it). -/
@@ -166,7 +166,7 @@ theorem vol_read_ptr_provenance :
     ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, .plain⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide)))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp [WriteClash])
     (.known rfl rfl rfl) (.ptr (show memP.LivePtr (.blk 1 0) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl), ?_⟩
   refine ⟨_, _, .mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
   simp only [Mem.locOf, placed (b := 1) rfl rfl hc]
@@ -193,7 +193,7 @@ theorem vol_read_double :
       (mem 8 nanD) (.f64 nanPat) := by
     rw [hb, ← hv]; exact .flt (exposeInts _ nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (reveal16 (off := 0)) (.f64 rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
 
 /-! #### Volatile pointer accesses do not expose
 
@@ -309,7 +309,7 @@ theorem memP_private : Private memP := by
 leaves nothing exposed or shared. -/
 theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L pload memP ev r' m') : Private m' := by
   cases h with
-  | load _ hacc hl hr hv =>
+  | load _ hacc hl _ hr hv =>
     cases hacc
     exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
 
@@ -450,7 +450,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
     simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (.known rfl rfl rfl) (.int rfl)⟩
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
 
 /-- **Another has none:** block 1 at `0x1002`, whose low byte is 2, a
 non-value representation of `_Bool`. -/
@@ -1035,7 +1035,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
     .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) .here
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl))),
+        (.mk (.blk rfl rfl rfl (by decide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp [WriteClash])),
     .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl rfl (by decide) ?al4) rfl rfl)
       (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, ?disj, pl2, ?c3, rfl⟩) (.int rfl),
     .initNil, .nullSeq⟩

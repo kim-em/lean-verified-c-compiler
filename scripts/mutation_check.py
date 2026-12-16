@@ -4456,8 +4456,8 @@ MUTATIONS += [
     dict(id="m4v-read-stored",
          what="VolStep.load: a volatile read's value is not tied to the value stored",
          file=C_STEP,
-         hunks=[("      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →",
-                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.Load c al p b off m₁ v') → m₁.Reveal b m₂ base →")],
+         hunks=[("      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →\n",
+                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.Load c al p b off m₁ v') →\n")],
          test=(VOL_TESTS, "vol_read_only_stored")),
     dict(id="m4v-read-silent",
          what="Red.load: a volatile lvalue is read silently, without its event",
@@ -7498,7 +7498,7 @@ MUTATIONS += [
     dict(id="cx-volub-load",
          what="RedUB.volCplxLoad: an invalid volatile complex read is not undefined (stuck)",
          file=C_EXPR,
-         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet) →\n", "      False →\n")],
+         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧\n        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, touchKind c e⟩) →\n", "      False →\n")],
          test=(C_TESTS_CX, "vol_cplx_null_ub")),
     dict(id="cx-volub-store",
          what="RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck)",
@@ -7576,7 +7576,7 @@ MUTATIONS += [
     dict(id="cx-volub-indet",
          what="RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck)",
          file=C_EXPR,
-         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet) →\n", "      (¬ ∃ b off m' v, m₁.Load c al p b off m' v) →\n")],
+         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧\n", "      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧\n")],
          test=(C_TESTS_CX, "vol_cplx_indet_ub")),
     dict(id="cx-volub-indet-store",
          what="RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck)",
@@ -7593,10 +7593,16 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("      scalarAlign X.L.target e.ty.ty = some al → m.Aligned (m.norm p) al →\n", "      scalarAlign X.L.target e.ty.ty = some al → True →\n")],
          test=(C_TESTS_CX, "complexPart_misaligned_ub")),
+    dict(id="cx-volload-clash",
+         what="RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined",
+         file=C_EXPR,
+         hunks=[("v ∧ ¬ v.Indet ∧\n        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, touchKind c e⟩) →\n",
+                 "v ∧ ¬ v.Indet) →\n")],
+         test=(C_TESTS_CX, "vol_cplx_load_clash_ub")),
     dict(id="cx-volub-valid",
          what="RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too",
          file=C_EXPR,
-         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet) →\n", "      True →\n")],
+         hunks=[("      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧\n        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, touchKind c e⟩) →\n", "      True →\n")],
          test=(C_TESTS_CX, "vol_cplx_valid_stuck")),
     dict(id="cx-fltty",
          what="noAbiTy: a complex type is not outside the domain at the environment boundary",
@@ -8272,6 +8278,29 @@ MUTATIONS += [
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, .plain⟩], f₂] →\n"
                  "      m.Load c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
+]
+
+# A load against an unsettled write in its designator (C17 6.5p2;
+# docs/C-SEMANTICS.md, *Unsequenced accesses*): one mutation per load rule.
+C_TESTS_LC = "VerifiedCC/C/SemTestsLoadClash.lean"
+MUTATIONS += [
+    dict(id="lc-load-clash",
+         what="Red.load: the read is not checked against side effects in the designator (a[a[0]++] is defined)",
+         file=C_EXPR,
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, touchKind c e⟩ →\n",
+                 "      m.Load c al p b off m' v → True →\n")],
+         test=(C_TESTS_LC, "load_clash_ub")),
+    dict(id="lc-nullptr-load-clash",
+         what="Red.loadNullptr: the read is not checked against side effects in the designator",
+         file=C_EXPR,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, .plain⟩ →\n", "      True →\n")],
+         test=(C_TESTS_LC, "nullptr_load_clash_ub")),
+    dict(id="lc-vol-load-clash",
+         what="VolStep.load: the read is not checked against side effects in the designator",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, touchKind c e⟩ → m₁.Reveal b m₂ base →\n",
+                 "      True → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_LC, "vol_load_clash_ub")),
 ]
 
 # Bit-fields in the C semantics (docs/C-SEMANTICS.md, *Bit-fields*;

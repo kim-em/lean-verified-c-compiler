@@ -2883,6 +2883,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
+| `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |
 | `cx-volub-valid` | C/Expr | RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too | C/SemTestsComplex `vol_cplx_valid_stuck` | not measured |
 | `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(|c|, |d|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-tiny` | C/Complex | cdiv64: small operands are scaled up without a dividend part below DBL_MIN | C/SemTestsComplex `gcc_boundaries` | not measured |
@@ -3482,6 +3483,23 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+
+## Loads against pending writes, C semantics
+
+One mutation per load rule given the check of its read against the
+unsettled writes in its designator's footprint (docs/C-SEMANTICS.md,
+*Unsequenced accesses*; `WriteClash`, C17 6.5p2), each killed by a
+definitions-only test of `VerifiedCC/C/SemTestsLoadClash.lean`. Each was
+run once and is killed in its named test. Splitting `VerifiedCCSpec/C/Step.lean`'s
+`VolStep.load` premises re-anchored `m4v-read-stored` (Codex round 1
+on PR #197); it was run again and is killed by `vol_read_only_stored`.
+The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-load-clash` | C/Expr | Red.load: the read not checked against the designator's side effects (`a[a[0]++]` defined) | C/SemTestsLoadClash `load_clash_ub` | not measured |
+| `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
+| `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |
 
 ## Bit-fields in the C semantics
 

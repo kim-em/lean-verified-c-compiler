@@ -1107,10 +1107,27 @@ theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.
       | cplx _ hi =>
         rw [show (Chunk.cplx FFmt.f64).size = 16 from rfl] at hi
         simp [Mem.getBytes, List.range_succ_eq_map, Mem.intBytes, Mem.intByte, blk0] at hi
-      | indet => exact hni (by simp [Val.Indet, Chunk.isByte, Chunk.size, FFmt.bytes])
+      | indet => exact hni.1 (by simp [Val.Indet, Chunk.isByte, Chunk.size, FFmt.bytes])
     · cases hb
   · rintro ⟨_, _, _, h, -⟩
     exact h trivial
+
+/-- A volatile read of a complex object whose designator's evaluation
+has an unsettled write of it (C17 6.5p2, as for `Red.load`) is
+undefined (`RedUB.volCplxLoad`), though the object is valid. -/
+theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
+    RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false) cdTy
+      [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, .whole⟩]]) (cObj 16) := by
+  have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
+  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  refine .volCplxLoad rfl hc hacc .refl ?_
+  rintro ⟨b, off, m', v, hl, -, hnc⟩
+  cases hl with
+  | mk hr _ _ =>
+    cases hr with
+    | blk _ =>
+      rw [hacc] at *
+      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- Revealing addresses in a one-block memory only fixes that block's
 address. -/
@@ -1207,7 +1224,8 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | volCplxLoad _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
-        exact hno ⟨0, 0, (cplx_access_one o).1⟩
+        obtain ⟨m', v, hl, hni⟩ := (cplx_access_one o).1
+        exact hno ⟨0, 0, m', v, hl, hni, fun ⟨_, h, _⟩ => by cases h⟩
     | kid hi hp => exact kid _ _ _ _ (sub1 _ (mem hi)) hp
   · cases hp with
     | here => exact nc _ sub1
@@ -1264,7 +1282,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
     | vol _ hp hv =>
       cases hp with
-      | here => cases hv with | load _ _ _ _ hab => exact hva _ _ _ _ hab
+      | here => cases hv with | load _ _ _ _ _ hab => exact hva _ _ _ _ hab
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
     | call _ hcs =>
       have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
@@ -1328,7 +1346,7 @@ theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
       (.val v [⟨false, 0, 0, 16, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   obtain ⟨m', v, hl, -⟩ := (cplx_access_one none).1
-  exact ⟨v, m', .load rfl ha hl⟩
+  exact ⟨v, m', .load rfl ha hl (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A read of `__real__ z` records an access of a part (`part`), which
 conflicts with an access of the whole object (`part_conflicts`) and not
@@ -1347,7 +1365,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     induction l with
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
-  exact ⟨_, _, .load rfl ha (.mk hres rfl (.flt (hx (List.range 8)) rfl))⟩
+  exact ⟨_, _, .load rfl ha (.mk hres rfl (.flt (hx (List.range 8)) rfl)) (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A store to a whole `double _Complex` records a write of the whole
 object, and a store to `__real__ z` a write of a part: the footprints
