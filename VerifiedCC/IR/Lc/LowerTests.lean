@@ -163,7 +163,8 @@ def shapes : Lc.Stmt → List String
 /-- An expression with its temporaries (`t0`, `t1`, …; `k` a constant). -/
 def eNum {t : Sty} : Expr t → String
   | .temp x => s!"t{x.idx}"
-  | .const _ | .fconst _ => "k"
+  | .const _ => "k"
+  | .fconst b => s!"f{b.toNat}"
   | .itof a => s!"itof({eNum a})"
   | .ftoi a => s!"ftoi({eNum a})"
   | _ => "e"
@@ -174,7 +175,9 @@ def flow : Lc.Stmt → List String
   | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
   | .instr (.load x _ _) => [s!"t{x.idx} := load"]
   | .instr (.store _ v _) => [s!"store {eNum v}"]
-  | .instr (.farith x _ a b) => [s!"t{x.idx} := farith {eNum a} {eNum b}"]
+  | .instr (.farith x op a b) =>
+    let o := match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
+    [s!"t{x.idx} := farith {o} {eNum a} {eNum b}"]
   | .instr (.fconv x a) => [s!"t{x.idx} := fconv {eNum a}"]
   | .instr (.call (some ⟨_, x⟩) (.direct g) _ _) => [s!"t{x.idx} := call {g.name}"]
   | .ret (some ⟨_, e⟩) => [s!"ret {eNum e}"]
@@ -1511,7 +1514,7 @@ right operand first and the result back to the object's type; postfix
 narrowed, and the narrowed value both stored and the result
 (C17 6.3.1.8, 6.5.16.2p3). -/
 #guard bodyFlowF "float f(float x, double y) { return x += y; }" "f" =
-  ["t0 := load", "t1 := load", "t2 := fconv t1", "t3 := farith t2 t0", "t4 := fconv t3", "store t4", "ret t4"]
+  ["t0 := load", "t1 := load", "t2 := fconv t1", "t3 := farith add t2 t0", "t4 := fconv t3", "store t4", "ret t4"]
 
 /- The controlling expression of each loop is `ftruth` of a floating
 operand (`loopTest`). -/
@@ -1533,13 +1536,25 @@ the least binary32 subnormal. -/
 #guard (globalInitF "double g = -0.0;" "g").map (·.toList) = some [.float64 0x8000000000000000]
 #guard (globalInitF "float g = 0x1p-149f;" "g").map (·.toList) = some [.float32 0x00000001]
 
-/- Postfix `++` returns the value loaded, prefix `++` the sum stored
+/- A floating condition choosing between a `float` and a `double` call:
+`ftruth` of the condition, each call in its own arm, the `float` one
+widened to the result's `double` (C17 6.5.15p3, p5). -/
+#guard bodyShapesF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
+  ["ite ftruth(t)", "set t", "set t"]
+#guard bodyTagsF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "call g/0", "fconv", "set", "else",
+   "call h/0", "set", "fi", "ret value", "end"]
+
+/- Postfix `++` returns the value loaded, prefix `++` the sum stored, of
+`1.0` in the object's format (`--` subtracts it)
 (C17 6.5.2.4p2, 6.5.3.1p2); `x += g()` loads `x` after the call, as the
 integer compound assignment does (the call may store to `x`). -/
-#guard bodyFlowF "double f(double d) { return d++; }" "f" = ["t0 := load", "t1 := farith t0 k", "store t1", "ret t0"]
-#guard bodyFlowF "double f(double d) { return ++d; }" "f" = ["t0 := load", "t1 := farith t0 k", "store t1", "ret t1"]
+#guard bodyFlowF "double f(double d) { return d++; }" "f" = ["t0 := load", "t1 := farith add t0 f4607182418800017408", "store t1", "ret t0"]
+#guard bodyFlowF "float f(float d) { return d--; }" "f" =
+  ["t0 := load", "t1 := farith sub t0 f1065353216", "store t1", "ret t0"]
+#guard bodyFlowF "double f(double d) { return ++d; }" "f" = ["t0 := load", "t1 := farith add t0 f4607182418800017408", "store t1", "ret t1"]
 #guard bodyFlowF "double x; double g(void) { x = 2.0; return 1.0; } double f(void) { x += g(); return x; }" "f" =
-  ["t0 := call g", "t1 := load", "t2 := fconv t1", "t3 := farith t2 t0", "t4 := fconv t3", "store t4", "t5 := load",
+  ["t0 := call g", "t1 := load", "t2 := fconv t1", "t3 := farith add t2 t0", "t4 := fconv t3", "store t4", "t5 := load",
    "ret t5"]
 #guard bodyTagsF "int f(int i) { i *= 2.5; return i; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",

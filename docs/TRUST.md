@@ -263,7 +263,9 @@ admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
 the `false` instances: the pin lives in the two definitions
 `Slice.check := checkAt false` and `Typed.check := checkAt false`, which
 are what to read to know whether floats are in the accepted language
-(they are not). Both flip to `true` when floats join it. They are not
+(they are not: no object of a floating type and no floating value; a
+structure or union with a floating member is admitted as storage, as
+before, since nothing reads that member). Both flip to `true` when floats join it. They are not
 redundant: flipping `Typed.check` alone leaves every floating unit
 refused by `Slice.check`, but flipping `Slice.check` alone admits
 floating objects that no typing fact sees, such as an unused

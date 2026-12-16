@@ -3606,4 +3606,23 @@ gave `fl3b-fenv-words` a new hunk; both run once and killed.
 |---|---|---|---|---|
 | `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the separators between the words are not skipped, so runs of spaces pass | tests/lean/IntakeTests `fenv_pragma_words` | |
 | `fl3b-fenv-whole` | Frontend/Slice | isFenvAccess: a second word that only begins with `FENV_ACCESS` is taken for it | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-vt-ff` | Frontend/Slice | pragmaSep: a vertical tab or form feed between the words is no separator (C17 6.4p3) | tests/lean/IntakeTests `fenv_pragma_words` | |
+
+Codex's fourth review added `fl3b-fenv-vt-ff`, and found that the flag
+had left 30 older mutations of `Slice.lean` and `Typed.lean` without a
+unique hunk. Their hunks now name the flag-aware text, and the `false`
+arm where the arms are split, so each still mutates the language the
+compiler accepts: `typed1-void-cond`, `typed1-null-void`,
+`typed1-funtype-proto`, `typed1-used-decl-slice`, `m4a-data-16`,
+`m4a-const-range`, `m4-func-jumps`, `m4-dowhile-scalar`,
+`m4-dowhile-body`, `m4-slice1-dowhile-cond`, `m4-slice1-for-step`,
+`m4s-r2-init-dest`, `m4b-compound-bool`, `m4b-incdec-bool`,
+`m4b-typed-tobool`, `m4-slice1-switch-body`, `m4-typed1-switch-int`,
+`m4-typed1-switch-body`, `m4-typed1-label-body`, `m4-bi-slice1-args`,
+`wt-slice1-discarded-stmt`, `wt-slice1-discarded-for`,
+`wt-slice1-discarded-comma`, `m4-ovf-typed-mul-untyped`,
+`m4s-rb-comp-do`, `m4s-rb-comp-for`, `m4s-rb69-comp-switch`,
+`m4s-rb69-comp-case`, `m4s-rb69-comp-switch-ctl` and
+`m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
+(`-j 8`): all 33 killed in their named tests.
 | `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |

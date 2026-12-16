@@ -1748,9 +1748,11 @@ def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) :
 /-- The target the slice is compiled for, by the frontend's name. -/
 def targetName : String := "x86_64-linux"
 
-/-- The separators of a pragma's words as the frontend reads them
-(`Pragma.words`): white space and `(`. -/
-def pragmaSep (c : Char) : Bool := c.isWhitespace || c == '('
+/-- The separators of a pragma's words: white space and `(`, as the
+frontend reads them (`Pragma.words`), and the vertical tab and form feed,
+which C17 6.4p3 also counts as white space between preprocessing tokens
+(but `Char.isWhitespace` does not). -/
+def pragmaSep (c : Char) : Bool := c.isWhitespace || c == '(' || c == '\x0B' || c == '\x0C'
 
 /-- The characters after the leading separators. -/
 def dropSeps : List Char → List Char

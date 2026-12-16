@@ -150,8 +150,11 @@ parameter or result, a floating value (its constant, operation, load or
 store). What needs only a layout lowers without it: `sizeof (double)`
 (an integer constant), the slot of a `double` local, and a global, from
 its flattened initial bytes (`global`), so `Lower.unit` alone lowers a
-`double` global. `lower` refuses every floating object and value,
-through the intake (`Slice.check`, `Typed.check`). The flag is the lowering's own,
+`double` global. `lower` refuses, through the intake (`Slice.check`,
+`Typed.check`), every object of a floating type and every floating
+value; a structure or union with a floating member is in the slice as
+storage (its members are not read or written as values, and it is not
+copied: `struct S { double x; } g;` lowers). The flag is the lowering's own,
 until the compiler compiles floating code (it goes with 3b-2 or with
 selection's step). -/
 def styOf? (T : Target) (c : CType) : (floats : Bool := false) → Option Sty

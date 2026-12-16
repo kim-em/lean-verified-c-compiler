@@ -988,9 +988,11 @@ theorem fenv_pragma_floats_rejected :
   decide +kernel
 
 /-- The pragma is recognised by its words, as the frontend reads them
-(`Pragma.words`): any white space between them. -/
+(`Pragma.words`, and the vertical tab and form feed of C17 6.4p3): any white
+space between them, and the second word whole. -/
 theorem fenv_pragma_words :
-    (isFenvAccess "STDC\tFENV_ACCESS ON", isFenvAccess "  STDC   FENV_ACCESS ON", isFenvAccess "STDC FENV_ACCESS",
-      isFenvAccess "STDC FP_CONTRACT ON", isFenvAccess "STDCFENV_ACCESS ON", isFenvAccess "STDC FENV_ACCESSORY ON") =
-      (true, true, true, false, false, false) := by
+    ["STDC\tFENV_ACCESS ON", "  STDC   FENV_ACCESS ON", "STDC FENV_ACCESS", "STDC FP_CONTRACT ON",
+      "STDCFENV_ACCESS ON", "STDC FENV_ACCESSORY ON", "STDC\x0BFENV_ACCESS ON",
+      "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
+      [true, true, true, false, false, false, true, true] := by
   decide +kernel
