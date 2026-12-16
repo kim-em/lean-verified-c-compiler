@@ -2006,7 +2006,8 @@ theorem script_format : True := by
 among them (`scanTools`); the linker's own sysroot, the last forwarded
 `--sysroot=DIR`, the only spelling GNU ld honours (`linkSysroot`); and
 whether ld is given a script of the link's own or `-nostdlib`, after
-which it does not search its default directories (`ownLinkScript`). -/
+which it does not search its default directories (`ownLinkScript`; not
+`-dT`, which `ldUnmodelled` refuses: Codex round 4). -/
 theorem scan_options : True := by
   run_tac (expectEq ((ok ["m.o", "-B/b", "-fuse-ld=bfd", "--sysroot=/s", "-o", "a"]).map UnitRecord.scanTools)
     (some #["-B/b", "-fuse-ld=bfd", "--sysroot=/s"]))
@@ -2017,7 +2018,7 @@ theorem scan_options : True := by
     fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/a")))
   run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
       ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
-    [some true, some true, some true, some true, some true, some false, some false, some false])
+    [some true, some true, some true, some false, some true, some false, some false, some false])
   trivial
 
 /-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
@@ -2164,34 +2165,53 @@ theorem prescan_reads : True := by
   trivial
 
 /-- What the pre-scan refuses rather than models, for a link with
-records (Codex rounds 2 and 3 on PR #128): the linker's `-Y` path, and a
-sysroot spelled otherwise than `--sysroot=DIR` (`ldUnmodelled`); a `-T`
-script with `INSERT` (`scriptInserts`, of the scripts `linkScripts`
-finds); a `-fuse-ld=X` for which gcc names a linker other than `ld.X`
-(`linkerSelectionProblem`: GCC 11's `-fuse-ld=lld`); a `-B` prefix with
-a `real-ld` (`realLdIn`, of the prefixes `bPrefixes` finds). -/
+records (Codex rounds 2 to 4 on PR #128): the linker's `-Y` path, a
+sysroot spelled otherwise than `--sysroot=DIR` and a default script of
+the link's own, `-dT` (`ldUnmodelled`); a `-T` script with `INSERT AFTER`
+or `INCLUDE`, or not a file as named, which ld would look for in the
+`-L` directories (`scriptWhy`, of the scripts `linkScripts` finds; an
+`INSERT` that is a file name is not the command); a `-fuse-ld=X` for
+which gcc names a linker other than `ld.X` (`linkerSelectionProblem`:
+GCC 11's `-fuse-ld=lld`); an executable `real-ld` or `collect-ld` where
+collect2 looks for its linker (`linkerOverride`; a non-executable one
+is not run, and gcc's `programs:` prefixes include `-B`'s and
+`COMPILER_PATH`'s: `linkerPrefixes`). -/
 def refusalCases : IO (List Bool) := do
   let un (ws : List String) : Option Bool :=
     (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map fun o => (UnitRecord.ldUnmodelled (ldArgs o.items)).isSome
   let d ← scratchDir "reallD"
   let real ← try
-      IO.FS.createDirAll (d ++ "/b"); IO.FS.createDirAll (d ++ "/c"); IO.FS.writeFile (d ++ "/b/real-ld") ""
-      pure [(← UnitRecord.realLdIn [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
-        (← UnitRecord.realLdIn [d ++ "/b"]) == some (d ++ "/b/real-ld"),
-        (← UnitRecord.realLdIn [d ++ "/c/"]) == none]
+      for s in ["b", "c", "e", "s"] do IO.FS.createDirAll (d ++ "/" ++ s)
+      IO.FS.writeFile (d ++ "/b/real-ld") ""; IO.FS.writeFile (d ++ "/c/real-ld") ""
+      IO.FS.writeFile (d ++ "/e/collect-ld") ""
+      for f in ["/b/real-ld", "/e/collect-ld"] do
+        discard <| IO.Process.output { cmd := "chmod", args := #["+x", d ++ f] }
+      let w := fun (n t : String) => IO.FS.writeFile (d ++ "/s/" ++ n) t
+      w "plain.ld" "SECTIONS { .text : { *(.text) } }\n"; w "ins.ld" "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;\n"
+      w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
+      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
+      let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
+      pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/b"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/e/"]) == some (d ++ "/e/collect-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/c/", d ++ "/s/"]) == none,
+        progs.contains (d ++ "/c/"),
+        !(← sw "plain.ld"), !(← sw "file.ld"), ← sw "ins.ld", ← sw "inc.ld", ← sw "missing.ld", ← sw ""]
     finally IO.FS.removeDirAll d
   return [un ["-Wl,-Y,/y"] == some true, un ["-Wl,--sysroot,/o"] == some true, un ["-Wl,-sysroot=/p"] == some true,
+      un ["-Wl,-dT,/d.ld"] == some true, un ["-Wl,--default-script=/d.ld"] == some true,
       un ["-Wl,--sysroot=/a"] == some false, un [] == some false,
       UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;",
+      UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT BEFORE .data;",
       !UnitRecord.scriptInserts "SECTIONS { .text : { *(.text) } } /* INSERT AFTER .text */",
       !UnitRecord.scriptInserts "INPUT ( \"INSERT\" )",
+      !UnitRecord.scriptInserts "INPUT ( INSERT )",
       (ok ["m.o", "-T", "a.ld", "-Wl,-T,b.ld", "-Wl,--script=c.ld", "-o", "x"]).map (UnitRecord.linkScripts ·.items) ==
         some ["a.ld", "b.ld", "c.ld"],
       (UnitRecord.linkerSelectionProblem (some "lld") "ld").isSome,
       (UnitRecord.linkerSelectionProblem (some "bfd") "/b/ld.bfd").isNone,
-      (UnitRecord.linkerSelectionProblem none "ld").isNone,
-      UnitRecord.bPrefixes #["-B/x/", "-B", "/y", "--sysroot=/s"] == ["/x/", "/y"]] ++ real
+      (UnitRecord.linkerSelectionProblem none "ld").isNone] ++ real
 
 theorem prescan_refusals : True := by
-  run_tac do expectEq (← refusalCases) (List.replicate 16 true)
+  run_tac do expectEq (← refusalCases) (List.replicate 27 true)
   trivial

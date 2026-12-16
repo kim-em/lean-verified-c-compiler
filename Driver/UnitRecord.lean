@@ -412,9 +412,24 @@ def scriptFormatsCompat (fs : List (List String)) (littleEndian : Bool) : Option
 
 /-- Whether a linker script has an `INSERT` command (`scriptTokens`):
 given with `-T`, it augments ld's default script instead of replacing
-it, which the scan does not model (Codex round 3 on PR #128). -/
+it, which the scan does not model (Codex round 3 on PR #128). The
+command is `INSERT AFTER` or `INSERT BEFORE`; an `INSERT` otherwise is a
+file name, as in `INPUT(INSERT)` (Codex round 4 on PR #128). -/
 def scriptInserts (t : String) : Bool :=
-  (scriptTokens t).any (· == ("INSERT", false))
+  let ts := scriptTokens t
+  (ts.zip (ts.drop 1)).any fun (a, b) =>
+    a == ("INSERT", false) && (b == ("AFTER", false) || b == ("BEFORE", false))
+
+/-- Why a linker script given with `-T` (its text `t`, named `s`) is one
+the scan does not model: it has `INSERT` (`scriptInserts`), or an
+`INCLUDE`, whose script the scan does not follow (Codex round 4 on PR
+#128). -/
+def scriptUnmodelled (s t : String) : Option String :=
+  if scriptInserts t then
+    some s!"the linker script '{s}' has INSERT, so it augments ld's default script, which the scan does not model with it"
+  else if (scriptTokens t).any (· == ("INCLUDE", false)) then
+    some s!"the linker script '{s}' has INCLUDE, whose script the scan does not follow"
+  else none
 
 /-- Whether ld can link the file at `path` into an x86-64 link, as it
 decides for a `-l` candidate, which it skips when it cannot (PR 61's
@@ -575,25 +590,46 @@ def linkerSelectionProblem (fuseLd : Option String) (prog : String) : Option Str
     if (System.FilePath.mk prog).fileName == some s!"ld.{x}" then none
     else some s!"with -fuse-ld={x}, gcc names its linker '{prog}', not ld.{x}, so which linker the link runs, and where it searches for -l, is not known"
 
-/-- The `-B` prefixes among the tools' options (`-Bdir` or `-B dir`). -/
-def bPrefixes (tools : Array String) : List String := Id.run do
-  let mut out : List String := []
-  let mut pending := false
-  for a in tools do
-    if pending then out := out ++ [a]; pending := false
-    else if a == "-B" then pending := true
-    else if a.startsWith "-B" then out := out ++ [dropS a 2]
-  return out
+/-- Why the linker script `s` given with `-T` makes the link's search for
+`-l` one the scan does not model, read through `rd`: it is not a file as
+named, so that ld looks for it in the `-L` directories, which is not
+modelled (Codex round 4 on PR #128), it is not text, or its text is one
+the scan does not model (`scriptUnmodelled`). -/
+def scriptWhy (rd : Reader) (s : String) : IO (Option String) := do
+  if !(← System.FilePath.pathExists s) || (← System.FilePath.isDir s) then
+    return some s!"the linker script '{s}' is not a file as named, and ld's search for it through the -L directories is not modelled"
+  let text ← try pure (String.fromUTF8? (← rd s)) catch _ => pure none
+  match text with
+  | some x => return scriptUnmodelled s x
+  | none => return some s!"the linker script '{s}' cannot be read as text"
 
-/-- A `-B` prefix (`bPrefixes`) that holds a `real-ld`, which collect2
-runs in preference to the `ld` that `gcc -print-prog-name=ld` names
-(Codex round 3 on PR #128): which linker the link runs is then not
-known, so the scan refuses rather than guess. -/
-def realLdIn (prefixes : List String) : IO (Option String) := do
-  for p in prefixes do
-    for f in [p ++ "real-ld", (System.FilePath.mk p / "real-ld").toString] do
-      if (← System.FilePath.pathExists f) && !(← System.FilePath.isDir f) then return some f
-  return none
+/-- The prefixes collect2 searches for the linker it runs: gcc's program
+prefixes (`gcc -print-search-dirs`, its `programs: =` line, with the
+user's `-B`, `--sysroot=` and `-fuse-ld=`, `tools`: the `-B` prefixes,
+`COMPILER_PATH`'s and gcc's own), then `PATH`'s directories (Codex round
+4 on PR #128). -/
+def linkerPrefixes (tools : Array String := #[]) : IO (List String) := do
+  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-print-search-dirs"], env := #[("LC_ALL", some "C")] }
+  let progs := if out.exitCode != 0 then [] else
+    match (out.stdout.splitOn "\n").find? (·.startsWith "programs: =") with
+    | some l => ((dropS l "programs: =".length).splitOn ":").filter (· != "")
+    | none => []
+  let path := ((← IO.getEnv "PATH").getD "").splitOn ":" |>.filter (· != "")
+  return progs ++ path
+
+/-- A `real-ld` or `collect-ld` under one of `prefixes`
+(`linkerPrefixes`) that collect2 can run (a regular file this process
+may execute), which it runs in preference to the `ld` that `gcc
+-print-prog-name=ld` names (Codex rounds 3 and 4 on PR #128): which
+linker the link runs is then not known, so the scan refuses rather than
+guess. A prefix is joined to the name as given (`-B/x/pre-`) and as a
+directory. -/
+def linkerOverride (prefixes : List String) : IO (Option String) := do
+  let r ← IO.Process.output { cmd := "sh", args := #["-c",
+    "for p; do for n in real-ld collect-ld; do for f in \"$p$n\" \"$p/$n\"; do " ++
+    "if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; done; done; exit 1",
+    "sh"] ++ prefixes.toArray }
+  return if r.exitCode == 0 && !r.stdout.isEmpty then some r.stdout else none
 
 /-- GNU ld's default search directories for this link (`ldSearchDirs`):
 from the default script of the linker gcc runs (`gcc -print-prog-name=ld`
@@ -603,13 +639,13 @@ in the C locale, against the sysroot the link gives ld: the linker's own
 `--sysroot=`, else the linker's default (`--print-sysroot`). None when
 that linker reports no default script (not GNU ld). The second
 component says why the linker gcc runs is not known
-(`linkerSelectionProblem`, `realLdIn`), when it is not: then no
+(`linkerSelectionProblem`, `linkerOverride`), when it is not: then no
 directory is given. -/
 def ldDefaultDirs (tools : Array String := #[]) (ldSysroot : Option String := none) :
     IO (List String × Option String) := do
   let env := #[("LC_ALL", some "C")]
-  if let some f ← realLdIn (bPrefixes tools) then
-    return ([], some s!"the -B prefix holds '{f}', which gcc's collect2 runs as the linker in preference to the ld it names, so where the link searches for -l is not known")
+  if let some f ← linkerOverride (← linkerPrefixes tools) then
+    return ([], some s!"'{f}' is a linker gcc's collect2 runs in preference to the ld gcc names, so where the link searches for -l is not known")
   let p ← IO.Process.output { cmd := "gcc", args := tools ++ #["-print-prog-name=ld"], env }
   if p.exitCode != 0 then return ([], none)
   let ld := p.stdout.trimAscii.toString
@@ -650,11 +686,12 @@ def findLib (rd : Reader) (dirs : List String) (static : Bool) (name : String) (
   return (none, none)
 
 /-- The linker's options after which it does not search its default
-script's directories: a script of the link's own (`-T`, `--script`, and
-`-dT`, `--default-script`, which replace the default script) and
-`-nostdlib` (Codex round 1 on PR #128). -/
+script's directories: a script of the link's own (`-T`, `--script`,
+which replaces the default script) and `-nostdlib` (Codex round 1 on PR
+#128). A default script of the link's own (`-dT`) is refused
+(`ldUnmodelled`). -/
 def ldScriptOptions : List String :=
-  ["-T", "--script", "-script", "-dT", "--dT", "--default-script", "-default-script", "-nostdlib", "--nostdlib"]
+  ["-T", "--script", "-script", "-nostdlib", "--nostdlib"]
 
 /-- The options of `o` that select the tools gcc runs, which the
 pre-scan's queries of gcc (`gccLibraryDirs`, `ldDefaultDirs`) are given:
@@ -678,10 +715,14 @@ matter the scan does not model, so that a link with records is refused
 rather than guessed at (Codex rounds 2 and 3 on PR #128): a `-Y` path
 (searched after the `-L` directories, before the default script's), or a
 sysroot spelled otherwise than `--sysroot=DIR` (which GNU ld does not
-honour as its sysroot). -/
+honour as its sysroot), or a default script of the link's own (`-dT`,
+with which ld still searches its built-in directories; Codex round 4 on
+PR #128). -/
 def ldUnmodelled (ld : List Arg) : Option String :=
   ld.findSome? fun a => match a.name? with
     | some "-Y" => some s!"the linker's '{" ".intercalate a.words}' (a path ld searches before its default directories) is not modelled"
+    | some "-dT" | some "--dT" | some "--default-script" | some "-default-script" =>
+      some s!"the linker's default script '{" ".intercalate a.words}' (with which ld's search for -l is not modelled)"
     | some "--sysroot" | some "-sysroot" =>
       match a.words with
       | [w] => if w.startsWith "--sysroot=" then none
@@ -699,7 +740,7 @@ def linkScripts (items : Array LinkItem) : List String :=
       | _ => none
 
 /-- Whether ld is given a linker script of the link's own (`-T`, the
-driver's or the linker's, `-dT`: `ldScriptOptions`), which replaces its
+driver's or the linker's: `ldScriptOptions`), which replaces its
 default script, whose directories it then does not search, or the
 linker's `-nostdlib`, which drops them too (Codex round 1 on PR #128). -/
 def ownLinkScript (items : Array LinkItem) : Bool :=
@@ -789,16 +830,12 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   -- What makes the search for `-l` one the scan does not model is
   -- refused, not guessed at (Codex rounds 2 and 3 on PR #128): a `-Y`, a
   -- sysroot spelled otherwise than `--sysroot=`, a linker gcc may run
-  -- other than the one it names, a `-T` script with `INSERT`.
+  -- other than the one it names, a `-T` script with `INSERT` or
+  -- `INCLUDE`, one ld finds through its search path (Codex round 4).
   if needLibs then
     unmodelled := unmodelled <|> ldUnmodelled ld <|> defaultsWhy
     for s in linkScripts o.items do
-      let text ← try pure (String.fromUTF8? (← rd s)) catch _ => pure none
-      match text with
-      | some x =>
-        if scriptInserts x then
-          unmodelled := unmodelled <|> some s!"the linker script '{s}' has INSERT, so it augments ld's default script, which the scan does not model with it"
-      | none => unmodelled := unmodelled <|> some s!"the linker script '{s}' cannot be read as text"
+      unmodelled := unmodelled <|> (← scriptWhy rd s)
   let mut static := static0 || hasDriverFlag o.items "-static"
   let mut saved : List Bool := []
   let mut out : List Found := []

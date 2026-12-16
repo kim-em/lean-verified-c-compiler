@@ -725,7 +725,7 @@ passes where they appear, after its own (PR 61's third review), then the
 `-B` and `-fuse-ld=`), read against the sysroot ld is given (the last
 `-Wl,--sysroot=DIR`, which overrides the driver's `--sysroot=`; Codex
 round 1 on PR #128) (`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`,
-say). A link with a linker script of its own (`-T`, `-Wl,-T`, `-Wl,-dT`)
+say). A link with a linker script of its own (`-T`, `-Wl,-T`)
 or the linker's `-Wl,-nostdlib` does not search the default script's
 directories; the scan searches the `-L` directories alone. A `-l` not
 found there refuses a link with records rather than guessing
@@ -735,14 +735,22 @@ does not model; under `-Wl,-nostdlib`, ld ignores the `SEARCH_DIR`s of
 every script, a `-T` one too, and searches the command line's
 directories alone (Codex round 2). What makes the search one the scan
 does not model is refused for a link with records, not guessed at (Codex
-rounds 2 and 3 on PR #128): the linker's `-Y` path; a sysroot forwarded
+rounds 2 to 4 on PR #128): the linker's `-Y` path; a sysroot forwarded
 in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
-`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot;
-`ldUnmodelled`); a `-T` script with `INSERT`, which augments the default
-script instead of replacing it (`scriptInserts`); a `-fuse-ld=X` for
+`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot); a
+default script of the link's own (`-Wl,-dT`, with which ld still
+searches its built-in directories; `ldUnmodelled`); a `-T` script with
+an `INSERT AFTER` or `INSERT BEFORE` command, which augments the default
+script instead of replacing it (`scriptInserts`; an `INSERT` that is a
+file name, `INPUT(INSERT)`, is not one), with an `INCLUDE`, which the
+scan does not follow, or that is not a file as named, which ld would
+look for in the `-L` directories (`scriptWhy`); a `-fuse-ld=X` for
 which gcc names a linker other than `ld.X` (GCC 11's `-fuse-ld=lld`,
-`linkerSelectionProblem`); a `-B` prefix holding a `real-ld`, which
-collect2 runs in preference (`realLdIn`). The search is in the
+`linkerSelectionProblem`); an executable `real-ld` or `collect-ld`
+where collect2 looks for its linker, which it runs in preference: gcc's
+program prefixes (`-B`, `COMPILER_PATH` and its own, as `gcc
+-print-search-dirs` gives them) and `PATH` (`linkerOverride`). The
+search is in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,
 then `-Bstatic` and `-Bdynamic` (and their other spellings) where they

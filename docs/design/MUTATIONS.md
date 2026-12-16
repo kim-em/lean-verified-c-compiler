@@ -2376,11 +2376,15 @@ issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
 `i85-script-x32` is replaced by `i128-script-known-only`. After
 Codex round 3 on PR #128, what the scan does not model is refused, not
 modelled (`ldUnmodelled`: `-Y`, a sysroot spelled otherwise than
-`--sysroot=`; `scriptInserts`; `linkerSelectionProblem`; `realLdIn`),
+`--sysroot=`; `scriptInserts`; `linkerSelectionProblem`; `linkerOverride`),
 with regression tests (`prescan_refusals`) and no mutations (driver
 code); `i128-script-el` went with the `-EL` model it mutated, and
 `i85-script-format-ignored`, `i128-ld-sysroot`, `i128-ld-sysroot-first`
 and `i128-script-known-only` were updated for the changed texts.
+Codex round 4 on PR #128 adds refusals of the same kind (`-dT`; a `-T`
+script with `INCLUDE`, or not a file as named: `scriptWhy`; an
+executable `collect-ld`, and `COMPILER_PATH`'s and `PATH`'s prefixes:
+`linkerPrefixes`), again with regression tests and no mutations.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
