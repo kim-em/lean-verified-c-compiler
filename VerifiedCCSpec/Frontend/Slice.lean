@@ -74,8 +74,8 @@ docs/design/SLICES.md).
   (stores and zero initialisation, of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
-  nor one whose value reads an object, which the frontend evaluates once
-  per element: see `checkReplicated`),
+  nor one whose value reads an object and is stored into two or more
+  elements, each store evaluating it again: see `checkReplicated`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -724,8 +724,23 @@ def ExprNode.readsNothing : ExprNode → Bool
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
     Expr.readsNothing a && Expr.readsNothing b
   | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
+  -- The byte swap and the bit counts compute on their operand alone.
+  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
+  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
   | _ => false
+
+def Expr.argsReadNothing : Array Expr → Bool
+  | ⟨es⟩ => Expr.listReadsNothing es
+
+def Expr.listReadsNothing : List Expr → Bool
+  | [] => true
+  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
 end
+
+/-- The first of two adjacent positions with the same offset. -/
+def adjacentOffset? : List SrcPos → Option SrcPos
+  | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)
+  | _ => none
 
 /-- The position of a value stored by two steps of one initialiser, when
 it reads an object or has a side effect (`Expr.readsNothing`): a GNU range
@@ -733,23 +748,20 @@ designator's value, replicated without a temporary. A replicated value is
 the same expression at the same position (the frontend's elaboration of a
 range). Two values are taken to be one when their positions have the same
 byte `offset`, which identifies a token occurrence in the preprocessed
-text: distinct values that only share a position the frontend made up
-(offset 0) are refused too, as a precaution. `seen` holds the offsets met
-so far and `top` the largest: in the common case each offset is larger
-than every one before it, and the list is not searched. -/
-def replicatedAt? (seen : List Nat) (top : Nat) : List InitStep → Option SrcPos
-  | [] => none
-  | .store _ v :: rest =>
-    if Expr.readsNothing v then replicatedAt? seen top rest
-    else if seen.isEmpty || top < v.loc.offset then replicatedAt? (v.loc.offset :: seen) v.loc.offset rest
-    else if seen.contains v.loc.offset then some v.loc
-    else replicatedAt? (v.loc.offset :: seen) top rest
-  | _ :: rest => replicatedAt? seen top rest
+text (unlike the line and column, which `#line` can repeat): distinct
+values that only share a position the frontend made up (offset 0) are
+refused too, as a precaution. The positions are sorted by offset, so
+that equal ones are adjacent. -/
+def replicatedAt? (steps : List InitStep) : Option SrcPos :=
+  let ps := steps.filterMap fun
+    | .store _ v => if Expr.readsNothing v then none else some v.loc
+    | _ => none
+  adjacentOffset? (ps.mergeSort fun a b => decide (a.offset ≤ b.offset))
 
 /-- An initialiser of a local repeats no value that reads an object
 (`replicatedAt?`). -/
 def checkReplicated (steps : Array InitStep) : Result :=
-  match replicatedAt? [] 0 steps.toList with
+  match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
       "a GNU range designator whose value reads an object or has a side effect is outside the slice: the value is evaluated once per element, and another initialiser's side effect may come between the evaluations"
   | none => ok

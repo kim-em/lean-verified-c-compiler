@@ -96,6 +96,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [1].y = ++i}; return p[0].x; }" ==
   some ["slice.range"]
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range"]
+-- The side effect between the two reads in layout order, and a range
+-- whose elements are written out of order.
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[3] = {[2] = 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
 #guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
   some ["slice.range"]
 -- A value that reads nothing (a constant expression, an address) is in,
@@ -106,6 +111,15 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
 #guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some []
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
+-- A byte swap or bit count of a constant reads nothing either.
+#guard ids? "int f(void) { unsigned a[2] = {[0 ... 1] = __builtin_bswap32(0x01020304U)}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int a[2] = {[0 ... 1] = __builtin_popcount(7U) + __builtin_clz(1U)}; return a[0]; }" == some []
+-- Distinct initialisers that `#line` gives the same file, line and column
+-- differ in their offsets.
+#guard ids? "int f(int n) { int a[2] = {\n# 5 \"t.c\"\nn,\n# 5 \"t.c\"\nn}; return a[0]; }" == some []
+-- A displaced designator before many reads: one sort, no rescans.
+#guard ids? ("int f(int x) { int a[200] = {" ++ String.intercalate ", "
+  ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -516,10 +530,27 @@ theorem user_range_name_accepted :
 private def readI : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
 
+/-- Two stores of one read of `i`, at one position, and two of a constant. -/
+private def twoReads : List InitStep := [.store #[.element 0] readI, .store #[.element 1] readI]
+private def twoConsts : List InitStep := [.store #[.element 0] i0, .store #[.element 1] i0]
+
+/-- Sorting two equal positions gives them back (`List.mergeSort` is
+well-founded recursion, which the kernel does not reduce: its
+permutation lemma instead). -/
+private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p].mergeSort le = [p, p] :=
+  (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
+
 theorem range_replicated_rejected :
-    (idsOf (checkStmt (at_ "t.c") (.init "a" #[.store #[.element 0] readI, .store #[.element 1] readI])).rejections,
-      idsOf (checkStmt (at_ "t.c") (.init "a" #[.store #[.element 0] i0, .store #[.element 1] i0])).rejections) =
+    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
     (["slice.range"], []) := by
+  have hr : replicatedAt? twoReads = some (at_ "t.c") := by
+    unfold replicatedAt?
+    rw [show twoReads.filterMap _ = [at_ "t.c", at_ "t.c"] from rfl]; dsimp only; rw [sort_two]; rfl
+  have hc : replicatedAt? twoConsts = none := by
+    unfold replicatedAt?
+    rw [show twoConsts.filterMap _ = [] from rfl]; dsimp only; rw [List.mergeSort_nil]; rfl
+  simp only [checkStmt, checkReplicated, hr, hc]
   decide +kernel
 
 theorem fun_align_rejected :

@@ -1775,12 +1775,12 @@ MUTATIONS += [
          hunks=[("  v.source.isEmpty && v.name.startsWith \"__range.\"", "  v.name.startsWith \"__range.\"")],
          test=(INTAKE_TESTS, "user_range_name_accepted")),
     dict(id="s1-range-replicated",
-         what="Slice.replicatedAt?: a GNU range value that reads an object, stored once per element "
+         what="Slice.adjacentOffset?: a GNU range value that reads an object, stored once per element "
               "without a temporary, is in the slice, so another initialiser's side effect may come "
               "between its evaluations",
          file=SLICE,
-         hunks=[("    else if seen.contains v.loc.offset then some v.loc\n",
-                 "    else if seen.contains v.loc.offset then none\n")],
+         hunks=[("  | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)\n",
+                 "  | a :: b :: rest => if a.offset == b.offset then none else adjacentOffset? (b :: rest)\n")],
          test=(INTAKE_TESTS, "range_replicated_rejected")),
     dict(id="s1-r1-fun-align",
          what="Slice.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined "
