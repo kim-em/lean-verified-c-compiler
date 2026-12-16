@@ -160,6 +160,13 @@ def move32 : Mx.Func :=
 
 #guard σ move32 (r 1) != σ move32 (r 2)
 
+/-- `r1 := 256; r2 := r1` at 8 bits; `ret r1`: an 8-bit move is not a
+copy (it zero-extends the low byte), so merged, `r1` would read 0. -/
+def narrowMove : Mx.Func :=
+  fn1 [.mov .b64 (r 1) (.imm 256), .mov .b8 (r 2) (.reg (r 1))] (r 1)
+
+#guard σ narrowMove (r 1) != σ narrowMove (r 2)
+
 /-- `r1 := 1; r2 := f(r1); ret r2`: the argument dies at the call. -/
 def callDies : Mx.Func :=
   fn1 [.mov .b64 (r 1) (.imm 1), .call { name := "f" } [⟨.b32, true, r 1⟩] (some (.b32, r 2))] (r 2)
