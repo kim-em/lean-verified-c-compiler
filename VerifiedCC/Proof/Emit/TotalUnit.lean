@@ -475,8 +475,8 @@ theorem dataRefs_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok 
 theorem sliceSig_sig {f : FunType} (h : Typed.sliceSig f = true) :
     ∃ sig, Lower.sigOf? Target.x86_64_linux f = some sig := by
   obtain ⟨r, ps, v, pr⟩ := f
-  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps v true) (by
-    simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret] using h)
+  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps false true) (by
+    simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret, FunType.variadic] using h)
   exact ⟨sig, hs⟩
 
 theorem find_mem {α : Type} {l : List α} {P : α → Bool} {a : α} (h : l.find? P = some a) : a ∈ l ∧ P a = true :=

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
 
@@ -198,6 +199,8 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  -- Varargs: `va_start`, `va_end`, `va_copy` (`Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`).
+  | .vaStart, args | .vaEnd, args | .vaCopy, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -223,6 +226,8 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
+  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
+  | .vaArg ap => some [ap]
   -- A bit-field member: its operand, the structure or union designator
   -- (`Red.bfLoad` and the other bit-field rules consume the node).
   | .bitField e _ _ => some [e]
@@ -288,6 +293,12 @@ structure Act where
   fn : FunctionDecl
   body : FunctionBody
   locals : String → Option BlockId
+  -- Varargs.
+  /-- For an activation of a variadic definition, its register save area
+  and overflow area, which hold its variadic arguments, and the initial
+  offsets `va_start` writes (`CallStep.internalVa`); `none` for any other
+  activation (docs/C-SEMANTICS.md, *Variadic functions*). -/
+  va : Option VaFrame
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -909,6 +920,133 @@ format has no rule). -/
       Red X (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
         (.val (.int (if pre then bfWrap bf (convInt X.L.target kl r) else v))
           (fp ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₂
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- `va_start(ap, parmN)` (C11 7.16.1.4), with `ap` pointing to the
+  `va_list` structure: in an activation of a variadic definition, the
+  structure is set as psABI §3.5.7 sets it (`vaListBytes`), to read the
+  activation's variadic arguments from the first. The structure must be
+  a live, writable object, in bounds and aligned (`Mem.Resolve`, as for a
+  store); otherwise the behaviour is undefined. A `va_start` outside a
+  variadic function has no step, so it is undefined (7.16.1.4p4: there is
+  no rightmost parameter before the `, ...`); lean-c-frontend rejects it,
+  so no program reaches it. The frontend drops `parmN`, so `va_start`
+  does not depend on it, as GCC's does not: a `parmN` that is not the
+  last named parameter, or one declared `register`, with an array or
+  function type, or with a type not compatible with its promoted type
+  (`short`; undefined, 7.16.1.4p4),
+  is defined here, as with GCC: a refinement. A second `va_start` on the same `ap` without a `va_end`
+  in between (undefined, 7.16.1.4p3) sets it again, as GCC does: a
+  refinement. The macros' accesses to the structure are not in the
+  footprint: C does not say how they are sequenced, and leaving them out
+  makes no unsequenced use of them undefined. The layout written is System
+  V's, so the target must use it (`Target.vaList`; `CallStep.internalVa`
+  makes no frame on another target either). -/
+  | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
+      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
+        (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
+  /-- `va_end(ap)` (C11 7.16.1.3): the structure, a live writable object,
+  must be one that `va_start` or `va_copy` initialised and no `va_end`
+  ended since (`Mem.vaLive`), whatever its bytes now hold (after `ap` is
+  passed to a function that applies `va_arg` to it, it is to be passed to
+  `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
+  and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
+  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
+  indeterminate, so a later `va_arg` or `va_end`
+  on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
+  `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
+  changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
+  allows. A function that returns without its `va_end` (undefined,
+  7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
+  `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
+  same one), as `Mem.vaLive` is by location, not by activation. -/
+  | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
+      m.blocks b = some blk → blk.isWritable →
+      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
+        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
+  /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
+  read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
+  pointer member a pointer or never written); otherwise, as for an
+  indeterminate one, there is no step. Its pointers are not asked
+  provenance: an external variadic function with no variadic argument
+  may leave both unwritten, or leave the null pointers of a `static
+  va_list` it started, in storage of either side, and the semantics has
+  no record of the environment's `va_start` (`Mem.vaLive` is the units').
+  So a zero `va_list` never started is copied too, though C makes that
+  undefined (`src` not initialised): a refinement, as GCC's `va_copy`
+  copies the bytes. Its bytes are copied into the structure `dest` points
+  to, a live writable object, so that `dest` reads the same arguments
+  from the same one on (the psABI's `va_list` holds no pointer to
+  itself, so a copy of its bytes is a copy of its state). Reinitialising
+  a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
+  GCC. -/
+  | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
+      VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
+      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
+        (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
+  /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
+  register save area, as GCC's expansion reads it (psABI §3.5.7, *The
+  va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
+  eightbytes, the value is read at `reg_save_area + gp_offset`, and
+  `gp_offset` goes up by `8 w`. The slot read must hold the next
+  argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
+  the `va_list`'s `gp_offset` and `overflow_arg_area`, `VaCursor`): reading past the
+  last argument is undefined (7.16.1.1p2: "if there is no actual next
+  argument"), and so is reading a later one, as a one-eightbyte `T` can
+  in a register while the next argument, a 16-byte one, is on the stack
+  (it would be read as if of type `T`). A slot in an area of the
+  environment's (`VaEnvArea`: a `va_list` that an external variadic
+  function started and passed to a function of the units, C11 7.16p3)
+  has no record, and is read without these checks: a refinement. Its
+  `overflow_arg_area` need then not name a block (`VaCursor` is the
+  record's check; a list whose arguments are all in registers may hold
+  any address there, or none, `VaPtrField`), though `VaListGet` decodes
+  it, as any read of the structure does. Its type must
+  agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
+  structure must hold a `va_list` (`VaListGet`): one never set by
+  `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
+  `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
+  `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
+  `reg_save_area` has no provenance (null, as in a `static va_list` never
+  started; `va_start` and `va_copy` leave it pointing at a register save
+  area): `Mem.PtrAdd` has no step from an address. -/
+  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
+  /-- `va_arg(ap, T)` from the overflow area, once the registers are used
+  up for `T` (`gp_offset` above `48 - 8 w`): the value is read at
+  `overflow_arg_area`, rounded up to 16 for a 16-byte `T` (its
+  alignment), and `overflow_arg_area` goes past it by `8 w` (psABI
+  §3.5.7). The rounding is of the address (`vaOvfOff`): of the block's
+  address when it has one, as one the environment allocated does, and
+  otherwise of the offset, which is the address's in a block aligned to
+  16, as the units' overflow areas are; a pointer into a block with
+  neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
+  (`VaCursor`), and the read commits it there, as an access does
+  (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t blk} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo →
+      m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo →
+      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
+      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
@@ -951,6 +1089,11 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- (`Red.overflow`).
   | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
+  -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
+  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
+  -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
+  | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -1095,7 +1238,8 @@ end
 
 /-- The context in which unit `u`'s static initialisers are evaluated:
 no activation (no automatic objects). -/
-def staticCtx (L : Linked) (u : Nat) : Ctx := ⟨L, { unit := u, fn := default, body := default, locals := fun _ => none }⟩
+def staticCtx (L : Linked) (u : Nat) : Ctx :=
+  ⟨L, { unit := u, fn := default, body := default, locals := fun _ => none, va := none }⟩
 
 /-- Some evaluation of the constant expression `e` of unit `u`, from the
 startup memory `m`, reaches undefined behaviour. -/

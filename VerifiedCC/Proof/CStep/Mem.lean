@@ -332,6 +332,27 @@ theorem copy_pres (m : Mem) (d s : Ptr) {bd : BlockId} {blkd : Block} (hb : m.bl
     (pres_update (blk := blkd) (blk' := setBytes blkd od bs) (by rw [commit_blocks, commit_blocks]; exact hb)
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
+-- Varargs.
+theorem setAt_pres (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Pres m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · next blk hb => exact pres_update (blk := blk) (blk' := setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  · exact Pres.refl m
+
+theorem setLive_pres (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Pres m (m.setLive b off x) :=
+  pres_of_blocks rfl rfl rfl
+
+theorem vaPtrField_pres {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField m bs m' q) : Pres m m' := by
+  cases h with
+  | dec h => exact decode_pres h
+  | none _ => exact Pres.refl m
+
+theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
+
 /-- A bit-field read keeps the invariant: it only exposes (`Mem.BFRead`). -/
 theorem bfRead_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {v : Val}
     (h : BFRead m bf b o m' v) : Pres m m' := by
