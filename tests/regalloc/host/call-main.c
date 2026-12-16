@@ -11,6 +11,7 @@ long loop(long);
 int nested(int, int);
 long swapper(long, long, long);
 int indy(int);
+long brArgs(long, long, long);
 static volatile long sink;
 int ext(int v) {
   long junk[8];
@@ -24,6 +25,7 @@ int main(void) {
   printf("%ld %ld %ld\n", loop(0), loop(1), loop(7));
   printf("%d %d\n", nested(3, 11), nested(-2, 6));
   printf("%d %d %d\n", indy(2), indy(-3), indy(40));
+  printf("%ld %ld %ld\n", brArgs(0, 5, 2), brArgs(1, 5, 2), brArgs(-4, -30, 9));
   printf("%ld %ld %ld %ld\n", swapper(0, 5, 1), swapper(1, 5, 1), swapper(4, 5, 1), swapper(7, -2, 9));
   return 0;
 }

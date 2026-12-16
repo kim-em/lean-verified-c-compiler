@@ -12,6 +12,13 @@ long swapper(long n, long a, long b) {
   return a - 3 * b;
 }
 
+/* brArgs: the true edge alone passes a + 7. */
+long brArgs(long c, long a, long b) {
+  long x = a + 7, z = b * 3 + b;
+  if (c < 1) return x - z;
+  return z + 100;
+}
+
 /* indy: calls ext through a register (Mx.callInd), a value live across
    the call. */
 int indy(int x) {

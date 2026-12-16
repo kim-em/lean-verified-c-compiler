@@ -56,6 +56,7 @@ if ! diff -q "$work/unit1a.offsets" "$work/as-a.offsets" >/dev/null; then
   exit 1
 fi
 gcc -no-pie -o "$work/h-a" tests/emit/harness.c "$work/unit1a.o"
-"$work/h-a" > "$work/out-a.txt"
+# Bounded: an allocation that clobbers a loop counter must fail, not hang.
+timeout 10 "$work/h-a" > "$work/out-a.txt" || { echo "emit smoke: the allocated unit failed or timed out (exit $?)" >&2; exit 1; }
 diff -u tests/emit/expected.txt "$work/out-a.txt"
 echo "emit smoke: ok ($(wc -l < "$work/unit1.offsets") instructions; allocated: $(wc -l < "$work/unit1a.offsets"))"

@@ -82,6 +82,55 @@ theorem mem_insAll {xs s : List VReg} {v : VReg} : v ∈ insAll xs s ↔ v ∈ x
   | nil => simp
   | cons x xs ih => simp only [List.foldr_cons, mem_ins, ih, List.mem_cons, or_assoc]
 
+/-- Registers hash by identifier (for the solver's and `dedup`'s hash sets). -/
+instance : Hashable VReg := ⟨fun v => hash v.id⟩
+
+/-- `xs` without repetitions, in order of first occurrence, by one pass
+with a hash set of what is kept (`insAll` would scan the kept list for
+each element). -/
+def dedupGo (seen : Std.HashSet VReg) (acc : List VReg) : List VReg → List VReg
+  | [] => acc.reverse
+  | x :: xs => if seen.contains x then dedupGo seen acc xs else dedupGo (seen.insert x) (x :: acc) xs
+
+def dedup (xs : List VReg) : List VReg := dedupGo {} [] xs
+
+theorem mem_dedupGo {v : VReg} : ∀ (xs : List VReg) {seen : Std.HashSet VReg} {acc : List VReg},
+    (∀ y, seen.contains y = true → y ∈ acc) → (v ∈ dedupGo seen acc xs ↔ v ∈ acc ∨ v ∈ xs)
+  | [], _, _, _ => by simp [dedupGo]
+  | x :: xs, seen, acc, h => by
+    unfold dedupGo
+    split
+    · rename_i hx
+      rw [mem_dedupGo xs h]
+      have := h x hx
+      constructor
+      · rintro (h | h)
+        · exact .inl h
+        · exact .inr (List.mem_cons_of_mem _ h)
+      · rintro (h | h)
+        · exact .inl h
+        · rcases List.mem_cons.mp h with rfl | h
+          · exact .inl this
+          · exact .inr h
+    · rw [mem_dedupGo xs (fun y hy => by
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ ▸ hy with hy | hy
+        · exact List.mem_cons.mpr (.inl (eq_of_beq hy).symm)
+        · exact List.mem_cons_of_mem _ (h y hy))]
+      simp only [List.mem_cons]
+      constructor
+      · rintro ((rfl | h) | h)
+        · exact .inr (.inl rfl)
+        · exact .inl h
+        · exact .inr (.inr h)
+      · rintro (h | rfl | h)
+        · exact .inl (.inr h)
+        · exact .inl (.inl rfl)
+        · exact .inr h
+
+theorem mem_dedup {v : VReg} {xs : List VReg} : v ∈ dedup xs ↔ v ∈ xs := by
+  unfold dedup; rw [mem_dedupGo xs (fun y hy => by simp at hy)]; simp
+
 /-! ### Liveness over a block lookup
 
 The equations take the lookup of a block by label as a parameter `bk`:
@@ -99,11 +148,12 @@ def paramsIn (bk : Blocks) (l : IR.Label) : List VReg := ((bk l).map (·.params)
 
 /-- The registers live at a terminator, before it reads its operands,
 with the live-in sets `L`: a set, without repetitions (the successors'
-sets are merged by `insAll`, not concatenated: a register live through
+sets are merged by `dedup`, not concatenated: a register live through
 both arms of each of a chain of diamonds would otherwise appear
-exponentially often). -/
+exponentially often; and `dedup` tests membership in a hash set, so
+merging is linear in the sets' sizes). -/
 def liveOutIn (bk : Blocks) (L : IR.Label → List VReg) (t : Term) : List VReg :=
-  insAll t.uses (insAll (t.edges.flatMap fun e => (L e.target).filter (· ∉ paramsIn bk e.target)) [])
+  dedup (t.uses ++ t.edges.flatMap fun e => (L e.target).filter (· ∉ paramsIn bk e.target))
 
 /-- The registers live before `is` and then `t`: a backward fold (the
 compiled `List.foldr` runs over an array, so a block of any length
@@ -133,7 +183,7 @@ theorem Func.paramsOf_def {f : Func} {l : IR.Label} : f.paramsOf l = ((f.block l
 
 theorem mem_liveOut {f : Func} {L : IR.Label → List VReg} {t : Term} {v : VReg} :
     v ∈ liveOut f L t ↔ v ∈ t.uses ∨ v ∈ t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target) := by
-  unfold liveOut liveOutIn Func.paramsOf; simp [mem_insAll]
+  unfold liveOut liveOutIn Func.paramsOf; simp [mem_dedup]
 
 theorem liveBefore_nil {f : Func} {L : IR.Label → List VReg} {t : Term} :
     liveBefore f L [] t = liveOut f L t := rfl

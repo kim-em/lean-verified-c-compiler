@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Types
 import Std.Data.HashMap.Lemmas
+import Std.Data.HashSet.Lemmas
 
 /-!
 # A backward data-flow solver for liveness
@@ -39,7 +40,7 @@ behind the same theorems.
 
 namespace VerifiedCC.IR.Live
 
-variable {α : Type} [DecidableEq α]
+variable {α : Type} [DecidableEq α] [Hashable α]
 
 /-- A solution: each block's set, by label. -/
 abbrev Sol (α : Type) := Std.HashMap Label (List α)
@@ -48,9 +49,11 @@ abbrev Sol (α : Type) := Std.HashMap Label (List α)
 def Sol.get (L : Sol α) (l : Label) : List α := L.getD l []
 
 /-- What block `l`'s transfer adds to its set: what it computes that is
-not in the set yet. -/
+not in the set yet (the set as a hash set, built once, so the test is
+linear in the two lists, not quadratic). -/
 def extra (tr : (Label → List α) → Label → List α) (L : Sol α) (l : Label) : List α :=
-  (tr L.get l).filter (· ∉ L.get l)
+  let s := Std.HashSet.ofList (L.get l)
+  (tr L.get l).filter fun x => !s.contains x
 
 /-- One block of a round: its additions, if any, and whether anything
 was added so far. A block that adds nothing leaves the pair as it is. -/
@@ -73,7 +76,7 @@ its set. -/
 def measure (ls : List Label) (U : List α) (L : Sol α) : Nat :=
   (ls.map fun l => (U.filter (· ∉ L.get l)).length).sum
 
-omit [DecidableEq α] in
+omit [DecidableEq α] [Hashable α] in
 theorem length_filter_le_of {U : List α} {p q : α → Bool} (h : ∀ x ∈ U, q x = true → p x = true) :
     (U.filter q).length ≤ (U.filter p).length := by
   induction U with
@@ -84,7 +87,7 @@ theorem length_filter_le_of {U : List α} {p q : α → Bool} (h : ∀ x ∈ U, 
     simp only [List.filter_cons]
     cases hq : q x <;> cases hp : p x <;> simp_all <;> omega
 
-omit [DecidableEq α] in
+omit [DecidableEq α] [Hashable α] in
 theorem length_filter_lt_of {U : List α} {p q : α → Bool} (h : ∀ x ∈ U, q x = true → p x = true)
     {y : α} (hy : y ∈ U) (hp : p y = true) (hq : q y = false) :
     (U.filter q).length < (U.filter p).length := by
@@ -123,18 +126,18 @@ theorem sum_map_lt {ls : List Label} {f g : Label → Nat} (h : ∀ l ∈ ls, f 
     · have := ih (fun l hl => h l (List.mem_cons_of_mem _ hl)) hk'
       omega
 
-omit [DecidableEq α] in
+omit [DecidableEq α] [Hashable α] in
 theorem get_insert {L : Sol α} {l k : Label} {v : List α} :
     Sol.get (L.insert l v) k = if l = k then v else L.get k := by
   unfold Sol.get; rw [Std.HashMap.getD_insert]; simp [beq_iff_eq]
 
-omit [DecidableEq α] in
+omit [DecidableEq α] [Hashable α] in
 theorem get_empty (l : Label) : Sol.get ({} : Sol α) l = [] := by
   unfold Sol.get; simp
 
 theorem mem_extra {tr} {L : Sol α} {l : Label} {x : α} :
     x ∈ extra tr L l ↔ x ∈ tr L.get l ∧ x ∉ L.get l := by
-  unfold extra; simp
+  unfold extra; simp [Std.HashSet.contains_ofList]
 
 theorem step_mono {tr} {p : Sol α × Bool} {l k : Label} {x : α} (h : x ∈ p.1.get k) :
     x ∈ (step tr p l).1.get k := by

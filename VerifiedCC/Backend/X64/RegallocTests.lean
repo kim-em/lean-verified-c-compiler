@@ -280,6 +280,21 @@ def clique (n : Nat) : Mx.Func where
 
 #guard regCount (Regalloc.func (clique 300)) == 300
 
+/-- `clique n` with each instruction in a block of its own, chained by
+jumps: `n` registers live across `2n` block boundaries, which the
+solver's merges and comparisons must handle in time linear in the
+sets' sizes (list membership made 400 registers take 5 s). -/
+def cliqueBlocks (n : Nat) : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := ((cliqueBody n).zipIdx.map fun (i, k) => (k, { params := [], body := [i], term := .jmp ⟨k + 1, []⟩ })) ++
+    [(2 * n, { params := [], body := [], term := .ret (some (.b32, r (2 * n))) })]
+
+#guard regCount (Regalloc.func (cliqueBlocks 400)) == 400
+
 /-- `k` registers live while one scratch register is redefined `n`
 times: `n × k` pairs, `k` edges. -/
 def redefsBody (n k : Nat) : List Mx.Instr :=
@@ -360,13 +375,39 @@ result's. -/
     | _ => false
   | none => false
 
+/-- A branch whose true edge alone passes `x` (`r 3`), computed before
+two other values are: if the true edge's arguments did not count as
+uses, `x` would be dead after its definition and its colour free for
+`y` or `z`. `brArgs(c, a, b)` is `(a + 7) - 4b` if `c < 1`, else
+`4b + 100`. -/
+def brArgs : Mx.Func where
+  name := { name := "brArgs" }
+  sig := { params := [.int .b64 true, .int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, r 0), (.b64, r 1), (.b64, r 2)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.alu .add .b64 (r 3) (r 1) (.imm 7), .alu .imul .b64 (r 4) (r 2) (.imm 3),
+            .alu .add .b64 (r 5) (r 4) (.reg (r 2))],
+          term := .br .b64 .l (r 0) (.imm 1) ⟨1, [r 3, r 5]⟩ ⟨2, [r 5]⟩ }),
+    (1, { params := [r 6, r 7], body := [.alu .sub .b64 (r 8) (r 6) (.reg (r 7))], term := .ret (some (.b64, r 8)) }),
+    (2, { params := [r 9], body := [.alu .add .b64 (r 10) (r 9) (.imm 100)], term := .ret (some (.b64, r 10)) })]
+
+/- `x` keeps a colour of its own until the branch. -/
+#guard let g := Regalloc.func brArgs
+  match g.block 0 with
+  | some b => match b.body with
+    | [.alu _ _ x _ _, .alu _ _ y _ _, .alu _ _ z _ _] => x != y && x != z
+    | _ => false
+  | none => false
+
 /-- The hand-built functions, for tests/regalloc-corpus.sh, which runs
 them allocated. -/
 def mxUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
   decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint } }]
-  funcs := [swapper, indy]
+  funcs := [swapper, indy, brArgs]
 
 /-! ## The corpus -/
 
@@ -380,7 +421,8 @@ before, and the allocator must save some. Returns the sources checked.
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
-    (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc"]) : IO (List String) := do
+    (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc", "tests/regalloc/iso"])
+    (saves : Bool := true) : IO (List String) := do
   let mut before := 0
   let mut after := 0
   let mut checked := []
@@ -406,7 +448,7 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
             before := before + n
             after := after + n'
           checked := checked ++ [f.path.toString]
-  unless after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
+  unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return checked
 
 /-- A source compiled by the baseline pipeline with the allocator
