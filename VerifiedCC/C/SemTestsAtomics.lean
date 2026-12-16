@@ -11,6 +11,7 @@ import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsStructAbi
+import VerifiedCC.C.SemTestsExtDef
 
 /-!
 # Regression tests of the C semantics: atomics
@@ -46,7 +47,8 @@ mutations. The frontend's side (which C gives which node) is in
 * compare-exchange: `cas_success`, `cas_release_acquire`, `cas_failure` (the read, then the
   write-back, in one step), `cas_mismatch_no_store`, `cas_ptr_same`, `cas_strong_no_spurious`, `cas_weak_spurious`,
   `cas_order_ub`, `cas_indet_ub`, `cas_readonly_ub` (even a failing one),
-  `cas_float_bits`;
+  `cas_float_bits`, `cas_float_nan_success`, `cas_float_zero_failure` (a floating
+  compare-exchange stepped: by bit pattern, not `==`);
 * fences: `fences_noop`;
 * the states: `step_atomic` (`Step.atomic`, silent), `step_atomicUB`,
   `atomic_placement_ub` (a placement-dependent `_Bool` read,
@@ -60,7 +62,8 @@ mutations. The frontend's side (which C gives which node) is in
   parameter), `atomic_enum_ret_unreadable` (a known imprecision),
   `ext_atomic_struct_ret` (an atomic structure result read as its base),
   `atomic_flag_decl_not_ok` (an `atomic_flag` declaration
-  does not link), `knr_atomic_bool_bind`, `knr_atomic_float_bind`
+  does not link), `ext_def_incomplete_atomic` (an atomic incomplete
+  result or parameter makes a definition not complete), `knr_atomic_bool_bind`, `knr_atomic_float_bind`
   (a K&R atomic parameter converted on entry), `atomic_comma_before_call_ok`,
   `atomicVol_comma_before_call` (sequenced as a call's return),
   `noreturn_atomic_ext_ret_ub`, `atomic_dbl_zero_event`, `stuck_outside` (volatile read-modify-writes, exchanges and
@@ -1156,6 +1159,67 @@ theorem cas_float_bits (m : Mem) :
    by simpa using (AtomicSame.f64 (m := m) (a := 0x7FF8000000000000) (b := 0x7FF8000000000000)),
    by simpa using (AtomicSame.f32 (m := m) (a := 0x7FC00000) (b := 0x7FC00000))⟩
 
+def aFltTy : QualType := .mk (.atomic (.float .float) 4 4) {} none
+
+/-- `atomic_compare_exchange_*(&x, &e, d)` on an `_Atomic float` `x` at
+block 0 with a `float` `e` at block 1, `d` given by its bits. -/
+def casFR (d : BitVec 32) : RExpr :=
+  .op (.atomicCompareExchange (lv aFltTy) (lv SemTestsFloat.fltQT) vE false .seqCst .seqCst) intTy
+    [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.f32 d) []]
+
+/-- A `float` cell holding the bits `x`, read as a `float`. -/
+theorem loadFCell {m : Mem} {b : BlockId} {x : Int} (hb : m.blocks b = some (cell x)) :
+    m.Load (.flt .f32) 4 (.blk b 0) b 0 m (fltOfBytes .f32 (bytesOfInt 4 x)) :=
+  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size, FFmt.bytes]) (al4 hb rfl)) hb
+    (.flt (exposeInts _ (bytesOfInt 4 x)) (by rw [show (Chunk.flt .f32).size = (Chunk.int 4 true).size from rfl, getBytes_cell]; exact intBytes_ints _ _))
+
+/-- A store of the `float` with bits `v` into a cell. -/
+theorem storeFCell {m : Mem} {b : BlockId} {x : Int} (hb : m.blocks b = some (cell x)) (v : BitVec 32) :
+    m.Store (.flt .f32) 4 (.blk b 0) (.f32 v) b 0 (stored m b (cell x) v.toNat) :=
+  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size, FFmt.bytes]) (al4 hb rfl)) hb rfl rfl
+
+/-- The quiet NaN `0x7FC00000` and `-0.0f` as the contents of an `int`
+cell, read back as `float`s. -/
+theorem fnan_bits : fltOfBytes .f32 (bytesOfInt 4 0x7FC00000) = .f32 0x7FC00000 := by decide
+theorem fneg0_bits : fltOfBytes .f32 (bytesOfInt 4 0x80000000) = .f32 0x80000000 := by decide
+theorem fpos0_bits : fltOfBytes .f32 (bytesOfInt 4 0) = .f32 0 := by decide
+
+/-- A compare-exchange on an `_Atomic float` holding a NaN, with the same
+NaN expected, succeeds (7.17.7.4p4: by bit pattern, where `==` would
+fail): it stores the desired bits (`1.0f`) and yields 1. -/
+theorem cas_float_nan_success :
+    AtomicStep ctxA (casFR 0x3F800000) (aMem 0x7FC00000 0x7FC00000)
+      (.casOk (labelOrder .seqCst) 0 0 4 (.f32 0x7FC00000) (.f32 0x3F800000) 1 0 (.f32 0x7FC00000)) (.val (.int 1) [])
+      (stored (aMem 0x7FC00000 0x7FC00000) 0 (cell 0x7FC00000) 0x3F800000) := by
+  have hs := AtomicSame.f32 (m := aMem 0x7FC00000 0x7FC00000) (a := 0x7FC00000) (b := 0x7FC00000)
+  simp only [decide_true] at hs
+  have hl := loadFCell (m := aMem 0x7FC00000 0x7FC00000) (b := 0) (x := 0x7FC00000) rfl
+  have he := loadFCell (m := aMem 0x7FC00000 0x7FC00000) (b := 1) (x := 0x7FC00000) rfl
+  rw [fnan_bits] at hl he
+  exact AtomicStep.casOk (X := ctxA) (obj := lv aFltTy) (ex := lv SemTestsFloat.fltQT) (des := vE) (weak := false)
+    (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .f32 0x3F800000)
+    rfl rfl rfl rfl (noConflict_first []) he hs ⟨hl, storeFCell (m := aMem 0x7FC00000 0x7FC00000) (b := 0) rfl _⟩
+
+/-- A compare-exchange on an `_Atomic float` holding `-0.0f`, with `+0.0f`
+expected, fails (where `==` would succeed): it yields 0 and copies the
+object's bytes, `-0.0f`'s, into `e`; `x` is unchanged. -/
+theorem cas_float_zero_failure :
+    AtomicStep ctxA (casFR 0x3F800000) (aMem 0x80000000 0)
+      (.casFail (labelOrder .seqCst) 0 0 4 (.f32 0x80000000) 1 0 (.f32 0)) (.val (.int 0) [])
+      (stored (aMem 0x80000000 0) 1 (cell 0) 0x80000000) ∧
+    (stored (aMem 0x80000000 0) 1 (cell 0) 0x80000000).blocks 0 = some (cell 0x80000000) ∧
+    (stored (aMem 0x80000000 0) 1 (cell 0) 0x80000000).blocks 1 = some (cell 0x80000000) := by
+  refine ⟨?_, rfl, stored_blocks _⟩
+  have hs := AtomicSame.f32 (m := aMem 0x80000000 0) (a := 0x80000000) (b := 0)
+  rw [show decide ((0x80000000 : BitVec 32) = 0) = false from by decide] at hs
+  have hl := loadFCell (m := aMem 0x80000000 0) (b := 0) (x := 0x80000000) rfl
+  have he := loadFCell (m := aMem 0x80000000 0) (b := 1) (x := 0) rfl
+  rw [fneg0_bits] at hl; rw [fpos0_bits] at he
+  exact AtomicStep.casFail (X := ctxA) (obj := lv aFltTy) (ex := lv SemTestsFloat.fltQT) (des := vE) (weak := false)
+    (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .f32 0x3F800000)
+    rfl rfl rfl rfl (noConflict_first []) hl ⟨_, rfl, rfl⟩ he hs (.inl rfl) (fun h => by cases h)
+    (writeBackCell rfl rfl)
+
 /-! ### The states -/
 
 /-- `Step.atomic`: an atomic load is a silent step. -/
@@ -1744,8 +1808,6 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
   · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
-def aFltTy : QualType := .mk (.atomic (.float .float) 4 4) {} none
-
 /-- `x` of `int g(x) _Atomic float x; ...`: passed a `double`. -/
 def pKnrAFlt : Param :=
   { var := { name := "x", type := aFltTy, align := 4, loc := default }, incoming := SemTestsVolatile.dblTy }
@@ -1899,5 +1961,17 @@ theorem call_va_atomic_struct_ret_out :
   ⟨_, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     bind_nSA, .inr (.inr (.inl ⟨0, rfl⟩))⟩
+
+/-- **An atomic by-value parameter or result of the environment's
+definition is complete in its home's table** (C17 6.7.6.3p4, 6.9.1p3;
+6.2.5p27: the atomic version of an incomplete type is incomplete):
+`int f(_Atomic(struct fwd))` and `_Atomic(struct fwd) f(void)`, with
+home the unit that only declares `struct fwd`, are no definitions, as
+`SemTestsExtDef.ext_def_incomplete_param` and `ext_def_incomplete_ret`
+without `_Atomic` (`byValComplete` reads through `_Atomic`). -/
+theorem ext_def_incomplete_atomic (knr : Bool) :
+    ¬ ExtDefOK SemTestsExtDef.LI EnvSpec.any "f" 0 (.mk intTy [.mk (.atomic (.composite 0) 0 0) {} none] false true) knr ∧
+      ¬ ExtDefOK SemTestsExtDef.LI EnvSpec.any "f" 0 (.mk (.mk (.atomic (.composite 0) 0 0) {} none) [] false true) knr :=
+  ⟨fun ⟨_, _, hc, _⟩ => absurd hc (by decide), fun ⟨_, _, hc, _⟩ => absurd hc (by decide)⟩
 
 end VerifiedCC.C.SemTestsAtomics

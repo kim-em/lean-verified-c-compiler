@@ -3534,7 +3534,7 @@ rule the atomics extend (`SemTestsFloat`, `SemTestsVarargs`, as the
 table says), so an atomics-only build does not reproduce them all. The runs measured only the named
 test; whether the compiler's proofs also reject a mutant is not measured
 (the intake refuses atomics, so the proofs only rule the atomic steps
-out). Run once each (`-j 8`): all 93 killed in their named tests
+out). Run once each (`-j 8`, and `-j 4` without Lake's artifact cache from the twenty-second batch): all 94 killed in their named tests
 (`atom-same-int` was first rejected in the helper `same_int_ne`, before
 its named test `cas_failure`; it now names `same_int_ne`). The second
 batch (`atom-casfail-order` with its new text, `atom-casfail-store`,
@@ -3610,7 +3610,15 @@ mutations whose texts differ from either parent, `atom-*`, `m4sv-*` and
 the others of those sites, all killed), and the twenty-first
 (`atom-va-ret-nonatomic`, `atom-vacallout-ret-nonatomic`,
 `atom-volub-reveal`, with #161's `va-entry-ret` and `va-callout-ret`,
-whose texts now read `ret.ty.nonAtomic`); each batch was run once on its own.
+whose texts now read `ret.ty.nonAtomic`), and the twenty-second
+(`atom-byval-atomic`, with the eleven mutations that had deleted a
+premise or conjunct, now weakened in place to `True`, `False` or a
+conjunction so that their named tests keep their bindings, as the
+design notes ask: `atom-rmw-back`, `atom-ptraddr-ub`,
+`atom-store-conflict`, `atom-casfail-writable`, `atom-casfail-spurious`,
+`atom-casfail-void`, `atom-vol-silent`, `atom-ubsome-drop`,
+`atom-redex-done`, `atom-vainexact-atomic`,
+`atom-vainexact-atomic-base`); each batch was run once on its own.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3707,6 +3715,7 @@ whose texts now read `ret.ty.nonAtomic`); each batch was run once on its own.
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `atom-vacallout-ret-nonatomic` | C/Step | VaCallOut: an atomic structure result not outside | C/SemTestsAtomics `call_va_atomic_struct_ret_out` | not measured |
 | `atom-volub-reveal` | C/Step | Step.atomicVolUB: no `RevealMore` | C/SemTestsAtomics `atomic_vol_placement_ub` | not measured |
+| `atom-byval-atomic` | C/Step | byValComplete: an atomic type complete whatever its base | C/SemTestsAtomics `ext_def_incomplete_atomic` | not measured |
 ## Milestone 4, structures and unions as values (the ABI step)
 
 The semantics copies whole structures and unions (`Red.loadAgg`,

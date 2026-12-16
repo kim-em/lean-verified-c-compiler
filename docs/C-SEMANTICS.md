@@ -2915,7 +2915,9 @@ A call node whose operands are all evaluated is either:
   f(void)` is a definition (`ext_def_incomplete_param`,
   `ext_def_incomplete_ret`), nor, with a home that only declares `enum
   e` (a GNU forward declaration), `enum e f(void)`
-  (`ext_def_incomplete_enum`). A call from a unit other than the home
+  (`ext_def_incomplete_enum`), nor `int f(_Atomic(struct fwd))` or
+  `_Atomic(struct fwd) f(void)`: the atomic version of an incomplete type
+  is incomplete (6.2.5p27; `ext_def_incomplete_atomic`). A call from a unit other than the home
   is ready (`CallReady`) as from the home (`ext_cross_unit_ready`). Each declaration is compared
   with `t` across its unit's tables and the home's
   (`Linked.CompatTy d.1 h`), as the declarations of two units are
@@ -4183,7 +4185,15 @@ the intake refuses both, as it does atomics. In
 node's `expected` lvalue itself and the result a read of its object
 after the node (`frontend_sync_cas_literal`), so a failing exchange's
 write-back (`cas_failure`) is what it yields: with `x == 2`, 2, and `x`
-unchanged, as GCC's builtin returns the old value. No test runs the
+unchanged, as GCC's builtin returns the old value. *Frontend gap:* on
+success nothing is written back, so the result is the `expected`
+operand, not the value read from the object. For integers the two have
+the same bits, but pointers compare as `==` compares them
+(`cas_ptr_provenance`), so a pointer with the object's address and
+other provenance (one past the end of the array before it, 6.5.9p6)
+succeeds and is yielded in place of the object's pointer, where GCC
+yields the old value. The intake refuses atomics, and the fix belongs
+in the frontend's lowering (kim-em/lean-c-frontend#163). No test runs the
 whole sequence of steps; it is that of the two sets of rules, each
 tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
 builtins, and the generic `__atomic_load` and friends written directly,

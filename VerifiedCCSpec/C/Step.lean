@@ -650,11 +650,15 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
 
 /-- A return or parameter type `t` of a function definition, read in
 the composite and enumeration tables `cs` and `es`, is complete if it is
-a structure, union or enumerated type (C17 6.9.1p3, 6.7.6.3p4; a pointer
+a structure, union or enumerated type, or an atomic version of one
+(C17 6.9.1p3, 6.7.6.3p4, 6.2.5p27; a pointer
 to an incomplete one is complete, and so is `void` as a result). -/
 def byValComplete (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
   | .composite c => (compSize cs c).isSome
   | .enum e => es[e]?.any (·.complete)
+  -- Atomics: an atomic type is complete when its base is (6.2.5p27: the
+  -- atomic version of an incomplete type is incomplete too).
+  | .atomic b _ _ => byValComplete cs es b
   | _ => true
 
 /-- The call from unit `u` through `fty` of the environment's function
