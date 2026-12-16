@@ -111,7 +111,7 @@ st() { # description, expect (same|differs), source A, source B
   local a b
   for v in A B; do
     if [ $v = A ]; then printf '%s\n' "$3" > "$probe"; else printf '%s\n' "$4" > "$probe"; fi
-    lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe '$1' $v did not build"; status=1; return; }
+    LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe '$1' $v did not build"; status=1; return; }
     printf 'probeThm probeCompile\n' > "$scratch/elide"
     lake env lean --run scripts/StatementDeps.lean "$scratch/$v" VerifiedCC.StatementDepsProbe \
       --elide="$scratch/elide" probeThm >/dev/null || { echo "FAIL statement-deps selftest: '$1' $v listing failed"; status=1; return; }
@@ -137,7 +137,7 @@ st "new dependency of the statement" differs \
 for v in A B; do
   if [ $v = A ]; then sem='n > 0'; else sem='n ≥ 0'; fi
   printf '%s\n' "def probeSem (n : Nat) : Prop := $sem" 'def probeStmt : Prop := ∀ n, probeSem n' > "$probe"
-  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 &&
+  LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 &&
     lake env lean --run scripts/StatementDeps.lean "$scratch/D$v" VerifiedCC.StatementDepsProbe probeStmt >/dev/null ||
     { echo "FAIL statement-deps selftest: statement-definition probe $v"; status=1; }
 done
@@ -159,7 +159,7 @@ st "changed binder info only" differs \
 # An elided body used by a listed definition matters, so the listing refuses.
 printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
   'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"
-if ! lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1; then
+if ! LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1; then
   echo "FAIL statement-deps selftest: elision probe did not build"; status=1
 elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" VerifiedCC.StatementDepsProbe \
     --elide="$scratch/elide" probeThm 2>&1) && grep -q "elided constant probeCompile is used by probeSem" <<<"$out"; then
@@ -173,7 +173,7 @@ else echo "FAIL statement-deps selftest: elided body used by a semantic definiti
 # fifth review: a later name's refusal leaves the earlier files).
 pd() {
   printf '%s\n' "$3" > "$probe"; printf "$2" > "$scratch/elide-$1"
-  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe $1 did not build"; status=1; return 1; }
+  LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe $1 did not build"; status=1; return 1; }
   lake env lean --run scripts/StatementDeps.lean "$scratch/$1" VerifiedCC.StatementDepsProbe \
     --elide="$scratch/elide-$1" probeTop probeStmt "${@:4}" > "$scratch/$1.out" 2>&1
 }
