@@ -592,7 +592,8 @@ asked for. The main theorems (`compile_refines`, `compile_no_stuck`,
 the environment in control, neither require nor make a call of `main`,
 and establish nothing about process startup and exit, whatever `main`'s
 signature (`int main(void)` included). The `int main(void)` restriction
-belongs to the closed semantics (`C.closedLTS` boots only that form,
+belongs to the closed target semantics (`Open.mainEntry`; the closed C
+semantics, `C.closedLTS`, also boots `int main(int argc, char *argv[])`,
 `C.MainDef`) and to the freestanding startup check above; the
 whole-program corollary, that the closed target refines the closed
 source, is not proved yet (docs/design/COMPILER-ARCH.md, *Open points*;

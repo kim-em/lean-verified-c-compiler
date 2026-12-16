@@ -2353,6 +2353,41 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
+## `int main(int argc, char *argv[])`: the semantics (semantics first)
+
+The program's arguments (`ProgArgs`, `ArgStrs`, `ArgsMem`, `Mem.allocArg`,
+`argStrBytes`, `argvBytes`, `ArgvParams` in `C/Args.lean`) and the boot of
+`main` with them (`MainDef`, `mainArgs`, `CStep.boot`, `CStep.bootParamsUB`,
+`closedInit` in `C/Closed.lean`), checked by `C/SemTestsMainArgv.lean`.
+The intake is unchanged (closing is not in the main theorems).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ma-mainargs-argc` | C/Closed | mainArgs: argc is one more than the number of arguments | C/SemTestsMainArgv `boot_argv` | not measured |
+| `ma-mainargs-argv` | C/Closed | mainArgs: argv points to argv[1], not argv[0] | C/SemTestsMainArgv `boot_argv` | not measured |
+| `ma-maindef-argv` | C/Closed | MainDef: int main(int argc, char *argv[]) is not booted | C/SemTestsMainArgv `argv_main_booted` | not measured |
+| `ma-boot-params-ub` | C/Closed | CStep.bootParamsUB: startup is undefined even when the parameters of main can be placed | C/SemTestsMainArgv `void_main_boot_defined` | not measured |
+| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unplaceable_ub` | not measured |
+| `ma-boot-ub` | C/Closed | CStep.bootUB: undefined static initialisers never make the startup undefined | C/SemTestsMainArgv `static_init_ub_at_boot` | not measured |
+| `ma-init-ok` | C/Closed | closedInit: the arguments need not be strings a host can supply | C/SemTestsMainArgv `nul_arg_not_initial` | not measured |
+| `ma-init-fit` | C/Closed | closedInit: the arguments need not fit in memory | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
+| `ma-args-consistent` | C/Args | ArgsMem: the arguments' objects need no consistent placement | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
+| `ma-args-nul` | C/Args | ProgArgs.OK: a string may contain a null character | C/SemTestsMainArgv `args_nul_not_ok` | not measured |
+| `ma-args-argc` | C/Args | ProgArgs.OK: argc need not be representable in int | C/SemTestsMainArgv `args_argc_range` | not measured |
+| `ma-str-null` | C/Args | ArgStrs: a string's object has no terminating null character | C/SemTestsMainArgv `args2_mem` | not measured |
+| `ma-str-bytes` | C/Args | argStrBytes: the strings hold zeros, not their characters | C/SemTestsMainArgv `argv_reads` | not measured |
+| `ma-argv-null` | C/Args | argvBytes: argv[argc] is not a null pointer | C/SemTestsMainArgv `argv_null_end` | not measured |
+| `ma-argv-size` | C/Args | ArgsMem: the array argv has no element argv[argc] | C/SemTestsMainArgv `args2_mem` | not measured |
+| `ma-alloc-writable` | C/Args | Mem.allocArg: the arguments' objects are read-only | C/SemTestsMainArgv `argv_str_writable` | not measured |
+| `ma-alloc-shared` | C/Args | Mem.allocArg: the arguments' objects are not shared with the environment | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-owner` | C/Args | Mem.allocArg: the arguments' objects are the units' | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-exposed` | C/Args | Mem.allocArg: the arguments' objects are not exposed | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-addr` | C/Args | Mem.allocArg: the arguments' objects are not at the addresses the environment chose | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-params-int` | C/Args | ArgvParams: argc may have any type | C/SemTestsMainArgv `long_argc_not_booted` | not measured |
+| `ma-boot-vol` | C/Closed | CStep.boot: volatile parameters of main are not initialised by volatile writes | C/SemTestsMainArgv `vol_argc_booted` | not measured |
+| `ma-params-const` | C/Args | ArgvParams: the characters may be qualified (const char **argv) | C/SemTestsMainArgv `const_argv_not_booted` | not measured |
+| `ma-params-envp` | C/Args | ArgvParams: further parameters (char **envp) are allowed | C/SemTestsMainArgv `envp_main_not_booted` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |

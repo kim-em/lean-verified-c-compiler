@@ -1110,9 +1110,11 @@ covers it: the environment keeps its allocations out of our image.
 `main`, with no listed memory operation), starting at the address of
 the label `main` with the entry `mainEntry` (`main`, no arguments, an
 `int` result) among the entries, and recording an `int` result width:
-the closed C semantics boots only `int main(void)` (`C.MainDef`), and so
-does the target; a `main` of another type, or a static function named
-`main`, is not booted; then every open step except a
+the target boots only `int main(void)`, one of the two forms the closed
+C semantics boots (`C.MainDef`; the other, `int main(int argc, char
+*argv[])`, needs the System V entry stack, not modelled yet:
+docs/C-SEMANTICS.md, *The program's arguments*); a `main` of another
+type, or a static function named `main`, is not booted; then every open step except a
 call in with nothing pending, a return to the top level, and a return
 from a pending call of `exit`. The return of `main` with its value `r` is
 the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime
