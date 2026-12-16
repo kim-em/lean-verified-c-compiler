@@ -31,13 +31,17 @@ state:
   no-op; but the C semantics has no rule for it (`Conv.int` is for
   integers) and does not count it as undefined (`ConvInSlice` asks for
   integer types), so `int *p, *q; p = (conv assign q);` would be stuck.
-  The frontend never emits one (it leaves a conversion between identical
-  pointer types out, and uses `pointerToPointer` between different ones:
-  lean-c-frontend `Elab/Expr.lean`, `convertAssign`, and `Elab/Body.lean`,
-  `cast`).
+  The frontend emits one only for a cast of a pointer to its own type
+  (`(int *)p` for `int *p`: an identity `conv cast` marked `fromCast`,
+  lean-c-frontend `docs/AST.md`, *Conversions*); it leaves an implicit
+  conversion between identical pointer types out, and uses
+  `pointerToPointer` between different ones (`Elab/Expr.lean`,
+  `convertAssign`, and `Elab/Body.lean`, `castConv`). The slice refuses
+  the identity cast (`Slice.checkConv`), so this never refuses a unit in
+  the slice.
 
-Both are gaps between `Typed` and the frontend's output, not between the
-C semantics and C: a C program never has either form.
+The first is a gap between `Typed` and the frontend's output, not between
+the C semantics and C: a C program never has that form.
 
 Owner: lane A.
 -/
@@ -58,14 +62,14 @@ def scE (B : List String) : Expr → Bool
 
 def scN (B : List String) : ExprNode → Bool
   | .var (.local x) => decide (x ∈ B)
-  | .conv k e => convOk k e && scE B e
-  | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ =>
-      scE B e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
-  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
+  | .conv k e _ _ => convOk k e && scE B e
+  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .incDec _ _ e _ _ _
+  | .ptrIncDec _ _ e _ => scE B e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
+  | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
   | .call f args _ => scE B f && scArgs B args
-  | .builtin _ args => scArgs B args
+  | .builtin _ args _ _ => scArgs B args
   | _ => true
 
 def scArgs (B : List String) : Array Expr → Bool
@@ -90,7 +94,7 @@ def scS (B : List String) : Stmt → Bool
   | .block xs body => scSs (xs.toList ++ B) body
   | .ite c t e => scE B c && scS B t && scS B e
   | .while c b | .doWhile b c => scE B c && scS B b
-  | .for c st b =>
+  | .for c st b _ =>
     (match c with
       | some c => scE B c
       | none => true) &&

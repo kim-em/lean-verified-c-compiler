@@ -21,12 +21,15 @@ driver elaborates the parsed unit a second time with no system headers
 (`overflowIn`) and refuses an overflow anywhere, system headers included.
 None of the slice's glibc headers has one (`tests/run.sh`).
 
-The second pass is not only quieter: under `-std=c17` the elaborator is
-lenient with system headers (a header marked `#pragma GCC system_header`
-may take `sizeof (void)`), and without that leniency it stops at an error
-before it reaches, say, an initialiser that overflows (PR #53, review 4).
-So the check fails closed: an error of the second pass that the first did
-not report makes the check incomplete, and the driver refuses the unit.
+The second pass may also be stricter: an elaborator lenient with system
+headers (the frontend first pinned let a header marked `#pragma GCC
+system_header` take `sizeof (void)` under `-std=c17`) would, without that
+leniency, stop at an error before it reaches, say, an initialiser that
+overflows (PR #53, review 4). So the check fails closed: an error of the
+second pass that the first did not report makes the check incomplete, and
+the driver refuses the unit. The pinned frontend has no such leniency
+under the driver's profile (`tests/lean/DriverTests.lean`,
+`overflow_fail_closed`), so this is a guard.
 -/
 
 namespace Driver.Overflow

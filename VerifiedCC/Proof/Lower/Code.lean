@@ -66,7 +66,7 @@ inductive OffR (base : Expr .ptr) : Nat → Nat → List St → Expr .ptr → Na
 /-- The function a callee designates by name, as `rvalueNode` lowers it
 to a direct call. -/
 def directOf : Ast.Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => some f
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
   | _ => none
 
 mutual
@@ -75,83 +75,87 @@ next fresh temporary `n'`. -/
 inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Nat → Prop
   | intConst {v ty c l w s n} : styOf? X.T ty.ty = some (.int w s) →
       LowR X (.mk (.intConst v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | load {e ty c l n code a n₁ t al} : LowL X e n code a n₁ → styOf? X.T ty.ty = some t →
+  | sizeofType {t v ty c l w s n} : styOf? X.T ty.ty = some (.int w s) →
+      LowR X (.mk (.sizeofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | alignofType {t v ty c l w s n} : styOf? X.T ty.ty = some (.int w s) →
+      LowR X (.mk (.alignofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | load {e ty c l n code a n₁ t al cf fe} : LowL X e n code a n₁ → styOf? X.T ty.ty = some t →
       C.alignOf X.T e.ty.ty = some al →
-      LowR X (.mk (.conv .lvalue e) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al)])
+      LowR X (.mk (.conv .lvalue e cf fe) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al)])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | arrayDecay {e ty c l n code a n₁} : LowL X e n code a n₁ →
-      LowR X (.mk (.conv .arrayDecay e) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | funDecay {e ty c l n code a n₁} : LowL X e n code a n₁ →
-      LowR X (.mk (.conv .functionDecay e) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | toVoid {e ty c l n code r n₁} : LowR X e n code r n₁ → LowR X (.mk (.conv .toVoid e) ty c l) n code none n₁
-  | nullPtr {e ty c l n code r n₁} : LowR X e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
-      LowR X (.mk (.conv .nullToPointer e) ty c l) n code (some ⟨.ptr, .null⟩) n₁
+  | arrayDecay {e ty c l n code a n₁ cf fe} : LowL X e n code a n₁ →
+      LowR X (.mk (.conv .arrayDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | funDecay {e ty c l n code a n₁ cf fe} : LowL X e n code a n₁ →
+      LowR X (.mk (.conv .functionDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | toVoid {e ty c l n code r n₁ cf fe} : LowR X e n code r n₁ → LowR X (.mk (.conv .toVoid e cf fe) ty c l) n code none n₁
+  | nullPtr {e ty c l n code r n₁ cf fe} : LowR X e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
+      LowR X (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, .null⟩) n₁
   /-- A null pointer constant of pointer type is kept (`C.Conv.nullPtr`). -/
-  | nullKeep {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
-      LowR X (.mk (.conv .nullToPointer e) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrPtr {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
-      LowR X (.mk (.conv .pointerToPointer e) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {e ty c l n code p n₁ w s} : LowR X e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some (.int w s) →
-      LowR X (.mk (.conv .pointerToInt e) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+  | nullKeep {e ty c l n code p n₁ cf fe} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
+      LowR X (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrPtr {e ty c l n code p n₁ cf fe} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
+      LowR X (.mk (.conv .pointerToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrToInt {e ty c l n code p n₁ w s cf fe} : LowR X e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some (.int w s) →
+      LowR X (.mk (.conv .pointerToInt e cf fe) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | intToPtr {e ty c l n code w s v n₁} : LowR X e n code (some ⟨.int w s, v⟩) n₁ →
-      LowR X (.mk (.conv .intToPointer e) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+  | intToPtr {e ty c l n code w s v n₁ cf fe} : LowR X e n code (some ⟨.int w s, v⟩) n₁ →
+      LowR X (.mk (.conv .intToPointer e cf fe) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- An integer conversion (promotions, usual arithmetic conversions,
   default argument promotions, assignment conversions, casts). -/
-  | convInt {k e ty c l n code w s v n₁ w' s'} :
+  | convInt {k e ty c l n code w s v n₁ w' s' cf fe} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowR X e n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty = some (.int w' s') →
-      LowR X (.mk (.conv k e) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      LowR X (.mk (.conv k e cf fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- The same kinds between pointer types: no code. -/
-  | convPtr {k e ty c l n code p n₁} :
+  | convPtr {k e ty c l n code p n₁ cf fe} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowR X e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some .ptr →
-      LowR X (.mk (.conv k e) ty c l) n code (some ⟨.ptr, p⟩) n₁
+      LowR X (.mk (.conv k e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
   | unary {op k e ty c l n code w s v n₁} : LowR X e n code (some ⟨.int w s, v⟩) n₁ → KindR k (.int w s) →
       LowR X (.mk (.unary op k e) ty c l) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- A byte swap or bit count: one `set` of its tree (`BitOps.bitExpr?`). -/
-  | builtin {b e ty c l n code w s v n₁ r} : LowR X e n code (some ⟨.int w s, v⟩) n₁ →
+  | builtin {b e ty c l n code w s v n₁ r nm fe} : LowR X e n code (some ⟨.int w s, v⟩) n₁ →
       BitOps.bitExpr? b v = some r →
-      LowR X (.mk (.builtin b ⟨[e]⟩) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
+      LowR X (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
-  | unreachable {ty c l n} : LowR X (.mk (.builtin .unreachable ⟨[]⟩) ty c l) n [] none n
+  | unreachable {ty c l n nm fe} : LowR X (.mk (.builtin .unreachable ⟨[]⟩ nm fe) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/
-  | trap {ty c l n} : LowR X (.mk (.builtin .trap ⟨[]⟩) ty c l) n [.trap] none n
+  | trap {ty c l n nm fe} : LowR X (.mk (.builtin .trap ⟨[]⟩ nm fe) ty c l) n [.trap] none n
   /-- `__builtin_add_overflow(a, b, p)`, `sub`: the operands, then the
   `set`s of the two-word arithmetic and the store (`Overflow.code`); the
   `_Bool` result is in the last temporary. -/
-  | overflow {o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
+  | overflow {o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es nm fe} :
       C.ovfTarget [a, b, p] = some (k, pq) →
       LowArgs X [a, b, p] n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
       styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
-      LowR X (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩) ty c l) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      LowR X (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) ty c l) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A conversion to `_Bool`: as `!`, on the truth value (`condOf`),
   `(v != 0)` converted to the lowered `_Bool`. -/
-  | toBool {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
-      LowR X (.mk (.conv .toBool e) ty c l) n
+  | toBool {e ty c l n code v n₁ cc cv n₂ cf fe} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
+      LowR X (.mk (.conv .toBool e cf fe) ty c l) n
         (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | arith {op k a b ty c l n ca va n₁ cb vb n₂ r} : LowR X a n ca (some va) n₁ → LowR X b n₁ cb (some vb) n₂ →
+  | arith {op k a b ty c l n ca va n₁ cb vb n₂ r fe} : LowR X a n ca (some va) n₁ → LowR X b n₁ cb (some vb) n₂ →
       KindR k va.1 → ArithR op va vb r →
-      LowR X (.mk (.arith op k a b) ty c l) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
+      LowR X (.mk (.arith op k a b fe) ty c l) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | cmpPtr {op a b ty c l n ca pa n₁ cb pb n₂} : LowR X a n ca (some ⟨.ptr, pa⟩) n₁ →
+  | cmpPtr {op a b ty c l n ca pa n₁ cb pb n₂ fe} : LowR X a n ca (some ⟨.ptr, pa⟩) n₁ →
       LowR X b n₁ cb (some ⟨.ptr, pb⟩) n₂ →
-      LowR X (.mk (.cmp op .pointer a b) ty c l) n (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)])
+      LowR X (.mk (.cmp op .pointer a b fe) ty c l) n (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | cmpInt {op k a b ty c l n ca w s ea n₁ cb eb n₂} : k ≠ .pointer →
+  | cmpInt {op k a b ty c l n ca w s ea n₁ cb eb n₂ fe} : k ≠ .pointer →
       LowR X a n ca (some ⟨.int w s, ea⟩) n₁ → LowR X b n₁ cb (some ⟨.int w s, eb⟩) n₂ →
-      LowR X (.mk (.cmp op k a b) ty c l) n
+      LowR X (.mk (.cmp op k a b fe) ty c l) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {p i sz sub ty c l n cp vp n₁ ci vi n₂ cx x n₃} : LowR X p n cp (some ⟨.ptr, vp⟩) n₁ →
       LowR X i n₁ ci (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ →
@@ -187,11 +191,11 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
   | assign {lv rv ty c l n cl a n₁ t cr v n₂ al} : LowL X lv n cl a n₁ → styOf? X.T lv.ty.ty = some t →
       LowR X rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
       LowR X (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
-  | compound {op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er} :
+  | compound {op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       LowL X lv n cl a n₁ → LowR X rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty = some (.int wl sl) →
       styOf? X.T ct.ty = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
-      LowR X (.mk (.compoundAssign op k lv rv ct tc fc) ty c l) n
+      LowR X (.mk (.compoundAssign op k lv rv ct tc fc fe) ty c l) n
         (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
@@ -204,10 +208,10 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
       LowR X (.mk (.ptrCompoundAssign lv i sz sub) ty c l) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
-  | incDec {pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al} :
+  | incDec {pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al fe} :
       LowL X lv n cl a n₁ → styOf? X.T lv.ty.ty = some (.int wl sl) → styOf? X.T ct.ty = some (.int wc sc) →
       C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →
-      LowR X (.mk (.incDec pre inc lv k ct) ty c l) n
+      LowR X (.mk (.incDec pre inc lv k ct fe) ty c l) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
@@ -247,8 +251,8 @@ inductive LowL (X : ECtx) : Ast.Expr → Nat → List St → Expr .ptr → Nat �
   | local {x ty c l n s} : X.slotOf x = some s → LowL X (.mk (.var (.local x)) ty c l) n [] (.slot s) n
   | global {g ty c l n ln} : C.declLinkage X.P g = some ln →
       LowL X (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
-  | deref {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
-      LowL X (.mk (.deref e) ty c l) n code p n₁
+  | deref {e ty c l n code p n₁ sb} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
+      LowL X (.mk (.deref e sb) ty c l) n code p n₁
   /-- A member: its object's address, then `ptrAdd` by the member's
   offset in the unit's composite table (`Red.member`). -/
   | member {e c i ty cat l n code p n₁ mb} : LowL X e n code p n₁ →

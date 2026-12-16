@@ -92,11 +92,11 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stringLit _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .conv k e, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
+  | .conv k e _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .unary _ k e, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .logNot e, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
-  | .arith _ k a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .cmp _ k a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .arith _ k a b _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .cmp _ k a b _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrAdd a b _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .ptrDiff _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .logAnd a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
@@ -104,19 +104,33 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .comma a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .assign a b, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
-  | .deref e, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
+  | .deref e _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .addrOf e, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .member e _ _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .bitField _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .compoundAssign _ k a b _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .compoundAssign _ k a b _ _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrCompoundAssign a b _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
-  | .incDec _ _ a _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
+  | .incDec _ _ a _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin _ ⟨args⟩, _, _, _ => rc_mk (by simp) fun _ => list_rc args
+  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => list_rc args
   | .vaArg _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .sizeofType .., _, _, _ | .alignofType .., _, _, _ => rc_mk (by simp) fun _ => RC.nil _
+  | .complexConst .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vlaSizeof .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrAdd .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrDiff .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .complexPart .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .intPtrAddAssign .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicLoad .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicStore .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicExchange .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicRMW .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicCompareExchange .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicFence .., _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicSignalFence .., _, _, _ => by unfold checkExpr; exact RC.reject _
 
 theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) : RC (checkCallee loc fn fty) (C.exprRefs fn) := by
   unfold checkCallee
@@ -165,7 +179,7 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .ret none => RC.nil _
   | _, .null => RC.nil _
   | _, .doWhile b c => RC.app (stmt_rc _ b) (expr_rc c)
-  | _, .for c st b => by
+  | _, .for c st b _ => by
     refine RC.app (RC.app ?_ ?_) (stmt_rc _ b)
     · cases c with
       | some c => exact expr_rc c
@@ -180,6 +194,8 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .goto _ => RC.nil _
   | _, .break => RC.nil _
   | _, .continue => RC.nil _
+  | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vlaExit .. | _, .vmDecl _ | _, .vmStatic ..
+  | _, .asm .. | _, .pragma _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss) (C.stmtListRefs ss)
   | _, [] => RC.nil _

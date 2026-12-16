@@ -108,8 +108,8 @@ theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
     | @direct fn f _ ln hd hl =>
-      obtain ⟨ty₁, c₁, l₁, ty, c, l, rfl⟩ := directOf_some hd
-      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁)) =
+      obtain ⟨ty₁, c₁, l₁, cf, fe, ty, c, l, rfl⟩ := directOf_some hd
+      have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) =
           some [.mk (.var (.global f)) ty₁ c₁ l₁] := rfl
       obtain ⟨-, hes, -⟩ := ge_node (gr_src hg) hk
       have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)

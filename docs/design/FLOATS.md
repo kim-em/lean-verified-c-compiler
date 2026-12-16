@@ -360,8 +360,20 @@ enough, since the macro still tells source code otherwise. So:
   `hostCpp`), which predefines `__GCC_IEC_559` 2, and its implicit
   `stdc-predef.h` then defines `__STDC_IEC_559__`. R5b alone would make
   compilation and `-E` take different `#ifdef` branches. So `hostCpp`
-  (through `cppCommon`) adds `-U__GCC_IEC_559 -D__GCC_IEC_559=0
-  -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0`. Checked with the
+  adds, for C (`profileCppArgs` in `Driver/Args.lean`), `-U__GCC_IEC_559
+  -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0`,
+  and the feature macros the frontend is given
+  (`Driver.Frontend.frontendProfile`: `__STDC_NO_VLA__`,
+  `__STDC_NO_ATOMICS__`; `Driver.Frontend.frontendMacros`:
+  `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__`). A user's `-D` or `-U`
+  of any of these, or of `__STDC_IEC_559__` and the other macros
+  `stdc-predef.h` derives from them, is refused for C input
+  (`Driver.Frontend.profileMacroNames`): the host's `stdc-predef.h`
+  would derive `__STDC_IEC_559__` again from an overridden
+  `__GCC_IEC_559`, and the passes would diverge. The same host pass
+  writes the dependency file and the `.i` of `-save-temps` beside a
+  compilation, so these follow the compiled program's branches too
+  (`tests/run.sh`, *the profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
   modes (`stdc-predef.h` derives them from `__GCC_IEC_559`). GCC's

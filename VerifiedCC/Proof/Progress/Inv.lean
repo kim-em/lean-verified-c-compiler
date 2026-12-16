@@ -51,7 +51,7 @@ def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
     (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
       isFltTy fty.ret.ty = false) ∨
-    n = .builtin .trap ⟨[]⟩
+    ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
 /-- The operands a sequenced operator evaluates after its first. -/
 def seqRest : ExprNode → List Ast.Expr
@@ -65,6 +65,8 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
   | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
   | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
+  | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
+  | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 
@@ -75,7 +77,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
   | op {n ty kids} : NodeOK L.target n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      (n = .builtin .trap ⟨[]⟩ → kids = []) → GR L a (.op n ty kids)
+      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
   | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
@@ -83,8 +85,8 @@ designator, a variable, an indirection or a member access. -/
 def NotLv : RExpr → Prop
   | .loc _ _ => False
   | .src (.mk (.var _) _ _ _) => False
-  | .src (.mk (.deref _) _ _ _) => False
-  | .op (.deref _) _ _ => False
+  | .src (.mk (.deref _ _) _ _ _) => False
+  | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
   | .op (.member _ _ _) _ _ => False
   | _ => True
@@ -124,7 +126,7 @@ def GoodK (P : Program) (a : Act) : List String → Cont → Prop
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStep P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodK P a B k
   | B, .loopDo body c k => GoodS P a B (.doWhile body c) ∧ GoodK P a B k
-  | B, .loopFor cond step body k => GoodS P a B (.for cond step body) ∧ GoodK P a B k
+  | B, .loopFor cond step body i k => GoodS P a B (.for cond step body i) ∧ GoodK P a B k
   | B, .endSwitch k => GoodK P a B k
 
 /-- An expression context of the activation `a`. -/
@@ -134,7 +136,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .whileCond c body => GoodS P a B (.while c body)
   | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
   | .doCond body c => GoodS P a B (.doWhile body c)
-  | .forCond cond step body | .forStep cond step body => GoodS P a B (.for cond step body)
+  | .forCond cond step body i | .forStep cond step body i => GoodS P a B (.for cond step body i)
   | .switchCond body => GoodS P a B body
 
 /-! ### Activations, frames and scopes -/

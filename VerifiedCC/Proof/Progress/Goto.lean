@@ -73,7 +73,7 @@ theorem seek_label : ∀ {x : String} (s : Stmt), x ∈ Typed.labelNames s → (
     rcases h with h | h
     · have := seek_label t h; cases hs : seek (.label x) t <;> simp_all
     · have := seek_label e h; cases hs : seek (.label x) t <;> simp_all
-  | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b, h | x, .switch _ b, h => by
+  | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b _, h | x, .switch _ b, h => by
     simp only [Typed.labelNames] at h
     simp only [seek, Option.isSome_map]
     exact seek_label b h
@@ -116,7 +116,7 @@ theorem GoodK.base : ∀ {B : List String} {k : Cont}, GoodK P a B k →
       ∀ b ∈ bs, ∃ x ∈ pnames a.body, a.locals x = some b
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodK.base (k := k) h.2
-  | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ k, h => GoodK.base (k := k) h.2
+  | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodK.base (k := k) h.2
   | _, .initRest _ _ _ k, h => GoodK.base (k := k) h.2.2
   | _, .endSwitch k, h => GoodK.base (k := k) h
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
@@ -210,8 +210,8 @@ theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
   | B, .loopDo b c :: fs, k, t, hp, hk, hnd, hon => by
     obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩ hnd hon
     exact ⟨B', h1, h2, h3, h4⟩
-  | B, .loopFor c st b :: fs, k, t, hp, hk, hnd, hon => by
-    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩ hnd hon
+  | B, .loopFor c st b _ :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopFor c st b _ k) hp.2 ⟨hp.1, hk⟩ hnd hon
     exact ⟨B', h1, h2, h3, h4⟩
   | B, .endSwitch :: fs, k, t, hp, hk, hnd, hon => by
     obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .endSwitch k) hp hk hnd hon

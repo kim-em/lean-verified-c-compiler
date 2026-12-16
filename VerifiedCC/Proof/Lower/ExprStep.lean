@@ -50,12 +50,12 @@ theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ �
 
 /-- **An integer conversion**: the lowered `set` of `conv v` is C's
 `Conv.int`. -/
-theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
     (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
-    m' = m ∧ CU L a G ρ' (.op (.conv ck e) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
+    m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
   cases h with
   | @set _ _ _ val _ he =>
     refine ⟨rfl, ?_⟩
@@ -79,12 +79,12 @@ theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
 
 /-- An integer conversion with no lowered step: the operand is no
 integer, and C's conversion has no rule either. -/
-theorem step_convInt_stuck {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+theorem step_convInt_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
+    (hn : C.NodeInSlice L.target (.conv ck e cf fe) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
-    Wrongs L a (.op (.conv ck e) ty [k]) m := by
+    Wrongs L a (.op (.conv ck e cf fe) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
@@ -130,12 +130,12 @@ theorem inSlice2 {n ty} {x y : C.RExpr} (hx : x.done.isSome) (hy : y.done.isSome
 
 /-- **Integer arithmetic**: the lowered `set` of the operator is C's
 `Red.arith`, unless the operands' accesses conflict (undefined). -/
-theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {va vb r : AExpr} {n₂ : Nat} {m' : C.Mem} (hn : C.NodeInSlice L.target (.arith op ak x y) ty)
+theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
+    {va vb r : AExpr} {n₂ : Nat} {m' : C.Mem} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb)) (hra : ReadsBelow n₂ va.2)
     (hrb : ReadsBelow n₂ vb.2) (h : InstrStep G ρ (.set (⟨n₂⟩ : Temp r.1) r.2) m ρ' m') :
-    m' = m ∧ CU L a G ρ' (.op (.arith op ak x y) ty [ka, kb]) m (some ⟨r.1, .temp ⟨n₂⟩⟩) := by
+    m' = m ∧ CU L a G ρ' (.op (.arith op ak x y fe) ty [ka, kb]) m (some ⟨r.1, .temp ⟨n₂⟩⟩) := by
   cases h with
   | @set _ _ _ val _ he =>
     refine ⟨rfl, ?_⟩
@@ -143,7 +143,7 @@ theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualTy
     refine CU.op2 (ha.agree (.some hra) hag) (hb.agree (.some hrb) hag) fun xv fx yv fy hx hy => ?_
     refine CU.of_red (inSlice2 rfl rfl hn) fun r' m'' hred => ?_
     cases hred with
-    | @arith _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
+    | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
       have hx' := hx.1; have hy' := hy.1
       rw [← eval_agree hag _ hra] at hx'
       rw [← eval_agree hag _ hrb] at hy'
@@ -158,16 +158,16 @@ theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualTy
     | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
-theorem step_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {va vb r : AExpr} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y) ty)
+theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
+    {va vb r : AExpr} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
     (hka : KindR ak va.1) (har : ArithR op va vb r)
     (ha : CU L a G ρ ka m (some va)) (hb : CU L a G ρ kb m (some vb))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp r.1) r.2) m ρ' m') :
-    Wrongs L a (.op (.arith op ak x y) ty [ka, kb]) m := by
+    Wrongs L a (.op (.arith op ak x y fe) ty [ka, kb]) m := by
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
-  | @arith _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
+  | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
     obtain ⟨w₀, s₀, h₁, -, h₃⟩ := arithR_eval har hx.1 hy.1
     rw [h₁] at hka
     rw [kindR_arith hka] at hk; cases hk

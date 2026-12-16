@@ -486,13 +486,13 @@ end rels
 
 /-! ## Lowered expressions -/
 
-theorem node_cmp {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b) = true) :
+theorem node_cmp {fe : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b fe) = true) :
     Typed.expr Y a = true ∧ Typed.expr Y b = true := by
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {Y : Typed.Ctx} {k e ty} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    (h : Typed.node' Y ty (.conv k e) = true) : Typed.expr Y e = true := by
+theorem node_conv {cf fe : Bool} {Y : Typed.Ctx} {k e ty} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
+    (h : Typed.node' Y ty (.conv k e cf fe) = true) : Typed.expr Y e = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 
@@ -503,6 +503,8 @@ include hN
 mutual
 theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e = true → CodeOk N code ∧ ROk N r
   | _, _, _, _, _, .intConst _, _ => by simp [constOf]
+  | _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
+  | _, _, _, _, _, .alignofType _, _ => by simp [constOf]
   | _, _, _, _, _, .load hl _ _, ht => by
     have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all
@@ -847,7 +849,10 @@ theorem slot_of_mem (hfn : func Target.x86_64_linux p f b = .ok fn) {d : SlotDec
 
 theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   cases t with
-  | int k => cases k <;> rfl
+  | int k =>
+    cases k <;> first | rfl |
+      (rename_i w; show 16 % (Target.x86_64_linux.intLayout (.bits _ w)).size = 0
+       simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
 

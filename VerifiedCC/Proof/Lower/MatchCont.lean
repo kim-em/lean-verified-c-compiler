@@ -157,15 +157,15 @@ inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
       LowK X.loopBody (.loopDo body c k) [] (.block K₀)
   /-- The end of the body of `for (; c; step) body`: the `block` around
   it, then the step, in the loop. -/
-  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
+  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K K₀ fi} : LowK X k (kflat K).1 (kflat K).2 →
       TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
       kflat K₀ = (flatS st, .loop (.seq test (.seq (.block b) st)) K) →
-      LowK X.loopBody (.loopFor (some c) step body k) [] (.block K₀)
+      LowK X.loopBody (.loopFor (some c) step body fi k) [] (.block K₀)
   /-- The end of the body of `for (; ; step) body`. -/
-  | loopForNone {X step body k n b n₂ st n₃ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
+  | loopForNone {X step body k n b n₂ st n₃ K K₀ fi} : LowK X k (kflat K).1 (kflat K).2 →
       LowS X.loopBody body n b n₂ → LowStep X step n₂ st n₃ →
       kflat K₀ = (flatS st, .loop (.seq .skip (.seq (.block b) st)) K) →
-      LowK X.loopBody (.loopFor none step body k) [] (.block K₀)
+      LowK X.loopBody (.loopFor none step body fi k) [] (.block K₀)
   /-- The end of a `switch` body: the `block` the lowered `switch` runs
   its body in (`Lc.Step.switchV`), which `exit 0` leaves. -/
   | endSwitch {X k K} : LowK X k (kflat K).1 (kflat K).2 → LowK X.switchBody (.endSwitch k) [] (.block K)
@@ -196,8 +196,8 @@ theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) 
     refine ⟨[], _, K, _, rfl, ?_, hk, rfl, rfl⟩
     show K₀.exitOut 0 = _
     rw [exitOut_kflat, hK₀]; rfl
-  | @loopDo _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ hk _ _ _ hK₀
-  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ =>
+  | @loopDo _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ hk _ _ _ hK₀
+  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ hk _ _ hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
     refine ⟨[], _, K, _, rfl, ?_, hk, rfl, rfl⟩
     show K₀.exitOut 0 = _
@@ -251,8 +251,8 @@ theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
     show bs ++ _ = bs ++ K.scopes
     rw [ih, ← scopes_kflat]
   | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih | @loopDo _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih
-  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ hK₀ ih
-  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
+  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ _ hK₀ ih
+  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ hK₀ ih =>
     show _ = K₀.scopes
     rw [scopes_kflat K₀, hK₀, ← scopes_kflat] at *; exact ih
   | @endSwitch _ _ K _ ih =>
@@ -307,7 +307,7 @@ theorem ovfCode_atoms (n : Nat) (es : List AExpr) (wk sk rk ep al) : Atoms (Over
 
 mutual
 theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms code
-  | .intConst _ => .nil
+  | .intConst _ | .sizeofType _ | .alignofType _ => .nil
   | .load h _ _ => (lowL_atoms h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_atoms h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_atoms h

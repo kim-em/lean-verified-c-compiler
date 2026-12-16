@@ -43,7 +43,7 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
     rcases ctype_slice ha with ⟨k₁, -, rfl, rfl⟩ | ⟨q, σ, rfl, rfl⟩ <;>
       rcases ctype_slice hb with ⟨k₂, -, rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
     · simp only [C.tyCompat] at hc
-      cases k₁ <;> cases k₂ <;> first | rfl | exact absurd hc (by decide)
+      obtain rfl := IntKind.eq_of_beq' hc; rfl
     · simp [C.tyCompat] at hc
     · simp [C.tyCompat] at hc
     · rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩ <;>

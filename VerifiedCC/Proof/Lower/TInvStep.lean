@@ -69,7 +69,7 @@ theorem typedK_breakOut {Y ret} : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (b
     cases he
     exact typedK_breakOut (k := k) h ht
   | .loopWhile _ _ k, _, _, h, ht => by cases h; exact ht.2.2.2
-  | .loopDo _ _ k, _, _, h, ht | .loopFor _ _ _ k, _, _, h, ht => by cases h; exact ht.2
+  | .loopDo _ _ k, _, _, h, ht | .loopFor _ _ _ _ k, _, _, h, ht => by cases h; exact ht.2
   | .endSwitch k, _, _, h, ht => by cases h; exact ht
 
 theorem typedK_continueAt {Y ret} :
@@ -128,7 +128,7 @@ theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.d
     Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret b = true := by
   simp only [Typed.stmt, Bool.and_eq_true] at h; exact ⟨h.1.1, h.1.2, h.2⟩
 
-theorem stmt_for {Y ret} {c st : Option Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.for c st b) = true) :
+theorem stmt_for {fi : ForInit} {Y ret} {c st : Option Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.for c st b fi) = true) :
     (∀ e, c = some e → Typed.expr Y e = true ∧ Typed.isScalar e = true) ∧
       (∀ e, st = some e → Typed.expr Y e = true) ∧ Typed.stmt Y ret b = true := by
   simp only [Typed.stmt, Bool.and_eq_true] at h
@@ -147,7 +147,7 @@ def TPath (Y : Typed.Ctx) (ret : QualType) : List C.PathFrame → Stmt → Prop
   | .loopWhile c b :: fs, t =>
       (Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret b = true) ∧ TPath Y ret fs t
   | .loopDo b c :: fs, t => Typed.stmt Y ret (.doWhile b c) = true ∧ TPath Y ret fs t
-  | .loopFor c st b :: fs, t => Typed.stmt Y ret (.for c st b) = true ∧ TPath Y ret fs t
+  | .loopFor c st b i :: fs, t => Typed.stmt Y ret (.for c st b i) = true ∧ TPath Y ret fs t
 
 mutual
 theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : Stmt) {fs : List C.PathFrame} {t : Stmt},
@@ -182,7 +182,7 @@ theorem seek_tpath {Y : Typed.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : St
     simp only [Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨hs, (seek_tpath b (stmt_doWhile hs).2.2 h' : TPath Y ret fs' t')⟩
-  | _, .for _ _ b, _, _, hs, h => by
+  | _, .for _ _ b _, _, _, hs, h => by
     simp only [C.seek, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     simp only [Prod.mk.injEq] at he
@@ -241,7 +241,7 @@ theorem keptPart_tk {Y : Typed.Ctx} {ret : QualType} {a : C.Act} {keep : List C.
   | .loopWhile c b :: fs, k, _, hp, hk =>
     keptPart_tk (fs := fs) (k := .loopWhile c b k) hp.2 ⟨hp.1.1, hp.1.2.1, hp.1.2.2, hk⟩
   | .loopDo b c :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩
-  | .loopFor c st b :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩
+  | .loopFor c st b i :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .loopFor c st b i k) hp.2 ⟨hp.1, hk⟩
   | .endSwitch :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .endSwitch k) hp hk
   | .block xs :: fs, k, _, hp, hk => by
     simp only [C.keptPart]
@@ -255,7 +255,7 @@ theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedK Y ret
   | stop => exact id
   | seq _ k ih => exact fun h => ih h.2
   | loopWhile _ _ k ih => exact fun h => ih h.2.2.2
-  | loopDo _ _ k ih | loopFor _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
+  | loopDo _ _ k ih | loopFor _ _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
   | endSwitch k ih => exact ih
   | endBlock _ k ih =>
     cases k with

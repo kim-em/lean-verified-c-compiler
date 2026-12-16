@@ -334,7 +334,7 @@ def setConst (v : Int) : Ast.Expr → Ast.Expr
 /-- An "integer" conversion (here an assignment conversion) applied to
 the returned value, of the same type. -/
 def wrapAssign : Ast.Expr → Ast.Expr
-  | e@(.mk _ ty c l) => .mk (.conv .assign e) ty c l
+  | e@(.mk _ ty c l) => .mk (.conv .assign e false false) ty c l
 
 -- Integer conversions convert integers only, not pointers.
 #guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
@@ -349,7 +349,7 @@ def innerLocal : Ast.Stmt → Option String
 def retInner (p : Ast.Program) : Ast.Program :=
   onBody (fun s => match innerLocal s with
     | some x => onRet (fun
-        | .mk (.conv k (.mk (.var (.local _)) t c l)) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l)) ty c' l'
+        | .mk (.conv k (.mk (.var (.local _)) t c l) false false) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l) false false) ty c' l'
         | e => e) s
     | none => s) p
 
@@ -415,13 +415,13 @@ def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0)) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 /-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
 def nullOf (e : Ast.Expr) : Option String :=
-  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e) intPtrTy .rvalue pos0)).run {}) with
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0)).run {}) with
   | .ok (some ⟨.ptr, .null⟩, _) => some "null"
   | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
   | _ => none
@@ -449,11 +449,11 @@ def ctxPv : Frontend.Typed.Ctx :=
   { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
 
 /-- `(void)p`. -/
-def voidP : Ast.Expr := .mk (.conv .toVoid readP) voidTy .rvalue pos0
+def voidP : Ast.Expr := .mk (.conv .toVoid readP false false) voidTy .rvalue pos0
 
 def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
 def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
-def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e) intPtrTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
@@ -502,7 +502,7 @@ def ctxXY : Frontend.Typed.Ctx :=
 and `c₂` (back). -/
 def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
   .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
-    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0)) intTy .rvalue pos0) intTy c₁ c₂)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0) false false) intTy .rvalue pos0) intTy c₁ c₂ false)
     intTy .rvalue pos0
 
 def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
@@ -625,7 +625,7 @@ varargs and floating ones) are rejected. -/
 /-- `unsigned int`. -/
 def uintTy : Ast.QualType := .mk (.int .uint) {} none
 
-def bi (b : Ast.Builtin) (args : Array Ast.Expr) (q : Ast.QualType) : Ast.Expr := .mk (.builtin b args) q .rvalue pos0
+def bi (b : Ast.Builtin) (args : Array Ast.Expr) (q : Ast.QualType) : Ast.Expr := .mk (.builtin b args "" false) q .rvalue pos0
 
 /-- `int`. -/
 def intT : Ast.QualType := .mk (.int .int) {} none
@@ -674,7 +674,7 @@ def ctxOvf : Frontend.Typed.Ctx :=
 
 /-- The value of the pointer `x` of type `t`. -/
 def readQ (x : String) (t : Ast.QualType) : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0)) t .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0) false false) t .rvalue pos0
 
 -- The object of an overflow-checking builtin is of an unqualified
 -- integer type of the slice other than `_Bool`: `int *` is `Typed`, but
@@ -811,13 +811,13 @@ def stmtOk (s : Ast.Stmt) : Bool := Frontend.Typed.stmt ctxPv intTy s
 
 theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
-    (stmtOk (.for (some readP) (some voidP) .null), stmtOk (.for (some voidP) none .null),
-      stmtOk (.for none none .null)) = (true, false, true) := by
+    (stmtOk (.for (some readP) (some voidP) .null .none), stmtOk (.for (some voidP) none .null .none),
+      stmtOk (.for none none .null .none)) = (true, false, true) := by
   decide
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
-      stmtOk (.for none (some (nullP voidP)) .null), stmtOk (.for none none (.expr (nullP voidP)))) =
+      stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
       (false, false, false, false) := by
   decide
 
@@ -825,7 +825,7 @@ theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
       Frontend.Typed.jumps false false (.block #[] #[.null, .break]),
       Frontend.Typed.jumps false false (.ite readP .null .continue)) = (false, false, false, false) ∧
-    (Frontend.Typed.jumps false false (.for none none (.block #[] #[.break, .continue])),
+    (Frontend.Typed.jumps false false (.for none none (.block #[] #[.break, .continue]) .none),
       Frontend.Typed.jumps false false (.doWhile (.ite readP .break .continue) readP),
       Frontend.Typed.jumps false false (.while readP .break)) = (true, true, true) ∧
     -- `break` leaves a `switch`, but `continue` needs a loop around it.
@@ -872,6 +872,20 @@ theorem typed_switch :
       (false, true, false, false) := by
   decide
 
+/-- A bit-field width type (`IntKind.bits`, the frontend's type of a
+bit-field member read) is no operand type of a byte swap or bit count,
+even at a width the builtin takes: it is no slice type
+(`Slice.intKindOk`). -/
+theorem typed_bit_operand_bits :
+    Frontend.Typed.bitOperandOk 32 (some (.int (.bits false 32))) = false := by
+  decide
+
+/-- The labels of the statements outside the slice are none, also of the
+jump a `vlaExit` wraps (`C.seek` does not enter it). -/
+theorem typed_labels_vlaExit :
+    Frontend.Typed.labelNames (.vlaExit #[] (.label "L" .null)) = [] := by
+  decide
+
 /-- The labels of a function body are distinct and every `goto` names
 one of them, wherever the label is (`Typed.labelsOk`); the statement of
 a label is typed (`Typed.stmt`). -/
@@ -889,12 +903,12 @@ theorem typed_labels :
 (`Typed.stmtScoped`), also the body alone of a `do` loop with a
 constant condition. -/
 theorem typed_loop_scoped :
-    (Frontend.Typed.stmtScoped [] (.doWhile .null readP), Frontend.Typed.stmtScoped [] (.for (some readP) none .null),
-      Frontend.Typed.stmtScoped [] (.for none (some readP) .null),
-      Frontend.Typed.stmtScoped [] (.for none none (.expr readP)),
+    (Frontend.Typed.stmtScoped [] (.doWhile .null readP), Frontend.Typed.stmtScoped [] (.for (some readP) none .null .none),
+      Frontend.Typed.stmtScoped [] (.for none (some readP) .null .none),
+      Frontend.Typed.stmtScoped [] (.for none none (.expr readP) .none),
       Frontend.Typed.stmtScoped [] (.doWhile (.expr readP) zeroC),
       Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
-      Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP))) =
+      Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP) .none)) =
       (false, false, false, false, false, true, true) := by
   decide
 
@@ -903,7 +917,7 @@ def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := 
 
 theorem typed_func_jumps :
     (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
-      Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break])))) =
+      Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break]) .none))) =
       (false, true) := by
   decide
 
@@ -923,7 +937,7 @@ directly (the frontend's run does not reduce in the kernel). -/
 def usedPtr : Ast.GlobalVar :=
   { name := "p", symbol := "p", type := .mk (.pointer intTy) {} none, linkage := .external,
     status := .definition, threadLocal := false, align := 8,
-    init := some (Ast.GlobalInit.mk default #[.addr "used" 0]), loc := pos0 }
+    init := some (Ast.GlobalInit.mk default #[.addr "used" 0] none), loc := pos0 }
 
 def declsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[],
@@ -1115,7 +1129,7 @@ signature (`Emit.callDeclared`). -/
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=
   .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
-    .lvalue pos0)) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+    .lvalue pos0) false false) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
 
 def ctxG : Frontend.Typed.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
 
@@ -1152,7 +1166,7 @@ def declInt (name : String) : Ast.GlobalVar :=
 def objDeclsProg : Ast.Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
     globals := #[declInt "unusedX", declInt "usedY",
-      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0]) }] }
+      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0] none) }] }
 
 theorem lower_unused_obj_decl :
     (match Lower.unit Target.x86_64_linux objDeclsProg with

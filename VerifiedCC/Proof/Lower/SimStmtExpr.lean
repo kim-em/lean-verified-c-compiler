@@ -223,22 +223,22 @@ theorem doWhile_run {EM : EMatch} {log i S K a' stk' m' body cnd k a stk m l t' 
 
 /-- **`for` with a condition**: the target enters its `loop`, C starts
 the condition. -/
-theorem forTest_run (F : ExprFacts) (hS : Setting ps us)
+theorem forTest_run {fi : ForInit} (F : ExprFacts) (hS : Setting ps us)
     {log i S K a' stk' m' cnd step body k a stk m l t' P X n₀ test n₁ b n₂ st n₃ L B}
     (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (ht : TestS X cnd n₀ test n₁) (hb : LowS X.loopBody body n₁ b n₂) (hst : LowStep X step n₂ st n₃)
     (hk : LowK X k L B) (hc : cfg S K = (.loop (.seq test (.seq (.block b) st)) :: L, B))
     (hm : MemEq m m') (hstk : StkR (F.EM ps us) ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hinv : Inv ps (.stmt (.for (some cnd) step body) k a stk m)) (hn : ¬ Stutter S K)
+    (hinv : Inv ps (.stmt (.for (some cnd) step body fi) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (F.EM ps us) ps us E i (.stmt (.for (some cnd) step body) k a stk m, log) l t' := by
+    Reach (F.EM ps us) ps us E i (.stmt (.for (some cnd) step body fi) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   cases h
-  have hc₀ : C.Step (srcL ps) E log (.stmt (.for (some cnd) step body) k a stk m) none
-      (.expr (.src cnd) (.forCond (some cnd) step body) k a stk m) := .forS
+  have hc₀ : C.Step (srcL ps) E log (.stmt (.for (some cnd) step body fi) k a stk m) none
+      (.expr (.src cnd) (.forCond (some cnd) step body fi) k a stk m) := .forS
   have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
-  have hs : Start (a'.ctx us) X.loopBody cnd (.forCond (some cnd) step body) k
+  have hs : Start (a'.ctx us) X.loopBody cnd (.forCond (some cnd) step body fi) k
       (cfg (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K)).1
       (cfg (.seq test (.seq (.block b) st)) (.loop (.seq test (.seq (.block b) st)) K)).2 := by
     simpa [cfg, flatS, kflat] using Start.forCond (G := a'.ctx us) ht hb hst hk'
@@ -248,14 +248,14 @@ theorem forTest_run (F : ExprFacts) (hS : Setting ps us)
 /-- **`for` without a condition**: the target enters its `loop`, C
 starts the body; the target is then about to enter the `block` around it
 (`StR.enter`). -/
-theorem forNone_run {EM : EMatch} {log i S K a' stk' m' step body k a stk m l t' P X n₀ b n₂ st n₃ L B}
+theorem forNone_run {fi : ForInit} {EM : EMatch} {log i S K a' stk' m' step body k a stk m l t' P X n₀ b n₂ st n₃ L B}
     (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (hb : LowS X.loopBody body n₀ b n₂) (hst : LowStep X step n₂ st n₃) (hk : LowK X k L B)
     (hc : cfg S K = (.loop (.seq .skip (.seq (.block b) st)) :: L, B))
     (hm : MemEq m m') (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach EM ps us E i (.stmt (.for none step body) k a stk m, log) l t' := by
+    Reach EM ps us E i (.stmt (.for none step body fi) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   cases h
   have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
@@ -346,7 +346,7 @@ theorem null_ahead (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
     refine start_stay F hS hcall IH .nullDo hA hX hV (by rw [h1, h2]; exact Start.doCond hb ht hk') hm hi hstk hd
       ?_ hinv h
     simp only [CMeas, cMeas, kMeas] at hlt ⊢; omega
-  | @loopForTest X₀ _ _ _ _ _ test _ b _ st _ K' _ hk' ht hb hs hK₀ =>
+  | @loopForTest X₀ _ _ _ _ _ test _ b _ st _ K' _ _ hk' ht hb hs hK₀ =>
     cases hB
     cases hs with
     | some hl =>
@@ -361,7 +361,7 @@ theorem null_ahead (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
       cases h
       exact reach_step .nullFor (.stmt (X := X₀) (i := meas (.loop (.seq test (.seq (.block b) .skip))) K') hA hX hV
         (.run (.forTest ht hb .none) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
-  | @loopForNone X₀ _ _ _ _ b _ st _ K' _ hk' hb hs hK₀ =>
+  | @loopForNone X₀ _ _ _ _ b _ st _ K' _ _ hk' hb hs hK₀ =>
     cases hB
     cases hs with
     | some hl =>

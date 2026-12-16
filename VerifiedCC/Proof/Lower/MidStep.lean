@@ -76,7 +76,7 @@ theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {
         exact .inl ⟨hr, .compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst' hmC⟩
     · exact compound_wrong hT hty hw hpos hv hacc hnc hl
         (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn))
-  | @incDec _ inc _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
+  | @incDec _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
     have har := incEr_arithR inc n₁ wc sc
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm

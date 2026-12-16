@@ -2120,8 +2120,8 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-member-volatile` | Frontend/Slice | memberOk: a `volatile` member | tests/lean/StructsTests `comp_volatile_member` | not measured |
 | `m4s-r3-enum-reach-ptr` | Frontend/Slice | reachAllGo: pointer members not followed | tests/lean/StructsTests `enum_reach` | not measured |
 | `m4s-r3-enum-reach-seen` | Frontend/Slice | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
-| `m4s-r3-enum-reach-unit` | Frontend/Slice | checkEnumReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-enum-reach-roots` | Frontend/Slice | checkEnumReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-enum-reach-unit` | Frontend/Slice | checkLinkReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-enum-reach-roots` | Frontend/Slice | checkLinkReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
 | `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
 
 **Rebased onto PR #56.** The structure and union checks of statements
@@ -2517,14 +2517,14 @@ the driver runs; `imageProblemsFast_eq` rewrites both sides by
 
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-enum-reach-roots` was updated for the roots of
-`checkEnumReach`, now the defined or used globals and functions only.
+`checkLinkReach`, now the defined or used globals and functions only.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4s-r4-member-nested-array` | Frontend/Slice | memberAlign: one level of arrays only | tests/lean/StructsTests `comp_member_nested_array` | not measured |
-| `m4s-r4-enum-unused` | Frontend/Slice | checkEnumReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r4-enum-unused-fun` | Frontend/Slice | checkEnumReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
-| `m4s-r4-enum-used-fun` | Frontend/Slice | checkEnumReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+| `m4s-r4-enum-unused` | Frontend/Slice | checkLinkReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r4-enum-unused-fun` | Frontend/Slice | checkLinkReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+| `m4s-r4-enum-used-fun` | Frontend/Slice | checkLinkReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
 
 ## Issue 79 (volatile follow-ups of PR #71's third review)
 
@@ -2648,6 +2648,32 @@ mutations cover them).
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
+
+## The CFrontend repin (lean-c-frontend's current AST)
+
+The repin binds the frontend's new fields in every rule and refuses its
+new nodes at intake. The new premises of the semantics, and the intake's
+new refusals that a node or flag of the slice could otherwise pass, each
+have a mutation. The other new nodes (variable length arrays, complex and
+atomic operations, `asm`, `#pragma` in a body) are refused by their
+constructor alone; `tests/lean/IntakeTests.lean` checks each refusal on
+source text, and the variable length array expressions each alone on an
+AST (`vla_nodes_rejected`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfr-sizeof-value` | C/Expr | Red.sizeofType: the value is 0 | VerifiedCC/C/SemTests `sizeof_alignof_value` | not measured |
+| `cfr-alignof-value` | C/Expr | Red.alignofType: the value is 0 | VerifiedCC/C/SemTests `sizeof_alignof_value` | not measured |
+| `cfr-ofabi-bits` | C/Value | OfAbi.int: no premise that the kind is no bit-field width type | VerifiedCC/C/SemTestsR2 `ofAbi_bits_none` | not measured |
+| `cfr-bitop-bits` | Frontend/Typed | bitOperandOk: a bit-field width type is an operand | IR/Lc/LowerTests `typed_bit_operand_bits` | not measured |
+| `cfr-labels-vlaexit` | Frontend/Typed | labelNames: the labels inside a vlaExit are found | IR/Lc/LowerTests `typed_labels_vlaExit` | not measured |
+| `cfr-slice-common` | Frontend/Slice | checkGlobal: a common symbol is accepted | tests/lean/IntakeTests `common_rejected` | not measured |
+| `cfr-slice-freefloat` | Frontend/Slice | checkGlobal: an initialiser with a free floating result is accepted | tests/lean/IntakeTests `freeFloat_rejected` | not measured |
+| `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
+| `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
+| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: an identity pointer cast is accepted | tests/lean/IntakeTests `identity_cast_rejected` | not measured |
+| `cfr-slice-unmodelled-member` | Frontend/Slice | memberOk: a complex or atomic member is accepted | tests/lean/StructsTests `comp_unmodelled_member` | not measured |
+| `cfr-link-unmodelled-reach` | Frontend/Slice | linkFree: a complex or atomic member reached through a pointer member is accepted | tests/lean/StructsTests `unmodelled_reach` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

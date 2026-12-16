@@ -67,7 +67,7 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
   | [] => .nil
   | _ :: l => .other (fun _ _ h => by cases h) (exposeInts m l)
 
-def vload : RExpr := .op (.conv .lvalue (lv vintTy)) intTy [.loc (.blk 0 4) []]
+def vload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 4) []]
 def vstore (v : Val) (fp : Footprint) : RExpr :=
   .op (.assign (lv vintTy) (rv intTy)) intTy [.loc (.blk 0 4) [], .val v fp]
 
@@ -154,7 +154,7 @@ def blkX : Block :=
 def memP : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1 }
 
-def pload : RExpr := .op (.conv .lvalue (lv vptrTy)) ptrTy [.loc (.blk 0 0) []]
+def pload : RExpr := .op (.conv .lvalue (lv vptrTy) false false) ptrTy [.loc (.blk 0 0) []]
 
 /-- **A volatile read keeps the pointer's provenance:** reading `p` gives
 the pointer to `x` it holds, though `x` was never exposed (a read is not
@@ -180,7 +180,7 @@ def nanBytes : List (BitVec 8) := [1, 0, 0, 0, 0, 0, 0xF8, 0xFF]
 def nanD : Nat → AByte := fun i => .int (nanBytes.getD i 0)
 def dblTy : QualType := .mk (.float .double) {} none
 def vdblTy : QualType := .mk (.float .double) { volatile := true } none
-def vdload : RExpr := .op (.conv .lvalue (lv vdblTy)) dblTy [.loc (.blk 0 0) []]
+def vdload : RExpr := .op (.conv .lvalue (lv vdblTy) false false) dblTy [.loc (.blk 0 0) []]
 
 theorem vol_read_double :
     VolStep L vdload (mem 8 nanD) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false⟩])
@@ -394,7 +394,7 @@ def bBlk1 : Block :=
 def bmem : Mem :=
   { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1 }
 
-def vbload : RExpr := .op (.conv .lvalue (lv vboolTy)) boolTy [.loc (.blk 0 0) []]
+def vbload : RExpr := .op (.conv .lvalue (lv vboolTy) false false) boolTy [.loc (.blk 0 0) []]
 
 /-- `bmem` with block 1 placed at `a`. -/
 def bmemAt (a : Nat) : Mem := bmem.update 1 { bBlk1 with addr := some a }
@@ -510,7 +510,7 @@ theorem vol_store_value_is_event (addr : Nat) (r' : RExpr) (m' : Mem) :
     have := volAbi_int hta
     simp at this
 
-def vload1 : RExpr := .op (.conv .lvalue (lv vintTy)) intTy [.loc (.blk 0 1) []]
+def vload1 : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 1) []]
 
 /-- A placement of `mem` at 16. -/
 theorem consistent16 : (mem).Consistent (fun _ => 16) := by
@@ -950,7 +950,7 @@ event): `void f(int a, volatile int b)` runs `b = b` as an initialisation
 (`Step.initVol`, a volatile write), then its body. -/
 theorem vol_param_entry : hasVolParam bodyV = true ∧
     volEntry bodyV = .block #[] #[.init "b" #[.store #[] (paramRead pVol)], bodyV.body] ∧
-    paramRead pVol = .mk (.conv .lvalue (.mk (.var (.local "b")) intTy .lvalue default)) intTy .rvalue default :=
+    paramRead pVol = .mk (.conv .lvalue (.mk (.var (.local "b")) intTy .lvalue default) false false) intTy .rvalue default :=
   ⟨rfl, rfl, rfl⟩
 
 /-! #### The entry of `void f(int a, volatile int b)`, called as `f(3, 7)`
@@ -982,13 +982,13 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       Step L E log (.stmt .null (.initRest 1 vintTy [.store #[] (paramRead pVol)] bodyEnd) a₁ [] m₁) none
         (.expr (.src (paramRead pVol)) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
       Step L E log (.expr (.src (paramRead pVol)) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
-        (.expr (.op (.conv .lvalue readB) intTy [.src readB]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
+        (.expr (.op (.conv .lvalue readB false false) intTy [.src readB]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
           a₁ [] m₁) ∧
-      Step L E log (.expr (.op (.conv .lvalue readB) intTy [.src readB]) (.init 1 0 vintTy)
+      Step L E log (.expr (.op (.conv .lvalue readB false false) intTy [.src readB]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
-        (.expr (.op (.conv .lvalue readB) intTy [.loc (.blk 1 0) []]) (.init 1 0 vintTy)
+        (.expr (.op (.conv .lvalue readB false false) intTy [.loc (.blk 1 0) []]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
-      Step L E log (.expr (.op (.conv .lvalue readB) intTy [.loc (.blk 1 0) []]) (.init 1 0 vintTy)
+      Step L E log (.expr (.op (.conv .lvalue readB false false) intTy [.loc (.blk 1 0) []]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
         (.expr (.val (.int 7) [⟨false, 1, 0, 4, false⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
       Step L E log (.expr (.val (.int 7) [⟨false, 1, 0, 4, false⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
@@ -1002,7 +1002,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl rfl,
     .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h),
     .exprStep (noConflict_le1 _ (by decide)) .here
-      (.unfold (n := .conv .lvalue readB) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
+      (.unfold (n := .conv .lvalue readB false false) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) .here
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl

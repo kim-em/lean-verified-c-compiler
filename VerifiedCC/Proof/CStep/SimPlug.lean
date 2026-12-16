@@ -155,16 +155,16 @@ theorem RStar.plus_of_step {a : Act} {x x₁ x' : RExpr} {m m₁ m' : Mem} {c : 
 /-- `__builtin_trap()` reached by redex steps at an evaluable position:
 C traps (`Step.trap`), unless a state on the way, or the one with the
 trap, has conflicting accesses. -/
-theorem RStar.trap {a : Act} {x : RExpr} {K : RExpr → RExpr} (hK : IsCtx K) {ty : QualType} {m m₁ : Mem}
+theorem RStar.trap {a : Act} {x : RExpr} {K : RExpr → RExpr} (hK : IsCtx K) {ty : QualType} {nm : String} {fe : Bool} {m m₁ : Mem}
     {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event}
-    (h : RStar L a x m (K (.op (.builtin .trap ⟨[]⟩) ty [])) m₁) :
+    (h : RStar L a x m (K (.op (.builtin .trap ⟨[]⟩ nm fe) ty [])) m₁) :
     Plus (openLTS L E) (.expr x c k a stk m, log) [] (.trapped, log) ∨
       SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
-  · by_cases hc : ExprConflict (K (.op (.builtin .trap ⟨[]⟩) ty []))
+  · by_cases hc : ExprConflict (K (.op (.builtin .trap ⟨[]⟩ nm fe) ty []))
     · exact .inr (silentBad_of_star h (silentBad_of_conflict hc))
-    · have hs : (openLTS L E).step (.expr (K (.op (.builtin .trap ⟨[]⟩) ty [])) c k a stk m₁, log) none
-          (.trapped, log) := ⟨Step.trap hc (hK _ (.op (.builtin .trap ⟨[]⟩) ty [])), by simp⟩
+    · have hs : (openLTS L E).step (.expr (K (.op (.builtin .trap ⟨[]⟩ nm fe) ty [])) c k a stk m₁, log) none
+          (.trapped, log) := ⟨Step.trap hc (hK _ (.op (.builtin .trap ⟨[]⟩ nm fe) ty [])), by simp⟩
       exact .inl (by simpa using Star.trans_plus h (Plus.step hs (.refl _)))
   · exact .inr h
 

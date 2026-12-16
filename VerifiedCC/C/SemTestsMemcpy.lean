@@ -57,7 +57,7 @@ def ptrArg (x : String) (pt : QualType) : Ast.Expr := .mk (.var (.local x)) pt .
 
 /-- `__builtin_memcpy(d, s, n)` with `d` and `s` of types `dt` and `st`. -/
 def mcN (dt : QualType := voidPtrTy) (st : QualType := cvoidPtrTy) : ExprNode :=
-  .builtin .memcpy ⟨[ptrArg "d" dt, ptrArg "s" st, ex (.intConst 0)]⟩
+  .builtin .memcpy ⟨[ptrArg "d" dt, ptrArg "s" st, ex (.intConst 0)]⟩ "__builtin_memcpy" false
 
 /-- The redex with evaluated operands. -/
 def mcR (d s : Ptr) (n : Int) (fd : Footprint := []) (fs : Footprint := []) (node : ExprNode := mcN)
@@ -364,8 +364,8 @@ def vintPtrTy : QualType := .mk (.pointer vintTy) {} none
 call shape of a copy to an object defined `volatile`, through an explicit
 cast to the builtin's `void *`. -/
 def mcVolN : ExprNode :=
-  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy)) voidPtrTy .rvalue default,
-    ptrArg "s" cvoidPtrTy, ex (.intConst 0)]⟩
+  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy) true false) voidPtrTy .rvalue default,
+    ptrArg "s" cvoidPtrTy, ex (.intConst 0)]⟩ "__builtin_memcpy" false
 
 /-- **Volatile objects are copied as ordinary bytes**: with the
 destination a `volatile int *` cast to `void *`, the builtin is in the

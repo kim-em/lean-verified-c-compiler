@@ -41,6 +41,24 @@ theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed.nod
   subst ht
   exact Succ.pure (valOk_sty hk _)
 
+theorem node_sizeofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} (h : Typed.node' Y ty (.sizeofType t v) = true) :
+    Succ (rvalueNode X ty (.sizeofType t v)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨k, hk⟩ := slice_intTy h.1
+  rw [rvalueNode]
+  refine Succ.bind (succ_styOf' hc.T hk) fun t ht => ?_
+  subst ht
+  exact Succ.pure (valOk_sty hk _)
+
+theorem node_alignofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} (h : Typed.node' Y ty (.alignofType t v) = true) :
+    Succ (rvalueNode X ty (.alignofType t v)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨k, hk⟩ := slice_intTy h.1
+  rw [rvalueNode]
+  refine Succ.bind (succ_styOf' hc.T hk) fun t ht => ?_
+  subst ht
+  exact Succ.pure (valOk_sty hk _)
+
 /-- The right operand of `op` (`Typed.rightOk`): of an integer type, the
 left operand's unless `op` is a shift. -/
 theorem rightOk_ty {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice.QualType.slice? a.ty = some (.int ka))
@@ -54,8 +72,8 @@ theorem rightOk_ty {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice.Qu
     simp only [Typed.rightOk, beq_iff_eq] at h
     exact ⟨ka, (h.trans ha : _), fun _ => rfl⟩
 
-theorem node_arith {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
-    (h : Typed.node' Y ty (.arith op k a b) = true) : Succ (rvalueNode X ty (.arith op k a b)) (ValOk ty) := by
+theorem node_arith {fe : Bool} {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
+    (h : Typed.node' Y ty (.arith op k a b fe) = true) : Succ (rvalueNode X ty (.arith op k a b fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, ha, hb, hia, hib, hty⟩ := h
   obtain ⟨ka, hka⟩ := intTy_of hia
@@ -72,8 +90,8 @@ theorem node_arith {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
   exact Succ.map (succ_setFresh e) fun r hr => valOk_some fun τ hτ => by
     rw [hty, Typed.tyOf, hka] at hτ; cases hτ; exact hr.trans he
 
-theorem node_convLvalue (hc : Compat X Y) {ty : QualType} {e} (ih : IHL X Y e)
-    (h : Typed.node' Y ty (.conv .lvalue e) = true) : Succ (rvalueNode X ty (.conv .lvalue e)) (ValOk ty) := by
+theorem node_convLvalue {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {e} (ih : IHL X Y e)
+    (h : Typed.node' Y ty (.conv .lvalue e cf fe) = true) : Succ (rvalueNode X ty (.conv .lvalue e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hl, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalar_of hs
@@ -90,21 +108,21 @@ theorem valOk_congr {ty ty' : QualType} {r : Option AExpr}
     (h : Slice.QualType.slice? ty' = Slice.QualType.slice? ty) (hr : ValOk ty r) : ValOk ty' r :=
   fun τ hτ => hr τ (h ▸ hτ)
 
-theorem node_convArray {ty : QualType} {e} (ih : IHL X Y e)
-    (h : Typed.node' Y ty (.conv .arrayDecay e) = true) : Succ (rvalueNode X ty (.conv .arrayDecay e)) (ValOk ty) := by
+theorem node_convArray {cf fe : Bool} {ty : QualType} {e} (ih : IHL X Y e)
+    (h : Typed.node' Y ty (.conv .arrayDecay e cf fe) = true) : Succ (rvalueNode X ty (.conv .arrayDecay e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
 
-theorem node_convVoid {ty : QualType} {e} (ih : IH X Y e)
-    (h : Typed.node' Y ty (.conv .toVoid e) = true) : Succ (rvalueNode X ty (.conv .toVoid e)) (ValOk ty) := by
+theorem node_convVoid {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .toVoid e cf fe) = true) : Succ (rvalueNode X ty (.conv .toVoid e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_none (slice_void h.2))
 
-theorem node_convNull {ty : QualType} {e} (ih : IH X Y e)
-    (h : Typed.node' Y ty (.conv .nullToPointer e) = true) :
-    Succ (rvalueNode X ty (.conv .nullToPointer e)) (ValOk ty) := by
+theorem node_convNull {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .nullToPointer e cf fe) = true) :
+    Succ (rvalueNode X ty (.conv .nullToPointer e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   refine Succ.bind (ih h.1.1) fun r _ => ?_
@@ -113,17 +131,17 @@ theorem node_convNull {ty : QualType} {e} (ih : IH X Y e)
   | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | none => exact Succ.pure (valOk_ptr h.2 _)
 
-theorem node_convPtr {ty : QualType} {e} (ih : IH X Y e)
-    (h : Typed.node' Y ty (.conv .pointerToPointer e) = true) :
-    Succ (rvalueNode X ty (.conv .pointerToPointer e)) (ValOk ty) := by
+theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe) = true) :
+    Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hp, hty⟩ := h
   obtain ⟨τ, hτ⟩ := ptr_of hp
   rw [rvalueNode]
   exact Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure (valOk_ptr hty _)
 
-theorem node_convInt (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
-    (h : Typed.node' Y ty (.conv k e) = true) : Succ (rvalueNode X ty (.conv k e)) (ValOk ty) := by
+theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
+    (h : Typed.node' Y ty (.conv k e cf fe) = true) : Succ (rvalueNode X ty (.conv k e cf fe)) (ValOk ty) := by
   have key : Typed.expr Y e = true ∧ ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
       (Typed.isPtr e = true ∧ Typed.qIsPtr ty = true ∧ Slice.QualType.slice? ty = Typed.tyOf e)) := by
     cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
@@ -185,9 +203,9 @@ theorem bitBuiltinOk_spec {b : Builtin} {k : IntKind} {res : Option Ty}
       Target.x86_64_linux.isSigned k = false ∧ (kbits k).n = w := by
     intro w hw ho
     simp only [Typed.bitOperandOk, Bool.and_eq_true, beq_iff_eq] at ho
-    obtain ⟨⟨hb, hs⟩, hw'⟩ := ho
+    obtain ⟨⟨⟨hok, hb⟩, hs⟩, hw'⟩ := ho
     subst hw'
-    cases k <;> revert hb hs hw <;> decide
+    cases k <;> first | (revert hb hs hw; decide) | simp [Slice.intKindOk] at hok
   cases b with
   | bswap w =>
     simp only [Typed.bitBuiltinOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
@@ -206,8 +224,8 @@ theorem bitBuiltinOk_spec {b : Builtin} {k : IntKind} {res : Option Ty}
     · intro τ hτ; rw [hr] at hτ; cases hτ; rfl
   | _ => simp [Typed.bitBuiltinOk] at h
 
-theorem node_builtin {ty : QualType} {b e} (ih : IH X Y e)
-    (h : Typed.node' Y ty (.builtin b ⟨[e]⟩) = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩)) (ValOk ty) := by
+theorem node_builtin {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨he, hb⟩ := h
   obtain ⟨k, hke⟩ := bitBuiltin_arg hb
@@ -240,9 +258,9 @@ theorem ovfCode_stOk {n es wk sk rk ep al} : ∀ st ∈ Overflow.code n es wk sk
   · exact setsFrom_stOk n es st h
   · exact stOk_instr
 
-theorem node_overflow (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y a) (ihb : IH X Y b)
-    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin (.overflow o) ⟨[a, b, p]⟩) = true) :
-    Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩)) (ValOk ty) := by
+theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y a) (ihb : IH X Y b)
+    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) = true) :
+    Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hp, hia, hib, hpp, hok, hty⟩ := h
   unfold Typed.ovfTargetOk at hok
@@ -295,15 +313,15 @@ theorem node_overflow (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y 
   rfl
 
 /-- A builtin with three operands: an overflow-checking one. -/
-theorem node_three (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)
-    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩) = true) :
-    Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩)) (ValOk ty) := by
+theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)
+    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩ nm fe) = true) :
+    Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩ nm fe)) (ValOk ty) := by
   cases bi
   case overflow o => exact node_overflow hc iha ihb ihp h
   all_goals simp [Typed.node'] at h
 
-theorem node_unreachable {ty : QualType} {b}
-    (h : Typed.node' Y ty (.builtin b ⟨[]⟩) = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩)) (ValOk ty) := by
+theorem node_unreachable {nm : String} {fe : Bool} {ty : QualType} {b}
+    (h : Typed.node' Y ty (.builtin b ⟨[]⟩ nm fe) = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩ nm fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨hb, hv⟩ := h
   cases b <;> try cases hb
@@ -325,8 +343,8 @@ theorem node_logNot {ty : QualType} {e} (ih : IH X Y e)
 
 /-- A conversion to `_Bool`: as `!`, on the truth value of its operand
 (`condOf`). -/
-theorem node_toBool {ty : QualType} {e} (ih : IH X Y e)
-    (h : Typed.node' Y ty (.conv .toBool e) = true) : Succ (rvalueNode X ty (.conv .toBool e)) (ValOk ty) := by
+theorem node_toBool {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .toBool e cf fe) = true) : Succ (rvalueNode X ty (.conv .toBool e cf fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalar_of hs
@@ -336,8 +354,8 @@ theorem node_toBool {ty : QualType} {e} (ih : IH X Y e)
   exact Succ.map (succ_setFresh _) fun r hr => valOk_some fun τ hτ => by
     rw [slice_bool hty] at hτ; cases hτ; exact hr
 
-theorem node_cmpPtr {ty : QualType} {op a b} (iha : IH X Y a) (ihb : IH X Y b)
-    (h : Typed.node' Y ty (.cmp op .pointer a b) = true) : Succ (rvalueNode X ty (.cmp op .pointer a b)) (ValOk ty) := by
+theorem node_cmpPtr {fe : Bool} {ty : QualType} {op a b} (iha : IH X Y a) (ihb : IH X Y b)
+    (h : Typed.node' Y ty (.cmp op .pointer a b fe) = true) : Succ (rvalueNode X ty (.cmp op .pointer a b fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hpa, hpb, hty⟩ := h
   obtain ⟨τa, hτa⟩ := ptr_of hpa
@@ -347,8 +365,8 @@ theorem node_cmpPtr {ty : QualType} {op a b} (iha : IH X Y a) (ihb : IH X Y b)
   refine Succ.bindVal (ihb hb) hτb fun vb hvb => Succ.bind (succ_asTy hvb) fun _ _ => ?_
   exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_int hty _)
 
-theorem node_cmpInt {ty : QualType} {op k a b} (hk : k ≠ .pointer) (iha : IH X Y a) (ihb : IH X Y b)
-    (h : Typed.node' Y ty (.cmp op k a b) = true) : Succ (rvalueNode X ty (.cmp op k a b)) (ValOk ty) := by
+theorem node_cmpInt {fe : Bool} {ty : QualType} {op k a b} (hk : k ≠ .pointer) (iha : IH X Y a) (ihb : IH X Y b)
+    (h : Typed.node' Y ty (.cmp op k a b fe) = true) : Succ (rvalueNode X ty (.cmp op k a b fe)) (ValOk ty) := by
   have key : Typed.expr Y a = true ∧ Typed.expr Y b = true ∧ Typed.isIntTy a = true ∧
       Typed.tyOf b = Typed.tyOf a ∧ Typed.qIsInt ty = true := by
     cases k <;> simp_all [Typed.node']
@@ -463,9 +481,9 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l) (i
   refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
   exact Succ.pure (valOk_sty (hty.trans hτ) _)
 
-theorem node_compoundAssign (hc : Compat X Y) {ty : QualType} {op k l r ct a b} (ihl : IHL X Y l) (ihr : IH X Y r)
-    (h : Typed.node' Y ty (.compoundAssign op k l r ct a b) = true) :
-    Succ (rvalueNode X ty (.compoundAssign op k l r ct a b)) (ValOk ty) := by
+theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k l r ct a b} (ihl : IHL X Y l) (ihr : IH X Y r)
+    (h : Typed.node' Y ty (.compoundAssign op k l r ct a b fe) = true) :
+    Succ (rvalueNode X ty (.compoundAssign op k l r ct a b fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, hl, hil, hr, hir, hct, hty, -⟩ := h
   obtain ⟨kl, hkl⟩ := intTy_of hil
@@ -511,9 +529,9 @@ theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (i
   refine Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
   exact Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
 
-theorem node_incDec (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IHL X Y l)
-    (h : Typed.node' Y ty (.incDec pre inc l k ct) = true) :
-    Succ (rvalueNode X ty (.incDec pre inc l k ct)) (ValOk ty) := by
+theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IHL X Y l)
+    (h : Typed.node' Y ty (.incDec pre inc l k ct fe) = true) :
+    Succ (rvalueNode X ty (.incDec pre inc l k ct fe)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, hl, hil, hct, hty, -⟩ := h
   obtain ⟨kl, hkl⟩ := intTy_of hil
@@ -560,11 +578,11 @@ theorem succ_sigOf {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h 
   unfold sigOf; rw [hs]; exact Succ.pure ⟨hr, sigOf?_params hs⟩
 
 theorem callee_inv {e : Ast.Expr} (h : Typed.callee Y e = true) :
-    ∃ f t c l t' c' l', e = .mk (.conv .functionDecay (.mk (.var (.global f)) t c l)) t' c' l' ∧
+    ∃ f t c l cf fe t' c' l', e = .mk (.conv .functionDecay (.mk (.var (.global f)) t c l) cf fe) t' c' l' ∧
       (C.declLinkage Y.P f).isSome = true := by
   unfold Typed.callee at h
   split at h
-  · exact ⟨_, _, _, _, _, _, _, rfl, h⟩
+  · exact ⟨_, _, _, _, _, _, _, _, _, rfl, h⟩
   · cases h
 
 /-- The arguments have the lowered types of the parameters `qs`. -/
@@ -579,7 +597,7 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty} (iha : IHA X Y
     (h : Typed.node' Y ty (.call fn args fty) = true) : Succ (rvalueNode X ty (.call fn args fty)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨hcal, hft, hret, -, hargs, -⟩ := h
-  obtain ⟨f, t, c, l, t', c', l', rfl, hf⟩ := callee_inv hcal
+  obtain ⟨f, t, c, l, cf, fe, t', c', l', rfl, hf⟩ := callee_inv hcal
   simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at hret
   rw [rvalueNode]
   dsimp only
@@ -614,8 +632,8 @@ theorem lvalue_var_global (hc : Compat X Y) {g t c l} (h : Typed.lvalue Y (.mk (
   rw [lvalue, lvalueNode]
   exact Succ.bind (succ_symRef hc h) fun _ _ => Succ.pure trivial
 
-theorem lvalue_deref {e t c l} (ih : IH X Y e) (h : Typed.lvalue Y (.mk (.deref e) t c l) = true) :
-    Succ (lvalue X (.mk (.deref e) t c l)) (fun _ => True) := by
+theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) = true) :
+    Succ (lvalue X (.mk (.deref e sb) t c l)) (fun _ => True) := by
   simp only [Typed.lvalue, Bool.and_eq_true] at h
   obtain ⟨τ, hτ⟩ := ptr_of h.2
   rw [lvalue, lvalueNode]
@@ -658,25 +676,30 @@ theorem rvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IH X Y e
 theorem node_succ (hc : Compat X Y) :
     ∀ (ty : QualType) (n : ExprNode), Typed.node' Y ty n = true → Succ (rvalueNode X ty n) (ValOk ty)
   | _, .intConst _, h => node_intConst hc h
-  | _, .conv .lvalue e, h => node_convLvalue hc (lvalue_succ hc e) h
-  | _, .conv .arrayDecay e, h => node_convArray (lvalue_succ hc e) h
-  | _, .conv .toVoid e, h => node_convVoid (rvalue_succ hc e) h
-  | _, .conv .nullToPointer e, h => node_convNull (rvalue_succ hc e) h
-  | _, .conv .pointerToPointer e, h => node_convPtr (rvalue_succ hc e) h
-  | _, .conv .intPromotion e, h => node_convInt hc (rvalue_succ hc e) rfl h
-  | _, .conv .usualArith e, h => node_convInt hc (rvalue_succ hc e) rfl h
-  | _, .conv .defaultArgPromotion e, h => node_convInt hc (rvalue_succ hc e) rfl h
-  | _, .conv .assign e, h => node_convInt hc (rvalue_succ hc e) rfl h
-  | _, .conv .cast e, h => node_convInt hc (rvalue_succ hc e) rfl h
+  | _, .sizeofType .., h => node_sizeofType hc h
+  | _, .alignofType .., h => node_alignofType hc h
+  | _, .conv .lvalue e _ _, h => node_convLvalue hc (lvalue_succ hc e) h
+  | _, .conv .arrayDecay e _ _, h => node_convArray (lvalue_succ hc e) h
+  | _, .conv .toVoid e _ _, h => node_convVoid (rvalue_succ hc e) h
+  | _, .conv .nullToPointer e _ _, h => node_convNull (rvalue_succ hc e) h
+  | _, .conv .pointerToPointer e _ _, h => node_convPtr (rvalue_succ hc e) h
+  | _, .conv .intPromotion e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
+  | _, .conv .usualArith e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
+  | _, .conv .defaultArgPromotion e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
+  | _, .conv .assign e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
+  | _, .conv .cast e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
   | _, .unary _ _ e, h => node_unary (rvalue_succ hc e) h
   | _, .logNot e, h => node_logNot (rvalue_succ hc e) h
-  | _, .conv .toBool e, h => node_toBool (rvalue_succ hc e) h
-  | _, .arith _ _ a b, h => node_arith (rvalue_succ hc a) (rvalue_succ hc b) h
-  | _, .cmp _ .pointer a b, h => node_cmpPtr (rvalue_succ hc a) (rvalue_succ hc b) h
-  | _, .cmp _ (.signed _) a b, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
-  | _, .cmp _ (.unsigned _) a b, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
-  | _, .cmp _ .float a b, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
-  | _, .cmp _ .double a b, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .conv .toBool e _ _, h => node_toBool (rvalue_succ hc e) h
+  | _, .arith _ _ a b _, h => node_arith (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .pointer a b _, h => node_cmpPtr (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ (.signed _) a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ (.unsigned _) a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .float a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .double a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .longDouble a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .complexFloat a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
+  | _, .cmp _ .complexDouble a b _, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
   | _, .ptrAdd p i _ _, h => node_ptrAdd (rvalue_succ hc p) (rvalue_succ hc i) h
   | _, .logAnd a b, h => node_logAnd (rvalue_succ hc a) (rvalue_succ hc b) h
   | _, .logOr a b, h => node_logOr (rvalue_succ hc a) (rvalue_succ hc b) h
@@ -684,44 +707,58 @@ theorem node_succ (hc : Compat X Y) :
   | _, .comma a b, h => node_comma (rvalue_succ hc a) (rvalue_succ hc b) h
   | _, .addrOf e, h => node_addrOf (lvalue_succ hc e) h
   | _, .assign l r, h => node_assign hc (lvalue_succ hc l) (rvalue_succ hc r) h
-  | _, .compoundAssign _ _ l r _ _ _, h => node_compoundAssign hc (lvalue_succ hc l) (rvalue_succ hc r) h
+  | _, .compoundAssign _ _ l r _ _ _ _, h => node_compoundAssign hc (lvalue_succ hc l) (rvalue_succ hc r) h
   | _, .ptrCompoundAssign l i _ _, h => node_ptrCompoundAssign hc (lvalue_succ hc l) (rvalue_succ hc i) h
-  | _, .incDec _ _ l _ _, h => node_incDec hc (lvalue_succ hc l) h
+  | _, .incDec _ _ l _ _ _, h => node_incDec hc (lvalue_succ hc l) h
   | _, .ptrIncDec _ _ l _, h => node_ptrIncDec hc (lvalue_succ hc l) h
   | _, .call _ args _, h => node_call hc (args_succ hc args) h
   | _, (.var _), h => by simp [Typed.node'] at h
   | _, (.floatConst _), h => by simp [Typed.node'] at h
   | _, (.stringLit _), h => by simp [Typed.node'] at h
   | _, (.ptrDiff _ _ _), h => by simp [Typed.node'] at h
-  | _, (.deref _), h => by simp [Typed.node'] at h
+  | _, (.deref _ _), h => by simp [Typed.node'] at h
   | _, (.member _ _ _), h => by simp [Typed.node'] at h
   | _, (.bitField _ _ _), h => by simp [Typed.node'] at h
-  | _, .builtin _ ⟨[e]⟩, h => node_builtin (rvalue_succ hc e) h
-  | _, .builtin b ⟨[]⟩, h => node_unreachable h
-  | _, .builtin _ ⟨[a, b, p]⟩, h => node_three hc (rvalue_succ hc a) (rvalue_succ hc b) (rvalue_succ hc p) h
-  | _, .builtin _ ⟨[_, _]⟩, h => by simp [Typed.node'] at h
-  | _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩, h => by simp [Typed.node'] at h
+  | _, .builtin _ ⟨[e]⟩ _ _, h => node_builtin (rvalue_succ hc e) h
+  | _, .builtin b ⟨[]⟩ _ _, h => node_unreachable h
+  | _, .builtin _ ⟨[a, b, p]⟩ _ _, h => node_three hc (rvalue_succ hc a) (rvalue_succ hc b) (rvalue_succ hc p) h
+  | _, .builtin _ ⟨[_, _]⟩ _ _, h => by simp [Typed.node'] at h
+  | _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h => by simp [Typed.node'] at h
   | _, (.vaArg _), h => by simp [Typed.node'] at h
   | _, (.compoundLit _ _), h => by simp [Typed.node'] at h
   | _, (.stmtExpr _ _ _), h => by simp [Typed.node'] at h
-  | _, (.conv .functionDecay _), h => by simp [Typed.node', Typed.intConv] at h
-  | _, (.conv .pointerToInt _), h => by simp [Typed.node', Typed.intConv] at h
-  | _, (.conv .intToPointer _), h => by simp [Typed.node', Typed.intConv] at h
+  | _, (.conv .functionDecay _ _ _), h => by simp [Typed.node', Typed.intConv] at h
+  | _, (.conv .pointerToInt _ _ _), h => by simp [Typed.node', Typed.intConv] at h
+  | _, (.conv .intToPointer _ _ _), h => by simp [Typed.node', Typed.intConv] at h
+  | _, (.conv .toTransparentUnion _ _ _), h => by simp [Typed.node', Typed.intConv] at h
+  | _, (.complexConst ..), h => by simp [Typed.node'] at h
+  | _, (.vlaSizeof ..), h => by simp [Typed.node'] at h
+  | _, (.vmPtrAdd ..), h => by simp [Typed.node'] at h
+  | _, (.vmPtrDiff ..), h => by simp [Typed.node'] at h
+  | _, (.complexPart ..), h => by simp [Typed.node'] at h
+  | _, (.intPtrAddAssign ..), h => by simp [Typed.node'] at h
+  | _, (.atomicLoad ..), h => by simp [Typed.node'] at h
+  | _, (.atomicStore ..), h => by simp [Typed.node'] at h
+  | _, (.atomicExchange ..), h => by simp [Typed.node'] at h
+  | _, (.atomicRMW ..), h => by simp [Typed.node'] at h
+  | _, (.atomicCompareExchange ..), h => by simp [Typed.node'] at h
+  | _, (.atomicFence ..), h => by simp [Typed.node'] at h
+  | _, (.atomicSignalFence ..), h => by simp [Typed.node'] at h
 
 /-- **Designators**: lowering the address of a `Typed` designator
 succeeds. -/
 theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.var (.local _)) _ _ _, h => lvalue_var_local hc h
   | .mk (.var (.global _)) _ _ _, h => lvalue_var_global hc h
-  | .mk (.deref e) _ _ _, h => lvalue_deref (rvalue_succ hc e) h
+  | .mk (.deref e _) _ _ _, h => lvalue_deref (rvalue_succ hc e) h
   | .mk (.intConst _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.floatConst _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.stringLit _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.conv _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.conv _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.unary _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.logNot _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.arith _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.cmp _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.arith _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.cmp _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrAdd _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrDiff _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.logAnd _ _) _ _ _, h => by simp [Typed.lvalue] at h
@@ -732,15 +769,30 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.member e _ _) _ _ _, h => lvalue_member hc (lvalue_succ hc e) h
   | .mk (.bitField _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.assign _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.compoundAssign _ _ _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.compoundAssign _ _ _ _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.incDec _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.incDec _ _ _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.ptrIncDec _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.call _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.builtin _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.builtin _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.vaArg _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.compoundLit _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.stmtExpr _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.complexConst ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.vlaSizeof ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.vmPtrAdd ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.vmPtrDiff ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.complexPart ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.intPtrAddAssign ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicLoad ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicStore ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicExchange ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicRMW ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicCompareExchange ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicFence ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.atomicSignalFence ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.sizeofType ..) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.alignofType ..) _ _ _, h => by simp [Typed.lvalue] at h
 
 theorem args_succ (hc : Compat X Y) : ∀ args : Array Ast.Expr, IHA X Y args
   | ⟨es⟩, qs, h => by

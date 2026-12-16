@@ -139,7 +139,7 @@ theorem ovfCode_writes (n : Nat) (es : List AExpr) (wk sk rk ep al) :
 mutual
 theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
-  | .intConst _ => ⟨Nat.le_refl _, .nil, .some .const⟩
+  | .intConst _ | .sizeofType _ | .alignofType _ => ⟨Nat.le_refl _, .nil, .some .const⟩
   | .load h _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩

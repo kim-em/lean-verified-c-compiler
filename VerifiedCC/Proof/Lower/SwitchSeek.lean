@@ -71,7 +71,7 @@ theorem ovfCode_jf (n : Nat) (es : List AExpr) (wk sk rk ep al) : JFree (Overflo
 
 mutual
 theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
-  | .intConst _ => .nil
+  | .intConst _ | .sizeofType _ | .alignofType _ => .nil
   | .load h _ _ => (lowL_jf h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_jf h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_jf h
@@ -214,11 +214,11 @@ theorem lowS_setPaths (B : St) {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Na
     intro X body c n b n₁ test n₂ _ ht ih
     simp only [setPaths, setPaths_id_of_jf B (testS_jf ht)]; exact .doWhile ih ht
   case forTest =>
-    intro X c step body n test n₁ b n₂ st n₃ ht _ hs ih _
+    intro X c step body n test n₁ b n₂ st n₃ _ ht _ hs ih _
     simp only [setPaths, setPaths_id_of_jf B (testS_jf ht), setPaths_id_of_jf B (lowStep_jf hs)]
     exact .forTest ht ih hs
   case forNone =>
-    intro X step body n b n₂ st n₃ _ hs ih _
+    intro X step body n b n₂ st n₃ _ _ hs ih _
     simp only [setPaths, setPaths_id_of_jf B (lowStep_jf hs)]; exact .forNone ih hs
   case brk => intro X k n h; exact .brk h
   case cont => intro X k n h; exact .cont h
@@ -271,12 +271,12 @@ inductive PathR : SCtx → List C.PathFrame → List Lc.PathFrame → SCtx → P
   | loopDo {X body c n b n₁ test n₂ fs fs' Y} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
       PathR X.loopBody fs fs' Y →
       PathR X (.loopDo body c :: fs) (.loop (.seq (.block b) test) :: .seq test :: .block :: fs') Y
-  | loopForTest {X c step body n test n₁ b n₂ st n₃ fs fs' Y} : TestS X c n test n₁ →
+  | loopForTest {X c step body n test n₁ b n₂ st n₃ fs fs' Y fi} : TestS X c n test n₁ →
       LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ → PathR X.loopBody fs fs' Y →
-      PathR X (.loopFor (some c) step body :: fs) (.loop (.seq test (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
-  | loopForNone {X step body n b n₂ st n₃ fs fs' Y} : LowS X.loopBody body n b n₂ →
+      PathR X (.loopFor (some c) step body fi :: fs) (.loop (.seq test (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
+  | loopForNone {X step body n b n₂ st n₃ fs fs' Y fi} : LowS X.loopBody body n b n₂ →
       LowStep X step n₂ st n₃ → PathR X.loopBody fs fs' Y →
-      PathR X (.loopFor none step body :: fs) (.loop (.seq .skip (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
+      PathR X (.loopFor none step body fi :: fs) (.loop (.seq .skip (.seq (.block b) st)) :: .seq st :: .block :: fs') Y
   /-- A nested `switch`, which only a `goto` enters: its body counts as a
   `block` in `Lc`. -/
   | switch {X fs fs' Y} : PathR X.switchBody fs fs' Y → PathR X (.endSwitch :: fs) (.block :: fs') Y
@@ -409,12 +409,12 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     simp only [C.seek, lc_seek_loop, lc_seek_seq_right (seek_jf J' (testS_jf ht)), lc_seek_block, Option.map_map]
     exact (ih hX).map fun _ _ _ hp => .loopDo hb ht hp
   case forTest =>
-    intro X c step body n test n₁ b n₂ st n₃ ht hb hs ih _ hX
+    intro X c step body n test n₁ b n₂ st n₃ _ ht hb hs ih _ hX
     simp only [C.seek, lc_seek_loop, lc_seek_seq_left (seek_jf J' (testS_jf ht)),
       lc_seek_seq_right (seek_jf J' (lowStep_jf hs)), lc_seek_block, Option.map_map]
     exact (ih hX).map fun _ _ _ hp => .loopForTest ht hb hs hp
   case forNone =>
-    intro X step body n b n₂ st n₃ hb hs ih _ hX
+    intro X step body n b n₂ st n₃ _ hb hs ih _ hX
     simp only [C.seek, lc_seek_loop, lc_seek_seq_left (J := J') (a := .skip) rfl,
       lc_seek_seq_right (seek_jf J' (lowStep_jf hs)), lc_seek_block, Option.map_map]
     exact (ih hX).map fun _ _ _ hp => .loopForNone hb hs hp

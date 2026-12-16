@@ -184,13 +184,13 @@ inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pro
       MArgs X G ρ m ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
       styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
-      OvfHead (.op (.builtin (.overflow o) ⟨[a, b, p]⟩) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      OvfHead (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ _ _) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | tail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
       C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty = some (.int wk sk) →
       C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
-      OvfHead (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
+      OvfHead (.op (.builtin (.overflow o) args _ _) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
@@ -259,10 +259,10 @@ structure StepParts : Prop where
   ovf : HeadSteps OvfHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
-    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk}, e.ty.quals.volatile = false →
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →
     C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') →
-    Wrongs L a (.op (.conv .lvalue e) ty [k]) m
+    Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
@@ -272,25 +272,25 @@ structure StepParts : Prop where
     Wrongs L a (.op (.unary op ak e) ty [k]) m
   /-- An integer comparison with no lowered step. -/
   cmpIntStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp} {ck : CmpKind}
-    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s} {ea eb : Expr (.int w s)} {n₂ : Nat},
-    C.cmpIsInt ck = true → C.NodeInSlice L.target (.cmp op ck x y) ty →
+    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s} {ea eb : Expr (.int w s)} {n₂ : Nat} {fe : Bool},
+    C.cmpIsInt ck = true → C.NodeInSlice L.target (.cmp op ck x y fe) ty →
     CU L a G ρ ka m (some ⟨.int w s, ea⟩) → CU L a G ρ kb m (some ⟨.int w s, eb⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') →
-    Wrongs L a (.op (.cmp op ck x y) ty [ka, kb]) m
+    Wrongs L a (.op (.cmp op ck x y fe) ty [ka, kb]) m
   /-- A pointer comparison with no lowered step. -/
   cmpPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp}
-    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat},
-    C.NodeInSlice L.target (.cmp op .pointer x y) ty →
+    {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat} {fe : Bool},
+    C.NodeInSlice L.target (.cmp op .pointer x y fe) ty →
     CU L a G ρ ka m (some ⟨.ptr, pa⟩) → CU L a G ρ kb m (some ⟨.ptr, pb⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') →
-    Wrongs L a (.op (.cmp op .pointer x y) ty [ka, kb]) m
+    Wrongs L a (.op (.cmp op .pointer x y fe) ty [ka, kb]) m
   /-- An integer to pointer conversion with no lowered step. -/
   intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
-    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType},
+    {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType} {cf fe : Bool},
     ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
-    C.NodeInSlice L.target (.conv .intToPointer e) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    C.NodeInSlice L.target (.conv .intToPointer e cf fe) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
-    Wrongs L a (.op (.conv .intToPointer e) ty [k]) m
+    Wrongs L a (.op (.conv .intToPointer e cf fe) ty [k]) m
   /-- An assignment with no lowered step. -/
   assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat} {c : C.Chunk},
