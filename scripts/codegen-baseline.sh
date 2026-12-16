@@ -151,12 +151,19 @@ export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's 
 # runs in its source's directory. An empty entry is the current
 # directory. Prefixed, not normalised: `link/..` is resolved by the
 # filesystem, through the link, as it would be without the script.
+# An entirely empty CPATH or C_INCLUDE_PATH names no directory (the
+# frontend's splitSearchPath), so it is left as it is; for the others an
+# empty value, set, is the current directory, as for GCC.
 for v in PATH CPATH C_INCLUDE_PATH COMPILER_PATH LIBRARY_PATH; do
-  # Set, even to the empty string (GCC's current directory), not unset.
-  if [ -n "${!v+x}" ]; then
-    export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
-  fi
+  [ -n "${!v+x}" ] || continue
+  case "$v:${!v}" in CPATH: | C_INCLUDE_PATH:) continue ;; esac
+  export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
 done
+# GCC_EXEC_PREFIX is one prefix, not a list: a relative one is anchored
+# the same way, its trailing slash kept.
+if [ -n "${GCC_EXEC_PREFIX-}" ] && [ "${GCC_EXEC_PREFIX#/}" = "$GCC_EXEC_PREFIX" ]; then
+  export GCC_EXEC_PREFIX="$PWD/$GCC_EXEC_PREFIX"
+fi
 
 # The corpus.
 list="$work/list"

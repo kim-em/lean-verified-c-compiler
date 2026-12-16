@@ -368,8 +368,7 @@ compiled).
 ## Code size and compile time on the test corpus
 
 The workloads above are outside the slices `lean-cc` compiles today, so
-milestone 7 (its design, docs/design/SSA.md, is PR #152; until it
-lands, docs/design/COMPILER-ARCH.md section 6) tracks its passes on the test corpus
+milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--out FILE]` (build the compiler first with `lake build
 lean-cc`; the script measures whatever binary is there) compiles every C
@@ -485,7 +484,8 @@ from `ok` to `rejected`. So a comparison reruns **both** compilers, the
 base's and the PR's, on the same host in the same environment, and
 compares those two runs. This table is the reference for the series'
 host, not a substitute for the base run elsewhere. Relative entries of
-`PATH`, `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` and `LIBRARY_PATH` are taken from where the script is
+`PATH`, `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` and `LIBRARY_PATH`,
+and a relative `GCC_EXEC_PREFIX`, are taken from where the script is
 started, although each compilation runs in its source's directory.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.

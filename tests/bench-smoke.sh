@@ -475,6 +475,15 @@ if [ -x "$cc" ]; then
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
   rc=0; COMPILER_PATH="$rel/codegen-real/tools" CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # An empty CPATH names no directory: a header in the launch directory
+  # is not found through it.
+  rc2=$t/codegen-real2; mkdir -p "$rc2/tests" "$rc2/launch"
+  echo 'int nine(void) { return 9; }' > "$rc2/launch/launch-only.h"
+  printf '#include "launch-only.h"\nint main(void) { return nine(); }\n' > "$rc2/tests/lo.c"
+  rcb=0; (cd "$rc2/launch" && CPATH= bash "$root/scripts/codegen-baseline.sh" --corpus "$rc2" --seeds 0 --reps 1 --out "$rc2/t.tsv") 2> /dev/null || rcb=$?
+  [ $rcb -eq 1 ] && grep -q $'^tests/lo.c\tfailed' "$rc2/t.tsv" \
+    && pass "codegen-baseline with lean-cc: an empty CPATH adds no directory" \
+    || fail "codegen-baseline with lean-cc and an empty CPATH (rc=$rcb)"
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
@@ -693,6 +702,16 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
     || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
+  # The median of three unsorted, unevenly spaced readings (100, 5, 7 ns
+  # in that order) is the middle one, 7, not the mean, 37.
+  stub med3 "n=\$(cat '$cb/m3count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m3count'
+case \$((n % 3)) in 0) v=100 ;; 1) v=5 ;; *) v=7 ;; esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\""
+  rm -f "$cb/m3count"
+  rc=0; cbrun med3 --seeds 0 --reps 3 --out "$cb/med3.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/med3.tsv" | cut -f4 | sort -u)" = 7 ] \
+    && pass "codegen-baseline: the median of three readings is the middle one" \
+    || fail "codegen-baseline's median of three (rc=$rc): $(cut -f1,4 "$cb/med3.tsv" | tr '\n' ' ')"
   # A failing `sort -n` (the medians) must fail the run, not give zero timings.
   mkdir -p "$cb/badsort"
   printf '#!/usr/bin/env bash\nif [ "${1-}" = -n ]; then exit 1; fi\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort/sort"
