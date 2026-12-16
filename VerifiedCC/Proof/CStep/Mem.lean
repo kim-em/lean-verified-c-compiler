@@ -225,8 +225,8 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
-theorem bindExt_pres (m : Mem) (sym : String) (t : CFrontend.Ast.FunType) (knr : Bool) :
-    Pres m (m.bindExt sym t knr) := pres_of_blocks rfl rfl rfl
+theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : CFrontend.Ast.FunType) (knr : Bool) :
+    Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
 /-! ### Revealing, exposing and sharing -/
 

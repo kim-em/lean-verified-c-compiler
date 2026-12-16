@@ -123,12 +123,12 @@ theorem env_callback_bytes :
 /-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
 is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
 no definition matches it. -/
-theorem ext_def_fixed (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] t knr := by
+theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" 0 voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
   rintro ⟨-, hag, -, hargs⟩
-  have h := hag (voidFty, false) (by simp [Mem.bindExt])
+  have h := hag (0, voidFty, false) (by simp [Mem.bindExt])
   simp only [Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl⟩ := h
   cases hargs rfl with
   | extra hv => cases hv
 
@@ -594,7 +594,7 @@ def unboundSpec : EnvSpec :=
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
 theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
-    (d : String → Option (FunType × Bool)) :
+    (d : String → Option (Nat × FunType × Bool)) :
     c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
@@ -608,7 +608,7 @@ theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Ac
   | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-- The memory after a call bound `int f(void)`. -/
-def boundMem : Mem := Mem.empty.bindExt "f" voidFty false
+def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 
 /-- Returning 0 from `main` after a call bound `f` calls `exit` under
 `unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/

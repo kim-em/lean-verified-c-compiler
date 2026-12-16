@@ -492,7 +492,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
-      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _))
+      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf

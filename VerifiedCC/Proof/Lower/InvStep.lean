@@ -45,7 +45,7 @@ theorem objPos_commitAdd {m : Mem} (hp : ObjPos m) (p : Ptr) (k : Int) : ObjPos 
 
 theorem objPos_bumpAmb {m : Mem} (hp : ObjPos m) : ObjPos m.bumpAmb := hp
 
-theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym t knr) : ObjPos (m.bindExt sym t knr) := hp
+theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym h t knr) : ObjPos (m.bindExt sym h t knr) := hp
 
 /-- Writing bytes into a block keeps its size, liveness and kind. -/
 theorem objPos_setBytes {m : Mem} (hp : ObjPos m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
@@ -238,7 +238,7 @@ theorem objPos_step (hO : ObjsPos ps)
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
-      cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
+      cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
