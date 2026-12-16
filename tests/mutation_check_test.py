@@ -685,12 +685,20 @@ try:
         os.makedirs(os.path.join(pk, "E", ".git"))
         # A checkout whose packed-refs Git rejects.
         prc = os.path.join(pk, "PR")
-        subprocess.run(["git", "init", "-q", prc], check=True, env=genv)
+        # The files ref backend (a packed-refs file), whatever the default;
+        # a Git without reftable ignores the variable. Ambiguity warnings
+        # are off in its configuration; the probe turns them on.
+        subprocess.run(["git", "init", "-q", prc], check=True, env=dict(genv, GIT_DEFAULT_REF_FORMAT="files"))
+        g(prc, "config", "core.warnAmbiguousRefs", "false")
         g(prc, "commit", "-q", "--allow-empty", "-m", "pin")
         prrev = g(prc, "rev-parse", "HEAD")
         g(prc, "pack-refs", "--all")
         with open(os.path.join(prc, ".git", "packed-refs"), "w", encoding="utf-8") as f:
             f.write("garbage-line\n")
+        # A pin that is no full object ID is refused before Git resolves it.
+        oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
+                               source=mc.pinned_source(dict(pins, R="HEAD:Dir"), osk, set()))
+        pin_refused = any(e.startswith("old-pin:") and "not a full object ID" in e for e in oerrs) and not osk
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
                                       pm("old-broken", ".lake/packages/E/X.lean"),
                                       pm("old-refs", ".lake/packages/PR/X.lean"),
@@ -698,6 +706,7 @@ try:
                                source=mc.pinned_source(dict(pins, E=rev, PR=prrev), osk, set()))
     finally:
         mc.git_no_fetch_ok = real_ok
+    check("pinned_source: with an old Git, a pin that is no full object ID is refused", pin_refused)
     check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
           and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
@@ -830,8 +839,13 @@ try:
         ext_stops = False
     except SystemExit:
         ext_stops = True
-    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE whose Git directory is malformed stops the check",
-          ext_stops)
+    try:
+        mc.copied_files(ext_wt, env=dict(genv, GIT_DIR=""))
+        ext_stops = False
+    except SystemExit:
+        pass
+    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE whose Git directory is malformed, "
+          "or an empty GIT_DIR, stops the check", ext_stops)
     # A checkout whose directory name ends in a newline is a checkout.
     nl = os.path.join(work, "nl\n")
     subprocess.run(["git", "init", "-q", nl], check=True, env=genv)

@@ -5656,7 +5656,7 @@ def copied_files(root, env=None):
     out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
     if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
         genv = os.environ if env is None else env
-        explicit = bool(genv.get("GIT_DIR") or genv.get("GIT_WORK_TREE"))
+        explicit = "GIT_DIR" in genv or "GIT_WORK_TREE" in genv  # set, even empty
         if not explicit and not os.path.lexists(os.path.join(root, ".git")):
             return None
         sys.exit(f"mutation-check: {root} has a .git, or GIT_DIR or GIT_WORK_TREE is set, but Git does not "
@@ -6066,9 +6066,12 @@ def pinned_source(pins, skipped, unpinned, copied=None):
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
         # A broken .git, or ref metadata Git rejects (a corrupt packed-refs),
-        # fails here: resolving the full pinned hash reads the refs (to warn
-        # of a ref by that name) but no object.
-        git(gitdir, "rev-parse", "--verify", rev)
+        # fails here: resolving a full object ID reads the refs (to warn of a
+        # ref by that name, forced on) but no object. Anything else as a pin
+        # could make Git resolve, and so fetch, objects first.
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rev):
+            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full object ID")
+        git(gitdir, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify", rev)
         if not fetch_safe:
             skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
             return ""
