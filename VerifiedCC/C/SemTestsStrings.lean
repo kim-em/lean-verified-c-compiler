@@ -392,6 +392,62 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
     | unknownMay _ _ _ _ hm => exact absurd hm hna
   exact ⟨by decide, by decide, .unknownNe hl0 hl1 hd (.inl rfl) hna, fun h => absurd (hf _ h) (by decide)⟩
 
+/-! ### Address constants of a literal at startup -/
+
+/-- The literal decayed, as a `char *` rvalue. -/
+def decayHi : Ast.Expr := .mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none) .rvalue default
+
+/-- `static const char *p = ("hi" + 4) - 4;`: the frontend folds the
+relocation to `.str.0 + 0`, within the literal, but `"hi" + 4` is beyond
+one past its end. -/
+def badTyped : StaticInit :=
+  .scalar (.mk (.ptrAdd (.mk (.ptrAdd decayHi (.mk (.intConst 4) (.mk (.int .long) {} none) .rvalue default) 1 false)
+    (.mk (.pointer cTy) {} none) .rvalue default) (.mk (.intConst 4) (.mk (.int .long) {} none) .rvalue default) 1 true)
+    (.mk (.pointer cTy) {} none) .rvalue default)
+
+def gBad : GlobalVar := { gP .internal with init := some { typed := badTyped, flat := #[.addr ".str.0" 0] } }
+
+def LB : Linked := { target := T, units := [{ unitS .internal with globals := #[gBad] }] }
+
+/-- **Pointer arithmetic on a literal in a static initialiser** (C11
+6.6p9, 6.5.6p8): in every startup memory, the flattened address is
+within the literal (`InitAddrsOK`), but the typed initialiser reaches
+`"hi" + 4`, which has no step (the literal has 3 bytes), so the program is
+undefined from startup (`StartupOK` fails). -/
+theorem str_static_arith_ub (m : Mem) (hm : InitMem LB m) : InitAddrsOK LB m ∧ ¬ StartupOK LB m := by
+  obtain ⟨blk, hb, hS, -⟩ := hm.strs 0 (0, sHi) rfl
+  have hsz : blk.size = 3 := hS.size
+  have hs : LB.syms = [⟨some 0, "p"⟩] := by decide
+  have hd : LB.objDefs ⟨some 0, "p"⟩ = [(0, gBad)] := rfl
+  have hres : LB.resolve 0 ".str.0" = some 1 := by decide
+  refine ⟨fun s hs' d hd' i hi sym off ho => ?_, fun h => ?_⟩
+  · rw [hs] at hs'; simp only [List.mem_singleton] at hs'; subst hs'
+    rw [hd] at hd'; simp only [List.mem_singleton] at hd'; subst hd'
+    cases hi
+    simp [gBad] at ho; obtain ⟨rfl, rfl⟩ := ho
+    exact ⟨1, blk, hres, hb, by decide, by omega⟩
+  · have hlive : blk.alive = true := by
+      obtain ⟨blk', hb', -, ha, -⟩ := hm.strs 0 (0, sHi) rfl
+      rw [hb] at hb'; cases hb'; exact ha
+    have hobj : blk.isObject = true := by simp [Block.isObject, hS.kind]
+    refine h.2 ⟨some 0, "p"⟩ (by rw [hs]; exact List.mem_singleton_self _) (0, gBad)
+      (by rw [hd]; exact List.mem_singleton_self _) _ rfl _ (List.mem_singleton_self _) ⟨_, _, _, .hole [], _,
+      .step .here (.unfold rfl)
+        (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+          (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+            (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.stringLit (by decide))
+              (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+                (.arrayDecay rfl (.blk hb hlive hobj (by rw [hsz]; decide) (fun _ _ => by show _ % 1 = 0; exact Nat.mod_one _)))
+                (.step (.kid (i := 0) rfl (.kid (i := 1) rfl .here)) .intConst .refl))))),
+      .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
+    rintro ⟨r', m', hr⟩
+    cases hr with
+    | ptrAdd _ hp =>
+      cases hp with
+      | blk hb' _ _ _ _ hle =>
+        rw [hb] at hb'; cases hb'
+        rw [hsz] at hle; exact absurd hle (by decide)
+
 /-! ### Each unit's literals are its own -/
 
 /-- `static const char *p = "yo";` in a second unit, whose literal has

@@ -1827,10 +1827,17 @@ literals, so the address resolves to the literal's block
 (`str_resolves`, `str_ptr_init`) and the program links (`str_links`).
 
 **Modifying a literal is undefined** (6.4.5p7): the block is read-only,
-so a store into it, through any lvalue (`"hi"[0] = 'x'`, or a
-`char *` pointing into it), has no `Mem.Store` and is a redex of the
-slice without a rule, so `RedWrong` (`str_modify_ub`). Reading it is
-defined.
+so a store into it through any lvalue has no `Mem.Store`. Through a
+non-volatile lvalue (`"hi"[0] = 'x'`, or a `char *` pointing into it)
+the store is a redex of the slice without a rule, so `RedWrong`
+(`str_modify_ub`). Through a volatile one (`volatile char *p = "hi";
+*p = 'x';`), the assignment is no node of `RedWrong`'s slice: it is a
+volatile access, and a volatile store with no `Mem.Store` is undefined by
+`Step.volUB` (*Volatile accesses*). Reading the literal is defined. The
+semantics also counts the pointer arithmetic of a static initialiser on a
+literal: `static const char *p = ("hi" + 4) - 4;` is undefined from
+startup, although its flattened relocation is within the literal
+(`str_static_arith_ub`, as `static_init_ops_ub` for a named array).
 
 **Model choice: distinct storage.** Whether two literals with the same
 elements are distinct arrays is unspecified (6.4.5p7). The semantics
@@ -1864,7 +1871,8 @@ for an array of `wchar_t`, `char16_t` or `char32_t` and a wide literal of
 the corresponding prefix; the frontend checks that the element type and
 the literal agree).
 The frontend gives `char s[N] = "..."` (and `char s[] = "..."`, whose `N`
-it completes from the literal, 6.7.9p22) at block scope as
+it completes from the literal, 6.7.9p22) with automatic storage duration
+as
 `InitStep.string path units count`, with no `StringData`: the literal is
 only the initialiser, not an object of the program. The rule writes the
 `N` elements of the (sub)object at `path` in one step, as `initZero`
@@ -1886,9 +1894,10 @@ emits. With `-fpermissive` the frontend instead warns and keeps the first
 `N` units, as GCC does (lean-c-frontend #45), and emits the truncated
 step (`units.size = N`). The rule runs that step: the semantics is then
 that of the program GCC's extension makes of the constraint violation,
-not of C17, which gives it none. At file scope the frontend flattens the
-same initialiser to bytes (`StaticInit.string`), and the startup memory
-holds them like any other static initialiser.
+not of C17, which gives it none. For an array with static storage
+duration (at file scope, or `static` at block scope) the frontend
+flattens the same initialiser to bytes (`StaticInit.string`), and the
+startup memory holds them like any other static initialiser.
 
 **Refusals.**
 
@@ -1904,7 +1913,14 @@ holds them like any other static initialiser.
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
-  undefined.
+  undefined. A non-volatile store of the same list may still be made
+  before the stuck step, including one to a member that is volatile only
+  through its enclosing object (`volatile struct { char s[3]; int n; } x
+  = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
+  everywhere in the semantics, where the events of a volatile structure
+  object are not modelled yet, *Volatile accesses*). It makes no event,
+  and the list gets stuck at the string step whatever the order, so the
+  behaviours are the same.
 * The intake refuses every unit with a string literal (`slice.string`,
   `InSlice.strings`), as it refuses their uses (`slice.expr`,
   `slice.init`): the compiler emits no literal objects yet. The check is

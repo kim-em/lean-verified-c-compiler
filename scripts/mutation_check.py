@@ -1796,8 +1796,8 @@ MUTATIONS += [
     dict(id="s1-r1-prune-used",
          what="Slice.prune: a used header helper is removed too, so its use is not checked",
          file=SLICE,
-         hunks=[("    functions := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol",
-                 "    functions := p.functions.filter fun f => !funPrunable sys f")],
+         hunks=[("  let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol",
+                 "  let fs := p.functions.filter fun f => !funPrunable sys f")],
          test=(INTAKE_TESTS, "used_helper_kept")),
     dict(id="s1-r1-prune-transitive",
          what="Slice.reachable: only the helpers the unit's own definitions name are kept, not those they "
@@ -2801,7 +2801,7 @@ MUTATIONS += [
          what="ImageMem: a startup memory with blocks of the environment's own static storage matches the "
               "image, so the safety premise asks safety of states unrelated to it",
          file=MAIN_CORR,
-         hunks=[("  m.next = (srcOf units).syms.length ∧\n", "  True ∧\n")],
+         hunks=[("  m.next = (srcOf units).syms.length + (srcOf units).strs.length ∧\n", "  True ∧\n")],
          test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
 ]
 

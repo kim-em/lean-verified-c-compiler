@@ -1621,7 +1621,7 @@ storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length + strs.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
 
 ## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
 
