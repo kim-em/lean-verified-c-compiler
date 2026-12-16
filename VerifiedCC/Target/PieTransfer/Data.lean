@@ -319,7 +319,7 @@ theorem mem_dirs {p : Piece} {x : Nat × SDir} (h : x ∈ p.withAddrs) : x.2 ∈
 theorem mem_ourAbsWords {a n : Nat} {e : ConstExpr} :
     (a, n, e) ∈ ourAbsWords L ↔ ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind ≠ .text ∧
       ∃ d, (a, d) ∈ p.withAddrs ∧ d.directive = .word n e ∧ biasFreeWord n e = false := by
-  unfold ourAbsWords
+  unfold ourAbsWords ourAbsWordsWith
   simp only [List.mem_flatMap, List.mem_filter, List.mem_filterMap, Bool.and_eq_true, Bool.not_eq_true',
     bne_iff_ne, ne_eq]
   constructor

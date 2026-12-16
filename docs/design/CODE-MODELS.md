@@ -151,6 +151,9 @@ has two cases:
   binding, exactly as a `RELATIVE` with link-time value
   `st_value + r_addend`: a *bias relocation* (section 3). An absolute
   symbol (`SHN_ABS`) is not one, since glibc adds no bias to it. Nor is
+  one in an executable without a lookup table (`DT_HASH` or
+  `DT_GNU_HASH`): glibc looks the symbol up by name in the executable
+  too, and passes over an object that has none. Nor is
   a weak definition: under `LD_DYNAMIC_WEAK` glibc passes over the
   executable's weak definition for a strong one later in the scope (a
   preloaded library's), while the direct references stay at the copy. A
@@ -229,10 +232,15 @@ checked:
 * **glibc uses the bias from `PT_PHDR`.** `ld.so` computes the
   executable's bias from its `PT_PHDR` entry as it walks the program
   headers, and uses it for the entries after it (`PT_DYNAMIC`,
-  `PT_INTERP`). When `PT_DYNAMIC` is `PF_W`, it also adds the bias to
-  the address-valued entries of `.dynamic` in place
-  (`elf_get_dynamic_info`); when it is not, it adds the bias on each
-  read instead. The reader requires the first program header to be
+  `PT_INTERP`). When `PT_DYNAMIC` is `PF_W`, it also adds the bias in
+  place to the pointer entries of `.dynamic` that
+  `elf_get_dynamic_info` adjusts (`DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`,
+  `DT_RELA`, `DT_JMPREL` and the like); when it is not, it adds the bias
+  on each read instead. Other entries (`DT_INIT`, `DT_INIT_ARRAY`) keep
+  their link-time values, and the bias is added where they are used. A
+  zero address-valued entry is read as absent (glibc 2.36 on, for
+  `DT_RELA`), so the reader refuses one in a PIE, where address 0 is
+  the ELF header. The reader requires the first program header to be
   `PT_PHDR`, and, conservatively, a `PF_W` `PT_DYNAMIC` in a writable
   loadable segment (section 4),
   so only the in-place case is trusted: that is a restriction of the
@@ -279,6 +287,9 @@ of these hold:
   program header;
 * its dynamic section is in a writable loadable segment, whether or not
   it has `DT_DEBUG`, and its `PT_DYNAMIC` is `PF_W` (`ld`'s `RW`);
+* no address-valued dynamic tag (`DT_PLTGOT`, `DT_HASH`, `DT_STRTAB`,
+  `DT_SYMTAB`, `DT_RELA`, `DT_JMPREL`, `DT_GNU_HASH`, `DT_VERSYM`,
+  `DT_VERDEF`, `DT_VERNEED`) is 0;
 * the first loadable segment's `p_vaddr` is 0, so that the kernel's
   bias is the base it chose: a multiple of `Elf.File.loadAlign` (at least
   the page), and not negative;
@@ -472,3 +483,28 @@ PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global
 functions, and a shared object as the image) are designed after PIE has
 landed, and reported before any implementation.
+
+## 9. Decisions
+
+Taken for milestone 6 (the coordinator, on #169), with what each leaves
+open:
+
+1. **PIE is the driver's default**, as GCC's is on most distributions:
+   hosted links are `-pie -Wl,-z,now -Wl,--emit-relocs`, and `-no-pie`
+   keeps today's `ET_EXEC` link. Both are checked. Freestanding links
+   stay static and non-PIE (section 6).
+2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
+   accesses: calls go through the PLT, and an object's address comes
+   from a copy relocation (section 2). The resulting refusals are
+   documented where they arise: an address-only reference to a shared
+   library's object with no copy in the link (`LinkError.undefinedRef`),
+   a weak or `SHN_ABS` copy, and a PIE without a lookup table. The PIC
+   slice needs the GOT for every preemptible symbol, so the GOT is
+   designed once, there.
+3. **Read-only objects holding addresses go in `.data`** for every code
+   model (section 1). A stray write through a cast is then not trapped
+   at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
+   it. To revisit when `const` enters the intake: emit `.data.rel.ro`
+   and model `PT_GNU_RELRO` as writable while the loader relocates and
+   read-only afterwards. That adds a trusted loader fact (the `mprotect`
+   after relocation) and a section kind to the link model.

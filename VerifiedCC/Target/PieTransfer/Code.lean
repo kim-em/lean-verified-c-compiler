@@ -204,7 +204,7 @@ theorem codeDirOk_shift {L : Linked} {R : RawImage} (hwf : L.wfErrors = []) {β 
 theorem absCode_nil {L : Linked} (h : absCodeProblems L = []) :
     ∀ p ∈ L.pieces, p.foreign = false → p.kind = .text → ∀ x ∈ p.withAddrs, DirPcrel x.2 := by
   intro p hp hf hk x hx
-  unfold absCodeProblems at h
+  unfold absCodeProblems absCodeProblemsWith at h
   have h1 := List.flatMap_eq_nil_iff.mp h p (List.mem_filter.mpr ⟨hp, by simp [hf, hk]⟩)
   have h2 := List.filterMap_eq_nil_iff.mp h1 x hx
   obtain ⟨a, d⟩ := x

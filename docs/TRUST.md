@@ -1205,23 +1205,30 @@ at its link addresses, together with the reader's PIE rules
   ending by `2 ^ 47` after the shift.
 - **The dynamic loader** computes the bias from `PT_PHDR`, which the
   reader requires to be the first program header, before it reads any
-  address from a later one; adds the bias to the address-valued entries
-  of `.dynamic` in place (`elf_get_dynamic_info`) when `PT_DYNAMIC` is
-  `PF_W`, and on each read otherwise (`rtld_setup_main_map`, in glibc
-  versions that support a read-only dynamic section). The reader
+  address from a later one; adds the bias in place to the pointer
+  entries of `.dynamic` that `elf_get_dynamic_info` adjusts (`DT_HASH`,
+  `DT_PLTGOT`, `DT_STRTAB`, `DT_SYMTAB`, `DT_RELA`, `DT_JMPREL`,
+  `DT_VERSYM`, `DT_GNU_HASH` among those the reader allows) when
+  `PT_DYNAMIC` is `PF_W`, and on each read otherwise
+  (`rtld_setup_main_map`, in glibc versions that support a read-only
+  dynamic section), and adds it when it uses the others (`DT_INIT`,
+  `DT_INIT_ARRAY` and the like keep their link-time values). The reader
   requires `PT_DYNAMIC` to be `PF_W` and the section to be in a writable
-  loadable segment, so only the in-place case is trusted; and, before
-  `e_entry`,
-  writes `β + v`, 8 bytes little-endian, into the field of every **bias
+  loadable segment, so only the in-place case is trusted, and no
+  address-valued tag to be 0, which glibc reads as absent (2.36 on, for
+  `DT_RELA`). These writes are to `.dynamic`, outside our pieces.
+  Before `e_entry`, it writes `β + v`, 8 bytes little-endian, into the field of every **bias
   relocation** `(o, v)` at `o + β` (`Elf.File.biasRelocs`): every
   `R_X86_64_RELATIVE` (`v = r_addend`, whatever the file holds there,
   including the leading `DT_RELACOUNT` entries, which glibc applies
   without reading their types: the reader requires them to be relative,
   and `DT_RELACOUNT` to occur once), and every `R_X86_64_64` whose symbol
   is a global (not weak) `STT_OBJECT` the executable defines in one of
-  its sections (`v = st_value + r_addend`; `Elf.File.selfObject`: the
-  executable comes first in the lookup scope, so the loader binds to its
-  definition, a shared library's object copied into it; a weak one,
+  its sections, in an executable with a lookup table (`DT_HASH` or
+  `DT_GNU_HASH`; glibc looks the symbol up by name and passes over an
+  object without one) (`v = st_value + r_addend`; `Elf.File.selfObject`:
+  the executable comes first in the lookup scope, so the loader binds to
+  its definition, a shared library's object copied into it; a weak one,
   which `LD_DYNAMIC_WEAK` may pass over, and an `SHN_ABS` one, which
   gets no bias, are not bias relocations). The other relocations are as
   in the non-PIE case, at `r_offset + β`.

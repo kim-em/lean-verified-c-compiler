@@ -3445,10 +3445,11 @@ and the check's four PIE rules (`absCode`, `relative`, `biasAlign`,
 the transfer (`Target/PieTransfer/Data`), which needs every address word
 to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
 and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
-came with #169's first review. That review also moved the anchors of
+came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
+with its second. The first review also moved the anchors of
 `img-dyn-reloc`, `img-dyn-relro` and `elf-relacount` to the PIE code,
-and retired `elf-dynreloc-type`. All 27, and those three, were run once
-locally: 30 KILLED.
+and retired `elf-dynreloc-type`. All 29, and those three, were run once
+locally: 32 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3462,6 +3463,8 @@ locally: 30 KILLED.
 | `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
 | `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
+| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's address-valued dynamic tag may be 0 (glibc reads it as absent) | Target/ElfTests `pie_loader` | |
+| `m6-self-lookup` | Target/Elf | selfObject: a symbolic R_X86_64_64 binds to the executable's object without a lookup table | Target/ElfTests `pie_bias_relocs` | |
 | `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
 | `m6-self-global` | Target/Elf | selfObject: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
 | `m6-self-abs` | Target/Elf | selfObject: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |

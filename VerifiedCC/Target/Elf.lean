@@ -843,6 +843,13 @@ def DF_1_PIE := 0x08000000
 requires the rest, `dynamicErrors` and `toRawImage`). -/
 def isPie : Bool := f.header.type == ET_DYN
 
+/-- The executable has a symbol lookup table (`DT_HASH` or
+`DT_GNU_HASH`). glibc looks a symbol up by name even in the executable,
+and passes over an object without one (#169's second review), so only
+then does a symbolic relocation bind to the executable's definition
+(`selfObject`). -/
+def hasLookup : Bool := (f.tag 4).isSome || (f.tag 0x6ffffef5).isSome
+
 /-- The object the executable defines that the `R_X86_64_64`
 relocation `r` names, if it names one: a global `STT_OBJECT` of the
 dynamic symbol table, defined in a section (not `SHN_ABS`, which the
@@ -853,7 +860,7 @@ docs/design/CODE-MODELS.md, section 2). A weak one is not: under
 `LD_DYNAMIC_WEAK` glibc passes over it for a strong definition later in
 the scope. -/
 def selfObject (r : Reloc) : Option Symbol :=
-  if r.type != 1 then none else
+  if r.type != 1 || !f.hasLookup then none else
   match f.dynsyms[r.sym]? with
   | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT then some d
     else none
@@ -1274,6 +1281,11 @@ def dynamicErrors : R Unit := do
   if f.isPie then
     unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do
       throw (.dynamic "a PIE whose first program header is not its PT_PHDR")
+    -- glibc reads an address-valued tag of value 0 as absent (2.36 on,
+    -- for `DT_RELA`; #169's second review), so no table of a PIE is at
+    -- address 0, where its ELF header is.
+    for t in [3, 4, 5, 6, 7, 23, 0x6ffffef5, 0x6ffffff0, 0x6ffffffc, 0x6ffffffe] do
+      if f.tag t == some 0 then throw (.dynamic s!"a PIE whose dynamic tag {hex t} is address 0 (glibc reads it as absent)")
   -- glibc's loader records `p_vaddr` as the interpreter's name and may
   -- read it there (PR 21's ninth review): the same bytes are mapped from
   -- the file there by a readable loadable segment.

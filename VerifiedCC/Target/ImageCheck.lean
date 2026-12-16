@@ -1021,8 +1021,8 @@ check may match of an instruction of our `.text` (near or short
 branches) has only PC-relative relocations (`RelocKind.pcrel`: `S + A −
 P`, the same when `S` and `P` move together), and every data word of our
 `.text` is bias-free (`biasFreeWord`). -/
-def absCodeProblems (L : Linked) : List Problem :=
-  (L.pieces.filter fun p => !p.foreign && p.kind == .text).flatMap fun p => p.withAddrs.filterMap fun (a, d) =>
+def absCodeProblemsWith (wa : Piece → List (Nat × SDir)) (L : Linked) : List Problem :=
+  (L.pieces.filter fun p => !p.foreign && p.kind == .text).flatMap fun p => (wa p).filterMap fun (a, d) =>
     match d.directive with
     | .instr i =>
       if [X86Asm.Encode.BranchSize.near, .short].all (fun bs => match X86Asm.Encode.encode i bs with
@@ -1032,13 +1032,32 @@ def absCodeProblems (L : Linked) : List Problem :=
     | .word n e => if biasFreeWord n e then none else some (.absCode a)
     | _ => none
 
+/-- Rule 1 over `Piece.withAddrs`. -/
+def absCodeProblems (L : Linked) : List Problem := absCodeProblemsWith Piece.withAddrs L
+
 /-- The address words of our data (`.rodata`, `.data`): each `l + a`
 word (`WordShape.abs`) with its address, width and constant. -/
-def ourAbsWords (L : Linked) : List (Nat × Nat × ConstExpr) :=
-  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p => p.withAddrs.filterMap fun (a, d) =>
+def ourAbsWordsWith (wa : Piece → List (Nat × SDir)) (L : Linked) : List (Nat × Nat × ConstExpr) :=
+  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p => (wa p).filterMap fun (a, d) =>
     match d.directive with
     | .word n e => if biasFreeWord n e then none else some (a, n, e)
     | _ => none
+
+/-- The address words over `Piece.withAddrs`. -/
+def ourAbsWords (L : Linked) : List (Nat × Nat × ConstExpr) := ourAbsWordsWith Piece.withAddrs L
+
+/-- `absCodeProblems` over the linear directive walk (`addrsOf`; #169's
+second review: `Piece.withAddrs` appends for every directive). -/
+def absCodeProblemsFast (L : Linked) : List Problem := absCodeProblemsWith (fun p => addrsOf p.base p.dirs) L
+
+theorem absCodeProblemsFast_eq (L : Linked) : absCodeProblemsFast L = absCodeProblems L := by
+  rw [absCodeProblemsFast, absCodeProblems, addrsOf_withAddrs]
+
+/-- `ourAbsWords` over the linear directive walk. -/
+def ourAbsWordsFast (L : Linked) : List (Nat × Nat × ConstExpr) := ourAbsWordsWith (fun p => addrsOf p.base p.dirs) L
+
+theorem ourAbsWordsFast_eq (L : Linked) : ourAbsWordsFast L = ourAbsWords L := by
+  rw [ourAbsWordsFast, ourAbsWords, addrsOf_withAddrs]
 
 /-- The link-time value of an address word `e` of `n` bytes at `a`, as
 `Linked.wordBytes` resolves it. -/
@@ -1184,23 +1203,24 @@ is at an address word (`wordSet`). It implies `relativeProblems f L = []`
 (`relativeFastOk_sound`); when it fails, `relativeProblemsFast` reports
 `relativeProblems`'s problems. -/
 def relativeFastOk (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : Bool :=
-  let ours := L.pieces.filter (!·.foreign)
-  let words := ourAbsWords L
+  -- Our pieces' bounds, each `Piece.hi` summed once (#169's second review).
+  let bounds := (L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi)
+  let words := ourAbsWordsFast L
   let idx := relocIndex f.biasRelocs
   let ws := wordSet words
   spaced (words.map (·.1)) &&
   words.all (fun (a, n, e) =>
     (match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false) &&
-    ours.any (fun p => decide (p.base ≤ a) && decide (a + 8 ≤ p.hi)) &&
+    bounds.any (fun b => decide (b.1 ≤ a) && decide (a + 8 ≤ b.2)) &&
     match absWordValueWith M n e a with
     | some v => idx.getD a [] == [v]
     | none => false) &&
-  f.biasRelocs.all fun (o, _) => !(ours.any fun p => o < p.hi && p.base < o + 8) || ws.contains o
+  f.biasRelocs.all fun (o, _) => !(bounds.any fun b => o < b.2 && b.1 < o + 8) || ws.contains o
 
 theorem relativeFastOk_sound {f : Elf.File} {L : Linked} (h : relativeFastOk L.model f L = true) :
     relativeProblems f L = [] := by
   unfold relativeFastOk at h
-  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  simp only [Bool.and_eq_true, List.all_eq_true, List.any_map, Function.comp_def, ourAbsWordsFast_eq] at h
   obtain ⟨⟨hsp, hw⟩, hr⟩ := h
   unfold relativeProblems
   simp only [List.append_eq_nil_iff]
@@ -1279,16 +1299,16 @@ theorem relativeProblemsFast_eq (f : Elf.File) (L : Linked) :
   · exact (relativeFastOk_sound ‹_›).symm
   · rfl
 
-/-- `pieProblems` with `relativeProblemsFast`. -/
+/-- `pieProblems` with `absCodeProblemsFast` and `relativeProblemsFast`. -/
 def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
     (iface : Option Open.Iface) : List Problem :=
   if f.isPie then
-    absCodeProblems L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
   else []
 
 theorem pieProblemsFast_eq (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) :
     pieProblemsFast (labelMap L) f L units iface = pieProblems f L units iface := by
-  simp only [pieProblemsFast, pieProblems, relativeProblemsFast_eq]
+  simp only [pieProblemsFast, pieProblems, relativeProblemsFast_eq, absCodeProblemsFast_eq]
 
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's

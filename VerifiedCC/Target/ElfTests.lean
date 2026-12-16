@@ -1300,20 +1300,33 @@ theorem pie_reader : True := by
 section (`environ`, made global, at `.dynbss`: a copied object) is a bias
 relocation of a PIE, with its symbol's value plus its addend; not one
 naming a weak object (as `environ` is), an absolute one, or an
-undefined symbol, and none in a non-PIE. -/
+undefined symbol, not one in a PIE without a lookup table, and none in a
+non-PIE. -/
 def abs64Self : Elf.Reloc := { offset := 0x400180, type := 1, sym := 2, addend := 4 }
 
-/-- `pieF` with `environ` a global object (`STB_GLOBAL`), defined in
-section `shndx`. -/
-def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) : Elf.File :=
-  { pieF (dynRel := dynRel) with
-    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := 1, shndx } else d }
+/-- `lkF` (`dynF` with its lookup tables) as `pieF` makes a PIE, with
+`environ` an object of binding `bind` (global), defined in section
+`shndx`. -/
+def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) : Elf.File :=
+  let f := lkF (tags := dynTagsOk ++ lkTags ++ [(0x6ffffffb, 0x08000001)]) (dynRel := dynRel)
+    (sections := (dynSections.map fun s => if s.name == ".dynbss" then { s with type := 1 } else s) ++ lkSections)
+  { f with
+    header := { f.header with type := 3, phnum := 4 }
+    segments := phdrSeg 0x400000 224 :: f.segments
+    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := bind, shndx := shndx } else d }
+
+/-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
+def pieGNoLookup : Elf.File :=
+  { pieG with dynamic := (pieG).dynamic.filter fun (t, _) => t != 4 && t != 0x6ffffef5 }
 
 theorem pie_bias_relocs : True := by
   run_tac expectEq (dynErr (pieG)) none
   run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq ((pieG).symbolicTargets) [(0x400100, 0x400108)]
   run_tac expectEq ((pieG (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq ((pieG (bind := 2)).biasRelocs) []
+  run_tac expectEq (pieGNoLookup.biasRelocs) []
+  run_tac expectEq (pieGNoLookup.symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   run_tac expectEq ((pieF (dynRel := abs64Self)).biasRelocs) []
   run_tac expectEq ((pieF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   run_tac expectEq ((pieG (dynRel := { abs64Self with sym := 1 })).biasRelocs) []
@@ -1333,6 +1346,8 @@ theorem pie_loader : True := by
   run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == 1 then { g with flags := 5 } else g }) (some (.dynamic "a PIE whose dynamic section is not in a writable loadable segment"))
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1), (0x6ffffff9, 1)]) (dynRel := rel8))) (some (.dynamic "dynamic tag 0x6ffffff9 more than once"))
   run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == Elf.PT_DYNAMIC then { g with flags := 4 } else g }) (some (.dynamic "a PIE whose PT_DYNAMIC is not PF_W"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags.map fun (t, v) => if t == 7 then (t, 0) else (t, v)))) (some (.dynamic "a PIE whose dynamic tag 0x7 is address 0 (glibc reads it as absent)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(3, 0)]))) (some (.dynamic "a PIE whose dynamic tag 0x3 is address 0 (glibc reads it as absent)"))
   trivial
 
 /-- `DT_RELACOUNT` in a PIE: at most the leading relative relocations of
