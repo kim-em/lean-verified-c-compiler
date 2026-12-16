@@ -627,10 +627,11 @@ cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
   # A relative path, on purpose, and CDPATH set: `cd` must not print.
   CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$rel/codegen/corpus" "$@"
 }
-# stub NAME BODY: a compiler stub; $o, $r are the object and the report.
+# stub NAME BODY: a compiler stub; $o, $r, $src are the object, the
+# report and the source.
 stub() {
-  { printf '#!/usr/bin/env bash\no=; r=\n'
-    printf 'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *) shift ;; esac; done\n'
+  { printf '#!/usr/bin/env bash\no=; r=; src=\n'
+    printf 'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *.c) src=$1; shift ;; *) shift ;; esac; done\n'
     printf '%s\n' "$2"; } > "$cb/cc-$1"
   chmod +x "$cb/cc-$1"
 }
@@ -715,12 +716,17 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
     || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
-  # The generated programs are at a stable path in the corpus's output
-  # tree (the same in every run, so the compiled symbol names are too),
-  # and only there: no row comes from tests/out.
-  rm -rf "$fx/tests/out/codegen-baseline"
-  rc=0; cbrun warnhost --seeds 1 --reps 1 --out "$cb/stable.tsv" 2> /dev/null || rc=$?
-  [ $rc -eq 0 ] && [ -s "$fx/tests/out/codegen-baseline/gen/slice-1.c" ] && [ -s "$fx/tests/out/codegen-baseline/gen/ctl-1.c" ] \
+  # The generated programs are at a stable path in the corpus's build/
+  # (the same in every run, so the compiled symbol names are too, and
+  # outside tests/out, which tests/run.sh clears), the compiler is given
+  # exactly those paths, and no row comes from tests/out.
+  rm -rf "$fx/build/codegen-baseline"; rm -f "$cb/srclog"
+  stub srclog "printf '%s\\n' \"\$src\" >> '$cb/srclog'; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun srclog --seeds 1 --reps 1 --out "$cb/stable.tsv" 2> /dev/null || rc=$?
+  pfx=$(cd -P "$fx" && pwd -P)
+  [ $rc -eq 0 ] && [ -s "$fx/build/codegen-baseline/gen/slice-1.c" ] && [ -s "$fx/build/codegen-baseline/gen/ctl-1.c" ] \
+    && [ "$(grep -c '/gen/' "$cb/srclog")" -eq 2 ] && grep -qx "$pfx/build/codegen-baseline/gen/slice-1.c" "$cb/srclog" \
+    && grep -qx "$pfx/build/codegen-baseline/gen/ctl-1.c" "$cb/srclog" \
     && grep -q $'^gen/slice-1.c\tok' "$cb/stable.tsv" && ! grep -q '^tests/out/' "$cb/stable.tsv" \
     && pass "codegen-baseline: generated programs at a stable path, outside the scan" \
     || fail "codegen-baseline's generated programs (rc=$rc)"
@@ -950,6 +956,42 @@ PY
     [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
       || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
   done
+  # Interrupted (SIGTERM to the run's group) while a program is being
+  # generated: the partly written staging file is removed.
+  gi=$cb/genint; mkdir -p "$gi/tests/difftest"; rm -rf "$gi/build"
+  echo 'int main(void) { return 0; }' > "$gi/tests/a.c"
+  cat > "$gi/tests/difftest/gen_slice.py" <<PY
+import sys, time
+print("int main(void) {", flush=True)
+open("$cb/genint.started", "w").close()
+time.sleep(60)
+PY
+  rm -f "$cb/genint.started"
+  rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.started" <<'PY' || rc=$?
+import os, signal, subprocess, sys, time
+root, cc, corpus, mark = sys.argv[1:]
+s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "1",
+                      "--reps", "1", "--out", os.path.join(corpus, "t.tsv")], cwd=root, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + 20
+while not os.path.exists(mark):
+    if time.monotonic() > deadline:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the generator never started")
+    time.sleep(0.05)
+os.killpg(s.pid, signal.SIGTERM)
+try:
+    rc = s.wait(timeout=20)
+except subprocess.TimeoutExpired:
+    os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
+if rc != 143:
+    sys.exit(f"the interrupted run exited {rc}, not 143")
+gen = os.path.join(corpus, "build", "codegen-baseline", "gen")
+left = os.listdir(gen) if os.path.isdir(gen) else []
+if left:
+    sys.exit(f"left behind: {left}")
+PY
+  [ $rc -eq 0 ] && pass "codegen-baseline: a run interrupted while generating leaves no partial program" \
+    || fail "codegen-baseline left a partial generated program after an interrupt (rc=$rc)"
   # A diagnostic whose file name reads like the timeout note is not a timeout.
   stub warntime "echo 'codegen-baseline: timed out after 1 s.c:1:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun warntime --seeds 0 --reps 1 --out "$cb/warnt.tsv" 2> /dev/null || rc=$?
@@ -984,8 +1026,7 @@ open(sys.argv[2], "wb").write(b)
 PY
   # genmark: accepts a generated program only if the fixture's generator
   # wrote it with the variant's own arguments.
-  stub genmark "src=\$(for a; do case \$a in *.c) echo \"\$a\";; esac; done)
-case \"\$src\" in
+  stub genmark "case \"\$src\" in
   */gen/slice-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
   */gen/ctl-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 --features +loops,+switch,+goto \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
   */gen/*) exit 3 ;;
@@ -998,9 +1039,9 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # A generator that fails (here for the control-flow variant, after
   # writing part of a program) stops the run, exit 2, no table: the
   # program an earlier run left at the stable path is not measured.
-  fg=$cb/genfail; mkdir -p "$fg/tests/difftest" "$fg/tests/out/codegen-baseline/gen"
+  fg=$cb/genfail; mkdir -p "$fg/tests/difftest" "$fg/build/codegen-baseline/gen"
   echo 'int main(void) { return 0; }' > "$fg/tests/a.c"
-  echo 'int main(void) { return 0; }' > "$fg/tests/out/codegen-baseline/gen/ctl-1.c"
+  echo 'int main(void) { return 0; }' > "$fg/build/codegen-baseline/gen/ctl-1.c"
   cat > "$fg/tests/difftest/gen_slice.py" <<'PY'
 import sys
 print("int main(void) { return 0; }")
@@ -1008,7 +1049,7 @@ if "--features" in sys.argv: sys.exit(1)
 PY
   rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-genmark" --corpus "$fg" --seeds 1 --reps 1 --out "$fg/t.tsv" 2> "$fg/err" || rc=$?
   [ $rc -eq 2 ] && [ ! -e "$fg/t.tsv" ] && grep -q 'generator failed for ctl-1.c' "$fg/err" \
-    && [ -z "$(find "$fg/tests/out/codegen-baseline/gen" -name '.*')" ] \
+    && [ -z "$(find "$fg/build/codegen-baseline/gen" -name '.*')" ] \
     && pass "codegen-baseline: a failing generator stops the run (exit 2, no table, no stale program measured)" \
     || fail "codegen-baseline with a failing generator (rc=$rc): $(tail -n 2 "$fg/err")"
   # sizes: valid objects whose .text sizes differ between calls.

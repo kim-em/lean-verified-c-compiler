@@ -377,7 +377,8 @@ build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each (no `-std` flag, so the driver's
-default dialect, GNU17 like GCC's, not strict C17: trigraphs, for one,
+default dialect, GNU17 (as is the pinned GCC 11's; GCC 15 and later
+default to GNU23), not strict C17: trigraphs, for one,
 stay off, so `tests/regalloc/c17/trigraph.c` is rejected here and
 accepted with `-std=c17`), and writes one row per file: its status,
 the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
@@ -423,8 +424,9 @@ cutoff. A row is `failed` when the compiler actually diagnoses one of the
 limits listed here, which is the compiler unable to take the source, not
 the slice refusing it. Other bounds the compiler diagnoses are the
 slice's and stay rejections: `[bounds.params]`, for one, is the
-verified subset's unconditional limit of six parameters per function,
-whatever their types (distinct from how the ABI assigns argument
+verified subset's limit of six parameters, whatever their types, on
+every function defined or used and every called function type (an
+unused declaration is not checked; distinct from how the ABI assigns argument
 registers, and from C17 5.2.4.1's minimum parameter count)) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
@@ -481,15 +483,16 @@ that could make a correct invocation report a wrong number or a wrong
 classification is in scope.
 
 The baseline, at the base of the milestone-7 series (origin/main
-`8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the
-shared development host (192 CPUs, load average about 100 during the
-run):
+`8460710b`), is `bench/results/codegen-baseline.tsv`, measured with
+this script (generated programs at their stable paths) and that
+commit's `lean-cc` on the shared development host (192 CPUs, load
+average 70 to 90 during the run):
 
 | Corpus | Files accepted | `.text` bytes | `compileUnit` (sum of medians) |
 |---|---|---|---|
 | `tests/` sources | 82 (28 rejected) | 339 352 | 0.31 s |
-| generated, seeds 1 to 50, two feature sets | 100 | 8 869 999 | 8.14 s |
-| total | 182 | 9 209 351 | 8.45 s |
+| generated, seeds 1 to 50, two feature sets | 100 | 8 869 999 | 7.90 s |
+| total | 182 | 9 209 351 | 8.20 s |
 
 Every PR of the series records its change **on the same inputs**: it
 runs the script with `--corpus` pointing at a checkout of this table's
@@ -505,8 +508,8 @@ from `ok` to `rejected`. So a comparison reruns **both** compilers, the
 base's and the PR's, on the same host in the same environment, from
 **one directory** with the same script and corpus, changing only
 `--cc`, and compares those two runs. The generated programs are written
-at stable paths in the corpus's `tests/out/codegen-baseline/gen/`, not
-in a temporary directory: the driver hashes a source's canonical path
+at stable paths in the corpus's `build/codegen-baseline/gen/` (outside
+`tests/out`, which `tests/run.sh` clears), not in a temporary directory: the driver hashes a source's canonical path
 into its symbol names, so the same C at another path renders different
 assembly, and the two runs would time different work. Identical values of a relative
 path are not enough: run from two worktrees, `CPATH=include` names two

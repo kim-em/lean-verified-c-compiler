@@ -125,7 +125,10 @@ corpus=$(cd -P "$corpus" 2> /dev/null && pwd -P) || { echo "--corpus: no such di
 # (absolute: each compilation runs in its source's directory)
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# stage: the generated program being written (this run's own name,
+# with its PID), removed if the run stops while writing it.
+stage=
+trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
 # Cancellation: the runner (run.py, below) is waited for in the
 # background, so that a signal to this script alone runs the trap at
 # once rather than after the compilation; the trap forwards it as
@@ -206,14 +209,16 @@ if [ "$seeds" -gt 0 ] && [ ! -f "$gen" ]; then echo "$gen: no such file (needed 
 if [ "$seeds" -gt 0 ] && [ -n "$out" ] && [ -e "$out" ] && [ "$out" -ef "$gen" ]; then
   echo "--out $out: is the corpus generator $gen" >&2; exit 2
 fi
-# Written at a stable path in the corpus's own output tree (tests/out,
-# which the scan excludes), not in this run's temporary directory: the
+# Written at a stable path in the corpus's build/ (ignored by git,
+# outside tests/, so the scan does not see it and tests/run.sh, which
+# clears tests/out, does not remove it), not in this run's temporary
+# directory: the
 # driver hashes a source's canonical path into its symbol names
 # (CUnit.tagOf), so the generated programs must have the same paths in
 # the two runs of a comparison, or the compilers render different
 # assembly for the same C. Each file is written beside its place and
 # renamed into it, so a concurrent run reads a whole file.
-gendir="$corpus/tests/out/codegen-baseline/gen"
+gendir="$corpus/build/codegen-baseline/gen"
 if [ "$seeds" -gt 0 ]; then
   mkdir -p "$gendir" || { echo "$gendir: cannot be created (the generated programs live there)" >&2; exit 2; }
 fi
@@ -223,11 +228,12 @@ while [ "$s" -le "$seeds" ]; do
   # by an earlier run must not be measured as this one's.
   for v in "slice:" "ctl:--features +loops,+switch,+goto"; do
     name=${v%%:*}
+    stage="$gendir/.$name-$s.c.$$"
     # shellcheck disable=SC2086
-    if ! python3 -I "$gen" --seed "$s" ${v#*:} > "$gendir/.$name-$s.c.$$" || ! mv -f "$gendir/.$name-$s.c.$$" "$gendir/$name-$s.c"; then
-      rm -f "$gendir/.$name-$s.c.$$"
+    if ! python3 -I "$gen" --seed "$s" ${v#*:} > "$stage" || ! mv -f "$stage" "$gendir/$name-$s.c"; then
       echo "codegen-baseline: the generator failed for $name-$s.c" >&2; exit 2
     fi
+    stage=
   done
   printf 'gen/slice-%s.c\ngen/ctl-%s.c\n' "$s" "$s" >> "$list"
   s=$((s + 1))
