@@ -415,6 +415,13 @@ def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
     -- third review).
     if s.filesz > 0 && s.offset + s.filesz > b.size then
       throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
+    -- Unless its address is page-aligned: Linux's `elf_map` maps
+    -- `p_filesz` plus `p_vaddr`'s offset in its page from the file, so
+    -- one page from `p_offset` rounded down, which must then start in
+    -- the file, or the kernel's zeroing of it faults (#169's
+    -- twenty-first review).
+    if s.filesz == 0 && s.memsz > 0 && s.vaddr % 4096 != 0 && s.offset - s.offset % 4096 ≥ b.size then
+      throw (.badSegment i s!"no file contents at an address inside a page, whose file page starts beyond the file ({b.size} bytes)")
     if s.vaddr + s.memsz > 2 ^ 64 then throw (.badSegment i "ends beyond the address space")
     -- The canonical user half of x86-64, page-rounded end included
     -- (`Link.LinkError.tooHigh` bounds the pieces; this bounds every

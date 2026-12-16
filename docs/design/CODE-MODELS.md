@@ -508,9 +508,11 @@ Each implementation PR links with GCC's toolchain and runs the result:
   changed with its addend kept (the loader writes `β + r_addend`
   whatever the file holds, so the reader uses the addend, not the file's
   word), a `DT_RELACOUNT` larger than the leading relative
-  run or given twice, a missing or late `PT_PHDR`, a read-only dynamic
-  section, `DF_1_PIE` cleared (the marker missing), no interpreter (a
-  static PIE), and a text relocation (`movabs $sym` in code). Rules 1
+  run or given twice, a missing or late `PT_PHDR`, `DF_1_PIE` cleared
+  (the marker missing), no interpreter (a static PIE), and a text
+  relocation (`movabs $sym` in code). A read-only dynamic section in a
+  PIE is refused on hand-built files (`ElfTests.pie_loader`), not on a
+  linked one (#169's twenty-first review). Rules 1
   and 3 cannot be reached from lean-cc's output (it emits no absolute
   code relocation, and `loadAlign` is at least the page, above any
   alignment our units ask), so they are tested on hand-built models;

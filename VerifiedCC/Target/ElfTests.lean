@@ -144,6 +144,22 @@ theorem seg_bss_offset : True := by
   run_tac expectEq (err (withSegOff 0x10000 1 0x1000)) (some (.badSegment 0 "file contents end beyond the file (120 bytes)"))
   trivial
 
+/-- `withSegOff` at the address `vaddr`. -/
+def withSegOffAt (off vaddr filesz memsz : Nat) : List UInt8 :=
+  ((header 2 2 62).set 32 64 |>.set 56 1) ++
+    le 4 1 ++ le 4 5 ++ le 8 off ++ le 8 vaddr ++ le 8 vaddr ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
+
+/-- A segment with no file contents at an address inside a page: the
+kernel maps that page from the file (`elf_map` maps `p_filesz` plus the
+address's offset in its page), so the page `p_offset` rounds down to
+must start in the file (#169's twenty-first review); at a page-aligned
+address nothing is mapped from the file. -/
+theorem seg_bss_unaligned : True := by
+  run_tac expectEq (err (withSegOffAt 0x10010 0x400010 0 0x1000)) (some (.badSegment 0 "no file contents at an address inside a page, whose file page starts beyond the file (120 bytes)"))
+  run_tac expectEq (err (withSegOffAt 0x10 0x400010 0 0x1000)) none
+  run_tac expectEq (err (withSegOffAt 0x10000 0x400000 0 0x1000)) none
+  trivial
+
 /-- A loadable segment at `vaddr`, file offset 0, aligned to `align`. -/
 def withSegAt (vaddr align : Nat) : List UInt8 :=
   ((header 2 2 62).set 32 64 |>.set 56 1) ++

@@ -729,8 +729,12 @@ its boundary assumes of the other code in the process:
   **The environment's announcements are of storage the process can
   write** (milestone 6; the coordinator's ruling on #169's eighteenth
   to twentieth reviews): an `EnvOp.alloc` announces only storage the
-  process can write, as `malloc`'s and every other allocator's is (C17
-  7.22.3p1). The pages of `PT_GNU_RELRO` after relocation never
+  process can write. This is a premise of this project's contracts, not
+  a C17 guarantee: C17 7.22.3p1 says so of the standard
+  memory-management functions only (`malloc`, `calloc`, `realloc`,
+  `aligned_alloc`), and nothing in C17 rules out a foreign API that
+  returns a pointer to read-only storage; a contract that announces
+  one is outside this premise (#169's twenty-first review). The pages of `PT_GNU_RELRO` after relocation never
   qualify: the loader has made them read-only (`mprotect`), and no
   allocator hands them out. The model does not refuse such an
   announcement itself: `Open.Ops.alloc` refuses only the image's
