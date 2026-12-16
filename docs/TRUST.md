@@ -1220,9 +1220,15 @@ at its link addresses, together with the reader's PIE rules
   dynamic section), and adds it when it uses the others (`DT_INIT`,
   `DT_INIT_ARRAY` and the like keep their link-time values). The reader
   requires `PT_DYNAMIC` to be `PF_W` and the section to be in a writable
-  loadable segment, so only the in-place case is trusted, and no
-  address-valued tag to be 0, which glibc reads as absent (2.36 on, for
-  `DT_RELA`). These writes are to `.dynamic`, outside our pieces.
+  loadable segment, so only the in-place case is trusted. It also refuses
+  a 0 in any of the table pointers `DT_STRTAB`, `DT_SYMTAB`, `DT_RELA`,
+  `DT_HASH`, `DT_JMPREL`, `DT_VERSYM`, `DT_VERNEED`, `DT_VERDEF`,
+  `DT_GNU_HASH` and `DT_PLTGOT` (`dynamicErrors`). That is a
+  conservative restriction of the reader: glibc adjusts most of them
+  whatever their value, and special-cases only a 0 `DT_RELA`, which it
+  reads as absent (2.36 on). The other address tags (`DT_INIT`,
+  `DT_FINI` and their arrays) are not constrained this way. These writes
+  are to `.dynamic`, outside our pieces.
   Before `e_entry`, it writes `β + v`, 8 bytes little-endian, into the field of every **bias
   relocation** `(o, v)` at `o + β` (`Elf.File.biasRelocs`): every
   `R_X86_64_RELATIVE` (`v = r_addend`, whatever the file holds there,

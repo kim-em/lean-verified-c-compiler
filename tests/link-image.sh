@@ -468,6 +468,7 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && gcc -pie -Wl,-z,now "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-norel" \
   && pie "$out/dynMain.o" -o "$out/dynm-pie" \
   && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie "$out/opt.o" -o "$out/optpie" \
+  && pie -Wl,--hash-style=sysv "$out/opt.o" -o "$out/optpie-sysv" \
   && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
   && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
   && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
@@ -560,6 +561,16 @@ if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
   pass "the address of a copied object (optind) in a PIE passes"
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
+# The same with only DT_HASH (#169's fifth review): the reader's lookup
+# walk finds optind@GLIBC_2.2.5 through a table of several buckets.
+LC_ALL=C readelf -SW "$out/optpie-sysv" > "$out/sysv.S" 2>&1; LC_ALL=C readelf -I "$out/optpie-sysv" > "$out/sysv.I" 2>&1
+if grep -q '\.gnu\.hash' "$out/sysv.S" || ! grep -q '^ *\[.*\] \.hash ' "$out/sysv.S" \
+   || grep -q 'total of 1 bucket' "$out/sysv.I"; then
+  fail "opt.c's --hash-style=sysv PIE must have only DT_HASH, with more than one bucket"
+elif "$cc" --check-image="$out/optpie-sysv" --c-unit="$out/opt.c" 2>"$out/err"; then
+  pass "the address of a copied object in a PIE with only DT_HASH (several buckets) passes"
+  pie_runs "opt.c's DT_HASH-only PIE" "$out/optpie-sysv" opt_ok
+else fail "opt.c's DT_HASH-only PIE must pass: $(head -5 "$out/err")"; fi
 reject "PIE: the address of an object the image does not copy (address only)" 'LinkError.undefinedRef 0 "optind"' \
   "$cc" --check-image="$out/optonly" --c-unit="$out/optonly.c"
 reject "PIE: the address of a weak copied object (environ)" "a dynamic relocation), which meets our pieces" \

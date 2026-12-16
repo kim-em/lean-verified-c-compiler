@@ -159,7 +159,9 @@ has two cases:
   #169's fourth review). Nor is one with `st_value` 0, which glibc
   skips. Version matching is not walked: the relocation names the
   definition itself, whose version entry glibc's `check_match` compares
-  with itself. Nor is
+  with itself, once the reader has required every `DT_VERSYM` index
+  above 1 to name a defined version with a nonzero hash, and the Bloom
+  shift to be below 32 (#169's fifth review). Nor is
   a weak definition: under `LD_DYNAMIC_WEAK` glibc passes over the
   executable's weak definition for a strong one later in the scope (a
   preloaded library's), while the direct references stay at the copy. A

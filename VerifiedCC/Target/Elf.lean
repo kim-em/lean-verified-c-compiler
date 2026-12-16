@@ -865,12 +865,16 @@ bits are set, and the chain from its bucket reaches `idx` before any other
 entry of that hash and name, and before a chain end. For `DT_HASH`, the
 chain from its bucket reaches `idx` before any other symbol of that name,
 and before index 0. Version matching is not walked: the relocation's
-symbol is the definition itself, so its version entry is the definition's
-(docs/TRUST.md, *The dynamic loader*). Each walk takes at most as many
+symbol is the definition itself, so its version entry is the definition's,
+and the reader requires every version index above 1 to name an entry
+with a nonzero hash (`lookupTableErrors`), so that glibc looks it up with
+that version and `check_match` accepts the definition (docs/TRUST.md,
+*The dynamic loader*; #169's fifth review). `syms` is the dynamic symbol
+table as an array, made once per file. Each walk takes at most as many
 steps as the chain has entries; otherwise, or with no table, `false`. -/
-def lookupFinds (idx : Nat) (name : String) : Bool := Id.run do
+def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool := Id.run do
   let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
-  let named (i : Nat) : Bool := (f.dynsyms[i]?.map (·.name)) == some name
+  let named (i : Nat) : Bool := (syms[i]?.map (·.name)) == some name
   if (f.tag 0x6ffffef5).isSome then
     let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return false
     let h := gnuHash name
@@ -884,7 +888,7 @@ def lookupFinds (idx : Nat) (name : String) : Bool := Id.run do
     let word := w s (16 + 8 * ((h / 64) % bloom)) 8
     unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return false
     let mut i := w s (16 + 8 * bloom + 4 * (h % nb)) 4
-    for _ in List.range nc do
+    for _ in [0:nc] do
       if i < off || off + nc ≤ i || i == 0 then return false
       let hv := w s (chain + 4 * (i - off)) 4
       if (hv ^^^ h) >>> 1 == 0 && named i then return i == idx
@@ -898,7 +902,7 @@ def lookupFinds (idx : Nat) (name : String) : Bool := Id.run do
     let nc := w s 4 4
     if nb == 0 then return false
     let mut i := w s (8 + 4 * (h % nb)) 4
-    for _ in List.range nc do
+    for _ in [0:nc] do
       if i == 0 || nc ≤ i then return false
       if named i then return i == idx
       i := w s (8 + 4 * (nb + i)) 4
@@ -916,13 +920,16 @@ docs/design/CODE-MODELS.md, section 2). A weak one is not: under
 the scope. glibc finds the definition by name: the executable's lookup
 table must lead to it (`lookupFinds`; #169's second and fourth reviews),
 and glibc skips a definition whose `st_value` is 0. -/
-def selfObject (r : Reloc) : Option Symbol :=
+def selfObjectIn (syms : Array Symbol) (r : Reloc) : Option Symbol :=
   if r.type != 1 then none else
-  match f.dynsyms[r.sym]? with
+  match syms[r.sym]? with
   | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT &&
-      d.value != 0 && f.lookupFinds r.sym d.name then some d
+      d.value != 0 && f.lookupFinds syms r.sym d.name then some d
     else none
   | none => none
+
+/-- `selfObjectIn` of the dynamic symbol table. -/
+def selfObject (r : Reloc) : Option Symbol := f.selfObjectIn f.dynsyms.toArray r
 
 /-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
 resolves into the executable itself, writing `β + v` into the 8-byte
@@ -932,19 +939,25 @@ object the executable defines (`selfObject`, `v = st_value + r_addend`).
 None in an `ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=
   if !f.isPie then [] else
+  let syms := f.dynsyms.toArray
   (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
     if r.type == R_X86_64_RELATIVE then some (r.offset, r.addend)
-    else (f.selfObject r).map fun d => (r.offset, d.value + r.addend)
+    else (f.selfObjectIn syms r).map fun d => (r.offset, d.value + r.addend)
 
-/-- The relocation is a bias relocation (`biasRelocs`). -/
-def isBiasReloc (r : Reloc) : Bool :=
-  f.isPie && (r.type == R_X86_64_RELATIVE || (f.selfObject r).isSome)
+/-- The relocation is a bias relocation (`biasRelocs`), with the dynamic
+symbol table as the array `syms`. -/
+def isBiasRelocIn (syms : Array Symbol) (r : Reloc) : Bool :=
+  f.isPie && (r.type == R_X86_64_RELATIVE || (f.selfObjectIn syms r).isSome)
+
+/-- `isBiasRelocIn` of the dynamic symbol table. -/
+def isBiasReloc (r : Reloc) : Bool := f.isBiasRelocIn f.dynsyms.toArray r
 
 /-- The fields the dynamic relocations other than the bias relocations
 write (`dynTargets` without `biasRelocs`): the bias relocations of our
 pieces are `ImageCheck.relativeProblems`'s. -/
 def symbolicTargets : List (Nat × Nat) :=
-  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasReloc ·)).map fun r =>
+  let syms := f.dynsyms.toArray
+  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasRelocIn syms ·)).map fun r =>
     (r.offset, r.offset + f.dynFieldSize r)
 
 /-- The largest `p_align` of the loadable segments, and at least the
@@ -1002,7 +1015,7 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
       -- link-time value in (`RawSection.withBias`): not `@nobits`.
-      if f.isBiasReloc r && f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) then
+      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasReloc r then
         throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
@@ -1073,17 +1086,20 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   bucket reaches ends at index 0, with no cycle (PR 21's ninth review);
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
   count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
-  asserts it; PR 21's eighth review), the shift below 64, `symoffset` at most the symbol
+  asserts it; PR 21's eighth review), the shift below 32 (glibc shifts
+  the 32-bit hash by it, and a larger shift is undefined, C17 6.5.7p3;
+  #169's fifth review), `symoffset` at most the symbol
   count, then the filter, the buckets and the chain, a word per hashed
   symbol from `symoffset` on, none past the last dynamic symbol; a
   bucket is 0 or the index of a hashed symbol, and the last chain word
   ends a chain (so every walk stops inside the table);
 * `DT_VERSYM` (`SHT_GNU_VERSYM`): one half-word per dynamic symbol, each
-  version index at most the largest one `DT_VERNEED` or `DT_VERDEF`
-  defines (the loader indexes its version array, of that size, with it;
-  a `DT_VERSYM` without either is refused, and either without a
-  `DT_VERSYM`, which glibc's `_dl_check_map_versions` then reads; PR 21's
-  tenth review);
+  version index 0, 1 or one that an entry of `DT_VERNEED` or `DT_VERDEF`
+  defines (the loader indexes its version array with it, and gives an
+  index no entry defines a zero hash, looking the symbol up unversioned;
+  PR 21's tenth review, #169's fifth); a `DT_VERSYM` without either is
+  refused, and either without a `DT_VERSYM`, which glibc's
+  `_dl_check_map_versions` then reads;
 * `DT_VERNEED` (`SHT_GNU_VERNEED`) and `DT_VERDEF` (`SHT_GNU_VERDEF`),
   with their counts `DT_VERNEEDNUM` and `DT_VERDEFNUM` (at most the
   table's size, checked before the walk; PR 21's eighth review): the loader
@@ -1091,7 +1107,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   the reader follows exactly the count of entries (`vn_cnt`/`vd_cnt`
   auxiliary entries each, at least one), each inside the table, the last
   link 0 and every other nonzero, version 1, and every name a
-  NUL-terminated string of the dynamic string table `strs`. -/
+  NUL-terminated string of the dynamic string table `strs`, and every
+  version hash (`vna_hash`, `vd_hash`) nonzero. -/
 def lookupTableErrors (strs : Section) : R Unit := do
   let nsyms := f.dynsyms.length
   let name (what : String) (off : Nat) : R Unit := do
@@ -1120,7 +1137,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
     let chain := 16 + 8 * bloom + 4 * nb
     -- The chain words, one per hashed symbol from `symoffset` on.
     let nc := (s.size - chain) / 4
-    unless nb > 0 && bloom > 0 && f.secWord s 12 4 < 64 && chain ≤ s.size && (s.size - chain) % 4 == 0 &&
+    unless nb > 0 && bloom > 0 && f.secWord s 12 4 < 32 && chain ≤ s.size && (s.size - chain) % 4 == 0 &&
         off + nc ≤ nsyms do
       throw (.dynamic "DT_GNU_HASH: the header is not the table's filter, buckets and chain")
     -- glibc's `_dl_setup_hash` asserts the Bloom word count is a power of
@@ -1137,10 +1154,11 @@ def lookupTableErrors (strs : Section) : R Unit := do
   let needed := f.dynamic.filterMap fun (t, v) =>
     if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
-  -- counts say; the largest version index each defines.
+  -- counts say; the version indices each defines, each with a nonzero
+  -- hash (glibc treats a zero hash as no version; #169's fifth review).
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
       (fileOff : Option Nat) (cntOff auxOff nextOff auxNameOff auxNextOff : Nat)
-      (auxNdx : Option Nat) : R (Option Nat) := do
+      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (List Nat)) := do
     let some _ := f.tag tag
       | if (f.tag numTag).isSome then throw (.dynamic s!"{nm}NUM without {nm}") else return none
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
@@ -1151,11 +1169,13 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- refused before it is walked (PR 21's eighth review).
     unless n ≤ s.size do throw (.dynamic s!"{nm}NUM is larger than the table")
     let mut p := 0
-    let mut hi := 0
+    let mut defs : List Nat := []
     for i in List.range n do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
-      hi := max hi (ndx s p)
+      if let some k := hashOff then
+        if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
+        defs := ndx s p :: defs
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4
         name nm off
@@ -1182,21 +1202,26 @@ def lookupTableErrors (strs : Section) : R Unit := do
       for j in List.range cnt do
         unless q + auxSz ≤ s.size do throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} is outside the table")
         name nm (f.secWord s (q + auxNameOff) 4)
-        if let some k := auxNdx then hi := max hi (f.secWord s (q + k) 2 % 0x8000)
+        if let some k := auxNdx then
+          if let some h := auxHashOff then
+            if f.secWord s (q + h) 4 == 0 then
+              throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} has version hash 0 (glibc then looks its symbols up unversioned)")
+          defs := f.secWord s (q + k) 2 % 0x8000 :: defs
         let nx := f.secWord s (q + auxNextOff) 4
         if (j + 1 == cnt) != (nx == 0) then throw (.dynamic s!"{nm}: entry {i}'s auxiliary chain is not its count long")
         q := q + nx
       let nx := f.secWord s (p + nextOff) 4
       if (i + 1 == n) != (nx == 0) then throw (.dynamic s!"{nm}: the chain of entries is not {nm}NUM long")
       p := p + nx
-    pure (some hi)
+    pure (some defs)
   -- `Elf64_Verneed`: version, `vn_cnt`, `vn_file`, `vn_aux`, `vn_next`;
   -- `Elf64_Vernaux`: hash, flags, `vna_other` (the index), `vna_name`, `vna_next`.
   let need ← walk 0x6ffffffe 0x6fffffff SHT_GNU_VERNEED 16 16 "DT_VERNEED" (fun _ _ => 0) (some 4) 2 8 12 8 12 (some 6)
+    none (some 0)
   -- `Elf64_Verdef`: version, flags, `vd_ndx`, `vd_cnt`, hash, `vd_aux`,
   -- `vd_next`; `Elf64_Verdaux`: `vda_name`, `vda_next`.
   let defn ← walk 0x6ffffffc 0x6ffffffd SHT_GNU_VERDEF 20 8 "DT_VERDEF" (fun s p => f.secWord s (p + 4) 2 % 0x8000)
-    none 6 12 16 0 4 none
+    none 6 12 16 0 4 none (some 8) none
   -- With a version table (`DT_VERNEED` or `DT_VERDEF`), glibc's
   -- `_dl_check_map_versions` takes the symbols' version indices from
   -- `DT_VERSYM`, which must then be there (PR 21's tenth review). The
@@ -1206,12 +1231,17 @@ def lookupTableErrors (strs : Section) : R Unit := do
   if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then
     throw (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")
   if let some s := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM then
-    let some hi := (match need, defn with
-      | some a, some b => some (max a b) | some a, none => some a | none, b => b)
+    let some defs := (match need, defn with
+      | some a, some b => some (a ++ b) | some a, none => some a | none, b => b)
       | throw (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF")
     unless s.size == 2 * nsyms do throw (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol")
+    -- Each index above 1 names a version an entry defines (#169's fifth
+    -- review: glibc gives an index no entry defines a zero hash, and looks
+    -- the symbol up unversioned, passing over a definition at that index).
+    let defined := Std.HashSet.ofList defs
     for i in List.range nsyms do
-      unless f.secWord s (2 * i) 2 % 0x8000 ≤ hi do throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
+      let v := f.secWord s (2 * i) 2 % 0x8000
+      unless v ≤ 1 || defined.contains v do throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
 
 /-- **The relocation ranges glibc's loader applies as they are** (PR 21's
 ninth review): `DT_RELA` `[r, r + rs)` and `DT_JMPREL` `[j, j + js)`.
@@ -1341,11 +1371,11 @@ def dynamicErrors : R Unit := do
   if f.isPie then
     unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do
       throw (.dynamic "a PIE whose first program header is not its PT_PHDR")
-    -- glibc reads an address-valued tag of value 0 as absent (2.36 on,
-    -- for `DT_RELA`; #169's second review), so no table of a PIE is at
-    -- address 0, where its ELF header is.
+    -- No table pointer of a PIE is 0, where its ELF header is: glibc
+    -- reads a 0 `DT_RELA` as absent (2.36 on; #169's second review), and
+    -- the reader refuses the others too, conservatively (#169's fifth).
     for t in [3, 4, 5, 6, 7, 23, 0x6ffffef5, 0x6ffffff0, 0x6ffffffc, 0x6ffffffe] do
-      if f.tag t == some 0 then throw (.dynamic s!"a PIE whose dynamic tag {hex t} is address 0 (glibc reads it as absent)")
+      if f.tag t == some 0 then throw (.dynamic s!"a PIE whose dynamic tag {hex t} is address 0 (a table pointer the reader requires nonzero)")
   -- glibc's loader records `p_vaddr` as the interpreter's name and may
   -- read it there (PR 21's ninth review): the same bytes are mapped from
   -- the file there by a readable loadable segment.

@@ -786,13 +786,13 @@ theorem dyn_relro_unmapped : True := by
 `.gnu.version_r` (one needed file, one version, index 2), each changed
 by the arguments. -/
 def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3) (bloomw : Nat := 0xff)
-    (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) :
+    (gshift : Nat := 6) (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) (vnaHash : Nat := 0x09691a75) :
     List UInt8 :=
   let h := hash.flatMap (le 4)
-  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 6 ++ le 8 bloomw ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
+  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 gshift ++ le 8 bloomw ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
   let v := versym.flatMap (le 2)
   let r := le 2 1 ++ le 2 1 ++ le 4 vnFile ++ le 4 16 ++ le 4 vnNext ++
-    le 4 0x09691a75 ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
+    le 4 vnaHash ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
   pad (pad (pad h 0x18 ++ g) 0x40 ++ v) 0x48 ++ r
 
 def lkSections (hashSz : Nat := 24) : List Elf.Section :=
@@ -842,9 +842,17 @@ theorem dyn_lookup_walk : True := by
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 3)))) (some (.dynamic "DT_GNU_HASH: bucket 0 is no hashed symbol"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 0)))) none
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (glast := 2)))) (some (.dynamic "DT_GNU_HASH: the last chain word does not end a chain"))
+  -- the Bloom shift below 32 (glibc shifts a 32-bit hash; #169's fifth review)
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gshift := 31)))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gshift := 32)))) (some (.dynamic "DT_GNU_HASH: the header is not the table's filter, buckets and chain"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 3, 1])))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 0x8002, 1])))) none
-  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) none
+  -- an index no entry defines, though below the largest defined, is
+  -- refused (#169's fifth review: glibc looks its symbol up unversioned);
+  -- the defined one passes; so does a zero version hash not
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3) (versym := [0, 3, 1])))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaHash := 0)))) (some (.dynamic "DT_VERNEED: an auxiliary entry of entry 0 has version hash 0 (glibc then looks its symbols up unversioned)"))
   run_tac expectEq (dynErr (lkF (sections := dynSections ++ (lkSections.map fun s => if s.index == 12 then { s with size := 4 } else s)))) (some (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol"))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnNext := 16)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
@@ -1127,8 +1135,8 @@ theorem dyn_phdr_unique : True := by
 
 /-- `lkF` with a version-definition table (one entry, index 2, one
 auxiliary entry) in place of the version-needed one. -/
-def verdefF : Elf.File :=
-  let d := le 2 1 ++ le 2 0 ++ le 2 2 ++ le 2 1 ++ le 4 0 ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
+def verdefF (vdHash : Nat := 0x1234) : Elf.File :=
+  let d := le 2 1 ++ le 2 0 ++ le 2 2 ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
   lkF (bytes := pad ((lkBytes).take 0x48 ++ d) 0x68)
     (sections := dynSections ++ lkSections.filter (·.index != 13) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 28 5 1 0])
     (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)])
@@ -1141,7 +1149,8 @@ needs one of them; with none of the three the file passes. -/
 theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6ffffff0)))) (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM"))
   run_tac expectEq (dynErr verdefF) none
-  run_tac (expectEq (dynErr { verdefF with dynamic := verdefF.dynamic.filter (·.1 != 0x6ffffff0) })
+  run_tac expectEq (dynErr (verdefF (vdHash := 0))) (some (.dynamic "DT_VERDEF: entry 0's version hash is 0 (glibc then looks its symbols up unversioned)"))
+  run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })
     (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
@@ -1331,6 +1340,14 @@ def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) 
 def pieGNoLookup : Elf.File :=
   { pieG with dynamic := (pieG).dynamic.filter fun (t, _) => t != 4 && t != 0x6ffffef5 }
 
+/-- The two hashes on known values (#169's fifth review): `printf`'s
+are `0x156b2bb8` (`dl_new_hash`) and `0x077905a6` (`_dl_elf_hash`); the
+empty name's are 5381 and 0. -/
+theorem lookup_hashes : True := by
+  run_tac (expectEq (["printf", "environ", "optind", ""].map Elf.gnuHash) [0x156b2bb8, 0x6ba3dda6, 0x12f7c433, 0x1505])
+  run_tac (expectEq (["printf", "environ", "optind", ""].map Elf.elfHash) [0x077905a6, 0x0c5d093e, 0x0767b044, 0])
+  trivial
+
 theorem pie_bias_relocs : True := by
   run_tac expectEq (dynErr (pieG)) none
   run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
@@ -1368,8 +1385,8 @@ theorem pie_loader : True := by
   run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == 1 then { g with flags := 5 } else g }) (some (.dynamic "a PIE whose dynamic section is not in a writable loadable segment"))
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1), (0x6ffffff9, 1)]) (dynRel := rel8))) (some (.dynamic "dynamic tag 0x6ffffff9 more than once"))
   run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == Elf.PT_DYNAMIC then { g with flags := 4 } else g }) (some (.dynamic "a PIE whose PT_DYNAMIC is not PF_W"))
-  run_tac expectEq (dynErr (pieF (tags := pieTags.map fun (t, v) => if t == 7 then (t, 0) else (t, v)))) (some (.dynamic "a PIE whose dynamic tag 0x7 is address 0 (glibc reads it as absent)"))
-  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(3, 0)]))) (some (.dynamic "a PIE whose dynamic tag 0x3 is address 0 (glibc reads it as absent)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags.map fun (t, v) => if t == 7 then (t, 0) else (t, v)))) (some (.dynamic "a PIE whose dynamic tag 0x7 is address 0 (a table pointer the reader requires nonzero)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(3, 0)]))) (some (.dynamic "a PIE whose dynamic tag 0x3 is address 0 (a table pointer the reader requires nonzero)"))
   trivial
 
 /-- `DT_RELACOUNT` in a PIE: at most the leading relative relocations of

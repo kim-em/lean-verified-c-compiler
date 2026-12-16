@@ -3449,10 +3449,12 @@ came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
 with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
 `m6-lookup-gnu-hash`, `m6-lookup-sysv`, `m6-self-value`, `m6-pie-align`
 and `m6-bias-align-decl` with its fourth, which also moved
-`m6-self-lookup` to the lookup walk. The first review also moved the
-anchors of `img-dyn-reloc`, `img-dyn-relro` and `elf-relacount` to the
-PIE code, and retired `elf-dynreloc-type`. All 36, and those three, were
-run once locally: 39 KILLED.
+`m6-self-lookup` to the lookup walk, and `m6-versym-gap`,
+`m6-vernaux-hash`, `m6-verdef-hash` and `m6-gnu-shift` with its fifth,
+which also moved `r7-dyn-versym-ndx` to the defined-index rule. The
+first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
+and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
+All 40, and those four, were run once locally: 44 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3468,7 +3470,11 @@ run once locally: 39 KILLED.
 | `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
 | `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
-| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's address-valued dynamic tag may be 0 (glibc reads it as absent) | Target/ElfTests `pie_loader` | |
+| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
+| `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-verdef-hash` | Target/Elf | lookupTableErrors: a DT_VERDEF entry may have version hash 0 | Target/ElfTests `dyn_versym_needed` | |
+| `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-self-lookup` | Target/Elf | selfObject: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-bloom` | Target/Elf | lookupFinds: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-gnu-hash` | Target/Elf | lookupFinds: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
