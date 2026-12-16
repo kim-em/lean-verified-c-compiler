@@ -367,6 +367,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     exact ⟨by simp [C.bytesOfInt, Chunk.size, FFmt.bytes], fun i hi => by
       simp only [List.getElem_map, ByteRel]
       rfl⟩
+  | agg _ => exact hv.elim
 
 namespace MemInv
 

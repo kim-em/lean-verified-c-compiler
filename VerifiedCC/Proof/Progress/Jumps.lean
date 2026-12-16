@@ -392,6 +392,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initBFV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initBFIndet => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initBFUB => trivial
+  | initAggV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initAggUB | exprAggUB => trivial
   | retInternal =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

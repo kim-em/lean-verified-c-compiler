@@ -30,7 +30,7 @@ on C source and check the shapes:
 * `_Noreturn`, `__attribute__((noreturn))` and `[[noreturn]]` set
   `FunctionDecl.noreturn` (`Step.retNoreturnUB`; `frontend_noreturn`);
 * `(int *)p` and `(struct S)s` are `cast` conversions to the operand's
-  own type (`Conv.castPtr`, `Conv.castComp`; `frontend_identity_cast`),
+  own type (`Conv.castPtr`, `Red.castAgg`; `frontend_identity_cast`),
   also for pointers to atomic and complex types (`frontend_identity_cast_atomic`);
 * `__int128` to `double` and `float` to `__int128` are `assign`
   conversions between the types (`Conv.wideToFlt`, `Conv.fltToWide`;

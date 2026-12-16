@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Select.Entry
 /-!
 # The simulation relation of `Select.correct`
 
-Between `Mx.lts (gs.map select) FL` and `Cfg.flatLTS gs FL`
+Between `Mx.lts (gs.map (selectWith opt)) FL` and `Cfg.flatLTS gs FL`
 (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 
 * activations (`ARel`): the same unit, frame base and frame layout, the
@@ -81,7 +81,7 @@ theorem Nested.reserved : ∀ {B : Nat} {stk : List Mx.Frame}, Nested B stk → 
 
 section
 
-variable (gs : List Cfg.Unit) (FL : FlatLayout)
+variable (gs : List Cfg.Unit) (opt : List Rules.Rule) (FL : FlatLayout)
 
 /-- The invariant of an activation running (or suspended) on stack `stk`:
 the stack is nested below its frame base, and if the activation was
@@ -97,7 +97,7 @@ def StkInv : List Mx.Frame → Prop
 /-- Related activations. -/
 structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   on : ActOn (funcTemps fa.fn) fa a
-  fn : a.fn = selFunc fa.fn
+  fn : a.fn = selFunc opt fa.fn
   mem : (fa.unit, fa.fn) ∈ funcsOf gs
   fl : FL.frame (Cfg.symOfRef fa.unit fa.fn.name) = some fa.fl
   top : fa.base ≤ FL.top
@@ -109,32 +109,33 @@ def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
   ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
 
 /-- The `Mx` code of the rest of a flat block. -/
-def selRest (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr := body.flatMap selInst ++ (selTerm term).1
+def selRest (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
+  body.flatMap (selInst opt) ++ (selTerm opt term).1
 
 inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
   | internal {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {rest : List Cfg.Inst} {term : Cfg.Term} :
-      ARel gs FL fa a → BodyOf fa.fn rest term →
-      FrRel (.internal a (selDst dst) (selRest rest term) (selTerm term).2) (.internal fa dst rest term)
+      ARel gs opt FL fa a → BodyOf fa.fn rest term →
+      FrRel (.internal a (selDst dst) (selRest opt rest term) (selTerm opt term).2) (.internal fa dst rest term)
   | pending {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String} {rest : List Cfg.Inst}
       {term : Cfg.Term} :
-      ARel gs FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
+      ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
       (∀ d, dst = some d → d.1.isFlt = false) →
-      FrRel (.pending a (selDst dst) (selRest rest term) (selTerm term).2) (.pending fa dst fret f rest term)
+      FrRel (.pending a (selDst dst) (selRest opt rest term) (selTerm opt term).2) (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
   | nil : StkRel [] []
   | cons {mf : Mx.Frame} {ff : Cfg.FFrame} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} :
-      FrRel gs FL mf ff → StkRel stk fstk → (Cfg.NotInternal fstk → mf.act.outSP = ff.act.callerSp) →
+      FrRel gs opt FL mf ff → StkRel stk fstk → (Cfg.NotInternal fstk → mf.act.outSP = ff.act.callerSp) →
       StkRel (mf :: stk) (ff :: fstk)
 
 /-- Related run states at a tile boundary. -/
 structure Bnd (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop where
-  code : code = selRest body fterm
-  term : term = (selTerm fterm).2
-  act : ARel gs FL fa a
+  code : code = selRest opt body fterm
+  term : term = (selTerm opt fterm).2
+  act : ARel gs opt FL fa a
   body : BodyOf fa.fn body fterm
-  srel : StkRel gs FL stk fstk
+  srel : StkRel gs opt FL stk fstk
   sinv : StkInv FL stk
   ainv : ActInv FL a stk
   out : Cfg.NotInternal fstk → a.outSP = fa.callerSp
@@ -150,7 +151,7 @@ theorem Act.inSlot_eq {a : Act} {fa : Cfg.FAct} (hs : a.fn.slots = fa.fn.slots) 
   simp only [Act.inSlot, Cfg.FAct.inSlot, hs, hb, hf]
   congr 1
 
-theorem ARel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a) :
+theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.reserved = fa.reserved := by
   have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
   funext x
@@ -158,18 +159,18 @@ theorem ARel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a 
     h.on.base, h.on.frame]
   by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
 
-theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
-    (h : FrRel gs FL mf ff) : mf.act.reserved = ff.act.reserved := by
+theorem FrRel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
+    (h : FrRel gs opt FL mf ff) : mf.act.reserved = ff.act.reserved := by
   cases h with
   | internal ha _ => exact ha.reserved
   | pending ha _ _ _ => exact ha.reserved
 
-theorem ARel.sp {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a) :
+theorem ARel.sp {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.sp = fa.sp := by
   simp only [Act.sp, Cfg.FAct.sp, h.on.base, h.on.frame]
 
-theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
-    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →
+theorem StkRel.reserved_at {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} (x : Nat) :
+    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs opt FL stk fstk →
       stkReserved stk x = Cfg.stackReserved fstk x := by
   intro stk fstk hs
   induction hs with
@@ -182,17 +183,17 @@ theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
           by_cases h1 : frameBase fa.sp ≤ x <;> by_cases h2 : x < fa.sp <;> simp [h1, h2] <;>
             cases Cfg.FAct.reserved fa x <;> simp
 
-theorem StkRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
-    (hs : StkRel gs FL stk fstk) : stkReserved stk = Cfg.stackReserved fstk :=
+theorem StkRel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs opt FL stk fstk) : stkReserved stk = Cfg.stackReserved fstk :=
   funext fun x => StkRel.reserved_at x hs
 
-theorem rsv_eq {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
-    {fstk : List Cfg.FFrame} (ha : ARel gs FL fa a) (hs : StkRel gs FL stk fstk) :
+theorem rsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
+    {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs opt FL stk fstk) :
     rsv a stk = Cfg.runReserved fa fstk := by
   funext x; simp only [rsv, Cfg.runReserved, ha.reserved, hs.reserved]
 
-theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
-    (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by
+theorem StkRel.notInt {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs opt FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by
   constructor
   · intro h a dst rest term stk' he
     subst he
@@ -205,8 +206,8 @@ theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Fram
     | cons hf _ _ => cases hf with
       | internal => exact h _ _ _ _ _ rfl
 
-theorem StkRel.envTop {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
-    (hs : StkRel gs FL stk fstk) (sp : Nat) : Mx.envTop stk sp = Cfg.envTop fstk sp := by
+theorem StkRel.envTop {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
+    (hs : StkRel gs opt FL stk fstk) (sp : Nat) : Mx.envTop stk sp = Cfg.envTop fstk sp := by
   cases hs with
   | nil => rfl
   | cons hf _ _ => cases hf <;> rfl
@@ -218,7 +219,7 @@ theorem funcsOf_mem {gs : List Cfg.Unit} {u : Nat} {fn : Cfg.Func} (h : (u, fn) 
   obtain ⟨-, hlt, he⟩ := List.mem_zipIdx hg
   exact ⟨g, he ▸ List.getElem_mem _, hf⟩
 
-theorem mem_funcTemps {f : Cfg.Func} {l : Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks) {p : Nat × Sty}
+theorem mem_funcTemps {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks) {p : Nat × Sty}
     (hp : p ∈ blockTemps blk) : p ∈ funcTemps f := by
   simp only [funcTemps, List.mem_eraseDups, List.mem_flatMap]
   exact ⟨(l, blk), h, hp⟩
