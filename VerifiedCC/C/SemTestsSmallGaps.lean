@@ -125,9 +125,9 @@ theorem enum_tyCompat :
 /-- `(int *)p` with `p` an `int *` is `p` (C11 6.5.4p5; 6.3p2). -/
 theorem cast_ptr_identity (m : Mem) (p : Ptr) :
     Conv T m .cast (.pointer intTy) (.pointer intTy) (.ptr p) m (.ptr p) :=
-  .castPtr rfl (.inr (by decide))
+  .castPtr rfl (by decide)
 
-/-- `_Atomic(int) *`, which `tyCompat` does not compare. -/
+/-- `_Atomic(int) *`. -/
 def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 
 /-- `A *` with `typedef _Atomic(int) A;`: the same type, spelt with the
@@ -135,16 +135,16 @@ def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 def atomicPtrA : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} (some "A"))
 
 /-- `(_Atomic(int) *)p` and `(double _Complex *)p` for a `p` of that type
-are the value itself, though `tyCompat` relates neither type to itself
-(6.3p2), and are in the slice; so is `(_Atomic(int) *)p` for an `A *p`. -/
+are the value itself (6.3p2), and are in the slice (`tyCompat` relates
+each type to itself, 6.2.7p1); so is `(_Atomic(int) *)p` for an `A *p`. -/
 theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     Conv T m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
-        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = false ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
-  ⟨.castPtr rfl (.inl (by decide +kernel)), .castPtr rfl (.inl (by decide +kernel)),
-    .castPtr rfl (.inl (by decide +kernel)), by decide +kernel,
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inl (by decide +kernel)⟩⟩)))))⟩
+        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
+  ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
+    .castPtr rfl (by decide +kernel), by decide +kernel,
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))⟩
 
 /-- No value conversion casts a structure to its own type: GNU's cast of
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
@@ -159,10 +159,9 @@ pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
     ConvInSlice T .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
-  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inr (by decide)⟩⟩))))),
+  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩))))),
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩))))), ?_⟩
-  rintro (⟨q, hq, hc | hc⟩ | ⟨c, hc, -⟩)
-  · cases hq; cases hc
+  rintro (⟨q, hq, hc⟩ | ⟨c, hc, -⟩)
   · cases hq; exact absurd hc (by decide)
   · cases hc
 
