@@ -750,7 +750,10 @@ range). Two values are taken to be one when their positions have the same
 byte `offset`, which identifies a token occurrence in the preprocessed
 text (unlike the line and column, which `#line` can repeat): distinct
 values that only share a position the frontend made up (offset 0) are
-refused too, as a precaution. The positions are sorted by offset, so
+refused too, as a precaution. The later stores of a range with side
+effects, which read its `__range.N` temporary, are reported here as well
+as by `checkLocal`: telling a temporary from a user's `__range`, renamed
+`__range.N` too, needs the function's objects. The positions are sorted by offset, so
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
   let ps := steps.filterMap fun
@@ -763,7 +766,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator whose value reads an object or has a side effect is outside the slice: the value is evaluated once per element, and another initialiser's side effect may come between the evaluations"
+      "a GNU range designator's value is stored into several elements by stores that each read an object (the value, or its __range temporary), outside the slice: another initialiser's side effect may come between the reads"
   | none => ok
 
 /-- The position of a statement's first expression, if it has one at its
