@@ -1274,9 +1274,13 @@ at its link addresses, together with the reader's PIE rules
   reader's view `R` (`toRawImage`, which for a PIE is its memory at bias
   0: every bias relocation's field holds `v`, `RawSection.withBias`; a
   field in a `@nobits` section is refused). These two definitions are
-  trusted, as `toRawImage` is. The foreign bytes the loader writes (the
-  `COPY`, `GLOB_DAT` and `JUMP_SLOT` fields, `.dynamic`) keep the
-  non-PIE assumptions: mapped, with the environment's contents.
+  trusted, as `toRawImage` is. The bias-zero view normalizes the bias
+  relocations only. The foreign bytes the loader writes (the `COPY`,
+  `GLOB_DAT` and `JUMP_SLOT` fields, the `R_X86_64_64` fields that are
+  not bias relocations, which may lie only outside our pieces and which
+  `dataByteAt` does not apply, and `.dynamic`) keep the non-PIE
+  assumptions: mapped, with the environment's contents (#169's
+  seventeenth review).
 - **What is proved, not trusted**: given those facts, a passing check
   gives the facts `PieTransfer.AtBias` lists at every `β` that `BiasOk`
   admits (`PieTransfer.checkFile_nil_at`), for the linked program placed
