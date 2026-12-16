@@ -122,7 +122,7 @@ def compileObj (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.
 
 theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
 
-theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o m X64.spillAll := rfl
+theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.Regalloc.unit m) X64.spillAll := rfl
 
 theorem checkLinearised_ok {g : IR.Cfg.Unit} :
     checkLinearised g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
@@ -136,13 +136,13 @@ theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
-and after linearisation pass, and emission succeeds on the selected linearisation (the shape the
+and after linearisation pass, and emission succeeds on the allocated selection of the linearisation (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
 theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧
-        X64.emit o (X64.select (linearise lc)) X64.spillAll = .ok obj := by
+        X64.emit o (X64.Regalloc.unit (X64.select (linearise lc))) X64.spillAll = .ok obj := by
   unfold compileUnit compileWith
   constructor
   · intro hc

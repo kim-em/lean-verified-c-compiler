@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCCSpec.Target.X64.Open
 
 /-!
@@ -21,8 +22,9 @@ linearisation and the selection:
   its parameters' types and `sigOf?` of its type (`func_inv`); every
   declaration a used declaration, with `sigOf?` of its type
   (`unit_decls`);
-* **linearisation and selection** keep the globals, the declarations and
-  the functions' names, signatures and parameters (`select_linearise`:
+* **linearisation, selection and register allocation** keep the
+  globals, the declarations and the functions' names, signatures and
+  parameters' widths (`select_linearise`, `unit_select_linearise`:
   definitional);
 * **the types of the slice**: `styOf?` and `C.abiWidth` agree
   (`abiWidth_of_styOf`), so the signature `abiSig` the interface gives a
@@ -193,15 +195,35 @@ theorem selFunc_lin (f : Lc.Func) :
       (Select.selFunc (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
-/-- Unit `u` of the selected linearisations. -/
-theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit} (h : ((lcs.map linearise).map select)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = select (linearise U) := by
+/-- The allocated selection of a unit's linearisation: its globals and
+declarations, and the allocation of the selection of the linearisation of
+each of its functions (`Regalloc.unit` renames registers only). -/
+theorem unit_select_linearise (U : Lc.Unit) :
+    (Regalloc.unit (select (linearise U))).globals = U.globals ∧
+      (Regalloc.unit (select (linearise U))).decls = U.decls ∧
+      (Regalloc.unit (select (linearise U))).funcs =
+        U.funcs.map fun f => Regalloc.func (Select.selFunc (lineariseFunc f)) := by
+  refine ⟨rfl, rfl, ?_⟩
+  simp [Regalloc.unit, select, linearise, List.map_map, Function.comp_def]
+
+theorem funcA_lin (f : Lc.Func) :
+    (Regalloc.func (Select.selFunc (lineariseFunc f))).name = f.name ∧
+      (Regalloc.func (Select.selFunc (lineariseFunc f))).sig = f.sig ∧
+      (Regalloc.func (Select.selFunc (lineariseFunc f))).params.map (·.1) =
+        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
+  refine ⟨rfl, rfl, ?_⟩
+  rw [Alloc.func_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
+
+/-- Unit `u` of the allocated selected linearisations. -/
+theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
+    (h : (((lcs.map linearise).map select).map Regalloc.unit)[u]? = some un) :
+    ∃ U, lcs[u]? = some U ∧ un = Regalloc.unit (select (linearise U)) := by
   simp only [List.getElem?_map, Option.map_eq_some_iff] at h
-  obtain ⟨g, ⟨U, hU, rfl⟩, rfl⟩ := h
+  obtain ⟨m, ⟨g, ⟨U, hU, rfl⟩, rfl⟩, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
 
 theorem ms_get_of {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
-    ((lcs.map linearise).map select)[u]? = some (select (linearise U)) := by
+    (((lcs.map linearise).map select).map Regalloc.unit)[u]? = some (Regalloc.unit (select (linearise U))) := by
   simp [List.getElem?_map, h]
 
 /-! ### Types of the slice -/

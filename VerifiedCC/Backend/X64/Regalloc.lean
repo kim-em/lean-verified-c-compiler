@@ -38,11 +38,13 @@ docs/design/SSA.md section 4); this pass removes none, and emission
 executes them. `Proof/Alloc/` proves that the renaming by a
 colouring with `Respects` refines the input (`Alloc.correct`).
 
-The pass is not yet in `compileUnit`: wiring it in (before emission,
-which then places colour `k` in spill slot `k` with `spillAll`, an
-injective assignment, `Assignment.Valid` as it stands) is the next step
-of SSA.md section 10, with the composition lemmas generalised from the
-selected units to the allocated ones.
+The pass runs in `compileUnit`, between selection and emission
+(`Backend.x64.emit`), which then places colour `k` in spill slot `k`
+with `spillAll`, an injective assignment (`Assignment.Valid` as it
+stands). `Main.Chain.refines` composes `Alloc.correct` between emission's
+and selection's correctness, and the emission-side lemmas are stated for
+the allocated units (`Proof/Alloc/Keep.lean`: allocation keeps `Mx.Ok`,
+emission's checks and the units' symbols).
 -/
 
 namespace VerifiedCC.Backend.X64.Regalloc

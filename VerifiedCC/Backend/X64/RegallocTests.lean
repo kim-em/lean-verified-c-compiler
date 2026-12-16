@@ -22,15 +22,16 @@ is.
 * small functions: a dead write before a `ret` does not take the
   returned register's colour (`retDead`, and across a jump, `retDeadJmp`); registers whose lives do not
   overlap share a colour
-  (`disjoint_share`), interfering ones do not (`interfere_differ`); a
-  64-bit copy's two sides share one (`copy_coalesced`), a 32-bit move's
-  do not (`narrow_move_differs`: it is not a copy, since it changes the
-  upper bits); a call's result may share an argument's colour when the
-  argument dies at the call (`call_result_shares`), not when it is live
-  after (`call_arg_live_differs`); a function's parameters, used or not,
-  are distinct (`fparams_distinct`), as are a block's parameters and
-  what is live into the block (`bparams_distinct`); an edge argument and
-  its parameter share a colour (`edge_coalesced`); a division's two
+  (`chain`), interfering ones do not (`both`); a
+  64-bit copy's two sides share one (`copy64`), unless the copy's target
+  is written again while the source is live (`copyRedef`), and a 32-bit
+  or 8-bit move's do not (`move32`, `narrowMove`: it is not a copy,
+  since it changes the upper bits); a call's result may share an
+  argument's colour when the argument dies at the call (`callDies`), not
+  when it is live after (`callLive`); a function's parameters, used or
+  not, are distinct (`twoParams`), as are a block's parameters, used or
+  not, and what is live into the block (`edges`, `edgesUnused`); an edge
+  argument and its parameter share a colour (`edges`); a division's two
   destinations differ even when one is dead (`divBoth`); a dead write in
   a loop body does not take the colour of a register live around the
   back edge (`loop`); the live-in sets of a chain of twenty diamonds are
@@ -49,16 +50,22 @@ is.
   need the preprocessor: a predefined macro, and a `//` comment spliced
   to the next line, by the GNU backslash-space-newline extension and by
   an ISO backslash-newline; the ISO one is also checked with
-  `-std=c17`);
+  `-std=c17`). It collects each function's spill slots before
+  allocation (the largest register id plus one), distinct registers and
+  colours (`FuncCounts`, SSA.md section 5.6), and the script prints the
+  corpus totals;
 * runs (by tests/regalloc-corpus.sh), against the host compiler's
-  builds: tests/regalloc/call.c, whose values are live across external
-  calls, compiled with the allocator (`allocAsm`);
+  builds: tests/regalloc/call.c, with external calls whose results are
+  used, compiled by `compileUnit` (`allocAsm`);
   tests/regalloc/c17/trigraph.c, compiled with `-std=c17`, whose `??/`
   trigraph splices a comment (in GNU mode it would not, and the source
   would define `g` twice); and `mxUnit`: `swapper`, whose allocated
   back edge exchanges two registers, `indy`, an indirect call (no C
   program of the slice makes one), and `brArgs`, with values passed on
-  one edge of a branch only;
+  one edge of a branch only; and, through the lean-cc executable,
+  tests/regalloc/cond-div.c, `d ? 100 / d : 210 / (5 - d)` at `d = 0`
+  and `d = 5` (42 and 20), where evaluating the arm not selected would
+  divide by zero (SSA.md section 10);
 * a jump chain in either storage order (`jumps`, `jumpsRev`) and
   unreachable (`deadJumps`), a block of 200 000 instructions
   (`longBlock`), a clique of 300 live registers (`clique`), one of 400
@@ -199,6 +206,7 @@ def edges : Mx.Func :=
 #guard σ edges (r 5) != σ edges (r 1)
 #guard σ edges (r 2) == σ edges (r 5)
 
+
 /-- The colouring without preferences (`prefOf` replaced by none), for
 the tests below in which the preference changes the choice. -/
 def unbiased (f : Mx.Func) : VReg → VReg :=
@@ -208,6 +216,20 @@ def unbiased (f : Mx.Func) : VReg → VReg :=
   let g := Regalloc.funcIG f bk fun l => sol.get l
   let c := Regalloc.colourAll g.adj {} (f.vregs ++ Regalloc.adjKeys g.adj)
   fun v => ⟨c.getD v.id 0⟩
+
+/-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
+edge still writes `r5` (`SCtx.edgeMoves` moves every parameter), so the
+dead parameter must not take the colour of `r1`, live through it. -/
+def edgesUnused : Mx.Func :=
+  { name := { name := "eu" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, [r 2]⟩ }),
+      (1, { params := [r 5], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard σ edgesUnused (r 5) != σ edgesUnused (r 1)
+-- Without preferences: with them, the edge copy alone gives `r5` the
+-- colour of `r2`, which differs from `r1`'s, interference or not.
+#guard unbiased edgesUnused (r 5) != unbiased edgesUnused (r 1)
 
 /-- `r1 := 1; r2 := 2; r3 := r1 + r2; r4 := r2 (64-bit copy); r5 := r4 + r4`:
 `r1` takes colour 0 and `r2`, live with it, colour 1; `r4` meets no
@@ -634,21 +656,41 @@ def mxUnit : Mx.Unit where
 
 /-! ## The corpus -/
 
+/-- One function's register counts (SSA.md section 5.6): the spill
+slots its frame had before allocation (the largest register id plus one,
+`spillCount` under `spillAll`), its distinct registers, and the
+colours after allocation (the slots it has now). -/
+structure FuncCounts where
+  file : String
+  name : String
+  maxId : Nat
+  distinct : Nat
+  colours : Nat
+  deriving Repr
+
+/-- The corpus totals of the three counts, and the number of functions. -/
+def countTotals (cs : List FuncCounts) : String :=
+  let t := cs.foldl (fun (a, b, c) x => (a + x.maxId, b + x.distinct, c + x.colours)) (0, 0, 0)
+  s!"{cs.length} functions: {t.1} spill slots before allocation (largest register id + 1), " ++
+    s!"{t.2.1} distinct registers, {t.2.2} colours after allocation"
+
 /-- The corpus check: every source of `dirs` (tests/intake/accept and
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered, selected and allocated; the allocated unit must pass
 `Mx.Unit.check` and emit, no function may use more registers than
-before, and the allocator must save some. Returns the sources checked.
+before, and the allocator must save some. Returns the sources checked
+and each function's counts (`FuncCounts`).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
     (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc", "tests/regalloc/iso"])
-    (saves : Bool := true) : IO (List String) := do
+    (saves : Bool := true) : IO (List String × List FuncCounts) := do
   let mut before := 0
   let mut after := 0
   let mut checked := []
+  let mut counts : List FuncCounts := []
   for dir in dirs do
     let cs := ((← dir.readDir).filter (·.path.extension == some "c")).qsort (·.fileName < ·.fileName)
     if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
@@ -668,22 +710,28 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
             let n := regCount fn
             let n' := regCount fn'
             if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
+            let k := spillCount fn (spillAll fn)
+            let k' := spillCount fn' (spillAll fn')
+            -- Colours are dense from 0, so they are the allocated frame's slots.
+            unless k' == n' do
+              throw (IO.userError s!"{f.path}: {fn.name.name} has {n'} colours in {k'} slots")
+            unless n ≤ k do
+              throw (IO.userError s!"{f.path}: {fn.name.name} has {n} registers in {k} slots")
             before := before + n
             after := after + n'
+            counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
           checked := checked ++ [f.path.toString]
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
-  return checked
+  return (checked, counts)
 
-/-- A source compiled by the baseline pipeline with the allocator
-between selection and emission, as assembly: tests/regalloc-corpus.sh
-assembles it, links it with a C driver and compares the run with the
-host compiler's build of the same program. -/
+/-- A source compiled by `Compile.compileUnit`, the compiler the main
+theorems are about (which runs the allocator between selection and
+emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
+with a C driver and compares the run with the host compiler's build of
+the same program. -/
 def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
-  let lc ← (Compile.lower p).mapError reprStr
-  let m := Regalloc.unit (select (Compile.linearise lc))
-  unless m.check do throw "the allocated unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m spillAll with
-  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  match Compile.compileUnit { unitTag := "ra" } p with
+  | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
 /-- Whether some block of `f` defines a register that it then reads
@@ -738,7 +786,63 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   unless m.check do throw "the allocated unit fails Mx.Unit.check"
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
-  | .ok o => return o.asm.print
+  | .ok o =>
+    -- The production path compiles to the same assembly.
+    unless (allocAsm p).toOption == some o.asm.print do
+      throw "compileUnit's assembly is not the allocated unit's"
+    return o.asm.print
+
+/-! ### The allocator in `compileUnit`
+
+`compileUnit`'s frames are those of the allocated unit: smaller than
+emission's frames for the selected unit itself (`spillAll` gives every
+register its own slot), which is what `compileUnit` would give if the
+back end did not allocate. -/
+
+/-- A frame table as the proofs read it: each entry's symbol, size and
+the offsets of its function's declared slots (`slotOff`, which the
+bridge uses to place C objects; `Emit.frameOfSym` finds frames by
+symbol). -/
+def frameView (fs : List (String × Bridge.FrameLayout)) (m : Mx.Unit) :
+    List (String × Nat × List (Option Nat)) :=
+  (fs.zip m.funcs).map fun ((l, fl), f) => (l, fl.size, f.slots.map fun d => fl.slotOff d.id)
+
+/-- The frame tables of a source's functions: `compileUnit`'s, the one
+emission gives the allocated selected unit, and the one it gives the
+selected unit without the allocator; and whether `compileUnit`'s
+assembly is the allocated unit's. -/
+def frameTables (src : String) : Except String
+    (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
+      List (String × Nat × List (Option Nat)) × Bool) := do
+  let p ← VerifiedCC.IR.Lc.LowerTests.parse src
+  let o : Compile.Opts := { unitTag := "fs" }
+  let lc ← (Compile.lower p).mapError reprStr
+  let a ← (Compile.compileUnit o p).mapError reprStr
+  let m := select (Compile.linearise lc)
+  let r ← (emit o (Regalloc.unit m) spillAll).mapError reprStr
+  let b ← (emit o m spillAll).mapError reprStr
+  return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
+
+/-- Two functions, the second calling the first (internal, so its frame
+is under the unit-tagged label), with more temporaries than are live at
+once, and C locals (slots) in both. -/
+def manyTemps : String :=
+  "static int g(int a) { int t = a * 2; return t + 1; } " ++
+  "int f(int a, int b) { int x = a + b; int y = x * a; int z = y - b; int w = z + x; return g(w) * y + z; }"
+
+-- `compileUnit`'s frame table (symbols, sizes and slot offsets) and
+-- assembly are the allocated unit's emission; each frame is labelled
+-- with its function's symbol (`fs.g` for the internal one), every
+-- declared slot has an offset, and
+-- `f`'s frame is smaller than the unallocated unit's.
+#guard match frameTables manyTemps with
+  | .ok (a, r, b, same) =>
+    a == r && same &&
+    match a, b with
+    | [(lg, _, sg), (lf, sf, so)], [_, (_, bf, _)] =>
+      lg == "fs.g" && lf == "f" && !sg.isEmpty && !so.isEmpty && (sg ++ so).all Option.isSome && sf < bf
+    | _, _ => false
+  | _ => false
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
