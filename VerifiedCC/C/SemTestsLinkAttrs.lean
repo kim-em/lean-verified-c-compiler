@@ -300,13 +300,22 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
         [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
       Step (LCallW.resolveWith (undefEnv "w") noInl) E []
         (.expr (.op (.call calleeNull #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
-  refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_ ?_
+  refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_
+    (.inl ⟨fun t ht => by simp at ht, ?_, ?_⟩) ?_
     (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h)⟩
   · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
   · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
+    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn
+  · rintro ⟨p, vs, fps, b, blk, sym, t, knr, hv, hn, -⟩
+    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn
+  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
