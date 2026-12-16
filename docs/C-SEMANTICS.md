@@ -3663,8 +3663,10 @@ checked for compatibility (*Type compatibility*).
   destination other than exactly is not undefined here (C17 6.5.16.1p3).
   Given `union { double _Complex a; struct { double pad; double _Complex
   b; } s; } u;`, `u.s.b = u.a` copies between 16-byte objects at
-  offsets 8 and 0, and `Red.assign` stores it; the same holds for the
-  assignment of a structure from an overlapping one. A complex object's
+  offsets 8 and 0, and `Red.assign` stores it. (A whole structure or
+  union is not assigned by `Red.assign`, which takes scalar chunks
+  only; aggregate assignment, when it comes, must make the same
+  check.) A complex object's
   alignment (8) is below its size (16), so this is the first scalar
   type for which a partial overlap of two objects of the type is
   possible. This leaves out undefined behaviour; it adds none. The fix

@@ -6911,7 +6911,7 @@ MUTATIONS += [
     dict(id="cx-scalar",
          what="IsScalar: a complex type is not a scalar type (no toBool conversion in the slice)",
          file=C_VAL,
-         hunks=[("  | .complex k => (cplxFmt T k).isSome\n  | _ => False\n\n/-- The alignment a pointer", "  | _ => False\n\n/-- The alignment a pointer")],
+         hunks=[("  | .complex k => (cplxFmt T k).isSome\n  | _ => False\n\n/-- The element type of an array", "  | _ => False\n\n/-- The element type of an array")],
          test=(C_TESTS_CX, "slice_convs")),
     dict(id="cx-const-fmt",
          what="Red.complexConst: the constant's patterns may be of either format",

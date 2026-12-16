@@ -217,6 +217,9 @@ static const uint64_t fixed[][6] = {
    0x0000000000000000ull, 0x0000000000000000ull},
   {0x8000000000000000ull, 0x3ff0000000000000ull, 0x7ff0000000000000ull, 0xfff8000000000000ull,
    0x8000000000000000ull, 0x0000000000000000ull},
+  /* `annexG_f32_overflow`'s binary64 counterpart: (DBL_MAX + DBL_MAX i)/(inf + inf i) is +0 + 0i. */
+  {0x7fefffffffffffffull, 0x7fefffffffffffffull, 0x7ff0000000000000ull, 0x7ff0000000000000ull,
+   0x0000000000000000ull, 0x0000000000000000ull},
 };
 
 static float bits32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
