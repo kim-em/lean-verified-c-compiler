@@ -76,7 +76,7 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
   intro h
   cases h with
   | fltToFlt _ _ _ hd => cases hd
-  | fltToInt _ hs hf hd _ hr =>
+  | fltToInt _ hs hf hd _ _ hr =>
     cases hs; cases hd
     have e : fltFmt T .double = some .f64 := rfl
     rw [e] at hf; cases hf
@@ -86,7 +86,7 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
     Conv T m .cast (.float .double) (.int .uint) (.f64 negPoint9) m (.int 0) :=
-  .fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel)
+  .fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel)
 
 /-- A conversion to `_Bool` is a comparison with 0 (6.3.1.2, `toBool`),
 not a truncation: no `(_Bool)0.5` is `0`. -/
@@ -132,6 +132,15 @@ theorem int128_toFlt_none (m m' : Mem) (v : Val) :
   | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
   | fltToInt _ hs => cases hs
   | fltToFlt _ hs => cases hs
+
+/-- Nor has a floating value a conversion to `__int128` (outside the
+slice, as the other direction): `(__int128)1.0` does not step. -/
+theorem toInt128_none (m m' : Mem) (v : Val) :
+    ¬ Conv T m .cast (.float .double) (.int .int128) (.f64 one64) m' v := by
+  intro h
+  cases h with
+  | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
+  | fltToFlt _ _ _ hd => cases hd
 
 /-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
 
@@ -254,6 +263,46 @@ theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
+def fltQT : QualType := .mk (.float .float) {} none
+def one32 : BitVec 32 := 0x3F800000
+
+/-- `float` arithmetic rounds to binary32 (F.3, `FLT_EVAL_METHOD == 0`):
+`16777216.0f + 1.0f` is `16777216.0f` through the expression rule, and
+the comparison of the sum with `16777216.0f` is `1`. -/
+theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' : Mem) (r : RExpr)
+    (h : Red X (.op (.arith .add .float a b) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m r m') :
+    r = .val (.f32 two24) [] := by
+  have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
+    BitVec.eq_of_toNat_eq (by decide +kernel)
+  cases h with
+  | farith hk _ ha =>
+    rw [hX] at hk
+    have e : arithFltOf T .float = some .f32 := rfl
+    rw [e] at hk; cases hk
+    cases ha with
+    | f32 hop hp =>
+      simp only [fltBinOp, Option.some.injEq] at hop; subst hop
+      simp only [X86Float.C.Single.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
+        IEEEFloat.C.QuietRel] at hp
+      have hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) two24 ||
+          IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) one32) = false := by decide +kernel
+      have hz : IEEEFloat.C.BinOp.zeroTie (f := IEEEFloat.Format.binary32) .add two24 one32 = false := by decide
+      have hx : IEEEFloat.Bits.isNaN (f := IEEEFloat.Format.binary32) (IEEEFloat.C.BinOp.ref .binary32 .add two24 one32)
+          = false := by rw [href]; decide +kernel
+      simp only [hs, hz, hx, Bool.false_eq_true, ↓reduceIte, forall_const] at hp
+      rw [hp.1, href]; rfl
+
+theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
+    Red X (.op (.cmp .eq .float a b) intQT [.val (.f32 two24) [], .val (.f32 two24) []]) m
+      (.val (.int 1) []) m := by
+  have e : cmpFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
+  have hnc : NoConflict [[], []] := by
+    intro i j f g _ hi _ hc
+    obtain ⟨x, hx, -⟩ := hc
+    have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
+    subst this; cases hx
+  exact .cmpFlt (o := .eq) (t := true) e hnc (by decide +kernel)
+
 /-- So are those in the operands of `<`. -/
 theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b) intQT
@@ -287,6 +336,47 @@ theorem nan_bytes :
       fltOfBytes .f64 (bytesOfInt 8 negQnan64.toNat) = .f64 negQnan64 ∧
       fltOfBytes .f32 (bytesOfInt 4 (0xFFC00001 : BitVec 32).toNat) = .f32 0xFFC00001 := by
   refine ⟨rfl, ?_, ?_, ?_⟩ <;> decide
+
+/-- A load of a `double` decodes the bytes as the bit pattern, through
+the decoding rule (`Decode.flt`): a negative NaN with a payload reads
+back unchanged. -/
+theorem decode_nan (m m' : Mem) (v : Val)
+    (h : Mem.Decode m (.flt .f64) ([0x01, 0, 0, 0, 0, 0, 0xF8, 0xFF].map .int) m' v) :
+    v = .f64 0xFFF8000000000001 := by
+  have e : ∀ m'' : Mem, Mem.intBytes m'' ([0x01, 0, 0, 0, 0, 0, 0xF8, 0xFF].map .int) =
+      some [0x01, 0, 0, 0, 0, 0, 0xF8, 0xFF] := fun _ => rfl
+  cases h with
+  | flt _ hi => rw [e] at hi; cases hi; decide
+  | indet _ _ _ hi => rw [e] at hi; cases hi
+
+/-- A volatile access of a `double` is an event with its bit pattern
+(docs/C-SEMANTICS.md, *Volatile accesses*): a NaN's included, and no
+other value. -/
+theorem vol_double_bits (m m' : Mem) (av : AbiVal) (h : VolAbi T m (.float .double) (.f64 negQnan64) m' av) :
+    av = .mk 64 negQnan64 := by
+  cases h; rfl
+
+/-- The calls and returns outside the domain are those with a floating
+type (`Step.callUB`, `Step.retOutUB`). -/
+theorem isFltTy_cases :
+    isFltTy (.float .double) = true ∧ isFltTy (.float .float) = true ∧ isFltTy (.int .int) = false ∧
+      isFltTy .void = false := ⟨rfl, rfl, rfl, rfl⟩
+
+/-- `Step.callUB` makes a call undefined only when no argument and not
+the result is floating: a call with a `double` argument or result is
+outside the domain (docs/C-SEMANTICS.md, *Floating point*). -/
+theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
+    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
+    (ht : isFltTy ty.ty = false) (hk : ∀ k ∈ kids, k.done.isSome)
+    (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) : Step L E log (.expr e c k a stk m) none .wrong :=
+  .callUB hp ha ht hk hc
+
+/-- `Step.retOutUB` makes a return to the environment undefined only
+when the function's result is not floating. -/
+theorem retOutUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
+    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (ht : isFltTy a.fn.type.ret.ty = false)
+    (hr : ¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
+  .retOutUB hn ht hr
 
 /-- A `double` initialiser's bytes are its bit pattern, little-endian
 (6.7.9p10, 6.2.6.1). -/

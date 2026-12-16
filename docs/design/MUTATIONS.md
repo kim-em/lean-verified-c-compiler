@@ -2523,13 +2523,18 @@ rule or premise, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsFloat.lean`; the C view's arithmetic is over
 `Rat`, so the tests evaluate it with `decide +kernel`. No proof uses the
 floating rules (the intake refuses floating point), so nothing else
-rejects them. Run once each (`-j 8`): all 19 killed in their named
+rejects them. Run once each (`-j 8`): all 28 killed in their named
 tests (`flt-decode-sign` survived the first run, when `nan_bytes` read
 back only a NaN with the sign bit clear; it now reads a negative NaN
-too). Two premises have no mutation: `Red.fneg`'s `arithFltOf` (without
-it, `fltNeg` of a mismatched format is `none`, so the mutant is
-equivalent) and `Decode.flt`'s byte premises (shared with `Decode.int`,
-whose mutations cover them).
+too). The nine after Codex round 1 on PR #146 cover the restored width
+premise of `Conv.fltToInt`, the decoding rule itself, the volatile event
+value, the scope of `Step.callUB`/`Step.retOutUB` (`isFltTy` and the three
+premises that use it) and
+binary32 arithmetic and comparison through the expression rules. Two
+premises have no mutation: `Red.fneg`'s `arithFltOf` (without it,
+`fltNeg` of a mismatched format is `none`, so the mutant is equivalent)
+and `Decode.flt`'s byte premises (shared with `Decode.int`, whose
+mutations cover them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2552,3 +2557,12 @@ whose mutations cover them).
 | `flt-arith-conflict` | C/Expr | Red.farith: conflicting unsequenced operands defined | C/SemTestsFloat `farith_conflict_ub` | not measured |
 | `flt-cmp-conflict` | C/Expr | Red.cmpFlt: conflicting unsequenced operands defined | C/SemTestsFloat `cmpFlt_conflict_ub` | not measured |
 | `flt-slice-rem` | C/Expr | NodeInSlice: a floating `%` is in the slice | C/SemTestsFloat `slice_no_fmod` | not measured |
+| `flt-toint-width` | C/Value | Conv.fltToInt: to `__int128` | C/SemTestsFloat `toInt128_none` | not measured |
+| `flt-decode-canon` | C/Mem | Decode.flt: a NaN read back canonical | C/SemTestsFloat `decode_nan` | not measured |
+| `flt-vol-bits` | C/Value | VolAbi.f64: the event value is not the bits | C/SemTestsFloat `vol_double_bits` | not measured |
+| `flt-isflt-double` | C/Float | isFltTy: `double` is not floating | C/SemTestsFloat `isFltTy_cases` | not measured |
+| `flt-f32-arith-ref` | C/Float | FltArith.f32: a fixed result | C/SemTestsFloat `farith_float_rounds` | not measured |
+| `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
+| `flt-callub-args` | C/Step | Step.callUB: a floating argument is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
+| `flt-callub-ret` | C/Step | Step.callUB: a floating result is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
+| `flt-retoutub` | C/Step | Step.retOutUB: a floating return is undefined | C/SemTestsFloat `retOutUB_notFlt` | not measured |

@@ -224,6 +224,7 @@ theorem private_volAbi {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : Pri
   cases hv with
   | int => exact h
   | ptr _ hr => exact private_revealPtr h hr
+  | f32 | f64 => exact h
 
 /-- A pointer-typed load exposes nothing. -/
 theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Private m)

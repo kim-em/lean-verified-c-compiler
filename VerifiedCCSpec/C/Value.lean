@@ -470,12 +470,13 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   | intToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
       T.intWidth k₁ ≤ 64 → dst = .float fk → fltFmt T fk = some f → intToFlt T k₁ f v = r →
       Conv T m k src dst (.int v) m r
-  /-- A floating value to an integer type other than `_Bool` (C11
-  6.3.1.4p1, `fltToInt`): undefined when the truncated value is out of
+  /-- A floating value to an integer type of at most 64 bits other than
+  `_Bool` (C11 6.3.1.4p1, `fltToInt`; `__int128` is outside the slice, as
+  for `intToFlt`): undefined when the truncated value is out of
   range, and for a NaN or an infinity, so there is no rule for those.
   Conversion to `_Bool` is `toBool` (6.3.1.2). -/
   | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
-      dst = .int k₂ → k₂ ≠ .bool → fltToInt T k₂ f v = some r →
+      dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
       Conv T m k src dst v m (.int r)
   /-- Between the floating types (C11 6.3.1.5, `FltConv`): any result the
   C view permits; never undefined. -/
@@ -538,7 +539,7 @@ inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Pr
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
-an integer as `ToAbi` has it; a pointer as its address, revealed but not
+an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
 exposed (`Mem.RevealPtr`). The event puts the address in the trace, but
 the access converts no pointer to an integer, and only such a
 conversion exposes (TS 6010, PNVI-ae-udi): a pointer stored to or loaded
@@ -550,6 +551,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | int {k v n} : scalarSize T (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
       VolAbi T m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
+  /-- A floating value as its bit pattern (the access's full width; the
+  call ABI of floating values is not involved). -/
+  | f32 {k b} : fltFmt T k = some .f32 → VolAbi T m (.float k) (.f32 b) m (.mk 32 b)
+  | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
 inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List AbiVal → Prop

@@ -120,7 +120,7 @@ theorem GR.not_volLoad {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op (.conv .lvalue el) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, hn⟩ | hn
+    rcases hn with hn | ⟨_, _, _, hn, -⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
     · cases hn
     · cases hn
@@ -129,7 +129,7 @@ theorem GR.not_volAssign {l r : Ast.Expr} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op (.assign l r) ty kids)) (hv : l.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, hn⟩ | hn
+    rcases hn with hn | ⟨_, _, _, hn, -⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
     · cases hn
     · cases hn
@@ -176,7 +176,8 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
-    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
+      isFltTy ty.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
     ∃ ty, r = .op (.builtin .trap ⟨[]⟩) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
@@ -208,9 +209,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, rfl⟩ | rfl
+      rcases hn with hn | ⟨f, args, fty, rfl, ha, hty⟩ | rfl
       · exact .inr (.inl ⟨hall, hn⟩)
-      · exact .inr (.inr (.inl ⟨f, args, fty, ty, kids, rfl, hall⟩))
+      · exact .inr (.inr (.inl ⟨f, args, fty, ty, kids, rfl, ha, hty, hall⟩))
       · exact .inr (.inr (.inr ⟨ty, by rw [htk rfl]⟩))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
         apply Classical.byContradiction; intro hne; apply hall; intro k hk
@@ -237,7 +238,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
     exact ⟨_, _, .exprConflictUB hp hk⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩ | ⟨ty, rfl⟩
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hty, hall⟩ | ⟨ty, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
     exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
@@ -250,7 +251,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp hall hc⟩
+      exact ⟨_, _, .callUB hp ha hty hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

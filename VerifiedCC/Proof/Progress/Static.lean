@@ -65,6 +65,45 @@ theorem slice_isScalar {T : Target} {q : QualType} (h : (Slice.QualType.slice? q
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> trivial
 
+/-- A slice type is not floating. -/
+theorem slice_notFlt {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : isFltTy q.ty = false := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> rfl
+
+/-- The arguments of a typed call have slice types, none floating. -/
+theorem argList_notFlt {X : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList X es qs = true → ∀ x ∈ es, isFltTy x.ty.ty = false
+  | [], [], _, x, hx => by cases hx
+  | e :: es, q :: qs, h, x, hx => by
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
+    rcases List.mem_cons.1 hx with rfl | hx
+    · apply slice_notFlt; show (Typed.tyOf x).isSome = true; rw [h.1.1.2]; exact h.1.2
+    · exact argList_notFlt h.2 x hx
+  | [], _ :: _, h, _, _ => by simp [Typed.argList] at h
+  | _ :: _, [], h, _, _ => by simp [Typed.argList] at h
+
+/-- The result type of a well-formed function type is a slice type or
+`void`, not floating. -/
+theorem funType_notFlt {f : FunType} (hf : Typed.funTypeOk f = true) : isFltTy f.ret.ty = false := by
+  simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hf
+  rcases hf.2 with h | h
+  · exact slice_notFlt h
+  · generalize f.ret = q at h ⊢
+    obtain ⟨t, _, _⟩ := q
+    cases t <;> first | rfl | simp [Slice.isVoidTy] at h
+
+/-- The result type of a typed call is a slice type or `void`, not
+floating. -/
+theorem ret_notFlt {f : FunType} {ty : QualType} (hf : Typed.funTypeOk f = true) (hr : Typed.retMatches f ty = true) :
+    isFltTy ty.ty = false := by
+  simp only [Typed.funTypeOk, Typed.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hf hr
+  rcases hf.2 with h | h
+  · exact slice_notFlt (hr.1 ▸ h)
+  · obtain ⟨t, q, w⟩ := ty
+    rw [h] at hr
+    cases t <;> first | rfl | simp [Slice.isVoidTy] at hr
+
 theorem int_ty {q : QualType} (h : Typed.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
@@ -358,8 +397,9 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨hf, -⟩, -⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr (.inl ⟨_, _, _, rfl⟩)) (fun e he => ?_) (by simp [seqRest])
+    obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
+    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, ret_notFlt hft hrm⟩)) (fun e he => ?_)
+      (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
     · exact ge_args hc args fty.params hargs h₂.2 (refs_sub h₃).2 e he

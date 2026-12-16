@@ -843,8 +843,9 @@ undefined:
 * **Integer to floating** (6.3.1.4p2, `intToFlt`): from an integer of at
   most 64 bits, rounded to nearest, ties to even, when not exact (the
   implementation-defined choice; `fromInt`). Always defined. A
-  `__int128` operand has no rule (it is outside the slice, so stuck:
-  `int128_toFlt_none`).
+  `__int128` operand has no rule, nor has a conversion to `__int128`
+  (both are outside the slice, so stuck: `int128_toFlt_none`,
+  `toInt128_none`).
 * **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
   toward zero if that is in the type's range, otherwise undefined, and
   for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
@@ -863,14 +864,24 @@ undefined:
   `double` is exact for numbers; `double` to `float` rounds to nearest
   and overflows to an infinity (F.3, replacing the undefined behaviour of
   6.3.1.5p1 for values out of range: `(float)1e300` is `+∞`, `convert`).
-* **Unsequenced accesses** in the operands of a floating operator or
+* **Conflicting unsequenced accesses** (a side effect and another access
+  to the same object) in the operands of a floating operator or
   comparison are undefined, as for integers (6.5p2;
-  `farith_conflict_ub`, `cmpFlt_conflict_ub`).
+  `farith_conflict_ub`, `cmpFlt_conflict_ub`); two reads, as in `x + x`,
+  are not.
+* **Volatile accesses** of a `float` or `double` object are events whose
+  value is the bit pattern, at the object's full width (`VolAbi.f32`,
+  `VolAbi.f64`, `vol_double_bits`; *Volatile accesses*).
 
 Restrictions (later PRs of the slice): the intake refuses floating point
 (no program of the theorems' domain has a floating value yet); floating
-types have no ABI value yet (`abiWidth` is `none` for them), so no
-argument or result of an external call is floating; compound assignment
+types have no ABI value yet (`abiWidth` is `none` for them), so a call
+with a floating argument or result, and a return of a floating value to
+the environment, are outside the domain: they have no undefined
+behaviour rule (`Step.callUB` and `Step.retOutUB` require no floating
+type, `isFltTy`), and such a call that cannot be made is stuck, not
+undefined (an external call's floating arguments, or a K&R definition's
+promoted `float` parameter, which `entryVal` does not convert yet); compound assignment
 and `++`/`--` with a floating computation type have no rule, and are
 outside the slice; `<fenv.h>` is outside the dialect (no `FENV_ACCESS`).
 The pinned frontend still predefines `__STDC_IEC_559__`, although the
@@ -1285,7 +1296,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   address is revealed (`Mem.Reveal`: it is in the trace), but the block
   is not exposed or shared: the event lets no one else reach the object.
   The event's value is the value read as an ABI value (`VolAbi`): an
-  integer's bits as `ToAbi` has them; a pointer's address, revealed but
+  integer's bits as `ToAbi` has them; a floating value's bit pattern; a
+  pointer's address, revealed but
   not exposed (`Mem.RevealPtr`). The address is in the trace, but no
   pointer is converted to an integer, and under TS 6010's PNVI-ae-udi
   (PLAN.md) only such a conversion exposes, so the pointee stays private:

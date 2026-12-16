@@ -763,7 +763,7 @@ inductive Step : State → Option Event → State → Prop
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
-      abiWidth L.target sty.ty = some w →
+      (scalarSize L.target sty.ty).map (8 * ·) = some w →
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base →
       Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
@@ -876,8 +876,11 @@ inductive Step : State → Option Event → State → Prop
   agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
   or a dangling pointer (explicit restriction), the contract's
   precondition fails (the library's clause), or the parameters cannot be
-  placed (explicit restriction). -/
+  placed (explicit restriction). A call with a floating argument or
+  result is outside the domain (no rule: floating values have no ABI
+  value yet, `isFltTy`), not undefined. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
+      (∀ x ∈ args.toList, isFltTy x.ty.ty = false) → isFltTy ty.ty = false →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
@@ -979,8 +982,10 @@ inductive Step : State → Option Event → State → Prop
       ToAbiRet L m a.fn.type.ret.ty v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
-  (explicit restriction). -/
+  (explicit restriction). Returning a floating value to it is outside
+  the domain (no ABI value yet, as for `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+      isFltTy a.fn.type.ret.ty = false →
       (¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's

@@ -110,7 +110,7 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
   | ret hA hk hrv hs hdc hm =>
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hV, hsusp⟩, hs₀⟩ := hs.internal
     by_cases hp : C.Passable m v
-    · obtain ⟨fp, hplug⟩ := internal_hole hinv.1
+    · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
@@ -152,14 +152,14 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
 
 /-- A value C cannot pass to the environment: `Lc` cannot either. -/
 theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m))
+    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : Inv ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) :
     Matched EM ps us E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) ?_, .inl rfl⟩
+    refine ⟨_, .retOutUB (hs.notInternal hn) hinv.1.2 ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     have := (toAbiRet_c hrt h).ext m'.extDefs
     rw [hm] at this
@@ -175,6 +175,6 @@ theorem ret_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) (hres : Resume
   | retInternal _ => exact retInternal_step hU hres hms hinv
   | retIndetUB hv => exact retIndetUB_step hms hv
   | retOut hn hr hx => exact retOut_step hU hR hms hinv hn hr hx
-  | retOutUB hn hno => exact retOutUB_step hR hms hn hno
+  | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

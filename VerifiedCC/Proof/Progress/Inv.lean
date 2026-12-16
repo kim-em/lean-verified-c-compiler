@@ -43,11 +43,14 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 /-! ### Expressions -/
 
 /-- A node the semantics has a rule for, or undefinedness for: one of the
-slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call
-(whose rules are `CallStep` and `Step.callUB`), or `__builtin_trap()`
+slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
+no floating argument or result (whose rules are `CallStep` and
+`Step.callUB`), or `__builtin_trap()`
 (`Step.trap`). -/
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
-  NodeInSlice T n ty ∨ (∃ f args fty, n = .call f args fty) ∨ n = .builtin .trap ⟨[]⟩
+  NodeInSlice T n ty ∨
+    (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧ isFltTy ty.ty = false) ∨
+    n = .builtin .trap ⟨[]⟩
 
 /-- The operands a sequenced operator evaluates after its first. -/
 def seqRest : ExprNode → List Ast.Expr
@@ -180,7 +183,7 @@ def SInv (L : Linked) : State → Prop
   | .expr e c k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodC L P a B c ∧ GoodK P a B k
-  | .ret _ k _ stk m => MemOK L m k.scopes stk
+  | .ret _ k a stk m => MemOK L m k.scopes stk ∧ isFltTy a.fn.type.ret.ty = false
   | .wait stk m => MemOK L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
 

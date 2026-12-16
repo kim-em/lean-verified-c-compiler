@@ -326,7 +326,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
 theorem nodeOK_slice {T : Target} {n ty} (h : NodeOK T n ty) (hn : ∀ f args fty, n ≠ .call f args fty)
     (ht : n ≠ .builtin .trap ⟨[]⟩) :
     C.NodeInSlice T n ty :=
-  h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, he⟩ => hn f args fty he) ht
+  h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, he, _⟩ => hn f args fty he) ht
 
 theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
     NodeOK L.target n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by

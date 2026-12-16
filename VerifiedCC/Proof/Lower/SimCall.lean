@@ -193,11 +193,12 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
   have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := Inv.star hS.units hS.objs hst hinv
-  obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
+  obtain ⟨Y, hal, hft, hrm⟩ := call_typed hinv₁ hpe'
   have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
-    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done_kids hvals) hC,
+    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (Progress.argList_notFlt hal)
+      (Progress.ret_notFlt hft hrm) (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
   have hinfo := cstep_at huniq hvals hcs

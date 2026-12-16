@@ -237,6 +237,7 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
   cases h with
   | int => exact .refl _
   | ptr _ h _ => exact funBack_revealPtr h
+  | f32 | f64 => exact .refl _
 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
