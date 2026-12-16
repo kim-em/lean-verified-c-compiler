@@ -2866,6 +2866,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
+| `va-target-start` | C/Expr | Red.vaStart: writes the System V layout on any target | C/SemTestsVarargs `va_start_sysv` | not measured |
 | `va-target-end` | C/Expr | Red.vaEnd: steps on any target's va_list | C/SemTestsVarargs `va_end_sysv` | not measured |
 | `va-target-copy` | C/Expr | Red.vaCopy: steps on any target's va_list | C/SemTestsVarargs `va_copy_sysv` | not measured |
 | `va-target-arg-reg` | C/Expr | Red.vaArgReg: the System V register save area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |

@@ -750,9 +750,12 @@ format has no rule). -/
   in between (undefined, 7.16.1.4p3) sets it again, as GCC does: a
   refinement. The macros' accesses to the structure are not in the
   footprint: C does not say how they are sequenced, and leaving them out
-  makes no unsequenced use of them undefined. -/
+  makes no unsequenced use of them undefined. The layout written is System
+  V's, so the target must use it (`Target.vaList`; `CallStep.internalVa`
+  makes no frame on another target either). -/
   | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
       m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
   /-- `va_end(ap)` (C11 7.16.1.3): the structure, a live writable object,
@@ -768,7 +771,7 @@ format has no rule). -/
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
-  `va_end` in another function than its `va_start`'s (7.16.1.3p2 asks the
+  `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → blk.isWritable →

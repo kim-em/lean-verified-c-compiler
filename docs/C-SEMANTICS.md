@@ -1793,7 +1793,7 @@ apart from its representation:
   an offset in it) at which it is the next argument (`VaSlot`).
 
 **The target.** The representation is System V's, so the macros' rules
-(`Red.vaStart` ... `Red.vaArgOvf`) and `CallStep.internalVa` apply only
+(`Red.vaStart` ... `Red.vaArgOvf`, each with the premise) and `CallStep.internalVa` apply only
 on a target whose `va_list` is the psABI's (`Target.vaList =
 .sysvX86_64`: `x86_64_linux` and `x86_64_linux_ldbl64`). On one whose
 `va_list` is AAPCS64's 32-byte structure (`aarch64_linux`), which the
@@ -1931,6 +1931,13 @@ activation has none.
   compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
   not undefined) even if its result is discarded, as enumerated objects
   have no rules yet (*Small constructs*).
+  A pointer type whose type name has a runtime bound (`va_arg(ap, int
+  (*)[n])`) is limited too: the frontend elaborates the type name's
+  evaluation of `n` as the left operand of a comma, a statement
+  expression, which has no rule (statement expressions are outside the
+  slice), so the evaluation is stuck before `va_arg`'s rules apply. A
+  `[*]` bound in a prototype (`int (*)(int, int (*)[*])`, the
+  compatibility example below) evaluates nothing and is covered.
 * `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
   `va_start` or `va_copy` initialised and no `va_end` ended since
   (`Mem.vaLive`, the semantics' record of that abstract state), whatever
@@ -1960,9 +1967,9 @@ of them undefined).
 **Model choices** (refinements: each makes defined what C leaves
 undefined or indeterminate, as GCC does on x86-64):
 
-* returning without `va_end` (undefined, 7.16.1.3p2) is defined;
+* returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined;
 * a `va_end` in another function than the `va_start` or `va_copy` it
-  matches (7.16.1.3p2 asks the same function; undefined otherwise) is
+  matches (7.16.1p1 asks the same function; undefined otherwise) is
   defined: the record of initialised lists (`Mem.vaLive`) is by the
   structure's location, not by activation, so a helper given `ap` may
   end it, as with GCC, whose `va_end` does nothing;
@@ -2087,7 +2094,7 @@ undefined or indeterminate, as GCC does on x86-64):
   n)`) with neither of its pointers written, or both null: no environment step records
   it as initialised (`Mem.vaLive` is the semantics'), and neither
   pointer has provenance, so it has no step. C asks that `va_end` be in
-  the function of the `va_start` (7.16.1.4p3), the environment's here, so
+  the function of the `va_start` (7.16.1p1), the environment's here, so
   the semantics only declines a refinement it grants elsewhere. GCC's
   `va_start` writes both pointers, so a list from it has provenance in
   at least one (`VaStarted`);

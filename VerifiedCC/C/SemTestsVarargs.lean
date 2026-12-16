@@ -671,7 +671,7 @@ theorem ptrAdd_of {M : Mem} {b : BlockId} {blk : Block} (k : Nat) (hb : M.blocks
 /-- **`va_start` sets `ap`** to the first variadic argument. -/
 theorem va_start_sets :
     Red X (startR ap) mVa (.val .void []) (((mVa.commit ap true).setAt 0 0 (vaListBytes frame)).setLive 0 0 true) :=
-  .vaStart rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
+  .vaStart rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl
 
 theorem va_start_mem : ((mVa.commit ap true).setAt 0 0 (vaListBytes frame)).setLive 0 0 true = (apAt 8 0).setLive 0 0 true :=
   rfl
@@ -1653,9 +1653,13 @@ theorem call_va_sysv {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' s
     rw [this] at hv; cases hv
   case internalVa => assumption
 
-/-- **`va_end`, `va_copy` and `va_arg` step only on System V's
-`va_list`** (`Red.vaEnd`, `Red.vaCopy`, `Red.vaArgReg`, `Red.vaArgOvf`):
+/-- **`va_start`, `va_end`, `va_copy` and `va_arg` step only on System V's
+`va_list`** (`Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`, `Red.vaArgReg`, `Red.vaArgOvf`):
 the layout they read is that one. -/
+theorem va_start_sysv {X : Ctx} {p : Ptr} {m r' m'} (h : Red X (startR p) m r' m') :
+    X.L.target.vaList = .sysvX86_64 := by
+  cases h <;> first | assumption | (simp_all [bitWidthOk]; done) | contradiction
+
 theorem va_end_sysv {X : Ctx} {p : Ptr} {m r' m'} (h : Red X (endR p) m r' m') :
     X.L.target.vaList = .sysvX86_64 := by
   cases h <;> first | assumption | (simp_all [bitWidthOk]; done) | contradiction
