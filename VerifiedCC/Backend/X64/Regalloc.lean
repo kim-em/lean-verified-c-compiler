@@ -58,16 +58,21 @@ def instrPairs (i : Mx.Instr) (after : List VReg) : List (VReg × VReg) :=
 
 /-- The registers live before `is` (then `t`), with the pairs of the
 instructions of `is`, in one backward pass. -/
-def bodyScan (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) : List Mx.Instr → List VReg × List (VReg × VReg)
-  | [] => (liveOutIn bk L t, [])
-  | i :: is =>
-    let r := bodyScan bk L t is
-    (insAll i.uses (r.1.filter (· ∉ i.defs)), instrPairs i r.1 ++ r.2)
+def bodyScan (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) :
+    List VReg × List (VReg × VReg) :=
+  -- A backward fold, as `liveBeforeIn`: no stack per instruction.
+  is.foldr (fun i r => (insAll i.uses (r.1.filter (· ∉ i.defs)), instrPairs i r.1 ++ r.2)) (liveOutIn bk L t, [])
+
+theorem bodyScan_cons {bk : Mx.Blocks} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {is : List Mx.Instr} :
+    bodyScan bk L t (i :: is) =
+      (insAll i.uses ((bodyScan bk L t is).1.filter (· ∉ i.defs)),
+        instrPairs i (bodyScan bk L t is).1 ++ (bodyScan bk L t is).2) := rfl
 
 theorem bodyScan_fst (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
     ∀ is, (bodyScan bk L t is).1 = liveBeforeIn bk L is t
   | [] => rfl
-  | i :: is => by rw [bodyScan, liveBeforeIn, ← bodyScan_fst bk L t is]
+  | i :: is => by
+    rw [bodyScan_cons, bodyScan_fst bk L t is]; rfl
 
 /-- Each element of `ps` against each other element of `ps ++ qs`. -/
 def against (ps qs : List VReg) : List (VReg × VReg) :=
@@ -139,27 +144,32 @@ theorem adjOf_mem {ps : List (VReg × VReg)} {p : VReg × VReg} (h : p ∈ ps) :
 
 /-! ### Colouring -/
 
-/-- The least colour from `c` not in `ex`. -/
-def firstFree (ex : List Nat) (c : Nat) : Nat :=
-  if h : c ∈ ex then firstFree ex (c + 1) else c
+/-- The least colour from `c` not in `ex`, the colours of `ex` also in
+the set `s` (membership tests in constant time; the list bounds the
+search). -/
+def firstFree (ex : List Nat) (s : Std.HashSet Nat) (hs : ∀ c, s.contains c = ex.contains c) (c : Nat) : Nat :=
+  if h : s.contains c then firstFree ex s hs (c + 1) else c
 termination_by (ex.filter (c ≤ ·)).length
 decreasing_by
-  exact Live.length_filter_lt_of (fun x _ hx => by simp only [decide_eq_true_eq] at hx ⊢; omega) h
-    (by simp) (by simp)
+  exact Live.length_filter_lt_of (fun x _ hx => by simp only [decide_eq_true_eq] at hx ⊢; omega)
+    (List.elem_iff.mp (hs c ▸ h)) (by simp) (by simp)
 
-theorem firstFree_not_mem (ex : List Nat) (c : Nat) : firstFree ex c ∉ ex := by
-  fun_induction firstFree ex c with
+theorem firstFree_not_mem (ex : List Nat) (s : Std.HashSet Nat) (hs : ∀ c, s.contains c = ex.contains c) (c : Nat) :
+    firstFree ex s hs c ∉ ex := by
+  fun_induction firstFree ex s hs c with
   | case1 c h ih => exact ih
-  | case2 c h => exact h
+  | case2 c h => intro hm; exact h (by rw [hs]; exact List.elem_iff.mpr hm)
 
 /-- The colour of `v`, given the colours so far: the first colour of a
 copy-related register that no neighbour has, else the least colour no
 neighbour has. -/
 def pick (adj pref : Std.HashMap Nat (List VReg)) (col : Std.HashMap Nat Nat) (v : VReg) : Nat :=
   let ex := (nbrs adj v).filterMap fun w => col[w.id]?
-  match ((pref.getD v.id []).filterMap fun w => col[w.id]?).find? (fun c => !ex.contains c) with
+  -- The neighbours' colours as a set, built once for the vertex.
+  let s := Std.HashSet.ofList ex
+  match ((pref.getD v.id []).filterMap fun w => col[w.id]?).find? (fun c => !s.contains c) with
   | some c => c
-  | none => firstFree ex 0
+  | none => firstFree ex s (fun _ => Std.HashSet.contains_ofList) 0
 
 theorem pick_not_mem {adj pref : Std.HashMap Nat (List VReg)} {col : Std.HashMap Nat Nat} {v w : VReg}
     (hw : w ∈ nbrs adj v) {c : Nat} (hc : col[w.id]? = some c) : pick adj pref col v ≠ c := by
@@ -169,9 +179,9 @@ theorem pick_not_mem {adj pref : Std.HashMap Nat (List VReg)} {col : Std.HashMap
   · rename_i c' hf
     have := List.find?_some hf
     intro e; subst e
-    simp_all
+    simp_all [Std.HashSet.contains_ofList]
   · intro e
-    exact firstFree_not_mem _ 0 (e ▸ hex)
+    exact firstFree_not_mem _ _ _ 0 (e ▸ hex)
 
 /-- Colour the registers of `order` in turn (a register already coloured
 keeps its colour). -/
@@ -294,11 +304,10 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
     {q : VReg × VReg} (hq : q ∈ instrPairs i (liveBefore f L post t)) :
     ∀ pre, q ∈ (bodyScan f.block L t (pre ++ i :: post)).2
   | [] => by
-    simp only [List.nil_append, bodyScan]
-    rw [bodyScan_fst]
+    rw [List.nil_append, bodyScan_cons, bodyScan_fst]
     exact List.mem_append_left _ hq
   | j :: pre => by
-    simp only [List.cons_append, bodyScan]
+    rw [List.cons_append, bodyScan_cons]
     exact List.mem_append_right _ (mem_bodyScan hq pre)
 
 theorem colour_eq (f : Func) : colour f = fun v =>

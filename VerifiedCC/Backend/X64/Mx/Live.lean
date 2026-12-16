@@ -105,10 +105,11 @@ exponentially often). -/
 def liveOutIn (bk : Blocks) (L : IR.Label → List VReg) (t : Term) : List VReg :=
   insAll t.uses (insAll (t.edges.flatMap fun e => (L e.target).filter (· ∉ paramsIn bk e.target)) [])
 
-/-- The registers live before `is` and then `t`. -/
-def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) : List Instr → Term → List VReg
-  | [], t => liveOutIn bk L t
-  | i :: is, t => insAll i.uses ((liveBeforeIn bk L is t).filter (· ∉ i.defs))
+/-- The registers live before `is` and then `t`: a backward fold (the
+compiled `List.foldr` runs over an array, so a block of any length
+needs no stack per instruction). -/
+def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) (is : List Instr) (t : Term) : List VReg :=
+  is.foldr (fun i acc => insAll i.uses (acc.filter (· ∉ i.defs))) (liveOutIn bk L t)
 
 /-- A block's transfer: what is live at the start of its body. -/
 def transferIn (bk : Blocks) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
@@ -218,13 +219,77 @@ theorem transfer_closed (f : Func) : Live.Closed f.vregs (transfer f) := by
     · unfold Block.vregs; simp [hv]
     · unfold Block.vregs; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨i, hi, hv⟩))
 
+theorem Func.index_mem (f : Func) {l : IR.Label} {b : Block} (h : f.index[l]? = some b) :
+    l ∈ f.blocks.map (·.1) := by
+  rw [Func.index_get] at h
+  exact List.mem_map.mpr ⟨(l, b), Func.block_mem h, rfl⟩
+
+/-! ### The order of the solver's rounds
+
+Liveness flows backward, so a round should visit a block after its
+successors: the blocks reachable from the entry in **postorder** of a
+depth-first walk (each block after every successor it enters), then
+the unreachable ones. The order affects the number of rounds only,
+never the solution's properties (the solver's post-fixpoint holds for
+any list that contains every block); a chain of jumps converges in two
+rounds however its blocks are stored. -/
+
+/-- A step of the depth-first walk: enter a block, or leave it once
+every successor entered from it has been left. -/
+inductive Visit where
+  | enter (l : IR.Label)
+  | exit (l : IR.Label)
+
+/-- The walk: `vis` the blocks entered, `st` the steps to do, `acc` the
+blocks left so far, the last first. It terminates because entering a
+block marks one more of the function's blocks (`all`), and every other
+step shortens `st`. -/
+def postGo (ix : Std.HashMap IR.Label Block) (all : List IR.Label)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ all)
+    (vis : Std.HashSet IR.Label) (st : List Visit) (acc : List IR.Label) : List IR.Label :=
+  match st with
+  | [] => acc
+  | .exit l :: st => postGo ix all hall vis st (l :: acc)
+  | .enter l :: st =>
+    match hv : vis.contains l, hb : ix[l]? with
+    | true, _ | false, none => postGo ix all hall vis st acc
+    | false, some b => postGo ix all hall (vis.insert l) (b.term.edges.map (fun e => .enter e.target) ++ .exit l :: st) acc
+termination_by ((all.filter fun x => !vis.contains x).length, st.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.right _ (by simp)
+  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall hb) ?_ ?_)
+    · simp only [Std.HashSet.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+      exact hx.2
+    · simpa using hv
+    · simp [Std.HashSet.contains_insert]
+
+/-- The order of the rounds: the reachable blocks in postorder, then the
+others, in storage order. -/
+def blockOrder (f : Func) (ix : Std.HashMap IR.Label Block)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) : List IR.Label :=
+  let po := (postGo ix (f.blocks.map (·.1)) hall {} [.enter f.entry] []).reverse
+  let seen := Std.HashSet.ofList po
+  po ++ (f.blocks.map (·.1)).filter fun l => !seen.contains l
+
+theorem mem_blockOrder (f : Func) (ix : Std.HashMap IR.Label Block)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) {l : IR.Label}
+    (hl : l ∈ f.blocks.map (·.1)) : l ∈ blockOrder f ix hall := by
+  unfold blockOrder
+  simp only
+  by_cases h : (Std.HashSet.ofList (postGo ix (f.blocks.map (·.1)) hall {} [.enter f.entry] []).reverse).contains l
+  · rw [Std.HashSet.contains_ofList] at h
+    exact List.mem_append_left _ (List.elem_iff.mp h)
+  · exact List.mem_append_right _ (List.mem_filter.mpr ⟨hl, by simpa using h⟩)
+
 /-- The live-in sets, by the generic solver over the function's
-registers, the blocks visited in reverse order (liveness is backward, so
+registers, the blocks visited in `blockOrder` (liveness is backward, so
 a block mostly sees its successors' sets of the same round), the blocks
 looked up in the index, built once. -/
 def liveSol (f : Func) : Live.Sol VReg :=
   let ix := f.index
-  Live.solve (f.blocks.map (·.1)).reverse f.vregs (transferIn fun l => ix[l]?)
+  Live.solve (blockOrder f ix f.index_mem) f.vregs (transferIn fun l => ix[l]?)
     (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f) {}
     (fun l v hv => by rw [Live.get_empty] at hv; cases hv)
 
@@ -245,6 +310,6 @@ theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some 
   intro v hv
   have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
     rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
-  exact Live.solve_fix _ _ _ _ _ _ (List.mem_reverse.mpr (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
+  exact Live.solve_fix _ _ _ _ _ _ (mem_blockOrder f _ f.index_mem (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
 end VerifiedCC.Backend.X64.Mx

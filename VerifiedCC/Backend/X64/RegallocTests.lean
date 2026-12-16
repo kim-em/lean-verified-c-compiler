@@ -38,13 +38,20 @@ is.
   (`diamonds`); a chain of a thousand blocks is solved in two rounds,
   and one of sixteen thousand in time linear in its length (`jumps`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
-  program of `tests/intake/accept` without an `#include` selects to
+  program of `tests/intake/accept` without a preprocessing directive
+  selects to
   units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
   least one; the script lists the programs skipped;
-* a run (`allocAsm`, by tests/regalloc-corpus.sh): tests/regalloc/call.c,
-  whose values are live across external calls, compiled with the
-  allocator, behaves as the host compiler's build.
+* runs (by tests/regalloc-corpus.sh): tests/regalloc/call.c, whose
+  values are live across external and indirect calls, compiled with the
+  allocator (`allocAsm`), and `mxUnit` (`swapper`, whose allocated
+  back edge exchanges two registers, and `indy`, an indirect call),
+  behave as the host compiler's builds;
+* a jump chain in either storage order (`jumps`, `jumpsRev`), a block
+  of 200 000 instructions (`longBlock`) and a clique of 300 live
+  registers (`clique`), in time linear in the chain's and the block's
+  length and quadratic in the clique's size;
 -/
 
 namespace VerifiedCC.Backend.X64.RegallocTests
@@ -214,24 +221,129 @@ longer chain costs proportionally more (16 000 blocks: about 0.2 s
 interpreted; scanning took 8 s for 8 000). -/
 #guard (liveSol (jumps 16000)).get 1 == [r 1]
 
+/-- The same chain stored in reverse. The rounds follow the control flow
+(`blockOrder`, postorder from the entry), not the storage order, so this
+too takes two rounds (storage order, reversed, took 11 s for 2 000). -/
+def jumpsRev (n : Nat) : Mx.Func := let f := jumps n; { f with blocks := f.blocks.reverse }
+
+#guard (liveSol (jumpsRev 16000)).get 1 == [r 1]
+#guard let f := jumpsRev 1000; let sol := liveSol f
+  (sol.get 0).isEmpty && (List.range 1001).all fun k => sol.get (k + 1) == [r 1]
+
+/-- One block of `n` copies of one register: the backward scans fold
+over the body, with no stack per instruction (500 000 copies once
+exhausted an 8 MiB stack). -/
+def longBody (n : Nat) : List Mx.Instr :=
+  .mov .b64 (r 1) (.imm 1) :: List.replicate n (.mov .b64 (r 1) (.reg (r 1)))
+
+def longBlock (n : Nat) : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := longBody n, term := .ret (some (.b32, r 1)) })]
+
+#guard regCount (Regalloc.func (longBlock 200000)) == 1
+
+/-- `n` registers live at once, then summed: a clique of `n`, coloured
+with `n` colours. The neighbours' colours are a set per vertex, so the
+colouring costs the clique's `n²` edges, not `n³`. -/
+def cliqueBody (n : Nat) : List Mx.Instr :=
+  (List.range n).map (fun k => .mov .b64 (r (k + 1)) (.imm 1)) ++
+    (List.range n).map (fun k => .alu .add .b64 (r (n + k + 1)) (r (n + k)) (.reg (r (k + 1))))
+
+def clique (n : Nat) : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := cliqueBody n, term := .ret (some (.b32, r (2 * n))) })]
+
+#guard regCount (Regalloc.func (clique 300)) == 300
+
+/-- A loop whose back edge swaps two block parameters: `swapper(n, a, b)`
+swaps `a` and `b` `n` times, then returns `a - 3 * b`. -/
+def swapper : Mx.Func where
+  name := { name := "swapper" }
+  sig := { params := [.int .b64 true, .int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, r 0), (.b64, r 1), (.b64, r 2)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, [r 0, r 1, r 2]⟩ }),
+    (1, { params := [r 3, r 4, r 5], body := [], term := .br .b64 .l (r 3) (.imm 1) ⟨2, []⟩ ⟨3, []⟩ }),
+    (2, { params := [], body := [.alu .imul .b64 (r 6) (r 5) (.imm 3), .alu .sub .b64 (r 7) (r 4) (.reg (r 6))],
+          term := .ret (some (.b64, r 7)) }),
+    (3, { params := [], body := [.alu .sub .b64 (r 8) (r 3) (.imm 1)], term := .jmp ⟨1, [r 8, r 5, r 4]⟩ })]
+
+/- The allocated back edge is a cycle: it passes the second swapped
+parameter's colour to the first and the first's to the second, and the
+two differ, so emission must exchange them rather than copy one over
+the other. -/
+#guard
+  let g := Regalloc.func swapper
+  match g.block 1, g.block 3 with
+  | some b1, some b3 =>
+    match b1.params, b3.term with
+    | [_, q, s], .jmp e => e.args.drop 1 == [s, q] && q != s
+    | _, _ => false
+  | _, _ => false
+
+/-- An indirect call (`Mx.callInd`, which no C program of the slice
+makes: calls through function pointers are outside it) of the external
+`ext`, its address in a register, `a` live across the call:
+`indy(x) = ext(x + 7x) - 7x`. -/
+def indyBody : List Mx.Instr :=
+  [.alu .imul .b32 (r 1) (r 0) (.imm 7), .alu .add .b32 (r 2) (r 0) (.reg (r 1)),
+   .lea (r 3) { base := .sym { name := "ext" } }, .callInd (r 3) [⟨.b32, true, r 2⟩] (some (.b32, r 4)),
+   .alu .sub .b32 (r 5) (r 4) (.reg (r 1))]
+
+def indy : Mx.Func where
+  name := { name := "indy" }
+  sig := { params := [.cint], ret := some .cint }
+  slots := []
+  params := [(.b32, r 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := indyBody, term := .ret (some (.b32, r 5)) })]
+
+/- `a` (`r 1`) is live across the call, so it keeps a colour of its own. -/
+#guard let g := Regalloc.func indy
+  match g.block 0 with
+  | some b => match b.body with
+    | [.alu _ _ a _ _, _, _, .callInd t _ (some (_, res)), _] => a != t && a != res
+    | _ => false
+  | none => false
+
+/-- The hand-built functions, for tests/regalloc-corpus.sh, which runs
+them allocated. -/
+def mxUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint } }]
+  funcs := [swapper, indy]
+
 /-! ## The corpus -/
 
-/-- Whether a source has an `#include` directive, in any spelling
-(C17 6.10p2: white space may precede and follow the `#`). The corpus
-check parses without preprocessing, so it skips these sources. -/
-def hasInclude (src : String) : Bool :=
-  (src.splitOn "\n").any fun line =>
-    match line.toList.dropWhile Char.isWhitespace with
-    | '#' :: rest => (rest.dropWhile Char.isWhitespace).take 7 == "include".toList
-    | _ => false
+/-- Whether a source may have a preprocessing directive: a `#` or a
+`%:` (its digraph, C17 6.4.6p3) anywhere. The corpus check parses
+without preprocessing, so it checks only sources without either; that
+is conservative (a `#` in a string or a comment is enough to skip a
+source) but needs no account of comments, line splices or digraphs
+(`#/**/include`, `%:include`: translation phases 2 and 3, 5.1.1.2). -/
+def mayHaveDirective (src : String) : Bool :=
+  src.contains '#' || (src.splitOn "%:").length > 1
 
-#guard hasInclude "int x;\n#include <stdio.h>\n"
-#guard hasInclude "  #  include \"a.h\"\n"
-#guard hasInclude "# include <a.h>"
-#guard !hasInclude "int include;\n#define X 1\n"
+#guard mayHaveDirective "int x;\n#include <stdio.h>\n"
+#guard mayHaveDirective "  #  include \"a.h\"\n"
+#guard mayHaveDirective "/**/#/**/include <a.h>"
+#guard mayHaveDirective "%:include <a.h>"
+#guard mayHaveDirective "#define X 1\nint x = X;\n"
+#guard !mayHaveDirective "int include;\nint m(int a) { return a % 3; }\n"
 
-/-- The corpus check: every source of `tests/intake/accept` without an
-`#include` is parsed, lowered, selected and allocated; the allocated
+/-- The corpus check: every source of `tests/intake/accept` without a
+preprocessing directive (`mayHaveDirective`) is parsed, lowered, selected and allocated; the allocated
 unit must pass `Mx.Unit.check` and emit, no function may use more
 registers than before, and the allocator must save some. Returns the
 sources checked and those skipped. Run by tests/regalloc-corpus.sh,
@@ -247,7 +359,7 @@ def checkCorpus : IO (List String × List String) := do
   let mut skipped := []
   for f in cs do
     let src ← IO.FS.readFile f.path
-    if hasInclude src then
+    if mayHaveDirective src then
       skipped := skipped ++ [f.fileName]
       continue
     match Lc.LowerTests.parse src with
@@ -268,7 +380,7 @@ def checkCorpus : IO (List String × List String) := do
           before := before + n
           after := after + n'
         checked := checked ++ [f.fileName]
-  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} without an #include")
+  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} without a preprocessing directive")
   unless after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, skipped)
 
@@ -284,5 +396,13 @@ def allocAsm (src : String) : Except String String := do
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
   | .ok _ => return (emitUnit { unitTag := "ra" } m spillAll).asm.print
+
+/-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
+def mxAsm : Except String String := do
+  let m := Regalloc.unit mxUnit
+  unless m.check do throw "the allocated unit fails Mx.Unit.check"
+  match emit { unitTag := "mx" } m spillAll with
+  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  | .ok _ => return (emitUnit { unitTag := "sw" } m spillAll).asm.print
 
 end VerifiedCC.Backend.X64.RegallocTests
