@@ -841,7 +841,7 @@ arrays of arrays, so the compiler and its proofs are unchanged.
 | Rule | Clause | Where |
 |---|---|---|
 | size: `n` elements of the element type's size, to any depth (`int a[2][3]` is 24 bytes, `sizeof a[0]` 12) | 6.2.5p20, 6.5.3.4p6 | `objSize` |
-| alignment: the element type's, to any depth | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign` |
+| alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); a pointer's alignment reads the innermost element type through any lengths (`ptrAlign` of `int (*)[][3]` is 4) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `arrayBase` |
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
 | a row designator decays only if a whole row is there: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
@@ -884,9 +884,9 @@ a[2];`, the semantics gives the members the value zero, where C17
 refuses every such declaration (`Slice.checkCompInit`, *Structures and
 unions*), so no compiled program meets it (*Known imprecisions*).
 
-**Inherited limitations.** Two limitations of automatic initialisation
-hold for arrays of arrays as for one-dimensional arrays and structures,
-and the intake refuses both:
+**Inherited limitations.** These limitations hold for arrays of arrays
+as for one-dimensional arrays and structures. The intake refuses the
+first three; the fourth is more defined than C:
 
 * an initialiser reached again by a backward `goto` inside the object's
   block runs on the same object after `initAgg`'s pre-zeroing, so for a
@@ -897,7 +897,19 @@ and the intake refuses both:
   frontend's layout order, not the list's (`volatile int a[2][2] =
   {[1][1] = 7, [0][0] = 9}` writes `a[0][0]` first, where C17 6.7.9p19
   makes `a[1][1]` first; `lean-cc` refuses a designator in such an
-  initialiser, *Volatile accesses*, `Driver/VolInit.lean`).
+  initialiser, *Volatile accesses*, `Driver/VolInit.lean`);
+* a zero step over a structure or union with a `volatile` member is one
+  plain store of zeros, not the member's volatile writes, because
+  `hasVolatile` does not look into members: for `struct S { volatile int
+  x; }; struct S a[2][1] = {{{3}}};` the omitted row `a[1]` is zeroed
+  silently, as an omitted element of `struct S a[2] = {{3}}` is (6.7.9p10,
+  p21; the intake refuses every structure with a `volatile` member,
+  `Slice.compositeOk`, *Structures and unions*);
+* an array declared `register` decays as any other: the frontend's nodes
+  do not record the storage class, so `register int a[2][3] = {{1}};
+  return a[0][0];` is defined here, as `register int a[3]` indexed is,
+  where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
+  It restricts only the compiler.
 
 **Refused.** A string literal initialising a row of an automatic array
 (`void f(void) { char a[2][4] = {"ab", "cd"}; }`, 6.7.9p14): the

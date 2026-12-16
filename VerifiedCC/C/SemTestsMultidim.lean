@@ -229,14 +229,17 @@ theorem elem_add : Red ctxA (elemR (.blk 0 12) 2) matObj (.val (.ptr (.blk 0 20)
 range, even if an object is apparently accessible with the given
 subscript (as in the lvalue expression `a[1][7]` given the declaration
 `int a[4][5]`)"), but the pointer carries the block's provenance only, so
-here `a[0] + 3` is `&a[1][0]`, and `a[1] + 3` one past the end of `a`;
-`a[1] + 4` is undefined. More defined than C: it restricts only the
-compiler. -/
+here `a[0] + 3` is `&a[1][0]`, `a[0] + 4` (past the row's one-past
+pointer, undefined in C) is `&a[1][1]`, and `a[1] + 3` one past the end
+of `a`; `a[1] + 4` is undefined. More defined than C: it restricts only
+the compiler. -/
 theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
     Red ctxA (elemR (.blk 0 0) 3) matObj (.val (.ptr (.blk 0 12)) []) matObj ∧
+      Red ctxA (elemR (.blk 0 0) 4) matObj (.val (.ptr (.blk 0 16)) []) matObj ∧
       Red ctxA (elemR (.blk 0 12) 3) matObj (.val (.ptr (.blk 0 24)) []) matObj ∧
       ¬ Red ctxA (elemR (.blk 0 12) 4) matObj r' m' := by
   refine ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
   | ptrAdd _ hp => cases hp with
