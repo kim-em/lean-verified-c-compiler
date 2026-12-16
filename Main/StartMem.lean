@@ -82,6 +82,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
+  · rename_i a b
+    obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
 
 theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}

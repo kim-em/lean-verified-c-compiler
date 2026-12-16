@@ -56,6 +56,9 @@ theorem conv_int_inv {T : Target} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : Int
     ∃ xi, v = .int xi ∧ m' = m ∧ v' = .int (C.convInt T k₂ xi) := by
   cases h with
   | int _ h₁ h₂ => cases h₁; cases h₂; exact ⟨_, rfl, rfl, rfl⟩
+  | intToFlt _ _ _ h => cases h
+  | fltToInt _ h => cases h
+  | fltToFlt _ h => cases h
   | _ => rcases hk with h | h | h | h | h <;> cases h
 
 theorem conv_int {T : Target} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :

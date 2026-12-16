@@ -273,7 +273,7 @@ structure StepParts : Prop where
   /-- An integer comparison with no lowered step. -/
   cmpIntStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp} {ck : CmpKind}
     {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s} {ea eb : Expr (.int w s)} {n₂ : Nat} {fe : Bool},
-    ck ≠ .pointer → C.NodeInSlice L.target (.cmp op ck x y fe) ty →
+    C.cmpIsInt ck = true → C.NodeInSlice L.target (.cmp op ck x y fe) ty →
     CU L a G ρ ka m (some ⟨.int w s, ea⟩) → CU L a G ρ kb m (some ⟨.int w s, eb⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') →
     Wrongs L a (.op (.cmp op ck x y fe) ty [ka, kb]) m

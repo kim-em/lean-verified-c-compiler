@@ -424,6 +424,9 @@ theorem compound_placement_ub :
               have hov : intArith .add true 32 (convInt ctxA.L.target .int (intOfBytes true [252, 255, 255, 127])) 4 =
                   none := by decide
               rw [hov] at har; cases har
+            | intToFlt _ _ _ hdst => cases hdst
+            | fltToInt _ hsrc => cases hsrc
+            | fltToFlt _ hsrc => cases hsrc
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)

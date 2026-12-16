@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.Float
 import CFrontend.Ast.Program
 
 /-!
@@ -28,12 +29,14 @@ open CFrontend CFrontend.Ast
 def scalarSize (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).size
   | .pointer _ => some T.pointer.size
+  | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).size
   | _ => none
 
 /-- The alignment in bytes of a scalar type of the slice. -/
 def scalarAlign (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).align
   | .pointer _ => some T.pointer.align
+  | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).align
   | _ => none
 
 /-- The size in bytes of an object type of the slice: a scalar, or a
@@ -108,6 +111,7 @@ def chunkOf (T : Target) : CType → Option Chunk
   | .int k => some (.int (T.intLayout k).size (T.isSigned k))
   | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr
+  | .float k => (fltFmt T k).map .flt
   | _ => none
 
 /-! ### Type compatibility (C11 6.2.7)
@@ -393,13 +397,16 @@ truth value (undefined). -/
 def truth (m : Mem) : Val → Option Bool
   | .int v => some (v != 0)
   | .ptr p => m.ptrTruth (m.norm p)
+  | v@(.f32 _) | v@(.f64 _) => fltTruth v
   | _ => none
 
 /-! ### Conversions (C11 6.3) -/
 
-/-- A scalar type of the slice: an integer type or a pointer type. -/
-def IsScalar : CType → Prop
+/-- A scalar type of the slice: an integer type, a pointer type, or a
+floating type with values (`float`, `double`; not `long double`). -/
+def IsScalar (T : Target) : CType → Prop
   | .int _ | .pointer _ => True
+  | .float k => (fltFmt T k).isSome
   | _ => False
 
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
@@ -457,14 +464,48 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
       Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
   /-- A cast to `void` discards the value (C11 6.3.2.2). -/
   | toVoid {src dst v} : Conv T m .toVoid src dst v m .void
+  /-- An integer of at most 64 bits to a floating type (C11 6.3.1.4p2,
+  `intToFlt`): always defined. (The result is named by an equation, so
+  that `cases` on a conversion to a given value can unify it.) -/
+  | intToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+      T.intWidth k₁ ≤ 64 → dst = .float fk → fltFmt T fk = some f → intToFlt T k₁ f v = r →
+      Conv T m k src dst (.int v) m r
+  /-- A floating value to an integer type of at most 64 bits other than
+  `_Bool` (C11 6.3.1.4p1, `fltToInt`; `__int128` is outside the slice, as
+  for `intToFlt`): undefined when the truncated value is out of
+  range, and for a NaN or an infinity, so there is no rule for those.
+  Conversion to `_Bool` is `toBool` (6.3.1.2). -/
+  | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
+      dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
+      Conv T m k src dst v m (.int r)
+  /-- Between the floating types (C11 6.3.1.5, `FltConv`): any result the
+  C view permits; never undefined. -/
+  | fltToFlt {k src dst fk₁ fk₂ f₁ f₂ v v'} :
+      (k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) → src = .float fk₁ →
+      fltFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ → FltConv f₁ f₂ v v' →
+      Conv T m k src dst v m v'
+
+/-- A floating type with values on the target. -/
+def IsFlt (T : Target) : CType → Prop
+  | .float k => (fltFmt T k).isSome
+  | _ => False
+
+/-- An integer type of at most 64 bits (not `__int128`), the integer
+types the floating conversions cover. -/
+def IsInt64 (T : Target) : CType → Prop
+  | .int k => T.intWidth k ≤ 64
+  | _ => False
 
 /-- The conversions the slice covers: every conversion in this domain
 either has a result (`Conv`) or is undefined. -/
-def ConvInSlice (k : ConvKind) (src dst : CType) : Prop :=
+def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
   match k with
   | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast =>
-      (∃ k₁, src = .int k₁) ∧ ∃ k₂, dst = .int k₂
-  | .toBool => IsScalar src
+      ((∃ k₁, src = .int k₁) ∧ ∃ k₂, dst = .int k₂) ∨
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsInt64 T src ∧ IsFlt T dst) ∨
+      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsInt64 T dst ∧ dst ≠ .int .bool) ∨
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) ∧ IsFlt T src ∧ IsFlt T dst)
+  | .toBool => IsScalar T src
   | .nullToPointer => ∃ q, dst = .pointer q
   | .pointerToInt => (∃ q, src = .pointer q) ∧ ∃ k, dst = .int k
   | .intToPointer => (∃ k, src = .int k) ∧ ∃ q, dst = .pointer q
@@ -481,8 +522,13 @@ inductive AbiVal where
   | mk (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr
 
-/-- The width in bits of the ABI value of a type of the slice. -/
-def abiWidth (T : Target) (t : CType) : Option Nat := (scalarSize T t).map (8 * ·)
+/-- The width in bits of the ABI value of an integer or pointer type. -/
+def abiWidth (T : Target) (t : CType) : Option Nat :=
+  match t with
+  | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
+  -- Floating values cross the boundary in SSE registers, which these
+  -- integer-register ABI values do not describe: none yet.
+  | _ => none
 
 /-- A unit value of type `t` as an ABI value. A pointer becomes its
 address, exposing its block (TS 6010: the environment may convert it).
@@ -493,7 +539,7 @@ inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Pr
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
-an integer as `ToAbi` has it; a pointer as its address, revealed but not
+an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
 exposed (`Mem.RevealPtr`). The event puts the address in the trace, but
 the access converts no pointer to an integer, and only such a
 conversion exposes (TS 6010, PNVI-ae-udi): a pointer stored to or loaded
@@ -505,6 +551,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | int {k v n} : scalarSize T (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
       VolAbi T m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
+  /-- A floating value as its bit pattern (the access's full width; the
+  call ABI of floating values is not involved). -/
+  | f32 {k b} : fltFmt T k = some .f32 → VolAbi T m (.float k) (.f32 b) m (.mk 32 b)
+  | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
 inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List AbiVal → Prop

@@ -80,7 +80,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
-  | external hp hv' hnc hn hb hal hk hext hpre hta hlen hx =>
+  | external hp hv' hnc hn hb hal hk hext _ hpre hta hlen hx =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
@@ -197,7 +197,9 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
-    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe' (valsOf_done_kids hvals) hC,
+    exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
+      (Progress.not_fltCallOut (Progress.units_paramsNotFlt hS.units) (Progress.argList_notFlt hal)
+        (Progress.funType_notFlt hft)) (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
   have hinfo := cstep_at huniq hvals hcs
@@ -242,7 +244,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       have hta' := (toAbiList_lc habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-        hpre hta' hlen (hx.ext m₁.extDefs))
+        (Progress.funType_notFlt hft) hpre hta' hlen (hx.ext m₁.extDefs))
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _)⟩
 

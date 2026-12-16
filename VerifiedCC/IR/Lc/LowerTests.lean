@@ -1011,20 +1011,20 @@ defined) with type `t`, and unused. -/
 def declUnit (t : Ast.QualType) : Ast.Program :=
   { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := t, status := .declaration }] }
 
-def doubleTy : Ast.QualType := .mk (.float .double) {} none
+def ldoubleTy : Ast.QualType := .mk (.float .longDouble) {} none
 
 /-- PR 21's first review: the size requirement is on the objects the unit
 defines or uses (as `Lower.unit` keeps them), not on an unused
 declaration, which gets no startup block and is not lowered: an unused
-declaration of type `double` or `int[]` (no `C.sizeOf`), or even
-`int[0]`, is `Typed`; a definition of type `double` is not. (The C
+declaration of type `long double` or `int[]` (no `C.sizeOf`), or even
+`int[0]`, is `Typed`; a definition of type `long double` is not. (The C
 sources, through the frontend and `compileUnit`, are
-`tests/intake/accept/unused-double.c` and `unused-incomplete.c`, which
+`tests/intake/accept/unused-ldouble.c` and `unused-incomplete.c`, which
 `Compile.PipelineTests` compiles.) -/
 theorem typed_unused_decl_unsized :
-    (Frontend.Typed.check (declUnit doubleTy), Frontend.Typed.check (declUnit (.mk (.array intTy .incomplete) {} none)),
+    (Frontend.Typed.check (declUnit ldoubleTy), Frontend.Typed.check (declUnit (.mk (.array intTy .incomplete) {} none)),
       Frontend.Typed.check (declUnit (arrTy 0)),
-      Frontend.Typed.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := doubleTy }] }) =
+      Frontend.Typed.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := ldoubleTy }] }) =
       (true, true, true, false) := by
   decide
 

@@ -125,15 +125,19 @@ theorem head_convInt {cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂] at hs
+  have hty := tr_node ht (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
+    (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
   have hnb : k₂ ≠ .bool := by
-    have hty := tr_node ht (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
-      (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
       exact ne_bool_of hty.2.1 hty.2.2 hk₂
+  have he : ∃ k₁, e.ty.ty = .int k₁ := by
+    rcases hck with rfl | rfl | rfl | rfl | rfl <;>
+    · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
+      exact intTy_ty hty.1.2
   exact HeadOK.instr rfl (fun ρ' m' hi => by
-      obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact h')
-    (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn hk₂ hcu)
+      obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact h')
+    (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
 
 theorem head_ptrToInt {cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.target) (hg : GR L a (.op (.conv .pointerToInt e cf fe) ty [k]))
     (ht : TR Y (.op (.conv .pointerToInt e cf fe) ty [k])) (h : MR X G ρ m k n [] (some ⟨.ptr, p⟩) n₁)
@@ -195,11 +199,13 @@ theorem head_cmpInt {fe : Bool} (hP : StepParts) {op ck x y ty ka kb n w s ea n�
   have ba := MR.bounds ha; have bb := MR.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hci : C.cmpIsInt ck = true := by
-    have : C.cmpIsInt ck = true ∨ ck = .pointer := hn
-    exact this.resolve_right hck
+    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    cases ck with
+    | pointer => exact absurd rfl hck
+    | _ => simp only [Typed.node', Bool.and_eq_true] at hty; exact cmpOk_int hty.1.1.1.1.1
   exact HeadOK.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_cmpInt hci hn hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact h')
-    (rb_temp (by omega)) (by omega) (hP.cmpIntStuck hck hn hca hcb)
+    (rb_temp (by omega)) (by omega) (hP.cmpIntStuck hci hn hca hcb)
 
 end
 

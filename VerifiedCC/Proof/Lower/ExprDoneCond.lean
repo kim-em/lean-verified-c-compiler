@@ -53,6 +53,8 @@ theorem int_of_truthD {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int 
   cases v with
   | int z => exact ⟨z, rfl⟩
   | ptr p => exact absurd rfl (hv.notPtr p)
+  | f32 x => exact absurd rfl (hv.2.2.1 x)
+  | f64 x => exact absurd rfl (hv.2.2.2 x)
   | _ => simp [C.truth] at ht
 
 /-- The truth value's code and the test after it. -/

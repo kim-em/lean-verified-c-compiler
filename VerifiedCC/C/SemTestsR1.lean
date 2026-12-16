@@ -121,6 +121,7 @@ theorem seq_sibling_conflict_ub (m : Mem) :
   cases h with
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | farith hk => simp [arithFltOf] at hk
 
 /-- `i = f(i++)`: returning from the call settles the accesses of its
 operands (the sequence point before the call, C11 6.5.2.2p10), so the
@@ -431,6 +432,8 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     · cases hv
     have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
 
 /-! ### Falling off the end of a non-`void` function -/
 

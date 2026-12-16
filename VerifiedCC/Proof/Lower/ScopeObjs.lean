@@ -169,6 +169,7 @@ theorem funBack_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : FunBack 
   | ptrInts _ h => exact (funBack_revealFrags h).trans (.of_blocks rfl)
   | int h => exact funBack_exposeFrags h
   | bool h => exact funBack_exposeFrags h
+  | flt h => exact funBack_exposeFrags h
   | indet _ _ h => exact funBack_exposeFrags h
   | ptrIndet _ h => exact funBack_revealFrags h
   | fnWhole => exact .refl _
@@ -206,6 +207,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
   | overflow _ _ _ _ hs => exact funBack_store hs
+  | memcpy _ _ _ _ hb =>
+    exact ((funBack_commit _ _ _).trans (funBack_commit _ _ _)).trans
+      (funBack_update_of (by rw [commit_blocks, commit_blocks]; exact hb) (by rfl))
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
@@ -236,6 +240,7 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
   cases h with
   | int => exact .refl _
   | ptr _ h _ => exact funBack_revealPtr h
+  | f32 | f64 => exact .refl _
 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
@@ -377,7 +382,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
-    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this

@@ -140,7 +140,9 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
     · have : i ≠ 0 := fun h => h0 (by rw [hx, h]; rfl)
       have hb : (i != 0) = true := by simpa using this
       rw [hb]; simpa using h0
-  | ptr p => exact absurd (hr.2.2 p rfl) (by simp)
+  | ptr p => exact absurd (hr.2.2.1 p rfl) (by simp)
+  | f32 _ => exact hr.2.2.2.elim
+  | f64 _ => exact hr.2.2.2.elim
   | undef => simp [C.truth] at ht
   | mixed => simp [C.truth] at ht
   | void => simp [C.truth] at ht
@@ -336,7 +338,7 @@ theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H
 
 /-- A missing return value is `.void`, which every flat word represents. -/
 theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m t .void x :=
-  ⟨trivial, fun _ h => (by cases h), fun _ h => (by cases h)⟩
+  ⟨trivial, (fun _ h => by cases h), (fun _ h => by cases h), trivial⟩
 
 /-- A return into a caller of the units, given how the source's value and
 the flat one are related. -/

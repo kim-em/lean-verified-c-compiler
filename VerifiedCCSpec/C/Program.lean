@@ -219,18 +219,19 @@ restrictions on declarations are part of it. -/
 
 /-- The flattened initialiser of a defined object, as abstract bytes
 (lean-c-frontend `docs/AST.md`, *Static and thread storage*): zero runs,
-little-endian integers, and the addresses of symbols plus offsets, named
-by symbol as the unit sees them. Floating-point items are outside the
-slice. Whether an address is within its object (C11 6.5.6p8) is checked
+little-endian integers, the little-endian bit patterns of floating
+values (as folded by the frontend, C11 6.6p5, F.8.2), and the addresses of
+symbols plus offsets, named by symbol as the unit sees them. Whether an address is within its object (C11 6.5.6p8) is checked
 against the startup memory (`InitAddrsOK`); a negative offset, which
 never is, is recorded as offset 0 here. -/
 def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .zeros n => some (List.replicate n (.int 0))
   | .int w v => some ((bytesOfInt w v).map .int)
+  | .float32 bits => some ((bytesOfInt 4 bits).map .int)
+  | .float64 bits => some ((bytesOfInt 8 bits).map .int)
   | .addr sym off => match L.resolve u sym with
     | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
     | none => none
-  | _ => none
 
 /-- The initial bytes of the object `g` defined in unit `u`: its
 initialiser, or zeros for a tentative definition (C11 6.9.2p2,

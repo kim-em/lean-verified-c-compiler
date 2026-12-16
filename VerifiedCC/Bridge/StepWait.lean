@@ -376,7 +376,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
     cases h
     cases t with
     | int bw s =>
-      refine ⟨m, _, .int, ⟨?_, fun i e => by cases e; rfl, fun _ e => by cases e⟩, rfl, hI⟩
+      refine ⟨m, _, .int, ⟨?_, (fun i e => by cases e; rfl), (fun _ e => by cases e), trivial⟩, rfl, hI⟩
       cases s <;> simp [ValRel]
     | ptr =>
       obtain ⟨p, hp⟩ := hI.intToPtr_exists v
@@ -1265,7 +1265,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     ⟨⟨hsp.1, hlo, hsp'sp, hg.1⟩, hg.2⟩, ?_, ?_, ⟨⟨hmem, fn.entry, blk, lookup_mem hblk, List.suffix_refl _, rfl⟩,
       stkCode_recordEv _ hI.code⟩, hmap₃, ?_⟩
   · -- the new activation
-    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h)⟩, hσ₃,
+    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h), trivial⟩, hσ₃,
       fun b hb => ?_, hnd, fun s b hsb => ?_⟩
     · obtain ⟨s, -, hσs, d, blk', o, hd, hb', hal, hk, -, hsz, -, -⟩ := hns b hb
       exact ⟨s, d, blk', hσs, hd, hb', hal, by unfold Block.isObject; rw [hk], hsz⟩
