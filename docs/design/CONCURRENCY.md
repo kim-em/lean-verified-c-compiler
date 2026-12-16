@@ -486,6 +486,17 @@ anyway; section 5.3 and 7.2 give the argument.
    `atomic_flag_test_and_set` may return either state. Tests: a static
    flag without `ATOMIC_FLAG_INIT` tests clear, as one with it does, and
    an automatic one allows both results.
+21. **`thrd_exit` ends the thread's automatic objects before its TSS
+   destructors run (restriction).** C17 runs the destructors before the
+   thread terminates (7.26.5.5p2–4), and the blocks of the activations
+   that called `thrd_exit` have not ended (6.2.4p6), so a destructor may
+   use a pointer to such a local. The pinned glibc unwinds the stack
+   first and runs the destructors on the freed stack, where a local's
+   storage can be reused, and the semantics follows it (2.1): such a use
+   is undefined here. Programs that return from their start function
+   are unaffected, since their locals have already ended in C17 too. A
+   test passes a pointer to a local through TSS, calls `thrd_exit`, and
+   expects `wrong`.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -537,7 +548,11 @@ call into the units at `start` with argument `arg`. So:
      `MemAccess.kill`, 4.1), before any destructor runs, as on the
      pinned glibc, which unwinds the stack first and runs the
      destructors on the freed stack. A return from the start function
-     has already ended them. Then the contract lets the environment
+     has already ended them, as C17 says; for an explicit `thrd_exit`
+     C17 does not (7.26.5.5p2–4 runs the destructors before the thread
+     terminates, and 6.2.4p6: calling a function does not end the
+     caller's block), so ending them early is **a pinned-runtime
+     restriction**, 1.2 item 21. Then the contract lets the environment
      call in the TSS destructors on the thread, as ordinary `callIn`s,
      while its **thread-local** objects live. A destructor that uses a
      pointer to one of the thread's former locals uses a dead object,
@@ -657,13 +672,16 @@ call into the units at `start` with argument `arg`. So:
   handlers run, call `quick_exit` from a worker while normal exit
   handlers run, and call `exit` from an `at_quick_exit` handler, and
   expect `wrong` each time. **A valid `quick_exit(s)`** runs the
-  `at_quick_exit` handlers, a list of its own, in reverse order of
-  registration, runs no `atexit` handler, and then ends the process as
+  `at_quick_exit` handlers, a live list of its own like `exit`'s
+  (7.22.4.7p3: reverse order of registration, except that a handler
+  registered during processing runs after those already called), runs no `atexit` handler, and then ends the process as
   `_Exit(s)` does (7.22.4.7p2–4); the other threads keep running until
   that terminal event, as for `exit`. A test registers two
   `at_quick_exit` handlers and one `atexit` handler, calls
   `quick_exit(3)`, and checks the order, that the `atexit` handler did
-  not run, and status 3;
+  not run, and status 3; another has handler B register C while
+  `quick_exit` runs, with A then B registered, and checks the order B,
+  C, A;
 - **a thread the environment runs on its own** (a foreign worker, or any
   thread with nothing pending, between call-ins) can act on shared
   memory without a pending call. The sequential `envStep` needs a
@@ -1361,12 +1379,19 @@ its whole location:
   the address, the length, the register numbers, the order and the
   result buffer, and no bytes. With `ret = some r` the RMW writes the old
   value to `*r` (an ordinary write, origin `prog`) **inside the
-  operation, before its release snapshot is taken**, as the pinned
-  24-byte lock-path `__atomic_exchange` copies the old object into
-  `*ret` before it reads `*val` and installs the replacement: a peer
-  that acquires the replacement then reads `*ret` without a race. A test
-  makes a release exchange on the lock path with a caller's result
-  buffer, and has a peer acquire the new value and read `*ret`. The atomic
+  operation, before its release snapshot is taken**; and the lock-path
+  form also takes the desired buffer, `val = some v`, and **fills
+  `rNew` by reading `*v` inside the operation, after the acquire and
+  the `*ret` write**. The order is the pinned 24-byte lock-path
+  `__atomic_exchange`'s: read the old object (the acquire), copy it to
+  `*ret`, read `*val`, install the replacement (the release). So a peer
+  that acquires the replacement reads `*ret` without a race, and a
+  producer that initialises `*val` and release-stores the old value is
+  ordered before the helper's `*val` read by an acquire exchange that
+  reads that store. Tests make a release exchange on the lock path with
+  a caller's result buffer and have a peer acquire the new value and
+  read `*ret`, and make an acquire exchange that reads a producer's
+  release with the producer's write of `*val`, which must not race. The atomic
   part of a helper reads into or writes from a copy register, as its
   buffer accesses do (`readRep`, `writeRep`), so the label exposes
   nothing and a pointer stored through the helper keeps its fragments.
@@ -1483,7 +1508,15 @@ with no `*pd` read, and the call ends. **It is then the acquiring
 read**: the failure order's acquire, if any, takes effect at the
 snapshot (its synchronisation joins the thread's clock and enters
 `acqPend` there, 3.5), and the `*pe` read after it is checked with the
-joined clock (3.2). So a producer that writes `*pe` and then
+joined clock (3.2). **The snapshot that becomes the final read obeys
+the full read rule of the failure order**, not only coherence: for a
+`seq_cst` failure order it reads at or after `max (view ℓ) (scF ℓ)`
+(3.6). So after a `seq_cst` store changes a 3-byte object from 0 to 1,
+a `seq_cst` compare-exchange expecting 1 that comes later in S cannot
+read 0 and fail (7.17.3p6); a regression checks that, apart from the
+acquire-order tests. A snapshot that later matches and is followed by
+another attempt is only an observation, and the attempt's read obeys
+the rule instead. So a producer that writes `*pe` and then
 release-stores the value that makes the compare-exchange fail does not
 race with the comparison's read of `*pe` under an acquire failure
 order. When the snapshot matches and a later attempt fails, the
@@ -1763,7 +1796,10 @@ second case), not C17's scalar objects. The validation theorem states
 them for the normalised program under that transcription. It agrees
 with C17's own conflict relation on executions in which no two
 accesses of different threads touch different bytes of one scalar
-object, which a hypothesis of the C17 corollary states. For the original C17
+object, **or different bytes of one run of adjacent bit-fields through
+representation accesses** (1.2.11), which a hypothesis of the C17
+corollary states; outside those cases the two conflict relations
+agree. For the original C17
 program the machine can miss a race that only the weaker ordering
 exposes: a `consume` load that reads a release store, followed by an
 ordinary read that carries no dependency from it, is ordered after the
@@ -3229,7 +3265,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object | `lock xadd`; `lock add`/`sub` when the result is unused | locked |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`: the operand in **bytes**, unscaled, 1.2.16) | `lock xaddq`/`lock addq` with the operand as given | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
@@ -3591,7 +3627,8 @@ each one costs, the recommendation, and where the document argues it.
   `libatomic` placements whose operations take mixed paths are
   unsupported, a lock-free query whose argument has side effects
   is outside the fragment, and overlapping `val` and `ret` buffers of
-  the generic exchange are undefined. Each strengthening defines more than C17 and binds only
+  the generic exchange are undefined, and `thrd_exit` ending the
+  thread's automatic objects before its TSS destructors. Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
   (a) Accept all of them.
@@ -3600,7 +3637,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–20).
+  *Recommended: (a).* Section 1.2 (items 1–21).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
