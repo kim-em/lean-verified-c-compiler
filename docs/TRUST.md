@@ -263,23 +263,21 @@ nothing of alignments), is now `Bounds`'s (`bounds.align`). A further
 gap is known and filed: `Slice` checks the declarations its own
 references reach, `Typed` those of `C.usedSyms`.
 
-**Callers of the AST API check `WellTyped` first** (PR #69, Codex round
-1). The theorems are about the semantics of the AST they are given, but
-that AST stands for a C program only if it satisfies the constraints the
-frontend checks: for `switch`, that the controlling expression is
-promoted (6.8.4.2p5), that `case` and `default` labels are only inside a
-`switch` (6.8.1p2), and that no two `case` values of one `switch` are
-equal and there is at most one `default` (6.8.4.2p3). `Typed` checks only
-that every `case` value is a value of the controlling type; a hand-built
-AST with a stray `case`, duplicate labels or an unpromoted `unsigned
-char` controller passes `Compile.sourceCheck` and `Compile.compileUnit`,
-and is compiled correctly with respect to the semantics' rules
-(`selectCase` takes the first match), but those rules then describe no C
-program. The driver runs the frontend's checker
+**The constraints of `switch` are part of `Typed`** (PR #69, Codex round
+1; issue #72). The theorems are about the semantics of the AST they are
+given, but that AST stands for a C program only if it satisfies the
+constraints the frontend checks. For `switch`, `Typed` states them of the
+elaborated unit itself (`Typed.switches`): the controlling expression is
+promoted (6.8.4.2p5), `case` and `default` labels are only inside a
+`switch` (6.8.1p2), no two `case` values of one `switch` are equal, a GNU
+range is not empty, and there is at most one `default` (6.8.4.2p3). A
+hand-built AST with a stray `case`, duplicate labels or an unpromoted
+`unsigned char` controller is refused by `Compile.sourceCheck` and
+`Compile.compileUnit`. The other constraints of the frontend's
+`WellTyped` are not all restated; the driver runs the frontend's checker
 (`CFrontend.Check.checkWellTyped`) on every unit before the intake
-(`Driver.frontendSlice`); any other caller of `sourceCheck` or
-`compileUnit` must do the same. (TODO, issue #72: check these
-constraints in `Typed` itself, so the API boundary enforces them.)
+(`Driver.frontendSlice`), and any other caller of `sourceCheck` or
+`compileUnit` must do the same.
 
 ## 1. Lean
 

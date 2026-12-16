@@ -4583,6 +4583,38 @@ MUTATIONS += [
          test=(IMGTESTS, "call_target_fast")),
 ]
 
+# --- Issue #72: C17's constraints on `switch` in Typed itself
+# (docs/design/MUTATIONS.md, *Issue 72*).
+MUTATIONS += [
+    dict(id="i72-label-outside",
+         what="Typed.switches: a case or default label is accepted outside a switch",
+         file=TYPED,
+         hunks=[("  | .case _ _ s | .default s => inSw && switches inSw s",
+                 "  | .case _ _ s | .default s => switches inSw s")],
+         test=(LOWER_TESTS, "typed_switches")),
+    dict(id="i72-promoted-any",
+         what="Typed.switches: the controlling expression need not be promoted",
+         file=TYPED,
+         hunks=[("  | .switch e b => promotedTy e.ty && casesDistinct", "  | .switch e b => true && casesDistinct")],
+         test=(LOWER_TESTS, "typed_switches")),
+    dict(id="i72-cases-overlap",
+         what="Typed.casesDistinct: two case labels of one switch may share a value",
+         file=TYPED,
+         hunks=[("decide (r.1 ≤ r.2) && rs.all (fun s => decide (r.2 < s.1) || decide (s.2 < r.1)) && casesDistinct rs",
+                 "decide (r.1 ≤ r.2) && true && casesDistinct rs")],
+         test=(LOWER_TESTS, "typed_switches")),
+    dict(id="i72-range-empty",
+         what="Typed.casesDistinct: an empty GNU range (lo > hi) is accepted",
+         file=TYPED,
+         hunks=[("  | r :: rs => decide (r.1 ≤ r.2) && rs.all", "  | r :: rs => true && rs.all")],
+         test=(LOWER_TESTS, "typed_switches")),
+    dict(id="i72-defaults-many",
+         what="Typed.switches: a switch may have two default labels",
+         file=TYPED,
+         hunks=[("decide (defaultCount b ≤ 1) &&", "true &&")],
+         test=(LOWER_TESTS, "typed_switches")),
+]
+
 # --- Issue #95 (Codex on PR #93): the per-address index has one entry per
 # run, and no index is built without a direct branch of ours
 # (docs/design/MUTATIONS.md, *Issue 95*).

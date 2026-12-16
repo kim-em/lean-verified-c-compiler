@@ -2405,6 +2405,17 @@ for issue #95).
 |---|---|---|---|---|
 | `i70-image-slow-calltarget` | Target/ImageCheck | imageProblemsFast (the driver's, since issue 116): the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` and `imageProblemsFast` use) | not measured |
 
+## Issue 72 (C17's constraints on `switch` in `Typed`)
+
+`Typed.check` now states C17's constraints on `switch` of the elaborated
+unit itself (`Typed.switches`), so a caller of the AST API does not rely
+on the frontend's `WellTyped` for them: a `case` or `default` label only
+inside a `switch` (`i72-label-outside`), a promoted controlling
+expression (`i72-promoted-any`), distinct `case` values
+(`i72-cases-overlap`) and non-empty GNU ranges (`i72-range-empty`), and
+at most one `default` per `switch` (`i72-defaults-many`). All are
+caught by `typed_switches` (VerifiedCC/IR/Lc/LowerTests.lean).
+
 ## Issue 95 (Codex on PR #93)
 
 `startsAt` indexes each run of directives at one address once, by

@@ -52,7 +52,10 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   parameter, or a local of an enclosing block (`stmtScoped`);
 * the controlling expression of an `if`, `while`, `do` or `for` is
   scalar, and that of a `switch` has an integer type, of which every
-  `case` value of the `switch` is a value (`caseRanges`); every `break`
+  `case` value of the `switch` is a value (`caseRanges`); C17's
+  constraints on `switch` hold (`switches`: labels only inside a
+  `switch`, a promoted controlling expression, distinct `case` values,
+  non-empty ranges, at most one `default`); every `break`
   is inside a loop or `switch` of the function, and every `continue`
   inside a loop (`jumps`; C17 6.8.6.3p1, 6.8.6.2p1);
 * each parameter and each local has an object type of the slice, and
@@ -573,6 +576,74 @@ a `goto`'s target, and the lowering numbers it. -/
 def labelsOk (body : Stmt) : Bool :=
   (labelNames body).Nodup && (gotoNames body).all (· ∈ labelNames body)
 
+/-! ### The constraints of `switch` (issue #72)
+
+C17's constraints on `switch` statements and their labels, checked of
+the elaborated unit itself, so that a caller of the AST API need not rely
+on the frontend's `WellTyped` for them. -/
+
+/-- An integer type of the slice that the integer promotions leave
+unchanged (C17 6.3.1.1p2): not `_Bool`, a character type or a `short`. -/
+def promotedTy (q : QualType) : Bool :=
+  match QualType.slice? q with
+  | some (.int k) => !([IntKind.bool, .char, .schar, .uchar, .short, .ushort].contains k)
+  | _ => false
+
+/-- The `case` ranges `rs` are each non-empty (`lo ≤ hi`, the GNU range
+`case lo ... hi`, C17's `case v` being `lo = hi`) and pairwise disjoint:
+no two labels of one `switch` have the same value (C17 6.8.4.2p3). -/
+def casesDistinct : List (Int × Int) → Bool
+  | [] => true
+  | r :: rs => decide (r.1 ≤ r.2) && rs.all (fun s => decide (r.2 < s.1) || decide (s.2 < r.1)) && casesDistinct rs
+
+mutual
+/-- The number of `default` labels of a statement, outside nested
+`switch`es. -/
+def defaultCount : Stmt → Nat
+  | .default s => defaultCount s + 1
+  | .case _ _ s | .label _ s => defaultCount s
+  | .block _ body => defaultCountArr body
+  | .ite _ t e => defaultCount t + defaultCount e
+  | .while _ b | .doWhile b _ | .for _ _ b _ => defaultCount b
+  | .vlaExit _ j => defaultCount j
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => 0
+
+def defaultCountArr : Array Stmt → Nat
+  | ⟨ss⟩ => defaultCountList ss
+
+def defaultCountList : List Stmt → Nat
+  | [] => 0
+  | s :: ss => defaultCount s + defaultCountList ss
+end
+
+mutual
+/-- C17's constraints on `switch`, in a statement inside a `switch` of
+the function where `inSw`: a `case` or `default` label only inside a
+`switch` (6.8.1p2); each `switch`'s controlling expression promoted
+(6.8.4.2p5: the elaborated expression has a promoted type), its `case`
+values distinct and its ranges non-empty (6.8.4.2p3, `casesDistinct`),
+and at most one `default` (6.8.4.2p3). -/
+def switches (inSw : Bool) : Stmt → Bool
+  | .switch e b => promotedTy e.ty && casesDistinct (caseRanges b) && decide (defaultCount b ≤ 1) &&
+      switches true b
+  | .case _ _ s | .default s => inSw && switches inSw s
+  | .label _ s => switches inSw s
+  | .block _ body => switchesArr inSw body
+  | .ite _ t e => switches inSw t && switches inSw e
+  | .while _ b | .doWhile b _ | .for _ _ b _ => switches inSw b
+  | .vlaExit _ j => switches inSw j
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => true
+
+def switchesArr (inSw : Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => switchesList inSw ss
+
+def switchesList (inSw : Bool) : List Stmt → Bool
+  | [] => true
+  | s :: ss => switches inSw s && switchesList inSw ss
+end
+
 /-- The typing facts of a function definition: no parameter is a
 `_Bool`, and its parameters and locals have distinct names and object
 types with a positive size (`objSize`, structures and unions of the
@@ -626,6 +697,8 @@ global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach
 the lowering), has a type of positive size (C17 6.7.6.2p1: an array's
 length is greater than zero, so `int a[0]` is a constraint violation).
+Every function body meets C17's constraints on `switch` (`switches`,
+issue #72).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it
@@ -639,7 +712,10 @@ def check (p : Program) : Bool :=
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
-  usedDeclsOk p
+  usedDeclsOk p &&
+  p.functions.toList.all (fun f => match f.body with
+    | some b => switches false b.body
+    | none => true)
 
 end VerifiedCC.Frontend.Typed
 

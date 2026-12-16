@@ -836,6 +836,37 @@ theorem typed_jumps :
       (true, false, true, true) := by
   decide
 
+/-! ### The constraints of `switch` (`Typed.switches`, issue #72)
+
+Checked of the elaborated unit, not left to the frontend's `WellTyped`:
+a `case` or `default` only inside a `switch` (C17 6.8.1p2, also through
+a loop inside one), a promoted controlling expression (6.8.4.2p5),
+distinct `case` values and non-empty GNU ranges (6.8.4.2p3), and at most
+one `default` per `switch` (6.8.4.2p3), a nested `switch` having its own. -/
+
+/-- An `int` and a `char` constant, as controlling expressions. -/
+def intC : Ast.Expr := .mk (.intConst 1) intTy .rvalue pos0
+def charC : Ast.Expr := .mk (.intConst 1) (.mk (.int .char) {} none) .rvalue pos0
+
+def swOk (s : Ast.Stmt) : Bool := Frontend.Typed.switches false s
+
+theorem typed_switches :
+    -- Labels outside a `switch`.
+    (swOk (.case 1 1 .null), swOk (.default .null), swOk (.while intC (.default .null)),
+      swOk (.switch intC (.while intC (.case 1 1 .null)))) = (false, false, false, true) ∧
+    -- The controlling expression is promoted.
+    (swOk (.switch intC (.default .null)), swOk (.switch charC (.default .null))) = (true, false) ∧
+    -- Distinct values, non-empty ranges.
+    (swOk (.switch intC (.block #[] #[.case 1 1 .null, .case 2 2 .null])),
+      swOk (.switch intC (.block #[] #[.case 1 1 .null, .case 1 1 .null])),
+      swOk (.switch intC (.block #[] #[.case 0 5 .null, .case 5 5 .null])),
+      swOk (.switch intC (.block #[] #[.case 0 4 .null, .case 5 9 .null])),
+      swOk (.switch intC (.case 3 2 .null))) = (true, false, false, true, false) ∧
+    -- One `default` per `switch`; a nested one has its own.
+    (swOk (.switch intC (.block #[] #[.default .null, .default .null])),
+      swOk (.switch intC (.block #[] #[.default .null, .switch intC (.default .null)]))) = (false, true) := by
+  decide
+
 /-- `0`, an `int` constant: a condition that uses no object. -/
 def zeroC : Ast.Expr :=
   .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0
