@@ -1,0 +1,169 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.Slice
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Variadic functions at the frontend boundary
+
+The semantics of variadic functions (docs/C-SEMANTICS.md, *Variadic
+functions*) rests on the frontend for four things, which these tests
+check on C source run through the pinned frontend:
+
+* `__builtin_va_list` is `struct __va_list_tag [1]`, entry 0 of the
+  composite table, with the psABI's layout (`vaListSize`, the members'
+  offsets `VaListGet` and `vaListBytes` use);
+* `va_start(ap, n)` is the builtin `vaStart` with the one operand `ap`
+  (decayed to a pointer to the structure; `parmN` is dropped), `va_arg`
+  the node `vaArg ap` of the type read, `va_end` and `va_copy` builtins
+  of one and two operands, all evaluated as `kidsOf` says;
+* a call's variadic arguments have the default argument promotions
+  applied (6.5.2.2p7), `ConvKind.defaultArgPromotion`, so the semantics
+  takes their types as the promoted ones (`vaArgsOf`);
+* `va_start` outside a variadic function is rejected (7.16.1.4p1;
+  diagnostic `expr.va-start`), which is why `Red.vaStart` asks a frame.
+
+And the compiler's intake still refuses variadic definitions
+(`slice.function`): the semantics covers them before the compiler does.
+
+The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsVarargsFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def expectOk {α : Type} [BEq α] [Repr α] (r : Except String α) (want : α) : TacticM Unit :=
+  match r with
+  | .ok a => unless a == want do throwError m!"got {repr a}, want {repr want}"
+  | .error e => throwError m!"{e}"
+
+def src : String :=
+  "int f(int n, ...) { __builtin_va_list ap, aq; __builtin_va_start(ap, n); __builtin_va_copy(aq, ap); " ++
+  "int x = __builtin_va_arg(ap, int); __builtin_va_end(aq); __builtin_va_end(ap); return x; } " ++
+  "int g(void) { char c = 1; float y = 2; return f(1, c, 2L, (void *)0, y); }"
+
+def withProgram {α : Type} (k : Ast.Program → Except String α) : Except String α :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => k p
+
+/-- The statements of the block body of function `name`. -/
+def stmtsOf (p : Ast.Program) (name : String) : Except String (List Stmt) :=
+  match p.functions.toList.find? (fun (f : FunctionDecl) => f.name == name) with
+  | some { body := some { body := .block _ ss, .. }, .. } => .ok ss.toList
+  | _ => .error s!"no function {name} with a block body"
+
+/-- The structure `__builtin_va_list` names: its size, alignment, and its
+members' offsets and types. -/
+def vaListShape (p : Ast.Program) : Except String (Nat × Nat × List (Nat × CType)) :=
+  match p.composites[0]? with
+  | some c => .ok (c.size, c.align, c.members.toList.map fun m => (m.offset, m.type.ty))
+  | none => .error "no composite 0"
+
+/-- **The `va_list` structure is the psABI's** (Figure 3.34): 24 bytes
+(`vaListSize`), aligned to 8, `gp_offset` and `fp_offset` (`unsigned
+int`) at 0 and 4, `overflow_arg_area` and `reg_save_area` (`void *`) at 8
+and 16. -/
+theorem frontend_va_list_layout : True := by
+  run_tac do
+    let vp : CType := .pointer (.mk .void {} none)
+    expectOk (withProgram vaListShape)
+      (vaListSize, 8, [(0, .int .uint), (4, .int .uint), (8, vp), (16, vp)])
+  trivial
+
+/-- A summary of the node of an expression statement or initialiser:
+the builtin or `va_arg`, the number of operands `kidsOf` evaluates, and
+whether each is `ap` (or `aq`) decayed to a pointer to the structure. -/
+def nodeShape (e : Ast.Expr) : Option (String × Nat × Bool) :=
+  let decayed (a : Ast.Expr) : Bool :=
+    match a.node, a.ty.ty with
+    | .conv .arrayDecay _ _ _, .pointer (.mk (.composite 0) _ _) => true
+    | _, _ => false
+  match e.node, kidsOf e.node with
+  | .builtin .vaStart _ _ _, some ks => some ("vaStart", ks.length, ks.all decayed)
+  | .builtin .vaCopy _ _ _, some ks => some ("vaCopy", ks.length, ks.all decayed)
+  | .builtin .vaEnd _ _ _, some ks => some ("vaEnd", ks.length, ks.all decayed)
+  | .vaArg _, some ks => some (s!"vaArg {repr e.ty.ty}", ks.length, ks.all decayed)
+  | _, _ => none
+
+def shapesOf (ss : List Stmt) : List (String × Nat × Bool) :=
+  ss.filterMap fun
+    | .expr e => nodeShape e
+    | .init _ steps => match steps.toList with
+      | [.store _ e] => nodeShape e
+      | _ => none
+    | _ => none
+
+/-- **The macros' nodes:** `va_start` has the one operand `ap` (no
+`parmN`), `va_copy` two, `va_end` one, `va_arg` one, of the type read;
+each operand is the `va_list` decayed to a pointer to the structure, as
+`Red.vaStart` ... `Red.vaArgOvf` take it. -/
+theorem frontend_va_nodes : True := by
+  run_tac do
+    expectOk (withProgram fun p => (stmtsOf p "f").map shapesOf)
+      [("vaStart", 1, true), ("vaCopy", 2, true), ("vaArg CFrontend.Ast.CType.int (CFrontend.IntKind.int)", 1, true),
+        ("vaEnd", 1, true), ("vaEnd", 1, true)]
+  trivial
+
+/-- The call's function type (its number of parameters, variadic), and
+its arguments' types and whether each is a default argument promotion. -/
+def callShape (p : Ast.Program) : Except String (Nat × Bool × List (CType × Bool)) := do
+  let ss ← stmtsOf p "g"
+  let call? : Stmt → Option (Nat × Bool × List (CType × Bool)) := fun
+    | .ret (some (.mk (.call _ args fty) _ _ _)) =>
+      some (fty.params.length, fty.variadic, args.toList.map fun a =>
+        (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+    | _ => none
+  match ss.findSome? call? with
+  | some r => .ok r
+  | none => .error "no call"
+
+/-- **Variadic arguments are promoted** (6.5.2.2p7): the call's type has
+the one parameter and is variadic; the `char` becomes `int` and the
+`float` `double` by `defaultArgPromotion`; `long` and `void *` are
+unchanged. The semantics takes the arguments past the parameters, with
+these types, as the variadic ones (`CallStep.internalVa`, `vaArgsOf`). -/
+theorem frontend_va_promotions : True := by
+  run_tac do
+    expectOk (withProgram callShape)
+      (1, true, [(.int .int, false), (.int .int, true), (.int .long, false), (.pointer (.mk .void {} none), false),
+        (.float .double, true)])
+  trivial
+
+/-- **`va_start` outside a variadic function is rejected** (C11
+7.16.1.4p1). -/
+theorem frontend_va_start_nonvariadic : True := by
+  run_tac do
+    match parse "int f(int n) { __builtin_va_list ap; __builtin_va_start(ap, n); return 0; }" with
+    | .error ids => unless ids.contains "expr.va-start" do throwError m!"rejected with {ids}"
+    | .ok _ => throwError "accepted"
+  trivial
+
+/-- **The compiler's intake refuses variadic definitions** (the semantics
+comes first; `Slice.checkFunType`). -/
+theorem intake_refuses_variadic : True := by
+  run_tac do
+    match parse "int f(int n, ...) { return n; } int g(void) { return f(1, 2); }" with
+    | .error ids => throwError m!"rejected by the frontend: {ids}"
+    | .ok p =>
+      let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
+      unless ids.contains "slice.function" do throwError m!"intake ids {ids}"
+  trivial
+
+end VerifiedCC.C.SemTestsVarargsFrontend
