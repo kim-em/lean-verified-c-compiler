@@ -523,6 +523,24 @@ started, although each compilation runs in its source's directory.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 
+Emission with registers (milestone 7, PR 3: `place` puts the heaviest
+colours in the allocatable callee-saved registers), measured as above
+with `--corpus` at `8460710b`, the base being origin/main `58b175cd`
+(its `lean-cc` built from that commit) and both runs from one directory
+on the shared host:
+
+| Corpus | Files accepted | `.text` bytes, base | `.text` bytes, PR | `compileUnit`, base | `compileUnit`, PR |
+|---|---|---|---|---|---|
+| `tests/` sources | 82 | 254 401 | 215 473 (-15.3 %) | 0.31 s | 0.28 s |
+| generated, seeds 1 to 50, two feature sets | 100 | 6 788 886 | 5 666 769 (-16.5 %) | 7.76 s | 7.12 s |
+| total | 182 | 7 043 287 | 5 882 242 (-16.5 %) | 8.07 s | 7.40 s |
+
+No row changes status (182 `ok`, 28 `rejected` in both). Of the 177
+accepted files with code, 149 shrink (by up to 18 %), 3 are unchanged
+and 25 grow, all small files (by at most 12 bytes, and at most 12.5 %,
+48 bytes to 54), where a register's save and restore cost more than the
+spill-slot accesses it replaces.
+
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its
