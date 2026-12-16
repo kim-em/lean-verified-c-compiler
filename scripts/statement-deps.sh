@@ -156,6 +156,15 @@ st "changed Nat literal (32-bit hash collision)" differs \
 st "changed binder info only" differs \
   "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
   "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'
+# Two different constants that print alike (`«#x.y»` and `«#x».y`): the
+# listing would not say which changed, so it refuses.
+printf '%s\n' 'def «#x.y» : Nat := 1' 'def «#x».y : Nat := 2' \
+  'theorem probeThm : «#x.y» + «#x».y = 3 := rfl' > "$probe"
+LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 \
+  && ! lake env lean --run scripts/StatementDeps.lean "$scratch/N" VerifiedCC.StatementDepsProbe probeThm 2>"$scratch/N.err" >/dev/null \
+  && grep -q "two listed constants print as" "$scratch/N.err" \
+  && echo "PASS statement-deps selftest: two constants printed alike are refused" \
+  || { echo "FAIL statement-deps selftest: two constants printed alike are not refused"; status=1; }
 # An elided body used by a listed definition matters, so the listing refuses.
 printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem (n : Nat) : Prop := probeCompile n > 0' \
   'theorem probeThm (n : Nat) : probeSem n := Nat.succ_pos n' > "$probe"

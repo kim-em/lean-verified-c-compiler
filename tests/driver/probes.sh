@@ -34,7 +34,7 @@ skip() { echo "SKIP $1"; }
 
 # The diagnostic of an expected rejection: a tool's test program outside
 # the first slice.
-nocompile="outside the (first )?slice"  # the old spelling too, for one milestone
+nocompile="outside the slice"
 
 banner=$("$cc" --version | head -1)
 printf 'int main(void) { return 0; }\n' > "$out/hello.c"
@@ -66,9 +66,11 @@ check() {
   else
     decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
     if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: detection failed (exit $rc), and the check that stopped it is not found in $dlog"
-    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
-      pass "$tool: detection fails as an expected rejection: its test program is outside the slice ($(grep -oE '\[slice1?\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
-    else fail "$tool: detection failed (exit $rc), not on the first slice's rejection of its test program"; fi
+    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log" \
+         && grep -qE '\[slice\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" \
+         && ! grep -qE '\[(slice|bounds|names|typed|scoped)[a-z0-9]+\.[a-z0-9.-]*\]' "$out/$tool-decisive.log"; then
+      pass "$tool: detection fails as an expected rejection: its test program is outside the slice ($(grep -o '\[slice\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
+    else fail "$tool: detection failed (exit $rc), not on the slice's rejection of its test program with a current [slice.*] id"; fi
   fi
   if [ "$vp" -eq 1 ]; then
     grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \

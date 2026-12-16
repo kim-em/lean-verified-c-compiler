@@ -257,40 +257,6 @@ changed binder info are reported, that a changed
 proof and a changed elided body are not, and that an elided constant used
 by a listed definition is refused.
 
-### Renames
-
-A rename of trusted definitions (the intake's "…1" names, say) changes
-every golden file it reaches: the names, the module column, and the
-fingerprint of every constant that refers to a renamed one, since names
-are part of the encoding. Such a diff cannot be reviewed line by line.
-`scripts/rename-equiv.sh OLD_REV MAP` reviews it as a rename instead: it
-extracts `OLD_REV` (the tree before the rename) into a private scratch
-directory, builds its main theorems' modules there, lists its statements
-with this tree's `StatementDeps.lean` and the map applied (`--rename=MAP`)
-and requires exactly this tree's golden files: the same files, byte for
-byte, and the same elisions. The map (lines `name OLD => NEW`,
-`module OLD => NEW`, `string OLD => NEW`; `StatementDeps.lean`, *The
-rename map*) renames constants by name prefix, so a namespace's auxiliary
-constants follow it, the module column likewise, and substrings of string
-literals (a diagnostic id, a message): a string rule changes text the
-definitions compute with, so it is part of what the reviewer reads, with
-the map itself. A map that gives two different names one name is
-refused, across everything listed together: the statements, the
-constants of all their listings and the elisions (PR #124's first
-review), and before any file is written; so is a rule whose name does not
-read back as itself (`.`, `a..b`). The golden `elided.txt` must be there,
-each row `THEOREM CONSTANT`. So the reviewer of a rename reads the map, and `rename-equiv.sh`
-shows that the trusted base changed by nothing else. Its self-test
-(`--selftest`, run by tests/run.sh) builds probe libraries in a scratch
-directory and checks that a rename (names, auxiliary constants, module,
-strings) passes and that the unrenamed tree, a planted change of a
-definition body, a string the map does not rename, a map missing a rule
-or merging two constants, a malformed map (with `.` or `a..b` as a name
-too), changed, missing or malformed elisions, a golden file without a
-renamed counterpart (or the reverse), and two independent statements, or
-constants of two independent listings, renamed to one name fail, each for
-its reason.
-
 ## Native primitives
 
 The fourth item, the inventory of native primitives reachable from the
