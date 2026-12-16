@@ -35,12 +35,16 @@ is.
   a loop body does not take the colour of a register live around the
   back edge (`loop`); the live-in sets of a chain of twenty diamonds are
   exactly the two registers live through them, without repetitions
-  (`diamonds`); a chain of a thousand blocks is solved, quickly
-  (`jumps`);
-* the corpus (`checkCorpus`): every program of `tests/intake/accept`
-  without a header selects to units whose allocation passes
-  `Mx.Unit.check` and emits, uses no more registers than the selected
-  code in every function, and fewer in at least one.
+  (`diamonds`); a chain of a thousand blocks is solved in two rounds,
+  and one of sixteen thousand in time linear in its length (`jumps`);
+* the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
+  program of `tests/intake/accept` without an `#include` selects to
+  units whose allocation passes `Mx.Unit.check` and emits, uses no more
+  registers than the selected code in every function, and fewer in at
+  least one; the script lists the programs skipped;
+* a run (`allocAsm`, by tests/regalloc-corpus.sh): tests/regalloc/call.c,
+  whose values are live across external calls, compiled with the
+  allocator, behaves as the host compiler's build.
 -/
 
 namespace VerifiedCC.Backend.X64.RegallocTests
@@ -205,17 +209,47 @@ def jumps (n : Nat) : Mx.Func :=
   let sol := liveSol f
   (sol.get 0).isEmpty && (List.range 1001).all fun k => sol.get (k + 1) == [r 1]
 
+/- Blocks are looked up in an index, not by scanning the block list, so a
+longer chain costs proportionally more (16 000 blocks: about 0.2 s
+interpreted; scanning took 8 s for 8 000). -/
+#guard (liveSol (jumps 16000)).get 1 == [r 1]
+
 /-! ## The corpus -/
 
-def checkCorpus : IO PUnit := do
+/-- Whether a source has an `#include` directive, in any spelling
+(C17 6.10p2: white space may precede and follow the `#`). The corpus
+check parses without preprocessing, so it skips these sources. -/
+def hasInclude (src : String) : Bool :=
+  (src.splitOn "\n").any fun line =>
+    match line.toList.dropWhile Char.isWhitespace with
+    | '#' :: rest => (rest.dropWhile Char.isWhitespace).take 7 == "include".toList
+    | _ => false
+
+#guard hasInclude "int x;\n#include <stdio.h>\n"
+#guard hasInclude "  #  include \"a.h\"\n"
+#guard hasInclude "# include <a.h>"
+#guard !hasInclude "int include;\n#define X 1\n"
+
+/-- The corpus check: every source of `tests/intake/accept` without an
+`#include` is parsed, lowered, selected and allocated; the allocated
+unit must pass `Mx.Unit.check` and emit, no function may use more
+registers than before, and the allocator must save some. Returns the
+sources checked and those skipped. Run by tests/regalloc-corpus.sh,
+not by the build (it reads the fixtures, which the build does not
+track). -/
+def checkCorpus : IO (List String × List String) := do
   let dir : System.FilePath := "tests/intake/accept"
-  let cs := (← dir.readDir).filter (·.path.extension == some "c")
+  let cs := ((← dir.readDir).filter (·.path.extension == some "c")).qsort (·.fileName < ·.fileName)
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut before := 0
   let mut after := 0
+  let mut checked := []
+  let mut skipped := []
   for f in cs do
     let src ← IO.FS.readFile f.path
-    if (src.splitOn "#include").length > 1 then continue
+    if hasInclude src then
+      skipped := skipped ++ [f.fileName]
+      continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f.path}: {e}")
     | .ok p =>
@@ -233,8 +267,22 @@ def checkCorpus : IO PUnit := do
           if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
           before := before + n
           after := after + n'
+        checked := checked ++ [f.fileName]
+  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} without an #include")
   unless after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
+  return (checked, skipped)
 
-#eval checkCorpus
+/-- A source compiled by the baseline pipeline with the allocator
+between selection and emission, as assembly: tests/regalloc-corpus.sh
+assembles it, links it with a C driver and compares the run with the
+host compiler's build of the same program. -/
+def allocAsm (src : String) : Except String String := do
+  let p ← Lc.LowerTests.parse src
+  let lc ← (Compile.lower p).mapError reprStr
+  let m := Regalloc.unit (select (Compile.linearise lc))
+  unless m.check do throw "the allocated unit fails Mx.Unit.check"
+  match emit { unitTag := "ra" } m spillAll with
+  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  | .ok _ => return (emitUnit { unitTag := "ra" } m spillAll).asm.print
 
 end VerifiedCC.Backend.X64.RegallocTests

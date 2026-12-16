@@ -228,22 +228,22 @@ theorem Instr.copy_some {i : Mx.Instr} {d s : VReg} (h : i.copy = some (d, s)) :
 
 theorem mem_liveBefore_uses {f : Func} {L : IR.Label → List VReg} {i : Mx.Instr} {is : List Mx.Instr} {t : Mx.Term}
     {v : VReg} (h : v ∈ i.uses) : v ∈ liveBefore f L (i :: is) t := by
-  unfold liveBefore; exact mem_insAll.mpr (.inl h)
+  rw [liveBefore_cons]; exact mem_insAll.mpr (.inl h)
 
 theorem mem_liveBefore_after {f : Func} {L : IR.Label → List VReg} {i : Mx.Instr} {is : List Mx.Instr} {t : Mx.Term}
     {v : VReg} (h : v ∈ liveBefore f L is t) (hd : v ∉ i.defs) : v ∈ liveBefore f L (i :: is) t := by
-  unfold liveBefore; exact mem_insAll.mpr (.inr (List.mem_filter.mpr ⟨h, by simpa using hd⟩))
+  rw [liveBefore_cons]; exact mem_insAll.mpr (.inr (List.mem_filter.mpr ⟨h, by simpa using hd⟩))
 
 theorem mem_liveOut_uses {f : Func} {L : IR.Label → List VReg} {t : Mx.Term} {v : VReg} (h : v ∈ t.uses) :
     v ∈ liveBefore f L [] t := by
-  unfold liveBefore; exact mem_liveOut.mpr (.inl h)
+  rw [liveBefore_nil]; exact mem_liveOut.mpr (.inl h)
 
 theorem paramsOf_eq {f : Func} {l : IR.Label} {b : Block} (h : f.block l = some b) : f.paramsOf l = b.params := by
-  unfold Func.paramsOf; rw [h]; rfl
+  rw [Func.paramsOf_def, h]; rfl
 
 theorem mem_liveOut_edge {f : Func} {L : IR.Label → List VReg} {t : Mx.Term} {e : Edge} (he : e ∈ t.edges)
     {v : VReg} (h : v ∈ L e.target) (hp : v ∉ f.paramsOf e.target) : v ∈ liveBefore f L [] t := by
-  unfold liveBefore
+  rw [liveBefore_nil]
   exact mem_liveOut.mpr (.inr (List.mem_flatMap.mpr ⟨e, he, List.mem_filter.mpr ⟨h, by simpa using hp⟩⟩))
 
 theorem defs_inj {f : Func} {σ : VReg → VReg} (hR : Regalloc.Respects f (liveIn f) σ) {l : IR.Label} {b : Block}

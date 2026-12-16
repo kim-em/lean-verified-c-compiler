@@ -58,28 +58,28 @@ def instrPairs (i : Mx.Instr) (after : List VReg) : List (VReg × VReg) :=
 
 /-- The registers live before `is` (then `t`), with the pairs of the
 instructions of `is`, in one backward pass. -/
-def bodyScan (f : Func) (L : IR.Label → List VReg) (t : Term) : List Mx.Instr → List VReg × List (VReg × VReg)
-  | [] => (liveOut f L t, [])
+def bodyScan (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) : List Mx.Instr → List VReg × List (VReg × VReg)
+  | [] => (liveOutIn bk L t, [])
   | i :: is =>
-    let r := bodyScan f L t is
+    let r := bodyScan bk L t is
     (insAll i.uses (r.1.filter (· ∉ i.defs)), instrPairs i r.1 ++ r.2)
 
-theorem bodyScan_fst (f : Func) (L : IR.Label → List VReg) (t : Term) :
-    ∀ is, (bodyScan f L t is).1 = liveBefore f L is t
+theorem bodyScan_fst (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
+    ∀ is, (bodyScan bk L t is).1 = liveBeforeIn bk L is t
   | [] => rfl
-  | i :: is => by rw [bodyScan, liveBefore, ← bodyScan_fst f L t is]
+  | i :: is => by rw [bodyScan, liveBeforeIn, ← bodyScan_fst bk L t is]
 
 /-- Each element of `ps` against each other element of `ps ++ qs`. -/
 def against (ps qs : List VReg) : List (VReg × VReg) :=
   ps.flatMap fun p => (ps ++ qs).filterMap fun v => if v = p then none else some (p, v)
 
 /-- A block's pairs: its parameters, and its body's. -/
-def blockPairs (f : Func) (L : IR.Label → List VReg) (lb : IR.Label × Block) : List (VReg × VReg) :=
-  against lb.2.params (L lb.1) ++ (bodyScan f L lb.2.term lb.2.body).2
+def blockPairs (bk : Mx.Blocks) (L : IR.Label → List VReg) (lb : IR.Label × Block) : List (VReg × VReg) :=
+  against lb.2.params (L lb.1) ++ (bodyScan bk L lb.2.term lb.2.body).2
 
-/-- A function's pairs. -/
-def funcPairs (f : Func) (L : IR.Label → List VReg) : List (VReg × VReg) :=
-  against (f.params.map (·.2)) [] ++ f.blocks.flatMap (blockPairs f L)
+/-- A function's pairs, its blocks looked up by `bk`. -/
+def funcPairs (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) : List (VReg × VReg) :=
+  against (f.params.map (·.2)) [] ++ f.blocks.flatMap (blockPairs bk L)
 
 /-! ### Adjacency -/
 
@@ -235,9 +235,9 @@ theorem colourAll_proper {adj pref : Std.HashMap Nat (List VReg)} (hs : Symm adj
 
 /-- Copy-related registers: the two sides of a 64-bit copy, an edge's
 argument and the parameter it is passed to. -/
-def prefOf (f : Func) : Std.HashMap Nat (List VReg) :=
+def prefOf (f : Func) (bk : Mx.Blocks) : Std.HashMap Nat (List VReg) :=
   let rel : List (VReg × VReg) := f.blocks.flatMap fun lb =>
-    lb.2.body.filterMap Mx.Instr.copy ++ lb.2.term.edges.flatMap fun e => (f.paramsOf e.target).zip e.args
+    lb.2.body.filterMap Mx.Instr.copy ++ lb.2.term.edges.flatMap fun e => (paramsIn bk e.target).zip e.args
   rel.foldl (fun m p => addEdge m p.1 p.2) {}
 
 /-- The colouring order: the function's registers, in order, and every
@@ -249,8 +249,11 @@ def order (f : Func) (ps : List (VReg × VReg)) : List VReg := f.vregs ++ ps.fla
 def colouring (f : Func) : Std.HashMap Nat Nat :=
   -- Solve once: `liveIn f` would solve again at every lookup.
   let sol := liveSol f
-  let ps := funcPairs f fun l => sol.get l
-  colourAll (adjOf ps) (prefOf f) (order f ps)
+  -- Look blocks up in an index: `Func.block` scans the block list.
+  let ix := f.index
+  let bk : Mx.Blocks := fun l => ix[l]?
+  let ps := funcPairs f bk fun l => sol.get l
+  colourAll (adjOf ps) (prefOf f bk) (order f ps)
 
 /-- The colour of every register: register `v` becomes register `σ v`. -/
 def colour (f : Func) : VReg → VReg := fun v => ⟨(colouring f).getD v.id 0⟩
@@ -289,7 +292,7 @@ theorem mem_against {ps qs : List VReg} {p v : VReg} (hp : p ∈ ps) (hv : v ∈
 
 theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {post : List Mx.Instr}
     {q : VReg × VReg} (hq : q ∈ instrPairs i (liveBefore f L post t)) :
-    ∀ pre, q ∈ (bodyScan f L t (pre ++ i :: post)).2
+    ∀ pre, q ∈ (bodyScan f.block L t (pre ++ i :: post)).2
   | [] => by
     simp only [List.nil_append, bodyScan]
     rw [bodyScan_fst]
@@ -299,14 +302,17 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
     exact List.mem_append_right _ (mem_bodyScan hq pre)
 
 theorem colour_eq (f : Func) : colour f = fun v =>
-    ⟨(colourAll (adjOf (funcPairs f (liveIn f))) (prefOf f) (order f (funcPairs f (liveIn f)))).getD v.id 0⟩ :=
-  rfl
+    ⟨(colourAll (adjOf (funcPairs f f.block (liveIn f))) (prefOf f f.block)
+      (order f (funcPairs f f.block (liveIn f)))).getD v.id 0⟩ := by
+  show (fun v : VReg => (⟨(colourAll (adjOf (funcPairs f (fun l => f.index[l]?) (liveIn f))) (prefOf f (fun l => f.index[l]?))
+      (order f (funcPairs f (fun l => f.index[l]?) (liveIn f)))).getD v.id 0⟩ : VReg)) = _
+  rw [f.index_lookup]
 
-theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f (liveIn f)) (hne : p.2 ≠ p.1) :
+theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block (liveIn f)) (hne : p.2 ≠ p.1) :
     colour f p.1 ≠ colour f p.2 := by
-  have hs := adjOf_symm (funcPairs f (liveIn f))
-  obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f) hs (order f (funcPairs f (liveIn f)))
-  have hin : ∀ v ∈ [p.1, p.2], v ∈ order f (funcPairs f (liveIn f)) := fun v hv =>
+  have hs := adjOf_symm (funcPairs f f.block (liveIn f))
+  obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f f.block) hs (order f (funcPairs f f.block (liveIn f)))
+  have hin : ∀ v ∈ [p.1, p.2], v ∈ order f (funcPairs f f.block (liveIn f)) := fun v hv =>
     List.mem_append_right _ (List.mem_flatMap.mpr ⟨p, hp, hv⟩)
   have c1 := hall p.1 (hin _ (by simp))
   have c2 := hall p.2 (hin _ (by simp))
@@ -320,7 +326,7 @@ theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f (liveIn
   exact this
 
 theorem block_pairs_mem {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some b) {q : VReg × VReg}
-    (hq : q ∈ blockPairs f (liveIn f) (l, b)) : q ∈ funcPairs f (liveIn f) :=
+    (hq : q ∈ blockPairs f.block (liveIn f) (l, b)) : q ∈ funcPairs f f.block (liveIn f) :=
   List.mem_append_right _ (List.mem_flatMap.mpr ⟨(l, b), Func.block_mem hb, hq⟩)
 
 /-- **The colouring separates every pair** the renaming's proof needs. -/

@@ -82,31 +82,86 @@ theorem mem_insAll {xs s : List VReg} {v : VReg} : v ∈ insAll xs s ↔ v ∈ x
   | nil => simp
   | cons x xs ih => simp only [List.foldr_cons, mem_ins, ih, List.mem_cons, or_assoc]
 
+/-! ### Liveness over a block lookup
+
+The equations take the lookup of a block by label as a parameter `bk`:
+the solver and the allocator run them over a hash-map index of the
+function's blocks (`Func.index`), the proofs over `Func.block`, which
+the index agrees with (`Func.index_get`). `Func.block` scans the block
+list, so running the equations over it would make a liveness round
+quadratic in the number of blocks. -/
+
+/-- A lookup of blocks by label. -/
+abbrev Blocks := IR.Label → Option Block
+
 /-- The parameters of block `l` (none if there is no such block). -/
-def Func.paramsOf (f : Func) (l : IR.Label) : List VReg := ((f.block l).map (·.params)).getD []
+def paramsIn (bk : Blocks) (l : IR.Label) : List VReg := ((bk l).map (·.params)).getD []
 
 /-- The registers live at a terminator, before it reads its operands,
 with the live-in sets `L`: a set, without repetitions (the successors'
 sets are merged by `insAll`, not concatenated: a register live through
 both arms of each of a chain of diamonds would otherwise appear
 exponentially often). -/
-def liveOut (f : Func) (L : IR.Label → List VReg) (t : Term) : List VReg :=
-  insAll t.uses (insAll (t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target)) [])
+def liveOutIn (bk : Blocks) (L : IR.Label → List VReg) (t : Term) : List VReg :=
+  insAll t.uses (insAll (t.edges.flatMap fun e => (L e.target).filter (· ∉ paramsIn bk e.target)) [])
+
+/-- The registers live before `is` and then `t`. -/
+def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) : List Instr → Term → List VReg
+  | [], t => liveOutIn bk L t
+  | i :: is, t => insAll i.uses ((liveBeforeIn bk L is t).filter (· ∉ i.defs))
+
+/-- A block's transfer: what is live at the start of its body. -/
+def transferIn (bk : Blocks) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
+  match bk l with
+  | some b => liveBeforeIn bk L b.body b.term
+  | none => []
+
+/-- The parameters of block `l` of `f`. -/
+def Func.paramsOf (f : Func) : IR.Label → List VReg := paramsIn f.block
+
+/-- `liveOutIn` over `f`'s blocks. -/
+def liveOut (f : Func) : (IR.Label → List VReg) → Term → List VReg := liveOutIn f.block
+
+/-- `liveBeforeIn` over `f`'s blocks. -/
+def liveBefore (f : Func) : (IR.Label → List VReg) → List Instr → Term → List VReg := liveBeforeIn f.block
+
+/-- `transferIn` over `f`'s blocks. -/
+def transfer (f : Func) : (IR.Label → List VReg) → IR.Label → List VReg := transferIn f.block
+
+theorem Func.paramsOf_def {f : Func} {l : IR.Label} : f.paramsOf l = ((f.block l).map (·.params)).getD [] := rfl
 
 theorem mem_liveOut {f : Func} {L : IR.Label → List VReg} {t : Term} {v : VReg} :
     v ∈ liveOut f L t ↔ v ∈ t.uses ∨ v ∈ t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target) := by
-  unfold liveOut; simp [mem_insAll]
+  unfold liveOut liveOutIn Func.paramsOf; simp [mem_insAll]
 
-/-- The registers live before `is` and then `t`. -/
-def liveBefore (f : Func) (L : IR.Label → List VReg) : List Instr → Term → List VReg
-  | [], t => liveOut f L t
-  | i :: is, t => insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs))
+theorem liveBefore_nil {f : Func} {L : IR.Label → List VReg} {t : Term} :
+    liveBefore f L [] t = liveOut f L t := rfl
 
-/-- A block's transfer: what is live at the start of its body. -/
-def transfer (f : Func) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
-  match f.block l with
-  | some b => liveBefore f L b.body b.term
-  | none => []
+theorem liveBefore_cons {f : Func} {L : IR.Label → List VReg} {i : Instr} {is : List Instr} {t : Term} :
+    liveBefore f L (i :: is) t = insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs)) := rfl
+
+theorem transfer_def {f : Func} {L : IR.Label → List VReg} {l : IR.Label} :
+    transfer f L l = match f.block l with
+      | some b => liveBefore f L b.body b.term
+      | none => [] := rfl
+
+/-- The blocks of `f` indexed by label; the first block with a label
+wins, as in `Func.block`. -/
+def Func.index (f : Func) : Std.HashMap IR.Label Block :=
+  f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
+
+theorem Func.index_get (f : Func) (l : IR.Label) : f.index[l]? = f.block l := by
+  unfold Func.index Func.block
+  induction f.blocks with
+  | nil => simp
+  | cons lb bs ih =>
+    rw [List.foldr_cons, Std.HashMap.getElem?_insert, ih, List.find?_cons]
+    by_cases h : lb.1 = l
+    · simp [h]
+    · have : (lb.1 == l) = false := by simpa using h
+      simp [this]
+
+theorem Func.index_lookup (f : Func) : (fun l => f.index[l]?) = f.block := funext f.index_get
 
 /-! ### The live-in sets are a post-fixpoint -/
 
@@ -121,14 +176,14 @@ theorem liveBefore_sub {f : Func} {L : IR.Label → List VReg} {U : List VReg} (
     {t : Term} (ht : ∀ v ∈ t.vregs, v ∈ U) :
     ∀ {is : List Instr}, (∀ i ∈ is, ∀ v ∈ i.vregs, v ∈ U) → ∀ v ∈ liveBefore f L is t, v ∈ U
   | [], _, v, hv => by
-    unfold liveBefore at hv
+    rw [liveBefore_nil] at hv
     rcases mem_liveOut.mp hv with h | h
     · exact ht v (Term.uses_sub h)
     · simp only [List.mem_flatMap, List.mem_filter] at h
       obtain ⟨e, _, h, _⟩ := h
       exact hL _ v h
   | i :: is, hi, v, hv => by
-    unfold liveBefore at hv
+    rw [liveBefore_cons] at hv
     rcases mem_insAll.mp hv with h | h
     · exact hi i List.mem_cons_self v (Instr.uses_sub h)
     · exact liveBefore_sub hL ht (fun j hj => hi j (List.mem_cons_of_mem _ hj)) v (List.mem_filter.mp h).1
@@ -153,7 +208,7 @@ theorem block_vregs_sub {f : Func} {l : IR.Label} {b : Block} (h : f.block l = s
 
 theorem transfer_closed (f : Func) : Live.Closed f.vregs (transfer f) := by
   intro L hL l v hv
-  unfold transfer at hv
+  rw [transfer_def] at hv
   cases hb : f.block l with
   | none => simp [hb] at hv
   | some b =>
@@ -165,9 +220,12 @@ theorem transfer_closed (f : Func) : Live.Closed f.vregs (transfer f) := by
 
 /-- The live-in sets, by the generic solver over the function's
 registers, the blocks visited in reverse order (liveness is backward, so
-a block mostly sees its successors' sets of the same round). -/
+a block mostly sees its successors' sets of the same round), the blocks
+looked up in the index, built once. -/
 def liveSol (f : Func) : Live.Sol VReg :=
-  Live.solve (f.blocks.map (·.1)).reverse f.vregs (transfer f) (transfer_closed f) {}
+  let ix := f.index
+  Live.solve (f.blocks.map (·.1)).reverse f.vregs (transferIn fun l => ix[l]?)
+    (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f) {}
     (fun l v hv => by rw [Live.get_empty] at hv; cases hv)
 
 /-- The registers live at the start of block `l`'s body (after its
@@ -185,7 +243,8 @@ everything live at the start of a block's body is in its live-in set. -/
 theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some b) :
     ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
   intro v hv
-  have ht : v ∈ transfer f (liveIn f) l := by unfold transfer; rw [hb]; exact hv
+  have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
+    rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
   exact Live.solve_fix _ _ _ _ _ _ (List.mem_reverse.mpr (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
 end VerifiedCC.Backend.X64.Mx
