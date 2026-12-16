@@ -3734,11 +3734,15 @@ re-anchored ones and the five new ones killed in their named tests
 elsewhere, by `SemTestsFloat`'s uses of the two guards, which the test
 file then imported; it now imports `SemTests` only, and both are
 killed).
+After Codex round 1 on PR #205, `IntEnumParam` became a conjunct of the
+whole `CallUBGuard` (every call into such a definition, ready or not):
+`ea-callub-enumparam`, `m4sv-intvolagg-ub` and `m4sv-callready` were
+re-anchored and run again, all killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
 | `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
 | `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
-| `ea-callub-enumparam` | C/Step | Step.callUB: a call with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
+| `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |

@@ -769,7 +769,8 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   the one the frontend chose (`EnumInfo.compatible`, as GCC chooses it:
   `unsigned int` if no constant is negative, else `int`, or the first
   wider type that holds the constants; the smallest character or `short`
-  type under GCC's `packed`; a C23 fixed underlying type as written). An
+  type that holds them under GCC's `packed`, else as without it; a C23
+  fixed underlying type as written). An
   enumerated type has the size, alignment and representation of that
   type, and psABI §3.2.3 classifies it as it (INTEGER), so the ABI value
   is that type's. -/

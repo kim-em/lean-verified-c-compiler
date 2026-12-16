@@ -802,7 +802,7 @@ def EnumParams (body : FunctionBody) : Prop :=
 
 /-- A call with operands `kids` into a definition of the units with a
 parameter of enumerated type (`EnumParams`), which no rule binds: not
-undefined (`Step.callUB`). -/
+undefined (`Step.callUB`), whether or not the call is otherwise ready. -/
 def IntEnumParam (m : Mem) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
@@ -813,13 +813,17 @@ all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
 or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
-(`IntVolAgg`) or with a parameter of enumerated type (`IntEnumParam`),
-which are outside the domain. -/
+(`IntVolAgg`), which are outside the domain; and none into a definition
+with a parameter of enumerated type (`IntEnumParam`), ready or not: a
+call through a function type whose parameter is the enumerated type's
+compatible integer type is compatible with it (C17 6.7.2.2p4,
+6.7.6.3p15), which `CallReady`'s `Linked.CompatTy` does not see, so
+every such call is outside the domain *(choice)*. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
-  (AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
-      ¬ IntVolAgg L m kids ∧ ¬ IntEnumParam L m kids) ∨
-    ¬ CallReady L E log u₀ m args fty kids
+  ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
+      ¬ IntVolAgg L m kids) ∨
+    ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumParam L m kids
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,

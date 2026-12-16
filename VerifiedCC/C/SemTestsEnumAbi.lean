@@ -25,11 +25,17 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   return of 64 bits from `get` is the environment's violation, and
   `extRet` does not take it), `callIn_enum_readable` (a callback's
   `enum u` argument of 32 bits is readable, one of 64 bits is not);
+* `enum_toBool`: the conversions of an enumerated result (to `_Bool`
+  only);
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
   is passed as its compatible type's bits; an indeterminate one has no
   ABI value), `toAbiRet_missing_enum` (`ToAbiRet.missingEnum`: the
   missing value of an `enum` function is any bits of the compatible
   type's width, and no other width);
+* the unit's own table at the steps: `extRet_enum_unit_table`,
+  `retOut_enum_step`, `extCall_enum_step` (unit 1's enum 0 is 32 bits
+  wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
+  `CallStep.external` use the table of the activation's unit);
 * the parameters no rule binds (`EnumParams`): `int_enum_param_not_ub`
   (a ready call from the units into a definition with an `enum`
   parameter is not undefined, `IntEnumParam` in `CallUBGuard`),
@@ -149,6 +155,14 @@ theorem callIn_enum_readable (m : Mem) :
     intro m₁ v h
     exact (ofAbi_enum_width m m₁ v 5 0 0).1 h
 
+/-- An enumerated result converts to `_Bool` (`Conv.toBool`, C17
+6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
+type has no rule (`Conv.int` asks an integer source type). -/
+theorem enum_toBool (m m' : Mem) (v : Val) :
+    Conv T m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
+      ¬ Conv T m .assign (.enum 0) (.int .int) (.int 7) m' v :=
+  ⟨.toBool (t := true) rfl, fun h => by cases h <;> simp_all⟩
+
 /-! ### Passing an enumerated value (`ToAbi.enum`, `ToAbiRet.missingEnum`) -/
 
 /-- An enumerated value is passed as the bits of its compatible type
@@ -174,17 +188,82 @@ theorem toAbiRet_missing_enum (a : BitVec 32) (b : BitVec 64) (m m' : Mem) :
   | missing _ hw => cases hw
   | missingEnum he hw => cases he; cases hw
 
+/-! ### The unit's own table, at the steps
+
+Unit 0's enum 0 is a packed `unsigned char` enumeration, unit 1's is
+`enum u` (`unsigned int`): the steps of unit 1 read and pass its enum 0
+at 32 bits, not 8. -/
+
+/-- Two units whose enum 0 differ in width. -/
+def L2e : Linked :=
+  { target := T, units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, unitE] }
+
+/-- An activation of unit 1, of a function returning its enum 0. -/
+def act1 : Act :=
+  { actA with unit := 1, fn := { actA.fn with type := .mk (eTy 0) [] false true } }
+
+def getFrame1 : Frame := .pending "get" [] [] (eTy 0) (.hole []) .discard .stop act1
+
+/-- **A return to unit 1 from `enum u get(void)` is read with unit 1's
+table** (`Step.extRet`): 32 bits are its value; 8 bits, the width of
+unit 0's enum 0, are the environment's violation. -/
+theorem extRet_enum_unit_table (m : Mem) :
+    Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
+        (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m) ∧
+      EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
+  refine ⟨.extRet trivial .nil (.val (.enum rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))) .here,
+    .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, ?_⟩)⟩⟩
+  rintro ⟨m₂, v, h⟩
+  cases h with
+  | val h =>
+    cases h with
+    | enum he h =>
+      cases he
+      generalize hav : AbiVal.mk 8 7 = av at h
+      cases h with
+      | int _ _ hn => cases hn; cases hav
+
+/-- **A function of unit 1 returning its enum 0 to the environment returns
+32 bits** (`Step.retOut`, with unit 1's table); with unit 0's table the
+value would be 8 bits wide. -/
+theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) :
+    Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7))))
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)))) m₃) ∧
+      ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
+  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl (.int (n := 4) rfl))) hcl,
+    .enum rfl (.int (n := 1) rfl)⟩
+
+/-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
+(`CallStep.external`, `take(get())` with unit 1's table): the event is
+`extCall sym [.mk 32 7]`. -/
+theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ : Mem}
+    {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {ty : QualType} {kids : List RExpr} {p : Ptr}
+    {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {t : FunType} {knr : Bool}
+    (hargs : args.toList.map (·.ty.ty) = [.enum 0])
+    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] t knr)
+    (hr : noAbiTy L2e.target fty.ret.ty = false)
+    (hpre : (E.contract sym).pre log [.int 7] m.envView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7]))
+      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym t knr)) :=
+  .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
+    (by rw [hargs]; exact .cons (.enum rfl (.int (n := 4) rfl)) .nil) rfl hcl
+
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
-/-- A call from the units, ready but for binding, into a definition with
-a parameter of enumerated type (`IntEnumParam`) is not undefined: the
-guard of `Step.callUB` fails (outside the domain). -/
+/-- A call from the units into a definition with a parameter of
+enumerated type (`IntEnumParam`) is not undefined, whether or not it is
+otherwise ready (`CallReady`: through a function type with the
+compatible integer type as its parameter, `Linked.CompatTy` sees no
+compatibility, C17 6.7.2.2p4): the guard of `Step.callUB` fails (outside
+the domain). -/
 theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
-    (hx : IntEnumParam L m kids) (hr : CallReady L E log u₀ m args fty kids) :
-    ¬ CallUBGuard L E log u₀ m args fty kids := by
-  rintro (⟨-, -, -, h⟩ | h)
-  · exact h hx
-  · exact h hr
+    (hx : IntEnumParam L m kids) :
+    ¬ CallUBGuard L E log u₀ m args fty kids :=
+  fun ⟨_, h⟩ => h hx
 
 /-- A callback into a definition with a parameter of enumerated type has
 no step to undefined behaviour (`Step.callInUB` needs `¬ EnumParams`),

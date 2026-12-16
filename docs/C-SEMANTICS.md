@@ -3841,8 +3841,11 @@ recorded in the unit's enum table (`EnumInfo.compatible`, `Linked.enums`;
 lean-c-frontend `docs/AST.md`), never recomputed here; it is GCC's:
 `unsigned int` when no constant is negative, else `int`, or the first
 wider type that holds the constants; for an enumeration with GCC's
-`packed` attribute the smallest character or `short` type that does; and
-for a C23 fixed underlying type that type (`frontend_enum_compatible`).
+`packed` attribute the smallest character or `short` type that does,
+falling back to those same candidates (`unsigned int` and wider) when
+none does (a packed enumeration with the constant 65536 is `unsigned
+int`); and for a C23 fixed underlying type that type
+(`frontend_enum_compatible`).
 So the ABI relations take the unit's enum table beside its composite
 table (`ToAbi T cs es`, `OfAbi T cs es`, `OfAbiRet L cs es`,
 `ToAbiRet L cs es`, `ArgsReadable`, `AsmArgs`), and their callers pass
@@ -3875,9 +3878,18 @@ therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
 value can reach such a call): `EnumParams`, `IntEnumParam` in
 `CallUBGuard` for `Step.callUB`, and `Step.callInUB`
-(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). Likewise an
-enumerated result can be discarded (`get();`, `(void)get()`), but its
-conversion to another type or its store is stuck, as before.
+(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). The units' case
+covers every call into such a definition, not only one otherwise ready
+(`CallReady`): a call through a function type whose parameter is the
+compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
+cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), which
+`Linked.CompatTy` does not see (*Type compatibility*), so it too is
+outside the domain rather than undefined. An enumerated result can be
+discarded (`get();`, `(void)get()`) and converted to `_Bool`
+(`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
+`_Bool f(void) { return get(); }`); its promotion or other conversion to
+an integer type (`Conv.int` asks an integer source type), and its
+store, are stuck, as before.
 
 `_Atomic` enumerated types have no ABI value here, as no atomic type
 does yet; the atomics slice reads an atomic result as its non-atomic
@@ -6161,10 +6173,12 @@ checked for compatibility (*Type compatibility*).
   model of the floating-point environment (docs/PROFILE.md) lifts it.
 * A call to a function the environment defines is checked against one
   candidate type `t` read in every declaring unit's tables
-  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
-  names a structure, union or enumerated type at different table
-  indices in two declaring units, compatible across them, has no
-  candidate and the call is undefined (`Step.callUB`) where C defines it.
+  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter or result
+  whose type names a structure, union or enumerated type at different
+  table indices in two declaring units, compatible across them, has no
+  candidate and the call is undefined (`Step.callUB`) where C defines it
+  (an `enum E get(void)` declared in two units whose `enum E` are
+  entries 0 and 1: no call reaches `OfAbi.enum`).
   The structure and union case predates the cross-unit comparison of
   enumerated types (PR #176); that comparison adds the enumerated case,
   links that were refused before. The intake refuses enumerated types,

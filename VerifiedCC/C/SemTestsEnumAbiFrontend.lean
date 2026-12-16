@@ -50,6 +50,7 @@ theorem frontend_enum_compatible : True := by
     expectOk (compatOf ""
       "enum u { A, B }; enum s { M = -1 }; enum __attribute__((packed)) c { C = 200 };")
       [.uint, .int, .uchar]
+    expectOk (compatOf "" "enum __attribute__((packed)) w { W = 65536 };") [.uint]
     expectOk (compatOf "c23" "enum f : long { F };") [.long]
   trivial
 
