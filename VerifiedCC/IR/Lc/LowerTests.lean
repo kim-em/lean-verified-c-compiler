@@ -1134,6 +1134,22 @@ theorem typed_decl_proto :
       Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
   decide +kernel
 
+/-- `declsProg` with the declaration `name` given one `int` parameter,
+variadic if `v` (`int name(int, ...)`, C17 6.7.6.3: a parameter before
+the ellipsis). -/
+def declsVariadic (v : Bool) (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := match f.type with | .mk r _ _ p => .mk r [intTy] v p } else f }
+
+/-- A used declaration is not variadic (`Typed.check`, for
+`Target.Open.extOf_lookup`: the interface intercepts no variadic
+function); an unused one may be, and the used one with the same fixed
+parameter and no ellipsis is accepted. -/
+theorem typed_decl_variadic :
+    (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
+      Frontend.Typed.check (declsVariadic false "used")) = (false, true, true) := by
+  decide +kernel
+
 theorem typed_funType_proto :
     (Frontend.Typed.funTypeOk (.mk intTy [] false true), Frontend.Typed.funTypeOk (.mk intTy [] false false)) =
       (true, false) := by

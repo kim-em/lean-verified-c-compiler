@@ -37,7 +37,7 @@ theorem entry_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
     ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func),
       (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
       E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-      e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n) := by
+      e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n) := by
   intro E e he'
   obtain ⟨u, un, fn, hu, hf, hlab, hargs, hret⟩ := hI.entries e he'
   have hlab' := hFL u un _ fn hu (getElem?_idxOf hf)
@@ -63,16 +63,16 @@ theorem extDirect_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
     let E := ctxOf os ms objs L st F pl
     ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-      E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
         ∃ pc, E.I.base.addr f.name = some pc := by
   intro E u f args ret ⟨un, fn, l, b, k, hu, hfn, hb, hk⟩ hint hfd
   obtain ⟨d, hd, hdn, hargs, hret⟩ := hI.callDecl u un fn l b k f args ret hu hfn hb hk hint hfd
   subst hdn
   have hlen : d.sig.params.length ≤ 6 := declsLe_of he hl u un d hu hd
   have hlk := hI.extDecl u un d hu hd hint hfd hlen
-  have hsig : abiOfSig d.sig = ⟨args.map (·.w.n), ret.map (·.1.n)⟩ := by
+  have hsig : abiOfSig d.sig = ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ := by
     rw [← hargs, ← hret]
-  have hext : E.I.ext d.name.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ := by
+  have hext : E.I.ext d.name.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ := by
     show F.ext.lookup d.name.name = _
     rw [hlk, hsig]
   refine ⟨hext, ?_, hld.boundary.extAddr _ _ hext⟩

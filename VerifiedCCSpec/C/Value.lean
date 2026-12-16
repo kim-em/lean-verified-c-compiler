@@ -517,17 +517,34 @@ def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
 
 /-- A value crossing the boundary with the environment, at the ABI level:
 the `w` bits of an integer or pointer argument or result (an `int` is 32
-bits, a pointer 64 bits as its address). -/
+bits, a pointer 64 bits as its address), or the `w` bits of a value of
+class SSE (psABI §3.2.3). -/
 inductive AbiVal where
   | mk (w : Nat) (v : BitVec w)
+  /-- **The floats slice, the ABI (PR 2).** A value of class SSE: the
+  bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), passed in
+  the low `w` bits of an `%xmm` register (psABI §3.2.3). The event
+  records the class, so an `int` and a `float` of one width, which
+  travel in different registers, are different values (a call through
+  a mismatched declaration cannot match a trace of the other class). No
+  successful call, return or call in of the C semantics encodes or
+  decodes one yet (`abiWidth`, `FltCallOut`), so a call or return
+  carrying one is not one the units make or accept. An environment event
+  the units reject (`Step.envBad`, e.g. an `extRet` with no pending call)
+  may still carry one, as may the event of a callback that
+  `Step.callInFltUB` makes undefined, which it does not decode. (Volatile
+  events carry a floating value's bit pattern as `AbiVal.mk`,
+  `VolAbi.f32`, `VolAbi.f64`; they are not calls.) The target reads them (`Target.Open.argVals`,
+  `Target.Open.retVal`). -/
+  | sse (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr
 
 /-- The width in bits of the ABI value of an integer or pointer type. -/
 def abiWidth (T : Target) (t : CType) : Option Nat :=
   match t with
   | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
-  -- Floating values cross the boundary in SSE registers, which these
-  -- integer-register ABI values do not describe: none yet.
+  -- Floating values cross the boundary in SSE registers (`AbiVal.sse`),
+  -- which the C semantics does not produce yet: none.
   | _ => none
 
 /-- A unit value of type `t` as an ABI value. A pointer becomes its

@@ -2774,6 +2774,74 @@ selection and one inside an inner list, which are.
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
 
+### Milestone 4, the floats slice: the ABI at the target
+
+The register classes at the open-world boundary (`VerifiedCCSpec/Target/X64/Open.lean`:
+`AbiSlot`, `AbiSig.fitsRegs`, `argVals`, `retVal`, `abiSlot`, and the
+`fitsRegs` premises of `Step.extCall` and `Step.callIn`;
+docs/TARGET-SEMANTICS.md, *Register classes*). One mutation per rule or
+premise, each killed by a definitions-only test in
+`VerifiedCC/Target/OpenFloatTests.lean`. The runs measured only the named
+test; the compiler's proofs were not run against the mutants. Run once
+(`-j 8`, together with the five older Open mutations whose hunks this PR
+rewrote: `open-extcall-width`, `open-ret-width`, `open-callin-addr`,
+`extof-arity` and `open-boot-int`): all 19 killed in their named tests.
+Codex's first review of PR #151 added the last six, all killed in their
+named tests (with `open-ext-defined`, `open-ext-proto` and
+`typed1-decl-proto`, whose hunks the variadic filters rewrote; a first
+`fabi-callin-total` that added a premise shifted `callIn`'s arguments,
+which OpenTests' patterns name, and was rewritten as a conjunction). Its
+second review added `fabi-entries-fit` and `fabi-agree-xmm-order`, both
+killed: the second is `fabi-xmm-order`'s change, which the agreement
+proof now rejects too, since it reads the registers by name
+(`xmmReg_read`), not through `xmmArgs`. The third review added
+`fabi-retval-xmm1`, `fabi-entries-declared` and `fabi-callin-ret-int`,
+and the fourth five more (the SSE widths of `AbiSlot.ok`, a binary64
+`long double`, the boundary's per-class bound through the satisfiable
+loader assumption `full_loaded`, and the `float` slot through the
+interface), all killed; with the `AbiSlot.ok` and `long double` rewrites
+`fabi-fits-width` and `fabi-slot-ldouble` got new hunks and were run
+again, killed. The fifth added `fabi-entries-total` (an eight-argument
+total cap on entries, through `iface_entries_mixed`), killed. `retVal`'s choice of `%xmm0` has two mutations,
+`fabi-ret-rax` (the result read from `rax`) and `fabi-retval-xmm1` (from
+`%xmm1`). The caller-saved xmm registers have none: they are the absence
+of any premise on `zmms` across `extRet`, which a mutation would have to
+add.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fabi-sse-from-gpr` | Target/X64/Open | argValsIn: an SSE argument is read from the next INTEGER register | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-shared-count` | Target/X64/Open | argValsIn: an SSE argument also uses up an INTEGER register (one count for both classes) | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-class` | Target/X64/Open | sseOf: an SSE value is an INTEGER-class ABI value | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-high` | Target/X64/Open | sseOf: an SSE value is not the register's low bits (it is taken from bit 64 on) | Target/OpenFloatTests `argVals_sse_low_bits` | not measured |
+| `fabi-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-ret-rax` | Target/X64/Open | retVal: an SSE result is read from rax | Target/OpenFloatTests `retVal_sse` | not measured |
+| `fabi-fits-total` | Target/X64/Open | AbiSig.fitsRegs: at most six arguments in all, not six INTEGER ones | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-sse` | Target/X64/Open | AbiSig.fitsRegs: no bound on the SSE arguments | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-width` | Target/X64/Open | AbiSig.fitsRegs: an argument or result wider than 64 bits fits | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-extcall-fits` | Target/X64/Open | Step.extCall: a signature that does not fit the registers is called | Target/OpenFloatTests `extCall_needs_fit` | not measured |
+| `fabi-callin-fits` | Target/X64/Open | Step.callIn: an entry whose signature does not fit the registers is called | Target/OpenFloatTests `callIn_needs_fit` | not measured |
+| `fabi-slot-float` | Target/X64/Open | abiSlot: a floating type is an INTEGER slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-width` | Target/X64/Open | abiSlot: a float is passed as 64 bits | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-ldouble` | Target/X64/Open | abiSlot: long double is an SSE slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-xmm-alias` | Target/X64/Open | xmmArgs: the eighth SSE argument is read from %xmm6 | Target/OpenFloatTests `argVals_full` | not measured |
+| `fabi-extcall-total` | Target/X64/Open | Step.extCall: at most six arguments in all | Target/OpenFloatTests `extCall_full_banks_steps` | not measured |
+| `fabi-callin-total` | Target/X64/Open | Step.callIn: at most six arguments in all | Target/OpenFloatTests `callIn_full_banks_steps` | not measured |
+| `fabi-extof-variadic` | Target/X64/Open | extOf: a variadic declaration is intercepted | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
+| `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
+| `fabi-agree-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/ClassifyAgree `xmmReg_read` | not measured |
+| `fabi-retval-xmm1` | Target/X64/Open | retVal: an SSE result read from %xmm1 | Target/ClassifyAgree `retVal_agree` | not measured |
+| `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
+| `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
+| `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
+| `fabi-slot-ldbl64` | Target/X64/Open | abiSlot: a binary64 `long double` is an SSE slot | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
+| `fabi-arity-total` | Target/X64/Open | Boundary.arity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
+| `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
+| `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
+| `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |
+
 ## Multi-event steps and volatile read-modify-write: the semantics
 
 `State.emit`, `Step.emitCons`, `Step.emitNil`, `Step.volRMW` and

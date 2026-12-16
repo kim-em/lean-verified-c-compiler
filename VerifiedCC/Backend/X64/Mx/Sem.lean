@@ -251,6 +251,7 @@ def ResultIn (ρ ρ' : Regs) : Option (Bits × VReg) → Option C.AbiVal → Pro
 def resultFits : Option (Bits × VReg) → Option C.AbiVal → Bool
   | none, _ => true
   | some (w, _), some (.mk n _) => n == w.n
+  | some _, some (.sse ..) => false
   | some _, none => false
 
 /-- The highest stack pointer the environment may call in with: at a

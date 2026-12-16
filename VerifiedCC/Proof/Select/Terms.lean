@@ -194,6 +194,7 @@ theorem low_setWidth (w : Bits) (x : BitVec w.n) : low w (x.setWidth 64) = x := 
 theorem resultIn_exists (ρ0 : Regs) : ∀ (ret : Option (Bits × VReg)) (v : Option C.AbiVal), ∃ ρ, ResultIn ρ0 ρ ret v
   | none, _ => ⟨ρ0, rfl⟩
   | some (_, r), none => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (_, r), some (.sse ..) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
   | some (w, r), some (.mk n x) => by
       by_cases h : n = w.n
       · subst h

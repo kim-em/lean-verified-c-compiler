@@ -230,7 +230,7 @@ six arguments; the call's own bound is `callArgsOk`). -/
 def ExtDecl (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), E.P[u]? = some un → d ∈ un.decls → d.name.internal = false →
     Mx.findDef E.P ⟨none, d.name.name⟩ = none → d.sig.params.length ≤ 6 →
-    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => (Mx.width t).n), d.sig.ret.map (fun t => (Mx.width t).n)⟩
+    E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => .int (Mx.width t).n), d.sig.ret.map (fun t => .int (Mx.width t).n)⟩
 
 theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
@@ -272,8 +272,8 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
       Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
       Mx.declFits E.P sym.name args ret = true →
-      ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
-        E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
+      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+        args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
   intro u g args ret x sym hc hsym hfd hun hfits
   have hal : args.length ≤ 6 := hArgs u g args ret hc
   obtain ⟨hadr, u', un, d, hu, hd, hs⟩ := decl_of_symAt hsym hfd
@@ -294,7 +294,11 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     have := congrArg List.length hps; simp at this; omega
   have hext := hD u' un d hu hd hint (by rw [hnm]; exact hfd) hlen
   rw [hnm] at hext
-  refine ⟨_, by rw [hext, hps], fun p hp => ?_, hal, hAddr nm x hadr⟩
+  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, fun p hp => ?_, hal, hAddr nm x hadr⟩
+  · rw [hext]
+    have := congrArg (List.map Open.AbiSlot.int) hps
+    simp only [List.map_map, Function.comp_def] at this
+    simp only [Option.map_map, Function.comp_def, this]
   rw [Option.mem_def] at hp; subst hp
   simpa using hrs
 
@@ -307,7 +311,7 @@ structure EmitGaps (E : ECtx) : Prop where
   defines is a call of the interface's foreign function, at the call's
   widths. -/
   extDirect : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-    E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+    E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
       ∃ pc, E.I.base.addr f.name = some pc
   /-- The units' declared foreign functions are the interface's, at their
   declared widths (`ExtDecl`); `ExtIntercepted.indirect` follows
@@ -317,7 +321,7 @@ structure EmitGaps (E : ECtx) : Prop where
   functions, by name. -/
   entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧
     E.P[u]? = some un ∧ fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-    e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+    e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
 
 /-- **`RetNotExt`** is the second half of `Open.ForeignRet`: the
 environment's return addresses are no foreign function's (lane G3). -/
@@ -393,7 +397,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
       stackLo := hlo, guardRW := hRW }
-    ⟨G.extDirect, extIndirect_of G.extDecl hAddr hArgs, hB.extInj⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
+    ⟨G.extDirect, extIndirect_of G.extDecl hAddr hArgs, hB.extInj, hB.arity⟩ (retNotExt E) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf⟩
   envAgree := hEA
   entryIface :=

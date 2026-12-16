@@ -117,8 +117,9 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
   cases hst with
   | @extRet _ _ _ _ _ _ _ _ M' h' d' henv hd1 hholds hrsp hdf =>
   cases hpend with
-  | @pending c ret is t stk' _ l k _ _ _ _ hok hcs hra hsp' hw hh hr =>
-  rw [hsp, bound_ext] at *
+  | @pending c ret is t stk' _ l k _ _ _ w hok hcs hra hsp' hw hh hr =>
+  have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
+  subst hsp2
   obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
     exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, .inl hbad⟩),
@@ -129,20 +130,20 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
   have hclt : c.sp < 2 ^ 64 := by
     have := sp_le_ra hok; have := hok.size8; have := hin.2.2.1; have := hin.2.2.2; omega
   -- the result
-  have hfits : Mx.resultFits ret (Open.retVal w d'.regs.rax) = true := by
+  have hfits : Mx.resultFits ret (Open.retVal (w.map .int) d') = true := by
     cases ret with
     | none => rfl
     | some p =>
       obtain ⟨w0, r⟩ := p
-      rw [hw _ rfl]; simp [Open.retVal, Open.abiOf, Mx.resultFits]
-  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) ret) ret (Open.retVal w d'.regs.rax) := by
+      rw [Open.retVal_int, hw _ rfl]; simp [Open.abiOf, Mx.resultFits]
+  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) ret) ret (Open.retVal (w.map .int) d') := by
     cases ret with
     | none => rfl
     | some p =>
       obtain ⟨w0, r⟩ := p
-      rw [hw _ rfl]
+      rw [Open.retVal_int, hw _ rfl]
       refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
-      simp only [Option.map_some, Open.retVal, Open.abiOf, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
+      simp only [Option.map_some, Open.abiOf, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
         true_and] at hx
       rw [low_zext, ← hx]; rfl
   refine ⟨_, plus_one (L := E.src) (l := some _) (Mx.Step.extRet hfits hresp hres), ?_⟩

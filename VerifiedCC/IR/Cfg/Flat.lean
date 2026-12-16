@@ -210,6 +210,7 @@ def FVal.abi (v : FVal) : C.AbiVal := .mk v.1.width v.2
 /-- An ABI value as a flat value of type `t`, if it has `t`'s width. -/
 def ofAbi (t : Sty) : C.AbiVal → Option (BitVec t.width)
   | .mk w v => if h : w = t.width then some (h ▸ v) else none
+  | .sse .. => none
 
 def ofAbiList : List Sty → List C.AbiVal → Option (List FVal)
   | [], [] => some []

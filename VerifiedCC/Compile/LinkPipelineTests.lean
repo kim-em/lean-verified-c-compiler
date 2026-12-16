@@ -127,7 +127,7 @@ theorem id_unit_premises : True := by
     expectEq wf []
     expectEq fit true
     expectEq decls true
-    expectEq entries [{ label := "f", name := "f", sig := { args := [32], ret := some 32 } }]
+    expectEq entries [{ label := "f", name := "f", sig := { args := [.int 32], ret := some (.int 32) } }]
     expectEq addr (some 0x401000)
   trivial
 
