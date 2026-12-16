@@ -648,7 +648,10 @@ format has no rule). -/
   last argument is undefined (7.16.1.1p2: "if there is no actual next
   argument"), and so is reading a later one, as a one-eightbyte `T` can
   in a register while the next argument, a 16-byte one, is on the stack
-  (it would be read as if of type `T`). Its type must
+  (it would be read as if of type `T`). A slot in an area of the
+  environment's (`VaEnvArea`: a `va_list` that an external variadic
+  function started and passed to a function of the units, C11 7.16p3)
+  has no record, and is read without these checks: a refinement. Its type must
   agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
@@ -658,7 +661,7 @@ format has no rule). -/
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → VaCursor m₁ ovf bo oo →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t, gp, bo, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
+      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -679,7 +682,7 @@ format has no rule). -/
       (w = 2 → ∃ blo, m₁.blocks bo = some blo ∧ 16 ∣ blo.align) →
       o' = (if w = 2 then roundUp16 oo else oo) →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t, gp, bo, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
+      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))

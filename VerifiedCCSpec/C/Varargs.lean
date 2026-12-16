@@ -233,6 +233,14 @@ inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Pt
       Mem.Decode m₂ .ptr (Mem.getBytes blk (off + 16) 8) m₃ (.ptr reg) → VaRegOK reg →
       VaListGet m p b off m₃ gp.toNat ovf reg
 
+/-- Block `b` is the environment's (not a unit's): the register save area
+or overflow area of a `va_list` that an external variadic function
+started and passed to a function of the units (C11 7.16p3), whose slots
+the semantics has no record of (`Mem.vaSlots`), as the environment's
+writes give only bytes. `va_arg` reads such a slot without the order and
+type checks: a refinement. -/
+def VaEnvArea (m : Mem) (b : BlockId) : Prop := ∃ blk, m.blocks b = some blk ∧ blk.owner ≠ .unit
+
 /-! ### The type check of `va_arg` (C11 7.16.1.1p2) -/
 
 /-- The unsigned type corresponding to a promoted signed integer type
@@ -290,8 +298,10 @@ the corresponding unsigned type, and the value is representable in both;
 or one is a pointer to `void` and the other a pointer to a character type.
 C17 says "pointer to void" and "pointer to a character type", so the
 pointed-to types are unqualified (C23 allows qualified versions too).
-Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
-compared: the argument is a value, which has none.
+Otherwise the behaviour is undefined. `T` arrives without its top-level
+qualifiers and `_Atomic` (the frontend's `unqualNonAtomic`), so a
+`va_arg(ap, const int)` of an `int` argument, undefined in C17 (6.7.3p10),
+is defined here: a deviation the frontend induces (docs/C-SEMANTICS.md).
 
 A model choice: two pointer types either of which names an enumerated
 type, a union, an atomic type, a variable length array or an aligned

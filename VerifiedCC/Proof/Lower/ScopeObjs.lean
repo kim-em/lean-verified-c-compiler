@@ -457,7 +457,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
-    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
         stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
     | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>

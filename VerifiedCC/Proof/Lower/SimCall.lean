@@ -203,7 +203,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
       (Progress.not_fltCallOut (Progress.units_paramsNotFlt hS.units) (Progress.argList_notFlt hal)
         (Progress.funType_notFlt hft))
-      (Progress.not_vaCallOut (Progress.units_paramsNotFlt hS.units) (Progress.argList_notFlt hal))
+      (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC

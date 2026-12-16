@@ -93,7 +93,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have ha := (actIn_start hdef).bindParams hb
       refine ⟨ha, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf

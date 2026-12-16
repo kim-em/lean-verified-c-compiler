@@ -469,7 +469,7 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
   intro h
   cases h with
   | internal hp hv _ _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ _ hpass
-  | internalVa hp hv _ _ _ _ _ _ _ _ _ hpass =>
+  | internalVa hp hv _ _ _ _ _ _ _ _ _ _ hpass =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv

@@ -220,13 +220,13 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : Param
   · rw [hP u sym d body hd q hq] at h; cases h
 
 -- Varargs.
-/-- Nor, in units with no floating parameter, a variadic call (`VaCallOut`). -/
-theorem not_vaCallOut {L : Linked} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem}
-    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false) :
-    ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, ⟨x, hx, h⟩ | ⟨q, hq, h⟩⟩
-  · rw [ha x hx] at h; cases h
-  · rw [hP u sym d body hd q hq] at h; cases h
+/-- Nor, in units with no variadic definition, a variadic call
+(`VaCallOut`). -/
+theorem not_vaCallOut {L : Linked}
+    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} : ¬ VaCallOut L u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hv, -⟩
+  rw [hV hd] at hv; cases hv
 
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
@@ -289,7 +289,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hP : ParamsNotFlt L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    {m : Mem} (hP : ParamsNotFlt L)
+    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) (he : GR L a e)
+    (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
@@ -308,7 +310,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) (not_vaCallOut hP ha) hall hc⟩
+      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) (not_vaCallOut hV) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

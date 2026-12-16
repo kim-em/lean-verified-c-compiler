@@ -1612,8 +1612,10 @@ activation has none.
 * `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`; the
   frontend gives the node `T` unqualified and without `_Atomic`,
   `unqualNonAtomic`, so the check below sees `int` for
-  `va_arg(ap, _Atomic int)`, and such a read of an `int` argument, which
-  C17 makes undefined, is defined: a deviation the frontend induces)
+  `va_arg(ap, const int)` and `va_arg(ap, _Atomic int)`, and such a read
+  of an `int` argument, which C17 makes undefined (a qualified type is
+  not compatible with the unqualified one, 6.7.3p10), is defined: a
+  deviation the frontend induces)
   reads the
   structure (`VaListGet`) and does what GCC's expansion does (§3.5.7,
   *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
@@ -1694,8 +1696,10 @@ undefined or indeterminate, as GCC does on x86-64):
   `parmN` that is not the rightmost named parameter, or one declared
   `register`, with an array or function type, or with a type not
   compatible with its type after the default argument promotions
-  (`short`, `float`), is undefined (7.16.1.4p4) and defined here, as with
-  GCC;
+  (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC.
+  (A `float` `parmN` would be too, but a call to a function with a
+  floating parameter is outside the domain, `VaCallOut`, so it never
+  reaches `va_start`);
 * a copy of a `va_list`'s bytes by other means (`memcpy`; assigning the
   structure is outside the slice, which has no structure assignment) is
   a `va_list`, with the state copied, as `va_copy`'s
@@ -1710,6 +1714,12 @@ undefined or indeterminate, as GCC does on x86-64):
   left it: the semantics does the same (the callee's `va_arg`s are
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
+* `va_arg` from an area of the environment's (`VaEnvArea`: the register
+  save area or overflow area of a `va_list` that an external variadic
+  function started and passed, by a callback, to a function of the
+  units, 7.16p3) reads the slot's bytes without the order and type
+  checks: the semantics has no record of the environment's arguments,
+  whose writes are bytes only (`va_arg_env_area`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a union, an atomic type, a variable
   length array or an aligned typedef's type at any depth,
@@ -1767,7 +1777,14 @@ undefined or indeterminate, as GCC does on x86-64):
   `FltCallOut` is; `call_va_double_out`): the callee may never read it.
   An argument that is the missing value of a function that ran off its
   end (6.9.1p12) keeps the call undefined, whatever its type
-  (`call_va_missing_not_out`);
+  (`call_va_missing_not_out`), and so do named parameters that cannot
+  be placed (`vaCallOut_binds`);
+* a variadic definition that returns a structure or union: the psABI
+  returns one of the MEMORY class through a hidden pointer in the first
+  register, `%rdi`, which moves every argument along, and the layout
+  does not model it; `CallStep.internalVa` asks another result type, and
+  a call to one is outside the domain (`VaCallOut`,
+  `call_va_struct_ret_out`);
 * a 16-byte `va_arg` from an `overflow_arg_area` that does not point into
   a block aligned to 16 (written into the structure by other means):
   the rounding is of the address, which the semantics only knows for the

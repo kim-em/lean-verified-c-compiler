@@ -590,7 +590,10 @@ unit `u₀`: no conflicting operands, every argument passable, compatible
 types and agreeing arguments, none of them the missing value of a
 function that ran off its end, 6.9.1p12, and the named parameters bound
 and placed, `BindParams`, so that a placement failure stays undefined)
-but that passes an argument of the SSE
+but that returns a structure or union (which the psABI may return
+through a hidden pointer in the first register, `%rdi`, moving every
+argument along: not modelled, `CallStep.internalVa` asks another result
+type) or passes an argument of the SSE
 class (a floating one, named or variadic), which has no layout yet
 (`vaLayout`, `vaFixed`). A variadic definition is prototyped, so its
 parameters receive their declared types. -/
@@ -602,7 +605,8 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
     ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
-    ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true)
+    ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ (∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true) ∨
+      ∃ c, d.type.ret.ty = .composite c)
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
@@ -664,7 +668,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = true → (∀ c, d.type.ret.ty ≠ .composite c) →
       L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
