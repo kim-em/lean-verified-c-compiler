@@ -1054,8 +1054,10 @@ exports' and the dynamic loader's checks with the labels' map
 (`imageProblemsFast`), not the specifications (`model`, `Link.sortBy`,
 `imageProblems`, `Linked.addr`), which `modelFast_eq` and
 `imageProblemsFast_eq` prove them equal to; the map is still built once.
-The merge sort agrees with `sortBy`, stably, and sorts 20000 labels
-written in descending order. -/
+The address checks build no map of their own. The merge sort is
+`List.mergeSort`, agrees with `sortBy`, stably, and sorts 20000 labels in
+ascending order (the insertion sort's worst case) and in descending
+order. -/
 theorem image_fast_sort : True := by
   run_tac do
     let some v := (← Lean.getConstInfo ``checkFile).value? | Lean.throwError "no value"
@@ -1075,12 +1077,23 @@ theorem image_fast_sort : True := by
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
       expectEq (n, [``foreignPieces, ``Link.sortBy, ``Linked.addr].map v.getUsedConstants.contains)
         (n, [false, false, false])
+    -- The address checks use the map they are given, not one built again
+    -- (Codex on e32bc234).
+    for n in [``imageProblemsFast, ``boundaryProblemsWith, ``exportProblemsWith, ``dynamicProblemsWith] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, constCount ``labelMap v) (n, 0)
+    -- The fast sort is the merge sort, not the insertion sort.
+    let some v := (← Lean.getConstInfo ``sortByFast).value? | Lean.throwError "no value"
+    expectEq ([``List.mergeSort, ``Link.sortBy].map v.getUsedConstants.contains) [true, false]
   run_tac do
     let l : List (String × Nat) := [("a", 3), ("b", 1), ("c", 3), ("d", 0), ("e", 1)]
     expectEq (sortByFast (·.2) l) (Link.sortBy (·.2) l)
     expectEq ((sortByFast (·.2) l).map (·.1)) ["d", "b", "e", "a", "c"]
-    let big : List (String × Nat) := (List.range 20000).reverse.map fun i => (s!"f{i}", i)
-    expectEq ((sortByFast (·.2) big).map (·.2)) (List.range 20000)
+    -- Ascending keys: the insertion sort's worst case (its right fold
+    -- inserts each key at the end of the sorted rest), and descending.
+    let up : List (String × Nat) := (List.range 20000).map fun i => (s!"f{i}", i)
+    expectEq ((sortByFast (·.2) up).map (·.2)) (List.range 20000)
+    expectEq ((sortByFast (·.2) up.reverse).map (·.2)) (List.range 20000)
   trivial
 
 end VerifiedCC.Target.ImageTests

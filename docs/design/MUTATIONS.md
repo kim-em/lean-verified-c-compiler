@@ -3413,7 +3413,9 @@ below change only the cost.
 `checkFile` builds the model by `modelFast` and runs the boundary,
 export and dynamic checks by `imageProblemsFast`. `modelFast` is `model`
 (`modelWith`) with `foreignPiecesFast`, which orders each foreign
-definition's labels by `sortByFast`, a merge sort (`List.mergeSort`),
+piece's labels (all the foreign labels in one interval of a section
+outside our pieces, which may be thousands of definitions) by
+`sortByFast`, a merge sort (`List.mergeSort`),
 not by `Link.sortBy`, an insertion sort; `sortByFast_eq`
 (`Target/ImageFast.lean`) proves them equal, so `foreignPiecesFast_eq`
 and `modelFast_eq` hold. `imageProblemsFast` runs
@@ -3430,7 +3432,10 @@ mutations below change only the cost; `image_fast_sort` checks the
 constants `checkFile`, `modelFast`, `foreignPiecesFast` and
 `imageProblemsFast` use, that `checkFile` builds one `labelMap`, and
 that the shared bodies use only their callbacks (no `foreignPieces`,
-`Link.sortBy` or `Linked.addr`), which no equality proof can see.
+`Link.sortBy` or `Linked.addr`, and no `labelMap` built again), which no
+equality proof can see, and that `sortByFast` is `List.mergeSort`; it
+sorts 20,000 labels in ascending order, the insertion sort's worst case,
+and in descending order.
 `i70-image-slow-calltarget` now changes `imageProblemsFast`, the path
 the driver runs; `imageProblemsFast_eq` rewrites both sides by
 `callTargetProblemsFast_eq`, so the mutant reaches `call_target_fast`
