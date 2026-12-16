@@ -571,10 +571,11 @@ def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
 /-! ### What resolution requires -/
 
 /-- A section name that has no effect on the C semantics (an allowlist):
-for a function, `.text` or `.text.*`; for an object, `.data` or
-`.data.*` but not `.data.rel.ro` or `.data.rel.ro.*` (which the linker may
-make read-only after relocation, `PT_GNU_RELRO`), and for a `const`
-object also those and `.rodata` or `.rodata.*`; for
+for a function, `.text` or `.text.*`; for a modifiable object, `.data`
+or `.data.*` but not `.data.rel.ro` or `.data.rel.ro.*` (which the
+linker may make read-only after relocation, `PT_GNU_RELRO`); for a
+`const` object, `.data`, `.data.*` including `.data.rel.ro` and
+`.data.rel.ro.*`, and `.rodata` or `.rodata.*`; for
 either, a name made of letters, digits and underscores (a user section).
 Every name is made of letters, digits, underscores and dots only (GCC
 writes it unquoted in a `.section` directive, which GNU `as` rejects
@@ -816,6 +817,11 @@ def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
 /-- A character GNU as keeps in a symbol as written. -/
 def symChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '$' || c == '.'
 
+/-- A character that may begin a symbol GCC's x86-64 output names
+directly: a letter or `_` (GNU as reads `9f` as a local label
+reference, `$f` as an immediate, and a leading `.` as above). -/
+def symStart (c : Char) : Bool := c.isAlpha || c == '_'
+
 /-- A symbol is spelt as the ELF symbol GNU as makes of it: it does not
 begin with `.` (an assembler name such as `__asm__(".text")`: GNU as
 predefines the section symbols `.text`, `.data`, `.bss` and keeps `.L`
@@ -826,13 +832,18 @@ letters, digits, `_`, `$` and `.` (`symChar`): GNU as reads
 frontend keeps with the quotes or the space, so two spellings of one
 ELF symbol would be two symbols of the AST. -/
 def symSpellOK (s : String) : Bool :=
-  s.front != '.' && s.toList.all symChar
+  match s.toList with
+  | c :: cs => symStart c && cs.all symChar
+  | [] => false
 
 /-- The symbols GNU ld gives its own value over any definition in an
 object file: those its default x86-64 ELF script (`ld --verbose`)
 assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
-which it makes for a dynamically linked executable. -/
-def ldAssigned : List String := ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"]
+which it makes for a dynamically linked executable, and
+`__GNU_EH_FRAME_HDR`, which it makes with `--eh-frame-hdr` (GCC passes
+it for every x86-64 executable). -/
+def ldAssigned : List String :=
+  ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
 
 /-- The symbols GNU ld defines when a reference leaves them undefined:
 the default script's `PROVIDE` and `PROVIDE_HIDDEN` symbols, and
@@ -1069,8 +1080,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →
     f.symbol = f'.symbol
   /-- Every entity's symbol is spelt as GNU as names it (`symSpellOK`):
-  not beginning with `.`, and of `symChar`s only (**model
-  restriction**; units with nothing to resolve are as without
+  not empty, beginning with a `symStart`, and of `symChar`s only
+  (**model restriction**; units with nothing to resolve are as without
   attributes). -/
   symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symSpellOK g.symbol = true) ∧
     ∀ f ∈ P.functions.toList, symSpellOK f.symbol = true

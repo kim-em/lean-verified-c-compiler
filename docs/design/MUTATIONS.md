@@ -2916,7 +2916,9 @@ not look at other declarations).
 | `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
 | `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
 | `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
-| `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
+| `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
+| `la-digit-syms` | C/LinkAttrs | symStart: a symbol may begin with a digit | C/SemTestsLinkAttrs `digit_sym_refused` | not measured |
+| `la-ld-eh-frame` | C/LinkAttrs | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
 | `la-space-syms` | C/LinkAttrs | symChar: a space is kept in a symbol | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-sym-spell-glob` | C/LinkAttrs | ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
 

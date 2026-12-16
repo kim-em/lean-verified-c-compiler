@@ -5009,7 +5009,8 @@ In a unit with attributes or inline-only definitions, no entity may
 have a symbol that GNU ld gives its own value over any definition
 (`ldAssigned`: `__bss_start`, `_edata`, `_end`, which its default script
 assigns, and `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, which it makes for a
-dynamically linked executable; `ResolveOK.ldAssign`,
+dynamically linked executable, and `__GNU_EH_FRAME_HDR`, which it makes
+with `--eh-frame-hdr`, which GCC passes; `ResolveOK.ldAssign`,
 `ld_assign_refused`, `ld_dynamic_refused`): with `extern int _end __attribute__((alias("t")));`
 in a unit defining `t`, ld gives `_end` the end of `.bss`, so another
 unit's `&_end` is not `&t` as resolution would make it (**model
@@ -5022,8 +5023,11 @@ symbols such as `end`, `etext` and `__init_array_start`, and
 
 In a unit with attributes or inline-only definitions, every entity's
 symbol must be spelt as the ELF symbol GNU as makes of it
-(`ResolveOK.symSpell`, `symSpellOK`): only ASCII letters, digits, `_`,
-`$` and `.` (`symChar`) are allowed (`quote_sym_refused`,
+(`ResolveOK.symSpell`, `symSpellOK`): a non-empty symbol beginning with
+an ASCII letter or `_` (`symStart`; GNU as rejects an alias `9f`, a
+local label reference, and a call of `$f`, an immediate:
+`digit_sym_refused`) and continuing with ASCII letters, digits, `_`,
+`$` and `.` (`symChar`) only (`quote_sym_refused`,
 `space_sym_refused`, `frontend_asm_quoted`). GNU as reads
 `extern int a __asm__("\"x\"") __attribute__((alias("t")));`, and the
 same with `__asm__("x ")`, as an alias `x`, while the frontend keeps the
@@ -5407,7 +5411,8 @@ and accept a duplicate definition the linker rejects. An inline-only
 definition emits no symbol at all (GCC 11 leaves `f` undefined at
 `-O0`, and may inline every call at `-O2`): `weak` does not supply the
 external definition that 6.9p5 requires of a function used in an
-expression (other than in a `sizeof` or `_Alignof` operand), which by
+expression (other than in the operand of a `sizeof` or `_Alignof`
+operator whose result is an integer constant), which by
 6.7.4p7 an inline-only definition is not. The refusal is conservative: with `weak` on a separate
 declaration that is not `inline` (`int f(void) __attribute__((weak));
 inline int f(void) { ... }`), GCC does emit a weak `f`, but the frontend
@@ -5431,9 +5436,9 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
-| an entity whose symbol begins with `.` or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused` |
+| an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`), in a unit that is not plain | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
-| an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused` |
+| an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused`, `ld_eh_frame_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |

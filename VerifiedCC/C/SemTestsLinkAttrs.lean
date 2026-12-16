@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -995,6 +995,30 @@ def mainSq : FunctionDecl := mainFd { mainRet0 with body := .ret (some callSq) }
 def U0 : Program := unitOf #[] #[sqInl, mainSq]
 def U1 : Program := unitOf #[] #[sqExt]
 
+/-- `static const int k = ...;` in a body, lifted as `k.0` with no linkage. -/
+def kConst : GlobalVar := { gv "k.0" .none .definition with type := constInt }
+
+/-- Two units each with a `static const` object `k` in their `sq`:
+unit 0's inline-only `sq` (and `main` calling it), unit 1's external
+`sq`. -/
+def LStatics : Linked :=
+  LOf [unitOf #[kConst] #[sqInl (.expr (ex (.var (.global "k.0")))), mainSq],
+    unitOf #[kConst] #[{ sqExt with body := some { mainRet0 with body := .expr (ex (.var (.global "k.0"))) } }]]
+
+/-- **The inline copy and the external definition keep their own
+statics** (6.7.4p7: an inline definition is an alternative to the
+external one, with its own objects): the copy `sq@inline` refers to
+unit 0's `k.0` and the external `sq` to unit 1's, two symbols with one
+definition each, so two blocks at startup. -/
+theorem inline_statics_distinct :
+    refsOf (((LStatics.resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] ∧
+      refsOf (((LStatics.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.2.body)) = ["k.0"] ∧
+      refsOf (((LStatics.resolveWith LinkEnv.plain allInl).funDefIn 1 "sq").map (·.2.body)) = ["k.0"] ∧
+      ((LStatics.resolveWith LinkEnv.plain allInl).objDefs (symOf 0 "k.0" .none)).map (·.1) = [0] ∧
+      ((LStatics.resolveWith LinkEnv.plain allInl).objDefs (symOf 1 "k.0" .none)).map (·.1) = [1] ∧
+      symOf 0 "k.0" .none ≠ symOf 1 "k.0" .none := by
+  decide
+
 /-- `sq(1, 2)`, a direct call of `int sq(int, ...)`. -/
 def callSqVar : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function varTy) {} none) .lvalue default)
@@ -1859,6 +1883,21 @@ GNU as reads `__asm__("x ")` as `x`, so the alias is a second strong
 definition of `x` with another unit's `int x = 4;`. -/
 def LSpaceSym : Linked :=
   LOf [unitOf #[{ aAlias with symbol := "x " }, tDef] #[], unitOf #[gv "x" .external .definition] #[]]
+
+/-- **An assembler name beginning with a digit is refused** (`symSpell`):
+GNU as rejects an alias named `9f` (a local label reference). -/
+def LDigitSym : Linked := LOf [unitOf #[{ aAlias with symbol := "9f" }, tDef] #[]]
+
+/-- `LDigitSym` is refused (`symSpell`). -/
+theorem digit_sym_refused : ¬ ∃ ch, LDigitSym.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
+
+/-- An environment leaving `__GNU_EH_FRAME_HDR` undefined is refused
+(`ldEnv`): GNU ld makes it with `--eh-frame-hdr`. -/
+theorem ld_eh_frame_refused : ¬ ∃ ch, LP.ResolveOK (undefEnv "__GNU_EH_FRAME_HDR") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide)) (by decide)
 
 /-- `LSpaceSym` is refused (`symSpell`). -/
 theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by
