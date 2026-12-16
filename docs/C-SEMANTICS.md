@@ -999,14 +999,18 @@ permits, so a `double` whose rounding to `float` overflows enters as an
 infinity (F.3; one only just above `FLT_MAX` may round to `FLT_MAX`) and
 a NaN converts as a cast of it does (`BindParams.consFlt`;
 `bindParams_knr_float`, `knr_float_param_bind`: `16777217.0` is bound as
-`16777216.0f`; `callIn_knr_float`, `knr_float_callIn`). With `g` linked
+`16777216.0f`, `knr_float_param_bind_overflow`: `2^128` as `+∞`,
+`knr_float_param_bind_nan`: the default NaN as `float`'s; `callIn_knr_float`). With `g` linked
 and its function block shared, `knr_float_bind_linked`,
 `knr_float_callIn_linked` (the environment's call, the `double` in an
 SSE register) and `knr_float_internal_linked` (a call from the units,
 through `g`'s own type or the prototype `int (double)`) all enter the
 body with `16777216.0f` stored in `x` (`g` is the frontend's
 elaboration of `int g(x) float x; { return 0; }`,
-`frontend_knr_float_def`). That callback has no step to undefined
+`frontend_knr_float_def`; with `int g(double);` visible the frontend
+converts `g(1)`'s argument to `double`, `frontend_knr_float_proto`, and
+it rejects `int g(float);` as incompatible, 6.7.6.3p15,
+`frontend_knr_float_proto_float`). That callback has no step to undefined
 behaviour (`knr_float_callIn_linked_no_ub`); one whose parameters cannot
 be placed does (`callIn_knr_float_unplaceable_ub`). The parameter's
 `fenvAccess` flag is ignored, as for every floating operation (the

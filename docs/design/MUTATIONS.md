@@ -2669,7 +2669,7 @@ mutations cover them).
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
 | `flt-fltout-args` | C/Step | FltCallOut: a `long double` argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
 | `flt-fltout-ret` | C/Step | FltCallOut: a `long double` result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
-| `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_unit` | not measured |
+| `flt-fltout-ext` | C/Step | FltCallOut: drops the external-block check, so a `long double` call to a unit's function (compatible, its precondition met) is out too | C/SemTestsFloat `not_fltCallOut_unit` | not measured |
 | `flt-fltout-extok` | C/Step | FltCallOut: an incompatible call to the environment is out | C/SemTestsFloat `not_fltCallOut_ext_incompat` | not measured |
 | `flt-fltout-pre` | C/Step | FltCallOut: a failed precondition is out | C/SemTestsFloat `not_fltCallOut_ext_pre` | not measured |
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
@@ -3043,7 +3043,9 @@ older mutations whose tests changed: `c-r2-knr-entry`, `flt-fltout-args`,
 `flt-readable-flt`, `flt-readable-len`, `flt-callub-out`,
 `fcabi-readable-flt`): all killed in their named tests. Codex's first
 review of PR #185 added `fknr-consflt-never`, killed by the
-constructive binding `knr_float_param_bind`; its third added
+constructive binding `knr_float_param_bind` (now through its
+general form `knr_float_bind_of`, which the fourth review added for the
+overflow and NaN entries); its third added
 `fknr-callinub-always`, killed by the linked callback with no step to
 undefined behaviour, `knr_float_callIn_linked_no_ub`.
 
@@ -3051,7 +3053,7 @@ undefined behaviour, `knr_float_callIn_linked_no_ub`.
 |---|---|---|---|---|
 | `fknr-consflt-unconverted` | C/Step | BindParams.consFlt: the promoted `double` argument stored unconverted | C/SemTestsFloat `bindParams_knr_float` | not measured |
 | `fknr-consflt-any` | C/Step | BindParams.consFlt: the parameter holds any value, not a permitted rounding | C/SemTestsFloat `bindParams_knr_float` | not measured |
-| `fknr-consflt-never` | C/Step | BindParams.consFlt: only between equal floating types, so never for a K&R `float` parameter | C/SemTestsVolatile `knr_float_param_bind` | not measured |
+| `fknr-consflt-never` | C/Step | BindParams.consFlt: only between equal floating types, so never for a K&R `float` parameter | C/SemTestsVolatile `knr_float_bind_of` | not measured |
 | `fknr-callinub-always` | C/Step | Step.callInUB: every callback undefined, a placeable one included | C/SemTestsVolatile `knr_float_callIn_linked_no_ub` | not measured |
 
 ## Compound assignment after a call

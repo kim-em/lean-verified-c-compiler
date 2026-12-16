@@ -1057,15 +1057,14 @@ def pKnrFlt : Param := { var := { name := "x", type := fltTy, align := 4, loc :=
 /-- `16777217.0`, 2^24 + 1, which `float` cannot represent. -/
 def d2p24p1 : BitVec 64 := 0x4170000010000000
 
-/-- **A K&R `float` parameter is bound to its rounded argument**
-(`BindParams.consFlt`, C17 6.9.1p10, 6.3.1.5): binding `x` of
-`int g(x) float x; ...` to the `double` `16777217.0` succeeds, storing
-`16777216.0f` (`0x4B800000`), round to nearest, ties to even. -/
-theorem knr_float_param_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
-    ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 d2p24p1] a₁ m₁ [0] ∧
-      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
-  refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 0x4B800000) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
-    (by decide) rfl rfl (.f64f32 (by decide +kernel)) (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+/-- Binding `x` of `int g(x) float x; ...` to a `double` `a` stores any
+`float` `r` that `(float)a` may give (`BindParams.consFlt`), byte by byte. -/
+theorem knr_float_bind_of (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a : BitVec 64) (r : BitVec 32)
+    (hr : X86Float.C.Double.ToFloatPermitted a r) :
+    ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 a] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = (bytesOfInt 4 r.toNat).map .int := by
+  refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
+    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
   refine consistent2 (fun b bk h => ?_) (by decide) rfl
@@ -1073,20 +1072,32 @@ theorem knr_float_param_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
   · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
-/-- ... so a callback into such a definition with the SSE `double`
-`16777217.0` enters its body (`Step.callIn`), with the parameter bound
-as `knr_float_param_bind` binds it (here, operations that leave the
-empty memory). -/
-theorem knr_float_callIn (E : EnvSpec) (log : List Event) {stk m f ops u d body}
-    (hc : ContractOK E log stk (.callIn f [.sse 64 d2p24p1] ops)) (ht : CallInTarget L m f u d body)
-    (hops : m.EnvOps E.imageArea ops Mem.empty) (hp : body.params = #[pKnrFlt]) (hvol : hasVolParam body = false) :
-    ∃ a₁ m₁, Step L E log (.wait stk m) (some (.callIn f [.sse 64 d2p24p1] ops))
-      (.stmt body.body (.endBlock [0] .stop) a₁ (recordEv stk (.callIn f [.sse 64 d2p24p1] ops)) m₁) := by
-  obtain ⟨a₁, m₁, hb, -⟩ := knr_float_param_bind u d body
-  refine ⟨a₁, m₁, .callIn hc ht hops ?_ hvol (by rw [hp]; exact hb)⟩
-  rw [hp]
-  show OfAbiList L.target Mem.empty [.float .double] _ _ _
-  exact .cons (.f64 rfl) .nil
+/-- **A K&R `float` parameter is bound to its rounded argument**
+(`BindParams.consFlt`, C17 6.9.1p10, 6.3.1.5): binding `x` of
+`int g(x) float x; ...` to the `double` `16777217.0` succeeds, storing
+`16777216.0f` (`0x4B800000`), round to nearest, ties to even. -/
+theorem knr_float_param_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 d2p24p1] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int :=
+  let ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_of u d body _ 0x4B800000 (by decide +kernel)
+  ⟨a₁, m₁, hb, fun bk h => (hm bk h).trans (by decide)⟩
+
+/-- **An overflowing argument enters as an infinity** (F.3, the
+*Between the floating types* rule): the `double` `2^128`, beyond every
+`float`, binds `x` to `+∞` (`0x7F800000`). -/
+theorem knr_float_param_bind_overflow (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 0x47F0000000000000] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x7F] : List (BitVec 8)).map .int :=
+  let ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_of u d body _ 0x7F800000 (by decide +kernel)
+  ⟨a₁, m₁, hb, fun bk h => (hm bk h).trans (by decide)⟩
+
+/-- **A quiet NaN argument enters as a quiet NaN**: the `double` default
+NaN (`0x7FF8000000000000`) binds `x` to the `float` one (`0x7FC00000`). -/
+theorem knr_float_param_bind_nan (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 0x7FF8000000000000] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0xC0, 0x7F] : List (BitVec 8)).map .int :=
+  let ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_of u d body _ 0x7FC00000 (by decide +kernel)
+  ⟨a₁, m₁, hb, fun bk h => (hm bk h).trans (by decide)⟩
 
 /-! ### A linked K&R `float` definition: `int g(x) float x; { return 0; }`
 
