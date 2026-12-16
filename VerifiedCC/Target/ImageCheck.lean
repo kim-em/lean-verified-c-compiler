@@ -396,11 +396,20 @@ first in link order, and the separate-compilation statement
 (`Link.SepCompCorrect`) links our units first, where ours would win: the
 image is then not the program the theorem describes. A strong foreign
 winner wins in every order, and a weak one of ours that won is the first
-weak one with ours first, so neither is refused. -/
+weak one with ours first, so neither is refused. A zero-sized weak label
+of ours at the end of a piece, at the address where foreign data starts,
+is classified as foreign and refused here (issue #20): a false refusal,
+kept, as lean-cc emits no weak definitions (the intake refuses the
+`weak` attribute) and C has no zero-sized objects. -/
 def weakTies (fsyms : List RawSym) (weakOurs : List Label) : List Problem :=
   ((fsyms.filter fun s => s.weak && weakOurs.contains s.name).map (·.name)).eraseDups.map .weakTie
 
-/-- The relocation types the static model supports in our code and data. -/
+/-- The relocation types the static model supports in our code and data:
+`R_X86_64_64`, `PC32`, `PLT32`, `32` and `32S`. Any other is refused,
+`R_X86_64_PC64` (24, `.quad sym - .`) included, which `Linked.wordBytes`
+would resolve: lean-cc never emits it, so only a foreign assembler or a
+retained relocation of another tool could put one in our pieces (issue
+#20). -/
 def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]
 
 /-- **The ELF type of our winning definitions**: for every name one of
