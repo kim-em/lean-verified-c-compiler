@@ -35,6 +35,11 @@ the forms resolution relies on and its results on them:
 * `frontend_weak_null`: `&w ? w : 0` for an undefined weak `w` no longer
   refers to `w`, nor `xs != 0`, `(*&xs) != 0` and `int *p = xs;` for an
   undefined weak array;
+* `frontend_weak_static`: a weak block-scope `static` is recorded weak,
+  with no linkage (`ResolveOK.weakExt` refuses it);
+* `frontend_asm_inline_merge`: an assembler-name declaration of an
+  inline-only function's symbol is merged into it (a frontend
+  limitation the semantics cannot see);
 * `frontend_inline_copy`: a call of a C99 inline function calls the
   internal copy when the choice for its position says so, and the
   external definition otherwise, also with two calls choosing
@@ -196,6 +201,31 @@ theorem frontend_inline_copy : True := by
     let L' := (linked [a, b]).resolveWith LinkEnv.plain mixed
     check "first copy, second external" (refsIn L' 0 "use" == ["sq@inline", "sq"])
     check "external in unit 1" ((L'.funDefs ⟨none, "sq"⟩).map (·.1) == [1])
+  trivial
+
+/-- A weak block-scope `static` is accepted and recorded as a weak
+object with no linkage; GCC rejects it, and so does the semantics
+(`ResolveOK.weakExt`). -/
+theorem frontend_weak_static : True := by
+  run_tac do
+    let a ← parseOk "static int h(void) { static int k __attribute__((weak)) = 1; return k; } int main(void) { return h(); }"
+    check "weak, no linkage" (a.globals.toList.any fun g => g.name == "k" && g.linkage == .none && g.attrs.weak)
+  trivial
+
+/-- The pinned frontend merges a declaration `int g(void) __asm__("f");`
+with a later inline-only definition of `f` into one entry, without `g`
+(not even among its `declLocs`), and the call `g()` refers to `f`. GCC
+calls the external definition there; the semantics, which sees only the
+merged entry, would let the call use the inline copy. Such a program is
+outside the semantics (**frontend limitation**, docs/C-SEMANTICS.md);
+this test records the merge so that a frontend fix is noticed. -/
+theorem frontend_asm_inline_merge : True := by
+  run_tac do
+    let a ← parseOk "int g(void) __asm__(\"f\");\ninline int f(void) { return 1; }\nint main(void) { return g(); }"
+    check "one entry f" ((a.functions.toList.map (·.symbol)) == ["f", "main"])
+    check "inline-only, one declaration" ((fun? a "f").any fun f =>
+      f.definition == .inlineOnly && f.name == "f" && f.declLocs.size == 1)
+    check "g() calls f" (refsIn (linked [a]) 0 "main" == ["f"])
   trivial
 
 end VerifiedCC.C.SemTestsLinkAttrsFrontend

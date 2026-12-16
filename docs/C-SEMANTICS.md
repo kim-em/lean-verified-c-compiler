@@ -4558,12 +4558,12 @@ meets.
   pointer rule), so such an initialiser is refused instead
   (`ResolveOK.nullItems`: an external reference to a null symbol only
   with offset 0, a unit's own `static` of that name being another
-  entity; `weak_null_offset_refused`). The external declarations of a
-  null symbol must have one type in every unit
-  (`ResolveOK.nullDecls`, `null_decls_refused`): resolution removes
-  the symbol, so `Linked.WF` no longer compares them (6.2.7p2), and
-  equal types, stronger than compatible ones, are checked instead
-  (**model restriction**: `int w[]` against `int w[2]` is refused). The symbol is then no symbol of the
+  entity; `weak_null_offset_refused`). Resolution removes a null
+  symbol, so `Linked.WF` of the resolved units no longer checks its
+  declarations; `ResolveOK` makes the same checks of them first: one
+  kind, object or function (`ResolveOK.nullKind`, `null_kind_refused`),
+  and compatible types, through the units' composite tables (6.2.7p2;
+  `ResolveOK.nullDecls`, `null_decls_refused`). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
@@ -4789,7 +4789,11 @@ reason resolution must not make a reference typed-only that was not
 (`ResolveOK.typedKept`, `typed_kept_refused`): if a dropped weak body
 was a unit's only `usedSyms` reference to an environment's `a` that a
 typed initialiser `_Bool b = a + 1;` also refers to, `a` would lose
-its block and the initialiser could not be evaluated at startup.
+its block and the initialiser could not be evaluated at startup. A
+reference that still resolves in the resolved units is allowed: with
+`_Bool b = sq;` beside an inline-only `sq` whose external definition is
+in another unit, calling the copy leaves `b`'s reference typed-only,
+but `sq` keeps its block (`typed_kept_inline_resolves`).
 
 A unit declaring `main` `inline` or `_Noreturn` has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
@@ -4811,7 +4815,17 @@ prototype does. So is one with an assembler name
 (`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
 `inline_asm_refused`): the frontend keys a call by symbol, so a direct
 call of another declaration of that symbol would look like a call of
-the inline definition.
+the inline definition. That check sees only the merged entry: the pinned
+frontend merges `int g(void) __asm__("f");` into a later inline-only
+definition of `f`, losing `g`'s declaration, so the call `g()`, which
+GCC makes of the external `f`, may use the copy in the semantics.
+Such a program is outside the semantics (**frontend limitation**,
+`frontend_asm_inline_merge` records the merge); the intake refuses
+inline-only definitions.
+
+A weak symbol has external linkage (`ResolveOK.weakExt`,
+`weak_static_refused`): GCC rejects a weak `static`, and the frontend
+records `weak` on a block-scope `static` (`frontend_weak_static`).
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
 and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
@@ -4848,7 +4862,9 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a typed initialiser referring to a symbol that a unit defines weakly and the environment overrides | `typedDropped` | `typed_dropped_refused` |
 | an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
 | an inline-only definition with an assembler name | `inlineAsm` | `inline_asm_refused` |
-| external declarations of a null symbol with different types | `nullDecls` | `null_decls_refused` |
+| external declarations of a null symbol with incompatible types | `nullDecls` | `null_decls_refused` |
+| a null symbol declared both an object and a function | `nullKind` | `null_kind_refused` |
+| a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a reference made typed-only by resolution | `typedKept` | `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 

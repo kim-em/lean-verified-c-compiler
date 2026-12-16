@@ -2853,8 +2853,10 @@ not look at other declarations).
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
 | `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: resolution may make a reference typed-only | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
-| `la-null-decls` | C/LinkAttrs | ResolveOK.nullDecls: the declarations of a null object may have different types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
+| `la-null-decls` | C/LinkAttrs | ResolveOK.nullDecls: the declarations of a null object may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
 | `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
+| `la-null-kind` | C/LinkAttrs | ResolveOK.nullKind: a null symbol may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
+| `la-weak-ext` | C/LinkAttrs | ResolveOK.weakExt: a weak object may have no linkage | C/SemTestsLinkAttrs `weak_static_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

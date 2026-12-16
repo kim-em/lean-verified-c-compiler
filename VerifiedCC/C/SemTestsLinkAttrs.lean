@@ -59,7 +59,8 @@ reject their mutations. The frontend-parsed tests are in
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
-  `typed_kept_refused`, `inline_asm_refused`, and `noop_attrs_dropped`
+  `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
+  `null_kind_refused`, `weak_static_refused`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
 
@@ -323,12 +324,35 @@ theorem weak_null_offset_refused :
 /-- An undefined weak `w` declared `int` in one unit and `long` in
 another is refused: resolution removes `w`, so `Linked.WF` would no
 longer compare the declarations (6.2.7p2). -/
-theorem null_decls_refused :
-    ¬ ∃ ch, (LOf [unitOf #[wDecl] #[], unitOf #[{ wDecl with type := .mk (.int .long) {} none }] #[]]).ResolveOK
+def wLong : GlobalVar := { wDecl with type := .mk (.int .long) {} none }
+
+def LNullDecls : Linked := LOf [unitOf #[wDecl] #[], unitOf #[wLong] #[]]
+
+theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch := by
+  rintro ⟨ch, h⟩
+  have hd : LNullDecls.objDecls ⟨none, "w"⟩ = [(0, wDecl), (1, wLong)] := rfl
+  have := (h.nullDecls "w" (by decide)).1 (0, wDecl) (by rw [hd]; simp) (1, wLong) (by rw [hd]; simp)
+  obtain ⟨R, -, -, h⟩ := this.2
+  change tyCompatIn R (.int .int) (.int .long) = true at h
+  simp only [tyCompatIn] at h
+  exact absurd h (by decide)
+
+/-- An undefined weak `w` declared an object in one unit and a function
+in another is refused (`Linked.WF.oneKind` would no longer see it). -/
+theorem null_kind_refused :
+    ¬ ∃ ch, (LOf [unitOf #[wDecl] #[], unitOf #[] #[{ fd "w" .external .none none with type := mainTy, attrs := weakA }]]).ResolveOK
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  have hd := (h.nullDecls "w" (by decide) _ List.mem_cons_self _ (List.mem_cons_of_mem _ List.mem_cons_self)).1
-  exact absurd (hd _ List.mem_cons_self _ List.mem_cons_self rfl rfl rfl rfl) (fun h => by simp [wDecl, gv, intTy] at h)
+  rcases h.nullKind "w" (by decide) with e | e
+  · exact absurd (congrArg List.length e) (by decide)
+  · exact absurd (congrArg List.length e) (by decide)
+
+/-- A weak block-scope `static` (which the frontend records, and GCC
+rejects: a weak symbol must be public) is refused. -/
+theorem weak_static_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "k.0" .none .definition with attrs := weakA }] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.weakExt 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
 
 /-- `int *p = &w;` holds a null pointer: eight zero bytes. -/
 theorem weak_flat_null :
@@ -733,7 +757,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -756,6 +780,10 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases hch with rfl | rfl <;> decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
   · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P hP
+    exact ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hw => by
+      rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hw (by decide)⟩
   · intro u P hP f hf _ hdr
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
   · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
@@ -802,8 +830,11 @@ theorem inline_asm_refused :
 differ**: with the inline definition `sq` (returning 3) in unit 0 and
 the external one (returning 4) in unit 1, both the resolution calling
 the copy and the one calling the external definition are resolutions of
-the units (so `closedInitA` starts from the `closedInit` states of
-each), and `main` returns 3 in one and 4 in the other. -/
+the units (`closedInitA` admits each, with `closedInit` of it), and
+`main`'s call is of the copy, whose body returns 3, in one and of the
+external definition (unit 1's, returning 4) in the other. This is a
+statement about the resolutions, not a run: no test runs `closedLTS`
+on a concrete program. -/
 theorem inline_mixed_resolves :
     LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain allInl) ∧
     LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain noInl) ∧
@@ -814,6 +845,21 @@ theorem inline_mixed_resolves :
       some (.ret (some (ex (.intConst 3)))) := by
   refine ⟨⟨_, mix_ok _ (.inl rfl), rfl⟩, ⟨_, mix_ok _ (.inr rfl), rfl⟩, by decide, by decide, by decide, ?_⟩
   rfl
+
+/-- `_Bool b = sq;` beside the inline-only `sq` and `main` calling it,
+with the external `sq` in another unit: calling the copy leaves `b`'s
+reference typed-only, but it still resolves (unit 1 defines `sq`), so
+`typedKept` allows that choice. -/
+def LTypedSq : Linked :=
+  LOf [unitOf #[{ gv "b" .external .definition with
+      init := some { typed := .scalar (ex (.var (.global "sq"))), flat := #[.int 1 1] } }] #[sqInl, mainSq], U1]
+
+theorem typed_kept_inline_resolves :
+    "sq" ∈ typedRefs (unitOf #[{ gv "b" .external .definition with
+      init := some { typed := .scalar (ex (.var (.global "sq"))), flat := #[.int 1 1] } }] #[sqInl, mainSq]) ∧
+    ((LTypedSq.resolveWith LinkEnv.plain allInl).units[0]?.map fun P => (usedSyms P).contains "sq") = some false ∧
+    (LTypedSq.resolveWith LinkEnv.plain allInl).resolve 0 "sq" ≠ none := by
+  decide
 
 /-- The copy's name must be fresh. -/
 theorem inline_fresh_refused : ¬ ∃ ch, (LInl).ResolveOK LinkEnv.plain ch ∧ ch.copy 0 "sq" = "main" := by
@@ -918,7 +964,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
     fun h => List.mem_of_getElem? h
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
-    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -940,6 +986,9 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     have : ∀ Q ∈ (LHidden.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
   · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P hP
+    exact ⟨fun g hg' _ hw => absurd hw (by obtain rfl := hg (hu hP) hg'; decide), fun f h => (hf (hu hP) h).elim⟩
 
 /-- Only definitions are a section's contents, and a `const volatile`
 object is modifiable data: neither of these is a conflict (GCC accepts
@@ -1010,7 +1059,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1034,6 +1083,10 @@ theorem noop_attrs_dropped :
     have : ∀ Q ∈ (LNoop.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
   · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P hP; obtain rfl := noop_unit' hP
+    exact ⟨fun g hg _ hw => absurd hw (by obtain rfl := noop_glob hg; decide),
+      fun f hf _ hw => absurd hw (by obtain rfl := noop_fun hf; decide)⟩
   · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
     simp [Linked.dropped, mainD, mainFd, fd] at hdr
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi

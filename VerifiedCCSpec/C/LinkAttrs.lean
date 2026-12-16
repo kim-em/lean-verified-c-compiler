@@ -620,21 +620,28 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   which the semantics does not model. -/
   envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
   /-- Resolution makes no reference typed-only (`typedRefs` but not
-  `usedSyms`) that was not before: `unitSyms` counts `usedSyms`, so the
-  symbol could lose its block (a dropped weak body was its only other
-  reference, say), and the typed initialiser could not be evaluated at
-  startup. -/
+  `usedSyms`) that was not before, unless the reference still resolves
+  in the resolved link (another unit defines the symbol, say):
+  `unitSyms` counts `usedSyms`, so the symbol could lose its block (a
+  dropped weak body was its only other reference, say), and the typed
+  initialiser could not be evaluated at startup. -/
   typedKept : ∀ (u : Nat) P P', L.units[u]? = some P → (L.resolveWith LE ch).units[u]? = some P' →
-    ∀ s ∈ typedRefs P', s ∈ usedSyms P → s ∈ usedSyms P'
-  /-- The external declarations of a null symbol (`Linked.nullSym`) have
-  one type in every unit. Resolution removes the symbol, so `Linked.WF`
-  no longer compares them (6.2.7p2); equal types are stronger than
-  compatible ones, and suffice. -/
-  nullDecls : ∀ s, L.nullSym LE s = true → ∀ P ∈ L.units, ∀ Q ∈ L.units,
-    (∀ g ∈ P.globals.toList, ∀ g' ∈ Q.globals.toList, g.symbol = s → g'.symbol = s → g.linkage = .external →
-      g'.linkage = .external → g.type = g'.type) ∧
-    (∀ f ∈ P.functions.toList, ∀ f' ∈ Q.functions.toList, f.symbol = s → f'.symbol = s → f.linkage = .external →
-      f'.linkage = .external → f.type = f'.type)
+    ∀ s ∈ typedRefs P', s ∈ usedSyms P → s ∈ usedSyms P' ∨ (L.resolveWith LE ch).resolve u s ≠ none
+  /-- The external declarations of a null symbol (`Linked.nullSym`)
+  meet `Linked.WF`'s checks of one kind and compatible types (6.2.7p2),
+  through the units' composite tables: resolution removes the symbol,
+  so `Linked.WF` of the resolved link no longer makes them. -/
+  nullKind : ∀ s, L.nullSym LE s = true → L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
+  nullDecls : ∀ s, L.nullSym LE s = true →
+    (∀ d ∈ L.objDecls ⟨none, s⟩, ∀ d' ∈ L.objDecls ⟨none, s⟩,
+      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
+    (∀ d ∈ L.funDecls ⟨none, s⟩, ∀ d' ∈ L.funDecls ⟨none, s⟩,
+      L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type))
+  /-- A weak symbol has external linkage (GCC: "weak declaration must be
+  public"; the frontend records `weak` on a block-scope `static`). -/
+  weakExt : ∀ (u : Nat) P, L.units[u]? = some P →
+    (∀ g ∈ P.globals.toList, L.inertObj u P g = false → g.attrs.weak = true → g.linkage = .external) ∧
+    (∀ f ∈ P.functions.toList, L.inertFun u P f = false → f.attrs.weak = true → f.linkage = .external)
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -810,8 +817,12 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
   · intro u P P' hP hP' s _ hs
     simp only [Linked.resolveWith, h0, if_true, hP, Option.some.injEq] at hP'
-    subst hP'; first | exact hs | trivial
+    subst hP'; first | exact .inl hs | trivial
   · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P hP
+    exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
+      fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
