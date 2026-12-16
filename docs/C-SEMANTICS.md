@@ -5624,8 +5624,8 @@ no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
 evaluated (also `sizeof _Generic(...)`; so `unsigned long n =
 alignof(typeof(true));` passes in C23, issue #54),
-and a structure or union's no `_Bool` or `typeof` keyword and no
-typedef name declared with one (`compInitBad`: its initialiser may name
+and a structure or union's none of these `_Bool` and `typeof`
+keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
