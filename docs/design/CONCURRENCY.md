@@ -275,8 +275,8 @@ started". So:
   initialised from the symbol's initialiser, the units' or the
   environment's bytes, as static objects are (`InitMem`);
 - a use of a thread-local name resolves through the current thread's
-  map. This is where the TLS PR in flight (slug `tls`) has to leave a
-  hook (section 4.2);
+  map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
+  milestone 10 completes it);
 - a TLS block's address is not a link-time constant. It is revealed
   lazily, like an automatic object's, and is not among the image's
   pinned symbol addresses (`Main.pins`). On the target it lies at a
@@ -682,23 +682,38 @@ choices:
   provide. The concurrent machine inherits the refusal and needs nothing
   more: the step is tagged with its thread as any event step is.
 
-### 4.3 Requirements on the TLS PR (slug `tls`)
+### 4.3 The TLS PR (slug `tls`), as it stands
 
-- **T1.** A thread-local name resolves through a per-thread instance
-  map, for example a field of `Act` or a `State`-level map from symbol
-  index to block. It does not go through the global symbol-to-block
-  correspondence that static objects use. The startup state builds the
-  initial thread's map.
+The PR adopted these requirements as written:
 - **T2.** TLS blocks are allocated by a function that the concurrent
   machine can call again at `spawn`. They are initialised from the
   symbol's initialiser image as static objects are (the frontend: "a
   thread-local object's initialiser gives the initial value in every
   thread").
-- **T3.** TLS blocks are not pinned to link-time addresses (`Main.pins`);
-  their addresses are revealed lazily.
+- **T3.** TLS blocks are not pinned to link-time addresses
+  (`Main.pins`); their addresses are revealed lazily.
 - **T4.** Cross-thread indirect access is ordinary access while the
   block lives (2.3), so that the sequential PR doesn't refuse what the
   concurrent one needs.
+
+**T1** (names resolve through a per-thread instance map) is half done.
+The PR defines the map, `TlsMap`, and name resolution through it,
+`Linked.resolveIn`. It also defines the initial thread's map,
+`Linked.mainTls`, with `resolveIn_main : resolveIn mainTls = resolve`.
+But `Red.globalVar` still resolves names with `L.resolve`. That is
+correct while there is one thread, and the lemma says so. Milestone 10
+takes the remaining step itself, in PR C4a's first commit (section 9),
+which is a trusted change:
+1. add the thread's map to `Act` (a field `tls : TlsMap`, set from the
+   caller's activation on every internal call and from the thread's map
+   on every `callIn`);
+2. change the premise of `Red.globalVar` from `L.resolve` to
+   `L.resolveIn a.tls`;
+3. start the initial thread with `Linked.mainTls`. Then, by
+   `resolveIn_main`, the sequential semantics is unchanged: a
+   regression test checks that every existing `SemTests` example still
+   holds;
+4. give each spawned thread the map its `spawn` allocated (2.3).
 
 ### 4.4 A requirement on the bit-field slice
 
@@ -1144,9 +1159,9 @@ base. Arrows show what each depends on.
 |---|---|---|---|
 | **C0** | this note | review | — |
 | **C1** | `docs/PROFILE.md` (the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire`); the C17 paragraph check of the clauses in the inputs | docs | C0 |
-| (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`), with T1–T4 | yes | — |
+| (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), with tests that each memory rule journals what it touches | yes | atomics, coordinator's approval |
-| **C4a** | `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection, histories, all load/store/RMW rules (3.2–3.5); `docs/C-SEMANTICS.md` section | yes | C3, tls |
+| **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection, histories, all load/store/RMW rules (3.2–3.5); `docs/C-SEMANTICS.md` section | yes | C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
 | **C4c** | the environment's atomic operations and races (2.6); example contracts for `pthread_create`/`join`, mutexes and `libatomic` | yes | C4a |
 | **C4d** | litmus tests and the decision procedure | no | C4b, C4c |
