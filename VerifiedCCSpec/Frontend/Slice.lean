@@ -509,8 +509,9 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
 
-/-- An expression whose value is discarded (an expression statement, a
-`for` loop's third clause, a comma's left operand) is an rvalue: the
+/-- An expression whose value is discarded (an expression statement,
+which a `for` loop's first clause also is, the loop's third clause, a
+comma's left operand) is an rvalue: the
 frontend lvalue-converts a designator there (C17 6.3.2.1p2), but its
 `WellTyped` admits one without the conversion, which `Typed` has no rule
 for (issue #28; docs/C-SEMANTICS.md, *Restrictions of the supported

@@ -2255,7 +2255,8 @@ results are in; TODO: the proof's parameter binding must know that an
 incoming `_Bool` is 0 or 1, or the entry must normalise it); an
 expression whose value is discarded and whose category after
 elaboration is not rvalue: an expression statement, a `for` loop's
-third clause or a comma's left operand without its conversion
+first clause (an expression statement before the loop in the AST) or
+third clause, or a comma's left operand, without its conversion
 (`[slice.discarded-lvalue]`, issue #28). C17 6.3.2.1p2 converts such an
 lvalue, and p3 decays an array one (the frontend always emits the
 conversion, `.lvalue` or `.arrayDecay`, so `int a[1]; a;` is in), but

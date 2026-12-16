@@ -679,8 +679,8 @@ theorem vla_nodes_rejected :
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an
-expression statement, a `for` loop's third clause, a comma's left
-operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
+expression statement, which a `for` loop's first clause also is, the
+loop's third clause, a comma's left operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
 `Typed` does not); each converted is accepted. -/
 theorem discarded_lvalue_rejected :
     (idsOf (check (withP #[.expr pLv])),
@@ -696,8 +696,9 @@ private def voidRetTrap : Program :=
     type := .mk voidQ [] false true }]
 
 -- A discarded array decays (C17 6.3.2.1p3; the frontend emits
--- `.arrayDecay`), so it is in, in each of the three discarded contexts.
-#guard ids? "int f(void) { int a[1] = {0}; a; for (;;a) break; (a, 0); return 0; }" = some []
+-- `.arrayDecay`), so it is in, in each discarded context: an expression
+-- statement, a `for` loop's first and third clauses, a comma's left operand.
+#guard ids? "int f(void) { int a[1] = {0}; a; for (a;;a) break; (a, 0); return 0; }" = some []
 
 private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
 private def opAssign (op : ArithOp) (toC fromC : ConvKind) : Expr :=
@@ -713,12 +714,12 @@ tags, such as `.cast`); a byte swap has its operand's type
 (`[slice.return-void]`). -/
 theorem compound_bswap_return_restricted :
     (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (opAssign .shl .intPromotion .assign)])),
-      idsOf (check (withP #[.expr (addAssign .usualArith .cast)])),
+      idsOf (check (withP #[.expr (addAssign .usualArith .cast), .expr (addAssign .cast .assign)])),
       idsOf (check (withP #[.expr (addAssign .assign .assign)])),
       idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] ulQ)])),
       idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] (.mk (.int .ullong) {} none))])),
       idsOf (check voidRetTrap)) =
-      ([], ["slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
   decide +kernel
 
 /- The frontend's checker accepts `void f(void) { return __builtin_trap(); }`

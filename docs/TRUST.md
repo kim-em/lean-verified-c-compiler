@@ -269,13 +269,17 @@ is that premise, and `Scoped`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
-inclusion). The converse fails and need not hold: in
-`extern int g; _Bool b = &g;` the slice sees `g` in the typed
-initializer, but the flattened initializer is the byte `1`, so `g` is
-not in `C.usedSyms`; the slice then checks a declaration that nothing
-uses, which only refuses more. The judgement admits an lvalue whose value is
+inclusion, for a unit in the slice: on a refused unit the slice's walk
+may stop at an unsupported expression before reaching its operands).
+The converse fails and need not hold: in `extern int g; _Bool b = &g;`
+the slice sees `g` in the typed initializer, but the flattened
+initializer is the byte `1`, so the lowered unit has no reference to
+`g` and `g` is not in `C.usedSyms` (C still uses `g`, and C17 6.9p5
+still asks for its definition somewhere in the program); the slice
+then checks a declaration the lowering does not reference, which only
+refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
-`for` loop's third clause, a comma's left operand), which `Typed` has
+`for` loop's first or third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
 more forms the judgement admits and `Typed` does not (a compound
 assignment's conversion kinds, a byte swap's result type, `return e;`
