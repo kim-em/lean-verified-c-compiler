@@ -2849,3 +2849,45 @@ slice does not accept volatile objects yet.
 | `me-volrmw-readconflict` | C/Step | Step.volRMW: the write is made although the read conflicts | C/SemTestsVolRMW `vol_rmw_read_conflict_no_write` | not measured |
 | `me-readconflict-write` | C/Step | Step.volRMWReadConflictUB: the write's event is made too | C/SemTestsVolRMW `vol_rmw_read_conflict_ub` | not measured |
 | `me-plug2-position` | C/VolRMW | Plug2.kid: the second replacement is not made at the position of the first | C/SemTestsVolRMW `vol_rmw_conflict_at_position` | not measured |
+
+## Milestone 4, floating compound assignment and `++`/`--` (the C semantics)
+
+`Red.fcompound`, `Red.fincDec`, `RedUB.fcompoundBack`, `fltOne` and the slice's floating nodes
+(`NodeInSlice`, `FltCompoundInSlice`; docs/C-SEMANTICS.md, *Floating
+compound assignment and `++`/`--`*). One mutation per premise, each
+killed by a definitions-only test in `VerifiedCC/C/SemTestsFltCompound.lean`.
+Run once each (`-j 8`): all 22 killed in their named tests
+(`fc-back-ub` and `fc-back-slice` after Codex round 1 on PR #172,
+`fc-bool-back` and `fc-op` after round 2, when `fc-slice-back`,
+`fc-slice-to` and `fc-back-slice` moved to tests whose other conversion
+is of the slice, and were run again). Only the named
+tests were measured, not the compiler's proofs. The premises without a
+mutation are `accessOf` (shared with the integer rules, whose mutations
+cover it) and `FltIncDecInSlice`'s parts (one mutation removes the whole
+disjunct; the frontend gives a floating `++`/`--` its operand's type and
+kind, `SemTestsFltCompoundFrontend`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fc-read` | C/Expr | Red.fcompound: the read of `l` not in the conflict check | C/SemTestsFltCompound `fcompound_read_conflict_ub` | not measured |
+| `fc-clash` | C/Expr | Red.fcompound: no check of the store against unsettled writes | C/SemTestsFltCompound `fcompound_clash_ub` | not measured |
+| `fc-back` | C/Expr | Red.fcompound: no conversion back to `l`'s type | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-tocomp` | C/Expr | Red.fcompound: no conversion to the computation type | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-value` | C/Expr | Red.fcompound: the value before the conversion back | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-kind` | C/Expr | Red.fcompound: the format not the node's kind | C/SemTestsFltCompound `fcompound_kind_mismatch` | not measured |
+| `fc-volatile` | C/Expr | Red.fcompound: a volatile `l` updated as an ordinary object | C/SemTestsFltCompound `fcompound_volatile_stuck` | not measured |
+| `fi-one64` | C/FltCompound | fltOne: the `double` `1.0` is `2.0` | C/SemTestsFltCompound `fincDec_post` | not measured |
+| `fi-one32` | C/FltCompound | fltOne: the `float` `1.0f` is `2.0f` | C/SemTestsFltCompound `fincDec_float` | not measured |
+| `fi-post` | C/Expr | Red.fincDec: postfix `++` has the new value | C/SemTestsFltCompound `fincDec_post` | not measured |
+| `fi-dir` | C/Expr | Red.fincDec: `--` adds `1.0` | C/SemTestsFltCompound `fincDec_pre_dec` | not measured |
+| `fi-clash` | C/Expr | Red.fincDec: no check of the update against unsettled writes | C/SemTestsFltCompound `fincDec_clash_ub` | not measured |
+| `fi-volatile` | C/Expr | Red.fincDec: a volatile operand updated as an ordinary object | C/SemTestsFltCompound `fcompound_volatile_stuck` | not measured |
+| `fc-slice` | C/Expr | NodeInSlice: no floating compound assignment | C/SemTestsFltCompound `fcompound_inSlice` | not measured |
+| `fi-slice` | C/Expr | NodeInSlice: no floating `++`/`--` | C/SemTestsFltCompound `fincDec_inSlice` | not measured |
+| `fc-slice-back` | C/FltCompound | FltCompoundInSlice: any conversion back | C/SemTestsFltCompound `fcompound_back_out` | not measured |
+| `fc-slice-to` | C/FltCompound | FltCompoundInSlice: any conversion to the computation type | C/SemTestsFltCompound `fcompound_tc_out` | not measured |
+| `fc-slice-op` | C/FltCompound | FltCompoundInSlice: a floating `%=` | C/SemTestsFltCompound `fcompound_rem_out` | not measured |
+| `fc-back-ub` | C/Expr | RedUB.fcompoundBack: no undefined choice of the result | C/SemTestsFltCompound `fcompound_snan_ub` | not measured |
+| `fc-back-slice` | C/Expr | RedUB.fcompoundBack: also outside the slice | C/SemTestsFltCompound `fcompound_back_out_no_ub` | not measured |
+| `fc-bool-back` | C/FltCompound | fltBack: the frontend's tag to `_Bool` | C/SemTestsFltCompound `fcompound_bool_step` | not measured |
+| `fc-op` | C/Expr | Red.fcompound: every operator adds | C/SemTestsFltCompound `fcompound_div` | not measured |

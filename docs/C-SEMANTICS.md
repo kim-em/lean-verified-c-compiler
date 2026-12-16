@@ -22,6 +22,7 @@ summarised here, not re-argued.
 |---|---|
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
@@ -30,8 +31,8 @@ summarised here, not re-argued.
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsVarargs.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsVarargsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -71,10 +72,12 @@ between `float`, `double` and the integer types of at most 64 bits), `toBool`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
 not `long double`, and no
-floating `%`, compound assignment or `++`/`--`), `cmp` on pointers,
+floating `%`), `cmp` on pointers,
 `ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
-`ptrCompoundAssign`, `incDec`, `ptrIncDec`, `member` (of an lvalue),
+`ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
+also with a floating computation type: *Floating compound assignment and
+`++`/`--`*), `member` (of an lvalue),
 and `call` (direct, through a function pointer, internal or external).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, and zero steps), `block`, `ite`,
@@ -238,7 +241,7 @@ it, 5.2.4.1 only bounds what an implementation must support).
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
 placement it may pick. A step that reveals or exposes a block and
 computes with its address in the same step (`Red.compound`, `Red.incDec`,
-`Red.ptrCompound`, `Red.ptrIncDec`: a load whose decoding exposes or
+`Red.ptrCompound`, `Red.ptrIncDec`, `Red.fcompound`: a load whose decoding exposes or
 reveals, then arithmetic; `Red.load` of a `_Bool` from a pointer's byte;
 the pointer-to-integer conversion) is undefined if fixing some
 addresses not yet revealed (`Mem.RevealMore`) leaves it with no step
@@ -966,9 +969,9 @@ no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
 with a floating result), so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
-6.5.2.2p9; `not_fltCallOut_internal`); compound assignment
-and `++`/`--` with a floating computation type have no rule, and are
-outside the slice. `#pragma STDC FENV_ACCESS` is not supported, so the
+6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and
+`++`/`--` with a floating computation type have their own section
+(*Floating compound assignment and `++`/`--`*). `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are
 outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
@@ -992,6 +995,145 @@ trusted driver, planned and not part of this one, is to pass
 undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
+
+## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
+
+`l op= r` is `l = l op (r)` with `l` evaluated once (C11 6.5.16.2p3), and
+`++l`, `--l` are `l += 1`, `l -= 1` (6.5.3.1p2; the postfix forms the
+same, with the old value as the result, 6.5.2.4p2). The frontend gives
+each compound assignment its computation type `ct`, the kind of `ct`,
+and the two conversions: `tc` of `l`'s value to `ct` and `fc` of the
+result back to `l`'s type. For the operators with a floating form
+(`+ - * /`) and a floating operand, `ct` is the common real type of the
+usual arithmetic conversions of `l`'s type and `r`'s (6.3.1.8p1), a
+floating type, and `r` is already converted to it
+(`SemTestsFltCompoundFrontend`); the shifts promote their operands
+separately (6.5.7p3), but have no floating form. When `ct` is `float` or `double`,
+the node has the floating rules, separate from the integer ones
+(`Red.compound`, `Red.incDec`) but with the same accesses:
+
+* **Compound assignment** (`Red.fcompound`): `l` is read once
+  (`Mem.Load`), converted to `ct` by `tc` (`Conv`), combined with `r` by
+  `FltArith` in `ct`'s format (any result the C view permits, *Floating
+  point*), converted back by `fc` and stored; the value is the stored
+  value (6.5.16p3). `op` is one of `+ - * /`: the others need integer
+  operands (6.5.16.2p2 with 6.5.5p2, 6.5.7p2, 6.5.10p2–6.5.12p2), and the
+  frontend rejects them (`frontend_rejected`). The format is the node's
+  kind (`arithFltOf`), not the operands' (`fcompound_kind_mismatch`).
+  The conversion of `l`'s value to `ct` is exact when the value is
+  representable in `ct`, and otherwise rounds to nearest (6.3.1.4p2):
+  `int i = 16777217; i += -16777216.0f;` computes in `float`, so `i` is
+  first rounded to `16777216.0f` and the result is `0`, not `1`
+  (`fcompound_input_rounds`). The mixed cases follow from the
+  conversions, and need no rule of their own:
+  * `d += 1.5` for a `double d` computes in `double`
+    (`fcompound_double_add`);
+  * a `float` object with a `double` right operand computes in `double`,
+    and the operand is not narrowed first:
+    `float x = 0x1p24f; x += -16777217.0;` stores `-1.0f`, where
+    narrowing `-16777217.0` to `float` first would give `+0.0f`
+    (`fcompound_no_early_narrow`);
+  * `i += 1.5` for an `int i` computes in `double` too and truncates the
+    sum back to `int` toward zero (6.3.1.4p1): from `0`, the result is
+    `1` (`fcompound_int_trunc`). If the truncated sum is out of `int`'s
+    range, or is a NaN or an infinity, the conversion back is undefined
+    (6.3.1.4p1; C11 4p2 for NaNs and infinities, which it does not
+    define), so the redex, a node of the slice, has no step:
+    `i += 3e9` and `i += INFINITY` are undefined
+    (`fcompound_int_range_ub`, `fcompound_int_inf_ub`). Ordinary C, not
+    Annex F's unspecified value (F.4; *Floating point*). Where the
+    placement of a block decides the sum, as for an `int` holding a
+    pointer's byte, the step is undefined if some placement puts it out
+    of range (`RedUB.placed`, `fcompound_placement_ub`);
+  * `f += 1.0` for a `float f` computes in `double` (the constant is a
+    `double`), widening `f` exactly and narrowing the sum by rounding to
+    nearest (6.3.1.5p1, F.3): `f += 16777217.0` from `0.0f` stores
+    `16777216.0f`, not `16777218.0f` (`fcompound_float_rounds`), and an
+    out-of-range sum becomes an infinity, not undefined (F.3, as for a
+    cast: `f += 1e300` stores `+∞`, `fcompound_float_narrow`);
+  * `f *= 2` computes in `float`, the right operand the `int` `2`
+    converted to `float` by the frontend;
+  * `x -= 1.0f` for a `long long x` computes in `float`: `x` is rounded
+    to `float` (6.3.1.4p2, `intToFlt`), and the result truncated back;
+  * `double d = 1.0; d /= 0.0;` stores and gives `+∞` (F.3; a negative
+    `d` gives `-∞`, a zero `d` a NaN; `fcompound_div`);
+  * `_Bool b = 0; b += 0.5;` converts the sum back by a comparison with 0
+    (6.3.1.2), so `b` becomes `1`, not the truncation `0`
+    (`fcompound_bool_step`). The frontend tags that conversion `assign`,
+    which for a floating value to `_Bool` means the comparison; the
+    semantics has it only as `toBool` (`Conv.fltToInt` excludes
+    `_Bool`), so the rule converts back by `fltBack`: `toBool` to
+    `_Bool`, the node's own tag otherwise.
+
+  The read of `l` takes part in the conflict check with the right
+  operand's footprint, and the store in the write check with both
+  operands', exactly as for integers (*Unsequenced accesses*;
+  `fcompound_read_conflict_ub`, `fcompound_clash_ub`).
+* **`++`/`--`** (`Red.fincDec`): on a floating `l`, `ct` is `l`'s own
+  type (the usual arithmetic conversions of a floating type and `int`,
+  6.3.1.8p1), so there is no conversion: the value read, plus or minus
+  `1.0` in `l`'s format (`fltOne`, the `int` `1` converted exactly,
+  6.3.1.4p2) by `FltArith`, is stored. A prefix operator's value is the
+  stored value, a postfix one's the value read, bit for bit
+  (`fincDec_post`, `fincDec_pre_dec`, `fincDec_float`). The arithmetic
+  is total: with `double d = DBL_MAX;`, `++d` gives and stores `DBL_MAX`,
+  and `--x` of a variable holding an infinity an infinity (F.3,
+  `fincDec_dblMax`, `fincDec_edges`); the update is undefined only
+  through the access (an indeterminate value, an unsequenced write
+  clash). A quiet NaN gives a quiet NaN; a
+  signalling NaN may give any value, a number included (F.2.1, the C
+  view's reading), while a postfix operator's value is still the
+  signalling NaN's bits (`fincDec_snan`). There is no conversion back, so
+  no result is undefined. The update is unsequenced with the operand's
+  side effects, as for integers (`fincDec_clash_ub`).
+
+The rules are relations, through `FltArith` and `FltConv`: where the
+C view permits several results (a NaN of either sign, anything for a
+signalling-NaN operand), the step may take any of them (*Floating
+point*). The choice is the implementation's, not the program's, so it
+is not angelic: if some permitted result of the operation has no
+conversion back, the compound assignment is undefined, even though a
+step takes another result (`RedUB.fcompoundBack`, used through
+`Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
+branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
+`0.0`, which converts back, or a NaN, which does not: undefined
+(`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
+the slice (`FltCompoundInSlice`), so a node outside it, whose
+conversion back has no result for any value, stays stuck
+(`fcompound_back_out_no_ub`). Where every permitted result converts
+back, as to `_Bool` (6.3.1.2: a comparison with 0, defined for NaNs and
+infinities too), `RedUB.fcompoundBack` does not apply:
+`_Bool b = 0; b += x;` with `x` a signalling NaN is undefined at most
+through a placement (`fcompound_bool_back_total`). No step is undefined
+for a reason the integer rules do not have, except the conversion back
+to an integer type other than `_Bool`.
+
+`NodeInSlice` covers a floating compound assignment when, besides the
+non-volatile lvalue with an access, `op` has a floating form, `ct` is
+`float` or `double` in the kind's format, and both conversions are
+conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
+conversion back taken as `fltBack`; `fcompound_back_out`,
+`fcompound_tc_out`); and a
+floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
+type and the kind is its format (`FltIncDecInSlice`). So such a node
+with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`).
+Outside the slice, and so stuck rather than undefined, are (each a
+refusal, not a claim about C):
+
+* a `__int128` left operand (`fcompound_int128_out`): there is no
+  conversion between `__int128` and the floating types (*Floating
+  point*);
+* a volatile left operand (`fcompound_volatile_out`), as for integers
+  (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
+  node has no step (`fcompound_volatile_stuck`);
+* `long double`, which has no values here.
+
+The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
+floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
+refused by the intake (`slice.fenv`), and the profile's dialect has the
+default environment (*Floating point*). The intake refuses floating
+types altogether for now, so no program of the theorems' domain reaches
+these rules yet.
 
 ## Expressions (`Expr.lean`)
 
@@ -1058,7 +1200,8 @@ Reads never clash with the store: a read is a value computation of an
 operand. The read that compound assignment makes of its left operand
 (6.5.16.2p3) is a value computation of that operand, unsequenced with
 the right operand's side effects, so it is added to the left operand's
-footprint for the conflict check (`Red.compound`, `Red.ptrCompound`):
+footprint for the conflict check (`Red.compound`, `Red.ptrCompound`,
+`Red.fcompound`):
 `x += (x = 3, 4)` is undefined (the comma orders the write only within
 the right operand; `compound_read_conflict_ub`). The footprints of a callee are not included: they are
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
@@ -2010,9 +2153,11 @@ never silent (`vol_add_not_silent`).
   computation type, also to an integer object (`volatile int v;
   v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a
   volatile object (`volatile double d; d += 1.0;`) is no `VolRMWRedex`
-  and has no rule, as its non-volatile form has none (`Red.compound` and
-  `Red.incDec` are integer only; `frontend_rmw_float_outside` checks
-  `VolRMWRedex` on the frontend's nodes);
+  and has no rule: `Red.fcompound` and `Red.fincDec` take only a
+  non-volatile lvalue, and their volatile forms, which would make
+  events, are not modelled (*Floating compound assignment and
+  `++`/`--`*; `frontend_rmw_float_outside` checks `VolRMWRedex` on the
+  frontend's nodes);
   the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
   or not. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
@@ -2800,8 +2945,9 @@ checked for compatibility (*Type compatibility*).
   the argument store exactly as a comma does, so the check cannot tell
   the two cases apart (`x += (x = 3, 4)` must stay undefined). These
   rules share the premise: `Red.compound`, `Red.ptrCompound`,
-  `VolRMW.compound` and `VolRMW.ptrCompound` (`VolRMW.lean` copies it),
-  and the floating compound assignment rule of PR #172. The fix, queued as one trusted
+  `Red.fcompound`, `VolRMW.compound` and `VolRMW.ptrCompound`
+  (`VolRMW.lean` copies it); the intake accepts `i += id(i++)` for
+  integers. The fix, queued as one trusted
   follow-up, is a call-settled marker on `Touch`, set by
   `Step.retInternal` and by the builtins that settle, which the read's
   check skips.
@@ -2941,6 +3087,12 @@ placement-dependent undefined behaviour, indeterminate stores, conflicts
 and the comma's order, initialisation (in list order, and of a whole
 array by `= {}`), the trace of parameter entry, and events in callbacks
 and the functions they call (the nearest pending call only);
+`VerifiedCC/C/SemTestsFltCompound.lean` covers floating compound
+assignment and `++`/`--` (*Milestone 4, floating compound assignment*):
+the mixed cases through their conversions, the undefined conversion
+back to `int`, the accesses' checks, the format of the kind, and the
+nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
+checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).

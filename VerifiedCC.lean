@@ -316,5 +316,7 @@ import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
+import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
