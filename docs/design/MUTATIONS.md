@@ -3192,3 +3192,18 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+
+## Loads against pending writes, C semantics
+
+One mutation per load rule given the check of its read against the
+unsettled writes in its designator's footprint (docs/C-SEMANTICS.md,
+*Unsequenced accesses*; `WriteClash`, C17 6.5p2), each killed by a
+definitions-only test of `VerifiedCC/C/SemTestsLoadClash.lean`. Each was
+run once and is killed in its named test. The compiler's proofs were not
+run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-load-clash` | C/Expr | Red.load: the read not checked against the designator's side effects (`a[a[0]++]` defined) | C/SemTestsLoadClash `load_clash_ub` | not measured |
+| `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
+| `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |

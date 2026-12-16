@@ -994,7 +994,9 @@ Each tagged conversion node of the frontend has one meaning:
 * `pointerToPointer`: the same value (6.3.2.3p1, p2, p7, p8), undefined
   if not aligned for the referenced type (6.3.2.3p7, *Alignment*);
 * `toVoid`: the value is discarded (6.3.2.2);
-* `lvalue`: reading the object (6.3.2.1p2), `Red.load`;
+* `lvalue`: reading the object (6.3.2.1p2), `Red.load`; undefined if a
+  side effect on it in the designator is unsettled (6.5p2, *Unsequenced
+  accesses*);
 * `arrayDecay`: a pointer to the initial element, which has the array's
   address (6.3.2.1p3). The array designator must be a live object, in
   bounds for the array's size (for an array of unknown length, one
@@ -1402,7 +1404,34 @@ object they store is undefined too (`WriteClash`: `i = i++`, and
 operand's value, hence before the store (`i = (i++, i)` and
 `i = f(i++)` are defined: `assign_after_seq_ok`, `call_return_settles`).
 Reads never clash with the store: a read is a value computation of an
-operand. The read that compound assignment makes of its left operand
+operand.
+
+The read of an lvalue conversion is checked the same way against its
+designator's footprint (`Red.load`, `Red.loadNullptr`, `VolStep.load`:
+`¬ WriteClash fp t` with `t` the read). The read is a value computation
+using the value of the object, and 6.5p1 sequences only the operand's
+value computations before the conversion's, not its side effects
+(6.5.2.4p2: the update of `++` comes after its value), so an unsettled
+write to the object read is unsequenced with the read and undefined
+(6.5p2). So `a[a[0]++]` with `a[0]` zero, which reads `a[0]`, is
+undefined; with `a[0]` one it reads `a[1]` and is defined, and so is
+`a[i++]` (`load_clash_ub`, `load_other_elem_ok`,
+`load_other_object_ok`). The condition is on the object actually read,
+which is known only once the designator is evaluated, so it is checked
+by the load rule, not statically. A settled write is sequenced before
+the designator's value, hence before the read: `a[(a[0]++, 0)]` is
+defined (`load_settled_ok`). In `(a[0]++, a[a[0]])` the increment is in
+the comma's first operand, not in the load's designator, so the load
+does not see it (`load_after_comma_ok`). Byte accesses count as for
+stores (`Touch.Same`): `((unsigned char *)&x)[x++]` with `x` zero is
+undefined (`load_byte_clash_ub`). The `nullptr_t` and volatile loads
+have the same check (`nullptr_load_clash_ub`, `vol_load_clash_ub`). A
+load with no step for this reason is undefined as any other
+(`Step.exprUB`, `RedUB.nullptrAccess`, `Step.volUB`). Tests are in
+`VerifiedCC/C/SemTestsLoadClash.lean`, with the frontend's shapes
+(`frontend_load_designator`: the increment of `a[a[0]++]`,
+`s[s[0].m++].m` and `*(p + (*p)++)` is inside the outer conversion's
+designator). The read that compound assignment makes of its left operand
 (6.5.16.2p3) is a value computation of that operand, unsequenced with
 the right operand's side effects, so it is added to the left operand's
 footprint for the conflict check (`Red.compound`, `Red.ptrCompound`,

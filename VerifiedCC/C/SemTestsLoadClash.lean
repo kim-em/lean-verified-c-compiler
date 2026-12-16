@@ -1,0 +1,255 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsSmallGaps
+import VerifiedCC.C.SemTestsVolatileFrontend
+import VerifiedCC.C.SemTestsSmallGapsFrontend
+
+/-!
+# A load against a pending write in its designator (C17 6.5p2)
+
+In `a[a[0]++]` with `a[0]` zero, the lvalue conversion reads `a[0]`,
+whose increment, in the designator, is not sequenced before that read
+(6.5p1 orders only the operands' value computations before the
+operator's; 6.5.2.4p2), so the behaviour is undefined (6.5p2). The
+load rules (`Red.load`, `Red.loadNullptr`, `VolStep.load`) ask that the
+read not clash with an unsettled write in the designator's footprint
+(`WriteClash`); one that does has no step, and is undefined
+(`Step.exprUB`, `RedUB.nullptrAccess`, `Step.volUB`). The tests:
+
+* the shapes the frontend gives: the increment of `a[a[0]++]` is inside
+  the designator of the outer lvalue conversion, and the one of
+  `(a[0]++, a[a[0]])` is not (`frontend_load_designator`);
+* each UB case: `a[a[0]++]` (`load_clash_ub`), a character read of a
+  byte of `x` while `x`'s increment is pending (`load_byte_clash_ub`),
+  a `nullptr_t` element (`nullptr_load_clash_ub`), a volatile element
+  (`vol_load_clash_ub`);
+* the defined ones: `a[a[0]++]` reading another element
+  (`load_other_elem_ok`), `a[i++]` (`load_other_object_ok`), a settled
+  increment as in `a[(a[0]++, 0)]` (`load_settled_ok`), the load of
+  `(a[0]++, a[a[0]])` after the comma (`load_after_comma_ok`), and the
+  `nullptr_t` and volatile loads with a settled footprint
+  (`nullptr_load_settled_ok`, `vol_load_settled_ok`).
+
+The bit-field load's counterpart (`Red.bfLoad`, `BFClash`) is tested with
+the bit-field rules.
+-/
+
+namespace VerifiedCC.C.SemTestsLoadClash
+
+open CFrontend CFrontend.Ast
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
+
+/-! ### Fixtures -/
+
+/-- An element of `int a[2]` (its node does not matter to the rules). -/
+def aE : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
+
+/-- `unsigned char`. -/
+def ucharTy : QualType := .mk (.int .uchar) {} none
+
+/-- The lvalue conversion of the `int` object at `p`, whose designator's
+evaluation made the accesses `fp`. -/
+def loadAt (p : Ptr) (fp : Footprint) : RExpr := .op (.conv .lvalue aE false false) intTy [.loc p fp]
+
+/-- The footprint of `a[0]++` (block 0, offset 0): its read and its
+pending update. -/
+def incA0 : Footprint := [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]
+
+/-- `a[0]` holding 2 (after `a[0]++` from 1 stored) and `a[1]` 0. -/
+def a21 : Mem := mem1 { blk0 8 4 (.object true) .unit none false with
+  contents := fun i => if i = 0 then .int 2 else .int 0 }
+
+theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map .int) m
+  | [] => .nil
+  | _ :: l => .other (fun _ _ h => by cases h) (exposeInts m l)
+
+/-- An `int` access at offset `off` of a one-block memory resolves. -/
+theorem resolveAt (blk : Block) (off : Nat) (hb : (mem1 blk).blocks 0 = some blk) (hl : blk.alive = true)
+    (ho' : blk.isObject = true) (hs : off + 4 ≤ blk.size) (hal : 4 ∣ blk.align) (ho : 4 ∣ off) :
+    (mem1 blk).Resolve (.blk 0 off) 4 4 0 off :=
+  .blk hb hl ho' hs (aligned_of _ _ _ off 4 hb hal ho)
+
+/-- The lvalue conversion of `volatile int` at offset 4 of block 0. -/
+def vLoad (fp : Footprint) : RExpr :=
+  .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false) SemTestsVolatile.intTy
+    [.loc (.blk 0 4) fp]
+
+/-- `SemTestsVolatile`'s 8-byte block holding 7 at offset 4. -/
+def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven
+
+/-! ### The frontend's shapes -/
+
+section Frontend
+open Lean Elab Tactic VerifiedCC.C.SemTestsVolatileFrontend VerifiedCC.C.SemTestsSmallGapsFrontend
+
+/-- The number of `++`/`--` nodes in `e`. -/
+partial def incs (e : Ast.Expr) : Nat :=
+  (match e.node with | .incDec .. | .ptrIncDec .. => 1 | _ => 0) +
+    ((SemTestsVolatileFrontend.operands e.node).map incs).sum
+
+/-- For an lvalue conversion: the `++`/`--` nodes in its designator, the
+evaluation whose accesses are in the footprint `Red.load` checks. -/
+def desigIncs (e : Ast.Expr) : Option Nat :=
+  match e.node with
+  | .conv .lvalue x _ _ => some (incs x)
+  | _ => none
+
+/-- The returned expression's shape: for an lvalue conversion, the
+increments in its designator; for a comma, `1000 +` those of its second
+operand's (the load after the sequence point). -/
+def retShape (ss : List Stmt) : Option Nat :=
+  ss.findSome? fun
+    | .ret (some e) => match e.node with
+      | .comma _ b => (desigIncs b).map (1000 + ·)
+      | _ => desigIncs e
+    | _ => none
+
+/-- **The frontend gives `a[a[0]++]` an lvalue conversion whose
+designator holds the increment** (so its pending write is in the
+footprint `Red.load` checks), and so for `s[s[0].m++].m` and
+`*(p + (*p)++)`; **in `(a[0]++, a[a[0]])` the load is after the comma**,
+with no increment in its designator; `a[(a[0]++, 0)]` has the
+increment in its designator, inside a comma (settled by `Red.commaL`). -/
+theorem frontend_load_designator : True := by
+  run_tac do
+    SemTestsSmallGapsFrontend.expectOk ((stmtsOf "" "int a[2]; int f(void) { return a[a[0]++]; }").map retShape) (some 1)
+    SemTestsSmallGapsFrontend.expectOk ((stmtsOf "" "struct S { int m; } s[2]; int f(void) { return s[s[0].m++].m; }").map retShape) (some 1)
+    SemTestsSmallGapsFrontend.expectOk ((stmtsOf "" "int f(int *p) { return *(p + (*p)++); }").map retShape) (some 1)
+    SemTestsSmallGapsFrontend.expectOk ((stmtsOf "" "int a[2]; int f(void) { return (a[0]++, a[a[0]]); }").map retShape) (some 1000)
+    SemTestsSmallGapsFrontend.expectOk ((stmtsOf "" "int a[2]; int f(void) { return a[(a[0]++, 0)]; }").map retShape) (some 1)
+  trivial
+
+end Frontend
+
+/-! ### Undefined -/
+
+/-- **`a[a[0]++]` with `a[0]` zero is undefined** (C17 6.5p2): the load
+of `a[0]` clashes with the pending increment in its designator, so the
+redex of the slice has no step (`Step.exprUB`). -/
+theorem load_clash_ub :
+    RedInSlice T (loadAt (.blk 0 0) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0) incA0) intObj r' m' :=
+  ⟨⟨by simp [RExpr.done], rfl, rfl⟩, by
+    rintro ⟨r', m', h⟩
+    cases h with
+    | load _ hacc hl hc =>
+      cases hacc
+      cases hl with
+      | mk hr _ _ => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+    | loadNullptr _ ht => cases ht⟩
+
+/-- **A character read of a byte of `x` with `x`'s increment pending is
+undefined** (`((unsigned char *)&x)[x++]` with `x` zero; `Touch.Same`:
+a byte access to a byte of the scalar). -/
+theorem load_byte_clash_ub :
+    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue (.mk (.var (.local "c")) ucharTy .lvalue default) false false) intTy
+      [.loc (.blk 0 0) incA0]) intObj r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | load _ hacc hl hc =>
+    cases hacc
+    cases hl with
+    | mk hr _ _ => cases hr with
+      | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+  | loadNullptr _ ht => cases ht
+
+/-- **A `nullptr_t` load clashing with a pending store is undefined**
+(`n[(_Bool)(n[0] = nullptr)]`: the store to `n[0]` is pending, the index
+is 0; `RedUB.nullptrAccess`). -/
+theorem nullptr_load_clash_ub :
+    RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false⟩]]) SemTestsSmallGaps.ptrObj := by
+  refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
+  rintro ⟨r', m', h⟩
+  cases h with
+  | loadNullptr _ _ hl hc =>
+    cases hl with
+    | mk hr _ _ => cases hr with
+      | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+  | load _ hacc => cases hacc
+
+/-- **A volatile load clashing with a pending write is undefined**
+(`v[v[0]++]` with `v[0]` one, for `volatile int v[2]`: the outer read
+of `v[1]`, at offset 4, against the pending update of offset 4 in the
+footprint; `Step.volUB`). -/
+theorem vol_load_clash_ub :
+    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false⟩]) ∧
+      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false⟩]) v7 ev r' m' := by
+  refine ⟨⟨rfl, rfl⟩, ?_⟩
+  rintro ⟨ev, r', m', h⟩
+  cases h with
+  | load _ hacc hl hc =>
+    cases hacc
+    cases hl with
+    | mk hr _ _ => cases hr with
+      | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+
+/-! ### Defined -/
+
+/-- **`a[a[0]++]` reading another element is defined**: with `a[0]`
+one, the index is 1 and the load reads `a[1]` (offset 4), which the
+increment of `a[0]` does not touch. -/
+theorem load_other_elem_ok :
+    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false⟩])) m' :=
+  ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
+    (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+      (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
+    (by simp [WriteClash, Touch.Same, incA0])⟩
+
+/-- **`a[i++]` is defined**: the increment is to `i` (block 1), the load
+of `a[0]` (block 0). -/
+theorem load_other_object_ok :
+    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩]) intObj
+      (.val (.int 0) [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩, ⟨false, 0, 0, 4, false, false⟩]) m' :=
+  ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
+    (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+      (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
+    (by simp [WriteClash, Touch.Same])⟩
+
+/-- **`a[(a[0]++, 0)]` is defined**: the comma settles the increment
+(`Red.commaL`, `Footprint.settle`), which is then sequenced before the
+index's value, hence before the load. -/
+theorem load_settled_ok :
+    ∃ m', Red ctxA (loadAt (.blk 0 0) incA0.settle) intObj
+      (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false⟩])) m' :=
+  ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
+    (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+      (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
+    (by simp [WriteClash, Touch.Same, Footprint.settle, incA0])⟩
+
+/-- **`(a[0]++, a[a[0]])` is defined**: the comma's first operand is
+evaluated alone (`Red.commaL` drops it), so the load's designator
+`a[a[0]]` has only the read of `a[0]` in its footprint, and the load of
+`a[1]` (after the increment from 0) steps. -/
+theorem load_after_comma_ok :
+    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false⟩]) intObj
+      (.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨false, 0, 4, 4, false, false⟩]) m' :=
+  ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
+    (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+      (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
+    (by simp [WriteClash, Touch.Same])⟩
+
+/-- **A `nullptr_t` load with the store settled is defined**
+(`n[((n[0] = nullptr), 0)]`). -/
+theorem nullptr_load_settled_ok :
+    Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false⟩]]) SemTestsSmallGaps.ptrObj
+      (.val (.int 0) [⟨true, 0, 0, 8, true, false⟩, ⟨false, 0, 0, 8, false, false⟩])
+      (SemTestsSmallGaps.ptrObj.commit (.blk 0 0) true) := by
+  refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl rfl (by decide)
+    (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
+  exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
+    (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0]) rfl
+
+/-- **A volatile load with the write settled is defined** (`v[(v[0]++,
+1)]`): it reads 7. -/
+theorem vol_load_settled_ok :
+    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false⟩]) v7 (.vol false 20 (.mk 32 7))
+      (.val (.int 7) [⟨true, 0, 4, 4, true, false⟩, ⟨false, 0, 4, 4, false, false⟩]) v7 :=
+  .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7)
+    (by simp [WriteClash]) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
+
+end VerifiedCC.C.SemTestsLoadClash

@@ -7318,5 +7318,28 @@ MUTATIONS += [
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
 ]
 
+# A load against an unsettled write in its designator (C17 6.5p2;
+# docs/C-SEMANTICS.md, *Unsequenced accesses*): one mutation per load rule.
+C_TESTS_LC = "VerifiedCC/C/SemTestsLoadClash.lean"
+MUTATIONS += [
+    dict(id="lc-load-clash",
+         what="Red.load: the read is not checked against side effects in the designator (a[a[0]++] is defined)",
+         file=C_EXPR,
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →\n",
+                 "      m.Load c al p b off m' v → True →\n")],
+         test=(C_TESTS_LC, "load_clash_ub")),
+    dict(id="lc-nullptr-load-clash",
+         what="Red.loadNullptr: the read is not checked against side effects in the designator",
+         file=C_EXPR,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →\n", "      True →\n")],
+         test=(C_TESTS_LC, "nullptr_load_clash_ub")),
+    dict(id="lc-vol-load-clash",
+         what="VolStep.load: the read is not checked against side effects in the designator",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →\n",
+                 "      True → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_LC, "vol_load_clash_ub")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
