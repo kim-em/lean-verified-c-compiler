@@ -446,14 +446,19 @@ corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
 fxa="$root/tests/fixtures/addr-data"
 # opt.c reads glibc's initial optind (1), directly and through p, so the
 # copy relocation must have initialized the copy (#169's eighth review),
-# then sees its own write through p (status 5).
+# then sees its own write through p (status 5). q is one past optind
+# (C17 6.5.6p8), a relocation of optind with addend 4, stepped back
+# before it is read (#169's thirteenth review).
 cat > "$out/opt.c" <<'C'
 extern int optind;
 int *p = &optind;
+int *q = &optind + 1;
 int main(void) {
   if (optind != 1) return 9;
   if (*p != 1) return 8;
+  if (*(q - 1) != 1) return 7;
   optind = 5;
+  if (*(q - 1) != 5) return 6;
   return *p;
 }
 C
@@ -606,12 +611,13 @@ pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok
 optrels() {
   LC_ALL=C readelf -rW "$1" > "$out/optrel.txt" 2>&1 \
     && awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0 }
-      d && / R_X86_64_64 .* optind@/ { a = 1 } d && / R_X86_64_COPY .* optind@/ { c = 1 }
-      END { exit !(a && c) }' "$out/optrel.txt"
+      d && / R_X86_64_64 .* optind@[^ ]* \+ 0$/ { a = 1 } d && / R_X86_64_64 .* optind@[^ ]* \+ 4$/ { b = 1 }
+      d && / R_X86_64_COPY .* optind@/ { c = 1 }
+      END { exit !(a && b && c) }' "$out/optrel.txt"
 }
 for v in optpie optpie-sysv; do
-  optrels "$out/$v" && pass "$v's .rela.dyn has optind's R_X86_64_64 and R_X86_64_COPY" \
-    || fail "$v's .rela.dyn must have optind's R_X86_64_64 and R_X86_64_COPY"
+  optrels "$out/$v" && pass "$v's .rela.dyn has optind's R_X86_64_64 (addends 0 and 4) and R_X86_64_COPY" \
+    || fail "$v's .rela.dyn must have optind's R_X86_64_64 (addends 0 and 4) and R_X86_64_COPY"
 done
 # Linked with --hash-style=gnu (#169's twelfth review), so that the
 # reader's walk is the DT_GNU_HASH one whatever ld's default style.
@@ -663,7 +669,7 @@ corrupt_from adpie adpie-relacount dyntag 0x6ffffff9 1000 \
 corrupt_from adpie adpie-relacount2 dynadd 0x6ffffff9 1 \
   && reject "PIE: DT_RELACOUNT twice" "dynamic tag 0x6ffffff9 more than once" checka "$out/adpie-relacount2"
 corrupt_from adpie adpie-shared dyntag 0x6ffffffb 1 \
-  && reject "PIE: DF_1_PIE cleared (a shared library)" "without DF_1_PIE (a shared library)" checka "$out/adpie-shared"
+  && reject "PIE: DF_1_PIE cleared (the marker missing)" "without DF_1_PIE (the marker GNU ld gives a PIE" checka "$out/adpie-shared"
 corrupt_from adpie adpie-nophdr phdrnull \
   && reject "PIE: no PT_PHDR" "first program header is not its PT_PHDR" checka "$out/adpie-nophdr"
 corrupt_from adpie adpie-phdr2 phdrswap \

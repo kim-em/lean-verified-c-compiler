@@ -1048,8 +1048,10 @@ executables*) passes the linked-image check when the reader
     `LD_AUDIT` module, whose binding hooks the loader may route PLT
     calls through. These are premises on the run's environment, not
     properties of the file: an image the reader accepts with eager
-    binding flags is still bound lazily under them (#169's twelfth
-    review). The PIE case below inherits them;
+    binding flags can be bound lazily when profiling is on, or have its
+    PLT calls routed through an audit module's hooks, so the
+    eager-relocation guarantee below assumes both are off (#169's
+    twelfth and thirteenth reviews). The PIE case below inherits them;
   - before transferring control to `e_entry`, applies every relocation
     (the reader refuses two whose fields overlap, so each byte is written
     at most once, in any order; PR 21's fifth review)
@@ -1279,7 +1281,8 @@ at its link addresses, together with the reader's PIE rules
   `VerifiedCCSpec/Correctness.lean` are unchanged: they quantify over
   the placement.
 - **Restrictions** (refused, not assumed): a static PIE (no
-  interpreter), a shared library (`ET_DYN` without `DF_1_PIE`), text
+  interpreter), an `ET_DYN` without `DF_1_PIE` (a shared library, or an
+  executable without the PIE marker GNU ld gives), text
   relocations (`DT_TEXTREL`), `DT_RELR`, a first loadable segment at a
   nonzero address, and any dynamic relocation of our pieces that is not
   a bias relocation at one of our 8-byte address words with its

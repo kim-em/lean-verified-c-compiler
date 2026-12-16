@@ -995,7 +995,8 @@ relocations are not bias relocations, `isBiasRelocIn`): each symbol is
 looked up once, not once per relocation (#169's eighth review), and
 each bucket walked once for all its names (`lookupWalk`; #169's twelfth
 review), so the walks take at most as many steps as the chains have
-entries when no two buckets share a chain. `selfObjectIn` depends only
+entries: in a PIE no two buckets share a chain entry
+(`lookupTableErrors`; #169's thirteenth review). `selfObjectIn` depends only
 on the relocation's type and symbol, and `finds` here is
 `lookupFinds syms` (the same `lookupStart`, and `lookupWalk` of the same
 bucket), so `selfObjectAt` of this map is `selfObjectIn` of the dynamic
@@ -1180,7 +1181,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
 * `DT_HASH` (`SHT_HASH`): `nbucket` (nonzero, the loader divides by it)
   and `nchain` (the dynamic symbol count), then exactly the buckets and
   chains, each entry a symbol index below `nchain`, and every chain a
-  bucket reaches ends at index 0, with no cycle (PR 21's ninth review);
+  bucket reaches ends at index 0, with no cycle (PR 21's ninth review),
+  and in a PIE no entry on two buckets' chains (#169's thirteenth review);
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
   count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
   asserts it; PR 21's eighth review), the shift below 32 (glibc 2.36 shifts
@@ -1191,7 +1193,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   count, then the filter, the buckets and the chain, a word per hashed
   symbol from `symoffset` on, none past the last dynamic symbol; a
   bucket is 0 or the index of a hashed symbol, and the last chain word
-  ends a chain (so every walk stops inside the table);
+  ends a chain (so every walk stops inside the table), and in a PIE no
+  symbol on two buckets' chains;
 * `DT_VERSYM` (`SHT_GNU_VERSYM`): one half-word per dynamic symbol, each
   version index 0, 1 or one that an entry of `DT_VERNEED` or `DT_VERDEF`
   defines (the loader indexes its version array with it, and gives an
@@ -1228,6 +1231,21 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- forever (`hashUnendedBucket`, linear: PR 21's tenth review).
     if let some b := f.hashUnendedBucket s nb nc then
       throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
+    -- In a PIE, no entry is on two buckets' chains (#169's thirteenth
+    -- review): the bias relocations' lookups walk each bucket once
+    -- (`selfObjects`), so shared chains would be walked and kept once
+    -- per bucket. GNU ld never shares them. Linear: each step marks a
+    -- new entry.
+    if f.isPie then
+      let mut seen := Array.replicate nc false
+      for b in List.range nb do
+        let mut i := f.secWord s (8 + 4 * b) 4
+        for _ in [0:nc] do
+          if i == 0 then break
+          if seen.getD i false then
+            throw (.dynamic s!"DT_HASH: entry {i} is on the chain of bucket {b} and of an earlier one (refused in a PIE)")
+          seen := seen.set! i true
+          i := f.secWord s (8 + 4 * (nb + i)) 4
   if let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH then
     unless s.size ≥ 16 do throw (.dynamic "DT_GNU_HASH: the table is shorter than its header")
     let nb := f.secWord s 0 4
@@ -1248,6 +1266,19 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
     if nc > 0 && f.secWord s (s.size - 4) 4 % 2 == 0 then
       throw (.dynamic "DT_GNU_HASH: the last chain word does not end a chain")
+    -- In a PIE, no two buckets' chains share an entry, as for
+    -- `DT_HASH` (#169's thirteenth review).
+    if f.isPie then
+      let mut seen := Array.replicate nc false
+      for b in List.range nb do
+        let mut i := f.secWord s (16 + 8 * bloom + 4 * b) 4
+        if i != 0 then
+          for _ in [0:nc] do
+            if seen.getD (i - off) false then
+              throw (.dynamic s!"DT_GNU_HASH: symbol {i} is on the chain of bucket {b} and of an earlier one (refused in a PIE)")
+            seen := seen.set! (i - off) true
+            if f.secWord s (chain + 4 * (i - off)) 4 % 2 == 1 then break
+            i := i + 1
   -- The names the `DT_NEEDED` entries give (each checked a string of the
   -- table in `dynamicErrors`).
   let needed := f.dynamic.filterMap fun (t, v) =>
@@ -1432,12 +1463,14 @@ def dynamicErrors : R Unit := do
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
-  -- `DF_1_PIE` exactly in a PIE (`ET_DYN`): an `ET_DYN` without it is a
-  -- shared library, which milestone 6's PIC slice covers.
+  -- `DF_1_PIE` exactly in a PIE (`ET_DYN`): an `ET_DYN` without it may
+  -- still run as an executable, but the marker is what tells a PIE from
+  -- a shared library (milestone 6's PIC slice), so the reader requires
+  -- it (#169's thirteenth review).
   unless flags1 &&& (0xffffffff - 1 - DF_1_PIE) == 0 do
     throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW and DF_1_PIE are supported")
   unless (flags1 &&& DF_1_PIE != 0) == f.isPie do
-    throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (a shared library) is not supported"
+    throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"
       else "DF_1_PIE in an ET_EXEC file"))
   unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
     throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")

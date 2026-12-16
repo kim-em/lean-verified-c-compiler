@@ -288,9 +288,11 @@ and `X64.Loaded` already ask both, and they stay premises.
 of these hold:
 
 * it has the psABI's interpreter, `PT_DYNAMIC`, and `DF_1_PIE` in
-  `DT_FLAGS_1`. An `ET_DYN` without `DF_1_PIE` (a shared library) or
-  without an interpreter (`-static-pie`, which relocates itself) is
-  refused;
+  `DT_FLAGS_1`. An `ET_DYN` without `DF_1_PIE` is refused: it may still
+  run as an executable, but the marker, which GNU ld gives every PIE, is
+  what tells a PIE from a shared library, so the reader requires it
+  (#169's thirteenth review). So is one without an interpreter
+  (`-static-pie`, which relocates itself);
 * eager binding, as today;
 * its first program header is its one `PT_PHDR`, matching the table as
   today, so glibc has the bias before it reads any address from a
@@ -495,7 +497,7 @@ Each implementation PR links with GCC's toolchain and runs the result:
   whatever the file holds, so the reader uses the addend, not the file's
   word), a `DT_RELACOUNT` larger than the leading relative
   run or given twice, a missing or late `PT_PHDR`, a read-only dynamic
-  section, `DF_1_PIE` cleared (a shared library), no interpreter (a
+  section, `DF_1_PIE` cleared (the marker missing), no interpreter (a
   static PIE), and a text relocation (`movabs $sym` in code). Rules 1
   and 3 cannot be reached from lean-cc's output (it emits no absolute
   code relocation, and `loadAlign` is at least the page, above any

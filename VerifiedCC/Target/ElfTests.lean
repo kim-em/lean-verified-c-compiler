@@ -1314,7 +1314,7 @@ relocation passes in a PIE, not with a symbol, and not in a non-PIE. -/
 theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF)) none
   run_tac expectEq ((pieF).isPie) true
-  run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (a shared library) is not supported"))
+  run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"))
   run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file"))
   run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
   run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
@@ -1404,6 +1404,43 @@ def pieSysv3 (words : List Nat) : Elf.File :=
     sections := (pieG).sections.map fun s => if s.name == ".hash" then { s with addr := 0x400300, offset := 0x300, size := 4 * words.length } else s
     dynamic := (pieG).dynamic.filterMap fun (t, v) =>
       if t == 0x6ffffef5 then none else if t == 4 then some (t, 0x400300) else some (t, v) }
+
+/-- `pieG` with only a `DT_GNU_HASH` table of the 32-bit `words` (the
+header, the Bloom filter's two halves, the buckets, the chain), at
+`0x400300`. -/
+def pieGnuW (words : List Nat) : Elf.File :=
+  { pieG with
+    bytes := ⟨(pad (pieG).bytes.toList 0x300 ++ words.flatMap (le 4)).toArray⟩
+    sections := (pieG).sections.map fun s => if s.name == ".gnu.hash" then { s with addr := 0x400300, offset := 0x300, size := 4 * words.length } else s
+    dynamic := (pieG).dynamic.filterMap fun (t, v) =>
+      if t == 4 then none else if t == 0x6ffffef5 then some (t, 0x400300) else some (t, v) }
+
+/-- The lookup and version tables' errors alone (`lookupTableErrors`,
+with the file's `.dynstr`). -/
+def lkErr (f : Elf.File) : Option Elf.Error :=
+  match f.sections.find? (·.name == ".dynstr") with
+  | some strs => match f.lookupTableErrors strs with | .ok () => none | .error e => some e
+  | none => some (.dynamic "no .dynstr")
+
+/-- In a PIE, no entry is on two buckets' chains (#169's thirteenth
+review): `DT_HASH` buckets 0 and 2 both reaching symbol 2, or a
+`DT_GNU_HASH` bucket starting inside another's chain, is refused; the
+same tables with disjoint chains pass, and an `ET_EXEC` file keeps
+accepting shared `DT_HASH` chains. -/
+theorem lookup_chains_disjoint : True := by
+  run_tac expectEq (lkErr (pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0])) none
+  run_tac (expectEq (lkErr (pieSysv3 [3, 3, 2, 0, 2, 0, 0, 0]))
+    (some (.dynamic "DT_HASH: entry 2 is on the chain of bucket 2 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr (pieSysv3 [3, 3, 1, 2, 0, 0, 2, 0]))
+    (some (.dynamic "DT_HASH: entry 2 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 2, 1, 1])) none
+  run_tac (expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 2, 0, 1]))
+    (some (.dynamic "DT_GNU_HASH: symbol 2 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 1, 1, 1]))
+    (some (.dynamic "DT_GNU_HASH: symbol 1 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr { pieSysv3 [3, 3, 2, 0, 2, 0, 0, 0] with
+    header := { (pieG).header with type := 2 } }) none)
+  trivial
 
 /-- `selfObjects`, which walks each bucket once for all its names
 (#169's twelfth review), agrees with `selfObjectIn` of each relocation
