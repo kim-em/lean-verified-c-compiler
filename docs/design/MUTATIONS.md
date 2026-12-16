@@ -3441,7 +3441,8 @@ initialisation steps), each killed by a test of
 `arrayLenCompat`, `promoChanges` and `Linked.WF.knrProto`
 (docs/C-SEMANTICS.md, *Type compatibility*): union members in any
 order, one to one; atomic, complex and variable length array types; and
-the refusal of old-style definitions with atomic parameters. One
+the refusal of old-style definitions with atomic parameters that the
+promotions could change. One
 mutation per change, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsCompat.lean`. Enumerated types are compared by
 their definitions since #176 (`Linked.enumRel`, `enumMatch`; the
@@ -3463,4 +3464,4 @@ compiler's proofs.
 | `tc-vla` | C/Value | arrayLenCompat: a variable or `[*]` length only with itself | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
-| `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's atomic parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |
+| `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |

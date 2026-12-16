@@ -4074,14 +4074,18 @@ target compatible underlying types are the same type. The four: First,
 array member (`hasFlexibleArray`), so `struct S { long a; char b; char
 c[]; }` and the same with `char c[1]` (whose members' types are
 compatible, 6.7.6.2p6, and whose sizes and alignments agree on this
-target) are not compatible. Second, a blanket restriction:
-`Linked.WF.knrProto` refuses every old-style definition with an atomic
-parameter that a prototype declares, whatever the prototype, so `int
-f(_Atomic int);` against `int f(x) _Atomic int x; { ... }` is refused
-though GCC 11 and Clang 15 accept it. The frontend records the atomic
-type as the parameter's incoming type, not a promoted type, and
-compilers differ on the mismatched cases: GCC 11 accepts `int f(_Atomic
-int);` against `int f(x) _Atomic short x; { ... }`, Clang 15 refuses it.
+target) are not compatible. Second, `Linked.WF.knrProto` refuses every
+old-style definition that a prototype declares with an atomic parameter
+the promotions could change (`promoChanges`: `_Atomic` of an integer
+type of rank below `int`, of `float` or of an enumerated type), whatever
+the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
+short x; { ... }` is refused. The frontend records the atomic type as
+the parameter's incoming type, not a promoted type, and compilers differ
+on these: GCC 11 accepts `int f(_Atomic int);` against `int f(x) _Atomic
+short x; { ... }`, Clang 15 refuses it. Other atomic parameters
+(`_Atomic int`, `_Atomic(int *)`) promote to themselves, so their
+recorded types are compared as they are, and GCC 11 and Clang 15 accept
+the matching declarations.
 DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
@@ -5350,7 +5354,8 @@ checks the computation types and conversions the frontend gives them.
 `VerifiedCC/C/SemTestsCompat.lean` covers type compatibility across
 units (*Type compatibility*): union members in any order and one to
 one, atomic, complex and variable length array types, and the refusal
-of old-style definitions with atomic parameters, each beside an
+of old-style definitions with atomic parameters that the promotions
+could change, each beside an
 incompatible case (enumerated types: `SemTestsSmallGaps.lean`,
 `enum_match` and `enumRel_units`); tests/lean/DriverTests
 `link_compat_c17` links the same cases from C source, and

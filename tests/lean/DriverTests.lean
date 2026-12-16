@@ -1821,8 +1821,9 @@ so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
 def compatBfs (ws : List Nat) (rest : String) : String :=
   "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
 /-- A prototype with an atomic parameter, and a K&R definition with the
-same parameter in the unit of `knrAtomic2`: refused (`knrProto`), as
-the recorded incoming type is the atomic type, not the promoted one. -/
+same parameter in the unit of `knrAtomic2`: refused (`knrProto`) when
+the promotions could change the type (`_Atomic short`), as the recorded
+incoming type is the atomic type, not the promoted one. -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Anonymous structures of one immediate layout, told apart one level
@@ -1883,7 +1884,8 @@ type (also of a structure a member points to), a bit-field's width, a
 constant's value or name, or an array's constant length makes them not
 link. Unnamed bit-fields correspond one to one (widths `3, 3, 4` link
 with `4, 3, 3`, not with `3, 4, 4`), and an old-style definition with an
-atomic parameter does not link with a prototype (`Linked.WF.knrProto`). -/
+`_Atomic short` parameter does not link with a prototype
+(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does. -/
 theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatEnum1, "enum e { C = 1, A = 0 }; enum e *get(void) { return 0; }"]) (some (false, false))
   -- A GNU forward declaration `enum e;` matches a complete `enum e` of its
@@ -1930,11 +1932,15 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (false, false))
-  -- No prototype in the defining unit: the types are compatible
-  -- (`_Atomic int` promotes to itself, as GCC has it), so only the
-  -- atomic guard of `knrProto` refuses.
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic int x; { return x; }"]) (some (false, false))
+  -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
+  -- as recorded, they link.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic int x; { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(_Atomic(int *)); int main(void) { return f(0); }",
+    "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
+  -- No prototype in the defining unit: the types are compatible, so only
+  -- the atomic guard of `knrProto` refuses.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   -- Unnamed bit-fields of two enumerated types, in anonymous structures
   -- declared in another order: told apart by their tags (`scalarKey`),
   -- so `C.Linked.WF` holds (`wfCore`); the driver's guard on enumerated
@@ -1956,10 +1962,21 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "int"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "long"]) (some (false, false))
   -- `_Atomic struct S` formed before `struct S` is complete in one unit,
-  -- after in the other: the recorded size and alignment of the atomic
-  -- type differ, and take no part (6.2.5p27).
+  -- after in the other: the recorded alignments of the atomic type differ
+  -- (the frontend fills in the size once `S` is complete), and take no
+  -- part (6.2.5p27).
   run_tac expectEq (wfLinks? ["struct S; _Atomic struct S *get(void); struct S { int a, b; }; int main(void) { return get() != 0; }",
     "struct S { int a, b; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
+  -- `struct S` never completed in one unit: the recorded sizes differ too.
+  run_tac expectEq (wfLinks? ["struct S; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
+  -- An anonymous atomic structure, reordered, at another index (an
+  -- unrelated `struct z` first): keyed by the structure it holds
+  -- (`heldComp`), so `C.Linked.WF` holds; the atomic-member guard refuses.
+  run_tac expectEq (wfLinks? ["union u { _Atomic struct { int x; }; int q; }; union u *get(void); int main(void) { return get() != 0; }",
+    "struct z { long w; }; union u { int q; _Atomic struct { int x; }; }; union u *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["union u { _Atomic struct { int x; }; int q; }; union u *get(void); int main(void) { return get() != 0; }",
+    "struct z { long w; }; union u { int q; _Atomic struct { long x; }; }; union u *get(void) { return 0; }"]) (some (false, false))
   -- The member-type guard refuses an atomic or complex member of a
   -- structure that an unused declaration reaches, its symbol contributed by
   -- another unit; the types themselves link.

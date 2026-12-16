@@ -194,24 +194,37 @@ theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp :
 def qualKey : QualType → String
   | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
 
+/-- The key of a type that is not a structure or union: the type, but of
+an enumerated type its tag, which compatible ones share, or for one
+without a tag its constants, which compatible ones share too (the
+tables' indices being the units' own), and of an atomic type its
+non-atomic type (the recorded size and alignment take no part in
+compatibility). -/
+def scalarTyKey (es : Array EnumInfo) : CType → String
+  | .enum i => "enum " ++ (match es[i]? with
+    | some { tag := some t, .. } => t
+    | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
+    | none => "")
+  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es b
+  | t => reprStr t
+
+/-- The entry an unnamed member of structure or union type holds, and
+whether it is atomic (`_Atomic struct { ... };`). -/
+def heldComp : CType → Option (Bool × Nat)
+  | .composite j => some (false, j)
+  | .atomic (.composite j) _ _ => some (true, j)
+  | _ => none
+
 /-- The layout key of an unnamed member that is not a structure or
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
 layout, which `C.memberMatch` compares, its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
-compatible; of an enumerated type, its tag, which compatible ones share,
-or for one without a tag its constants, which compatible ones share too,
-the tables' indices being the units' own). It starts with `#`. -/
+compatible; `scalarTyKey`). It starts with `#`. -/
 def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  let kind := match m.type.ty with
-    | .enum i => "enum " ++ (match es[i]? with
-      | some { tag := some t, .. } => t
-      | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
-      | none => "")
-    | t => reprStr t
-  s!"#{m.offset}:{m.align}:{bf}:{kind}:{qualKey m.type}"
+  s!"#{m.offset}:{m.align}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size, alignment and packing, and the member's offset, alignment and
@@ -224,9 +237,10 @@ so far kept (`memo`, so that each entry's is built once): the key of
 each member, in order for a structure and sorted for a union (whose
 members correspond in any order); a named member's key is its name, an
 unnamed bit-field's its `scalarKey`, and an unnamed structure or union's
-its `shapeKey` and, in braces, its own canonical key. Unnamed members
+its `shapeKey` and, in braces, its own canonical key (`@`-prefixed if
+atomic). Unnamed members
 are held by value, so no entry is its own unnamed member, and the
-table's size is depth enough. A name has no comma, brace, `#` nor `%`. -/
+table's size is depth enough. A name has no comma, brace, `@`, `#` nor `%`. -/
 def canonKey (cs : Array Composite) (es : Array EnumInfo) :
     Nat → Nat → StateM (Std.TreeMap Nat String compare) String
   | 0, _ => pure ""
@@ -237,12 +251,13 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
       match cs[i]? with
       | none => pure ""
       | some c =>
-        let ks ← c.members.toList.mapM fun m => match m.name, m.type.ty with
+        let ks ← c.members.toList.mapM fun m => match m.name, heldComp m.type.ty with
           | some n, _ => pure n
-          | none, .composite j => do
+          | none, some (isAt, j) => do
             let k ← canonKey cs es depth j
-            pure ((match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ k ++ "}")
-          | none, _ => pure (scalarKey es m)
+            pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
+              "{" ++ k ++ "}")
+          | none, none => pure (scalarKey es m)
         let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
         modify (·.insert i k)
         pure k
@@ -283,10 +298,11 @@ keys then record every member down to the bit-fields (of an enumerated
 type, its tag only), and two with one key are alike, short of two
 enumerated types of one tag (declared in different scopes). -/
 def unnamedKey (K : UnitKeys) (m : Member) : String :=
-  match m.type.ty with
-  | .composite j =>
-    (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ K.tab.get.getD j "" ++ "}"
-  | _ => scalarKey K.es m
+  match heldComp m.type.ty with
+  | some (isAt, j) =>
+    (if isAt then "@" else "") ++ (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++
+      K.tab.get.getD j "" ++ "}"
+  | none => scalarKey K.es m
 
 /-- The key a member of a union is sorted by: its name, or for an
 unnamed one, its `unnamedKey`, the unnamed first. Members that can
@@ -541,14 +557,15 @@ theorem compatBWith_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} 
 /-- `C.Linked.CompatBy`, checked (soundly): with the unnamed members of
 unions paired in order, which costs nothing for unions declared alike;
 failing that, and only if some union has unnamed members to pair
-otherwise, with them paired by key (`memberPairs`), pruned, for unions
-whose anonymous members are reordered. -/
+otherwise (the two candidates differ as sets of pairs, not merely in the
+order they were found), with them paired by key (`memberPairs`), pruned,
+for unions whose anonymous members are reordered. -/
 def compatB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat))
     (P : (Nat → Nat → Bool) → Bool) : Bool :=
   let K₁ := unitKeys KC L u₁
   let K₂ := unitKeys KC L u₂
   compatBWith L u₁ u₂ K₁ K₂ false init P ||
-    (candidate K₁ K₂ true init != candidate K₁ K₂ false init &&
+    ((candSet (candidate K₁ K₂ true init)).toList != (candSet (candidate K₁ K₂ false init)).toList &&
       compatBWith L u₁ u₂ K₁ K₂ true init P)
 
 theorem compatB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)}
@@ -651,7 +668,7 @@ def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
       (!d'.2.type.variadic &&
         compatB KC L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
           (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) &&
-        d.2.2.params.all (fun p => !p.incoming.ty.isAtomic))) &&
+        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
   (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
   (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
@@ -685,7 +702,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
       d'.2.type.prototyped = true →
         d'.2.type.variadic = false ∧
           L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
-          d.2.2.params.all (fun p => !p.incoming.ty.isAtomic) = true) ∧
+          d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧

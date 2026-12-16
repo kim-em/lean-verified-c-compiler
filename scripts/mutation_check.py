@@ -8506,9 +8506,9 @@ MUTATIONS += [
                  "  | .pointer a, .pointer b => qtCompatIn R E a b")],
          test=(C_TESTS_COMPAT, "compat_complex")),
     dict(id="tc-knr-atomic",
-         what="Linked.WF.knrProto: an old-style definition's atomic parameter not refused",
+         what="Linked.WF.knrProto: an old-style definition's _Atomic short parameter not refused",
          file=C_PROG,
-         hunks=[("        d.2.2.params.all (fun p => !p.incoming.ty.isAtomic) = true\n", "        True\n")],
+         hunks=[("        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true\n", "        True\n")],
          test=(C_TESTS_COMPAT, "knr_atomic_unlinkable")),
 ]
 

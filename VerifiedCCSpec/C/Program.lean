@@ -365,20 +365,23 @@ structure Linked.WF (L : Linked) : Prop where
   any call is made through the prototype. An old-style definition is a
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
-  parameters, so `int f(int);` does not agree with it. A blanket
-  restriction: no parameter of such a definition is atomic, whatever
-  the prototype, so `int f(_Atomic int);` against `int f(x) _Atomic int
-  x; ...` is refused too, though GCC and Clang accept it. The frontend
-  records the atomic type itself as the incoming type, not a promoted
-  type, and compilers differ on these (GCC 11 accepts `int f(_Atomic
-  int);` against `int f(x) _Atomic short x; ...`, Clang 15 does not);
-  the frontend's profile has no atomics. -/
+  parameters, so `int f(int);` does not agree with it. A restriction: no
+  parameter of such a definition has an atomic type that the promotions
+  could change (`promoChanges`: of an integer type of rank below `int`,
+  `float` or an enumerated type), whatever the prototype, so `int
+  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
+  The frontend records the atomic type itself as the incoming type, not
+  a promoted type, and compilers differ on these (GCC 11 accepts `int
+  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
+  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
+  promote to themselves and are compared as recorded. The frontend's
+  profile has no atomics. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧
         L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
-        d.2.2.params.all (fun p => !p.incoming.ty.isAtomic) = true
+        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/

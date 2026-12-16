@@ -31,8 +31,8 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
   type too; not `int (*)[2]` with `int (*)[3]`, nor `long (*)[*]` with
   `int (*)[3]`);
 * complex types: `compat_complex`;
-* a refusal: an old-style definition with an atomic parameter does not
-  link with a prototype, though the types are compatible
+* a refusal: an old-style definition with an `_Atomic short` parameter
+  does not link with a prototype, though the types are compatible
   (`knr_atomic_unlinkable`, `Linked.WF.knrProto`);
 * the same cases within one unit (`tyCompat`): `compat_same_unit`.
 -/
@@ -289,16 +289,16 @@ theorem compat_complex (L : Linked) (u₁ u₂ : Nat) :
 
 /-! ### Old-style definitions with an atomic parameter -/
 
-def atomicIntQ : QualType := .mk atomicInt {} none
+def atomicShortQ : QualType := .mk (.atomic (.int .short) 2 2) {} none
 
-/-- `int f(_Atomic int);` -/
+/-- `int f(_Atomic short);` -/
 def protoA : FunctionDecl :=
-  { SemTests.fd "f" .external .none none with type := .mk intTy [atomicIntQ] false true }
+  { SemTests.fd "f" .external .none none with type := .mk intTy [atomicShortQ] false true }
 
-/-- `int f(x) _Atomic int x; { return; }`, its incoming type recorded as
-`_Atomic int`. -/
+/-- `int f(x) _Atomic short x; { return; }`, its incoming type recorded
+as `_Atomic short`. -/
 def knrBodyA : FunctionBody :=
-  { params := #[⟨{ name := "x", type := atomicIntQ, align := 4, loc := default }, atomicIntQ, false⟩],
+  { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false⟩],
     locals := #[], body := .ret none, knr := true }
 
 def knrA : FunctionDecl :=
@@ -309,16 +309,17 @@ def LKA : Linked :=
 
 /-- The prototype's parameter type and the recorded incoming type are
 compatible, yet the units do not link: `knrProto` refuses an atomic
-incoming type, which is not the promoted type of an argument. -/
+incoming type that the promotions could change (`_Atomic short`), which
+is then not the promoted type of an argument. -/
 theorem knr_atomic_unlinkable :
-    paramsCompatIn (fun _ _ => false) (fun _ _ => false) [atomicIntQ] [atomicIntQ] = true ∧ ¬ LKA.WF := by
+    paramsCompatIn (fun _ _ => false) (fun _ _ => false) [atomicShortQ] [atomicShortQ] = true ∧ ¬ LKA.WF := by
   refine ⟨by decide, fun hwf => ?_⟩
   have hdef : LKA.funDefs ⟨none, "f"⟩ = [(1, knrA, knrBodyA)] := rfl
   have hdecl : LKA.funDecls ⟨none, "f"⟩ = [(0, protoA), (1, knrA)] := rfl
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _)
     (.inl rfl) (0, protoA) (by rw [hdecl]; simp) rfl
   have h := this.2.2
-  simp [knrBodyA, atomicIntQ, atomicInt, CType.isAtomic] at h
+  simp [knrBodyA, atomicShortQ, CType.isAtomic, promoChanges] at h
   exact absurd h (by decide)
 
 /-! ### Within one unit (`tyCompat`) -/
