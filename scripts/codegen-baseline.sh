@@ -18,8 +18,10 @@
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
 # size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the
-# `compileUnit` pass of `--time-report` (the compiler proper, without the
-# frontend and the assembler) and of the whole invocation's wall time on
+# `compileUnit` pass of `--time-report` (the verified pipeline and the
+# rendering of its assembly text, which Driver/CUnit.lean's `emitText`
+# does inside the timed interval; without the frontend and the
+# assembler) and of the whole invocation's wall time on
 # a monotonic clock.
 #
 # Output (TSV, one row per file, sorted by name): file, status, text
@@ -87,8 +89,9 @@ export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's 
 
 # The corpus.
 list="$work/list"
-(cd "$corpus" && find tests -name '*.c' -not -path 'tests/out/*' -not -path 'tests/intake/reject/*' \
-  -not -path 'tests/build-systems/*' | sort) > "$list"
+# The excluded trees are pruned at their roots: find never enters them.
+(cd "$corpus" && find tests \( -path tests/out -o -path tests/intake/reject -o -path tests/build-systems \) -prune \
+  -o -name '*.c' -print | sort) > "$list"
 s=1
 while [ "$s" -le "$seeds" ]; do
   python3 -I "$root/tests/difftest/gen_slice.py" --seed "$s" > "$work/gen/slice-$s.c"
@@ -120,10 +123,14 @@ if len(b) < 64 or b[:4] != b"\x7fELF":
     sys.exit("the object is not an ELF file")
 if b[4] != 2 or b[5] not in (1, 2):
     sys.exit("the object is not ELF64")
+if b[6] != 1:
+    sys.exit("the object's ELF identification version is not EV_CURRENT")
 o = "little" if b[5] == 1 else "big"
 u = lambda at, n: int.from_bytes(b[at:at + n], o)
 if u(16, 2) != 1:
     sys.exit("the object is not ELF relocatable (ET_REL)")
+if u(20, 4) != 1:
+    sys.exit("the object's ELF version is not EV_CURRENT")
 shoff, shentsize, shnum, shstrndx = u(40, 8), u(58, 2), u(60, 2), u(62, 2)
 if shentsize != 64 or shnum == 0 or shstrndx >= shnum or shoff + shnum * 64 > len(b):
     sys.exit("the object's section table is missing or extends past its end")
@@ -200,7 +207,9 @@ while IFS= read -r f; do
     fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
-      if [ "$rc" -eq 1 ] && ! grep -q '\[cpp\.include-not-found\]' "$work/err" \
+      # A missing include is an error identified as such (the line's last
+      # bracket), not a warning's text that mentions it.
+      if [ "$rc" -eq 1 ] && ! grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err" \
          && grep -Eq '^lean-cc: .*(: outside the slice \(|: rejected by lean-c-frontend|outside the verified subset|: violates a constraint \(C17 )' <<< "$last"; then
         this=rejected
       else

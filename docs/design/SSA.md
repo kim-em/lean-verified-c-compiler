@@ -143,8 +143,16 @@ of the program's paths, independently of how a checker computes it
 `Ssa.check f : Bool` decides it, with `Ssa.check_sound : Ssa.check f =
 true → Cfg.Ssa f` *(to prove)*. It computes dominator sets by the
 iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
-⋂ Dom(p)` over the predecessors `p`; Cooper and Torczon, *Engineering a
-Compiler*, chapter 9; Appel, chapter 19), starting from the set of all
+⋂ Dom(p)` over the **reachable** predecessors `p`; Cooper and Torczon, *Engineering a
+Compiler*, chapter 9; Appel, chapter 19), on the subgraph reachable
+from the entry (computed first; an unreachable block is dominated by
+everything and its uses are not checked, since no path reaches them).
+An unreachable predecessor must not take part: with `entry → live` and
+`dead → live`, `dead` unreachable (C17 allows it: a label reached only
+by a `goto` in dead code), the equations over all predecessors give
+`Dom(live) = {live}` and would refuse a definition in `entry` used in
+`live`, though it dominates that use on every path; `SsaTests` has this
+case. The iteration starts from the set of all
 labels and shrinking, so it terminates on lattice height (PLAN.md, *No
 fuel*) at the **greatest** solution of the equations. Soundness needs
 only that the result satisfies `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b}
@@ -291,8 +299,12 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
 * **C3 (parameters).** The output parameters of `l` are, in order, one
   version of each original parameter `x` of `l` and one new parameter
   per `x` in a set `φ l` disjoint from the original parameters, all
-  distinct; `envIn l x` is the version for an original parameter `x`
-  and the new parameter for `x ∈ φ l`.
+  distinct, **each new parameter for `x` a version of `x`** (as the
+  original parameters' are of theirs: a certificate that named the new
+  parameter for `x` with a version `y₁` of another temporary `y` would
+  let a later `y₁ := 2` overwrite `x`'s value, and C5's rewriting would
+  still accept it); `envIn l x` is the version for an original
+  parameter `x` and the new parameter for `x ∈ φ l`.
 * **C4 (edges).** An edge from `l` to `c` passes first the input edge's
   arguments rewritten from `envOut l` (one per original parameter of
   `c`, in order), then, for each new parameter of `c` for `x`, the
@@ -707,18 +719,30 @@ structure Rule where
   /-- Side conditions on the holes' bindings, decidable (an immediate
   fits 32 bits, a scale is 1, 2, 4 or 8, a constant is a power of two). -/
   side : Binding → Bool
-  /-- The `Mx` code, over the holes' operands, a destination (`none`
-  for an effect-only rule) and scratch registers from `k`. -/
-  code : Binding → Option Mx.VReg → Nat → List Mx.Instr × Nat
+  /-- The `Mx` code, over the holes' operands and scratch registers from
+  `k`, with the result: an expression rule's result operand (`Res.opnd`),
+  an instruction rule's write to its destination (`Res.dest d`, given),
+  or none (`Res.none`, an effect-only rule). -/
+  code : Binding → Dest → Nat → List Mx.Instr × Res × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
 ```
 
-A rule's pattern decides whether it has a result: an expression pattern
-and a value-producing instruction pattern (`set`, `load`, `ptrAdd`, ...)
-get a destination (`some d`); an **effect-only** pattern (`store`,
-`init`, which write memory and no register) gets `none`, and its code
-writes scratch registers only. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
+A rule's pattern decides what it produces. An **expression** rule
+returns its result as an `Mx` operand, as `Select.selExpr` does today,
+with no destination imposed: a constant as an immediate (no code), a
+temporary as its own register (no code), a narrowing conversion as its
+unchanged operand, a computed value in a scratch register; the
+consumer (a parent rule, or the instruction rule that stores it)
+decides whether it needs a register and materialises it only then
+(`toReg`), so a parent that accepts an immediate gets one without a
+move. A value-producing **instruction** rule (`set`, `load`, `ptrAdd`,
+...) is given its destination (`Dest.reg d`) and writes it. An
+**effect-only** rule (`store`, `init`, which write memory and no
+register) has `Dest.none`, and its code writes scratch registers
+only. Below, "the destination" is an instruction rule's `d`, and for an
+expression rule the result operand's register when it is a scratch
+register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
 own), `?c : const` (a constant, bound to its bit pattern) and `?x :
 temp`. `RuleSound` says: for every binding the pattern matches, that
@@ -741,7 +765,8 @@ establishes this by tiling the holes first and threading `k` past
 them, so a `ptrDiff` operand held in scratch cannot be overwritten
 before it is read again), running `code` from scratch index `k`
 **refines** the matched expression or instruction: if the flat `Cfg` evaluation is
-defined, the code gives the destination its value (an effect-only rule:
+defined, the result operand evaluates to the value (an instruction
+rule: the code gives the destination its value; an effect-only rule:
 performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
 6.5p5), the code may do anything that stays in the rule's write and
@@ -838,10 +863,17 @@ Fixed.covers s` (each has a case in the fixed lowering), and `Sigs.all
 = Sigs.table ++ Sigs.fixed`, so the two theorems together cover every
 IR operation at every type, PLAN.md's scope. A missing rule or case
 fails the build
-(PLAN.md, *Coverage*). Selection's totality does not rest on the
-check: the tiler falls back to the baseline tile by exhaustive matching,
-as today, and `coverage` is the statement that the rule table agrees
-with it.
+(PLAN.md, *Coverage*). The tiler has no separate fallback: its
+baseline case is a function `Rules.baselineFor : Sig → Rule` defined
+by exhaustive matching on the signature, **returning rules of the table**
+(`baselineFor_mem : baselineFor s ∈ Rules.baseline`, and `(baselineFor
+s).pat.covers s` with no side condition, proved by cases), and the
+tiler runs the chosen rule's `code`. So every tile the tiler emits is
+a rule's code with that rule's proof, `coverage` follows from
+`baselineFor`'s two lemmas (it is kept as the build-time check over
+the table that PLAN.md names), and there is no second, unchecked
+lowering that could bypass a proved rule or emit a different
+sequence. Selection's totality rests on `baselineFor` being total.
 
 ### 6.3 Tiling, termination and composition
 

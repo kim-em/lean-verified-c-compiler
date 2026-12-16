@@ -578,6 +578,7 @@ stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
 stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
+stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub cppfail 'echo "x.c: error: the external preprocessor exited with status 139 [cpp.failed]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ice 'echo "x.c:1:1: error: unexpected elaborator state [internal.elab]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub checker 'echo "lean-cc: x.c: the frontend'"'"'s checker rejects the elaborated program (bad); this is a bug in lean-c-frontend" >&2; exit 1'
@@ -629,6 +630,15 @@ for k in range(shnum):
 open(sys.argv[2], "wb").write(b)
 PY
   stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # evnone: tiny.o with both ELF version fields EV_NONE.
+  python3 -I - "$cb/tiny.o" "$cb/evnone.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[6] = 0
+b[20:24] = bytes(4)
+open(sys.argv[2], "wb").write(b)
+PY
+  stub evnone "cp '$cb/evnone.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   # usetmp: accepts only if it can create a file in its TMPDIR (the
   # compiler runs in its source's directory, not the caller's).
   stub usetmp "mktemp \"\$TMPDIR/u.XXXXXX\" > /dev/null || exit 3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -647,26 +657,29 @@ PY
     esac
     stub $k "cp '$cb/tiny.o' \"\$o\"; echo '$rep' > \"\$r\""
   done
+  # An unreadable directory inside an excluded tree: find must not enter it.
+  mkdir -p "$fx/tests/out/locked"; chmod 000 "$fx/tests/out/locked"
   rc=0; cbrun ok --seeds 1 --reps 2 --out "$cb/ok.tsv" 2> "$cb/ok.err" || rc=$?
+  chmod 755 "$fx/tests/out/locked"
   want=$(printf '%s\n' gen/ctl-1.c gen/slice-1.c tests/a.c tests/sub/b.c)
   rowsok=$(sed -n 2p "$cb/ok.tsv" | cut -f2-4)
   if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/ok.tsv" | cut -f1)" = "$want" ] \
      && [ "$rowsok" = "$(printf 'ok\t1\t3000000001')" ] \
      && [ "$(tail -n 1 "$cb/ok.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t12000000004')" ]; then
-    pass "codegen-baseline: the corpus (exclusions, both generator variants), the median of two readings, totals above 2^31"
+    pass "codegen-baseline: the corpus (exclusions pruned, both generator variants), the median of two readings, totals above 2^31"
   else fail "codegen-baseline with an accepting stub (rc=$rc): $(cut -f1,2,4 "$cb/ok.tsv" | tr '\n' ' ')"; fi
   printf 'previous line\n' > "$cb/append.tsv"
   rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky nopass badjson boolns panic0 pasteof"
+  fstubs="flaky nopass badjson boolns panic0 pasteof evnone"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal forcon; do
+for k in reject refusal forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \

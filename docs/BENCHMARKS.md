@@ -378,7 +378,11 @@ systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each, and writes one row per file: its status,
 the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
-(`--time-report`) and of the whole invocation's wall time on a monotonic
+(`--time-report`: the verified pipeline from the elaborated program to
+the emitted object **including the rendering of its assembly text**,
+which `CUnit.emitText` does inside the timed interval, so a pass that
+changes code size changes rendering time too; the frontend and the
+external assembler are outside it) and of the whole invocation's wall time on a monotonic
 clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice*, *rejected by lean-c-frontend*, a
@@ -412,8 +416,15 @@ run):
 | generated, seeds 1 to 50, two feature sets | 100 | 8 869 999 | 8.14 s |
 | total | 182 | 9 209 351 | 8.45 s |
 
-Every PR of the series reruns the script and records the change against
-this table in its description.
+Every PR of the series records its change **on the same inputs**: it
+runs the script with `--corpus` pointing at a checkout of this table's
+commit (`8460710b`), whose sources and generator are the table's, with
+the PR's compiler (`--cc`), and compares file by file; the corpus
+itself moves with every PR that adds tests (`tests/fixtures/addr-data`,
+say, came after the table), so comparing a later checkout's totals with
+this table would attribute new or changed test files to the compiler.
+Changes in the corpus or in which files are accepted are reported
+separately, as rows that appear, disappear or change status.
 
 ## CoreMark and its run rules
 
