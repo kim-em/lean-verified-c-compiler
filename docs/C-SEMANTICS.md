@@ -2603,12 +2603,15 @@ Not covered, stuck:
   `return` in `vlaExit`, whose rule (`Step.vlaExitS`) puts the arrays on
   a block frame before the value is evaluated, so the jump, leaving
   that frame (`gotoLeave`, `breakOut`, `continueAt`), frees them though
-  it stays in their scope, and the next `vlaExit` has no step (its
-  arrays are dead). GCC returns `a[0]`.
-  Keeping the pending return's cleanup apart from the scopes jumps
-  leave needs a frame of its own, a queued follow-up (a dedicated `Cont`
-  frame for a `return`'s VLA cleanup). The intake refuses the program
-  (tests/lean/IntakeTests.lean: it is `slice.vla`);
+  it stays in their scope: a later access to them is then undefined
+  here (`.wrong`, a read of a dead object), and the next `vlaExit` has
+  no step (its arrays are dead). GCC returns `a[0]`. This is spurious
+  undefined behaviour of the source semantics. Keeping the pending
+  return's cleanup apart from the scopes jumps leave needs a frame of
+  its own, a queued follow-up (a dedicated `Cont` frame for a
+  `return`'s VLA cleanup). The intake refuses these programs
+  (tests/lean/IntakeTests.lean: the `goto` and `break` forms are
+  `slice.vla`), so no program it accepts reaches it;
 * `__builtin_alloca_with_align`, like any embedder builtin other than
   `__builtin_alloca`;
 
@@ -3284,8 +3287,10 @@ activation has none.
   compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
   not undefined) even if its result is discarded, as enumerated objects
   have no rules yet (*Small constructs*).
-  A pointer type whose type name has a runtime bound (`va_arg(ap, int
-  (*)[n])`): the frontend elaborates the type name's evaluation of `n`
+  A pointer type whose type name has a runtime bound (`typedef int
+  (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks a type name to which
+  `*` appends to give a pointer type, 7.16.1.1p2; or the frontend's
+  `__builtin_va_arg(ap, int (*)[n])`): the frontend elaborates the type name's evaluation of `n`
   as the left operand of a comma, a synthesised statement expression,
   which the source semantics runs (*Compound literals and statement
   expressions*, *Variable length arrays and `alloca`*) before `va_arg`'s
@@ -3425,8 +3430,8 @@ undefined or indeterminate, as GCC does on x86-64):
   length of the argument's type evaluated in the caller (`snapLens`,
   `CallStep.internalVa`; `vla_snap_lens`), so `&a` for `int a[m]` with
   `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. A length
-  whose bound neither side knows (`[*]`, or one behind an atomic or
-  function type, which `snapLens` does not enter) agrees with any. The six cases:
+  whose bound neither side knows (`[*]`, or one in a function parameter
+  type, which neither `snapLens` nor `VaShape` enters) agrees with any. The six cases:
   * enumerated types, compared only with enumerated types
     (`VerifiedCCSpec/C/Value.lean:210`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their

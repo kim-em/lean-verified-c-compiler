@@ -910,21 +910,25 @@ theorem vm_ptr_diff_value :
     (fun _ _ ha hb => by cases ha; cases hb; trivial)
 
 /-- C17 6.5.6p10's example, composed on `int a[4][n]` with `n = 3`
-(block 0, rows of 12 bytes): `p = a; p += 1;` advances `p` one row
-(`vmPtrAdd`), `(*p)[2] = 99;` stores 99 at `a[1][2]` (offset 20), and
+(block 0, rows of 12 bytes), on operands of `p`'s type `int (*)[n]`
+(`rowPE`), with the element size evaluated (12) and the store's
+address computed from `p`'s new value (12, plus 2 `int`s): `p = a; p +=
+1;` advances `p` one row (`vmPtrAdd`), `(*p)[2] = 99;` stores 99 at `a[1][2]` (offset 20), and
 `n = p - a;` gives 1 (`vmPtrDiff`), in the memory after the store, where
 `a[1][2]` reads 99. -/
 def a12E : Ast.Expr := .mk (.intConst 0) intTy .lvalue default
+/-- An operand of `p`'s type `int (*)[n]`. -/
+def rowPE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer vlaTy) {} none) .rvalue default
 def mEx : Mem := match mRows.blocks 0 with
   | some blk => (mRows.commit (.blk 0 20) true).update 0 (Mem.setBytes blk 20 ((bytesOfInt 4 99).map .int))
   | none => mRows
 
 theorem vla_std_example :
-    Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 12) []])
+    Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 12) []])
         mRows (.val (.ptr (.blk 0 12)) []) mRows ∧
       Red ctxV (.op (.assign a12E idxE) intTy [.loc (.blk 0 20) [], .val (.int 99) []]) mRows
         (.val (.int 99) ([] ++ [] ++ [⟨true, 0, 20, 4, false, false⟩])) mEx ∧
-      Red ctxV (.op (.vmPtrDiff ptrE ptrE sizeE) longTy [.val (.ptr (.blk 0 12)) [], .val (.ptr (.blk 0 0)) [],
+      Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 0 12)) [], .val (.ptr (.blk 0 0)) [],
         .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
       Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 0 20) []]) mEx
         (.val (.int 99) ([] ++ [⟨false, 0, 20, 4, false, false⟩])) mEx :=
@@ -933,7 +937,8 @@ theorem vla_std_example :
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
      (by simp [WriteClash]),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
-     (by decide) rfl (by decide) (fun _ _ ha hb => by cases ha; cases hb; trivial),
+     (by decide) rfl (by decide)
+     (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩),
    loadE (c := .int 4 true) (al := 4) (b := 0) (off := 20) rfl rfl
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
        (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl))⟩
@@ -1077,21 +1082,33 @@ variable. -/
 theorem vla_snap_lens :
     snapLens actA mDiff3 (.pointer vlaTy) = .pointer (.mk (.array intTy (.fixed 3)) {} none) ∧
       snapLens actA mDiff3 (.pointer (.mk (.array intTy (.variable "m")) {} none)) =
-        .pointer (.mk (.array intTy (.variable "m")) {} none) :=
-  ⟨rfl, rfl⟩
+        .pointer (.mk (.array intTy (.variable "m")) {} none) ∧
+      snapLens actA mDiff3 (.pointer (.mk (.function (.mk (.mk (.pointer vlaTy) {} none) [] false true)) {} none)) =
+        .pointer (.mk (.function (.mk (.mk (.pointer (.mk (.array intTy (.fixed 3)) {} none)) {} none) [] false true)) {} none) ∧
+      snapLens actA mDiff3 (.pointer (.mk (.atomic (.pointer vlaTy) 8 8) {} none)) =
+        .pointer (.mk (.atomic (.pointer (.mk (.array intTy (.fixed 3)) {} none)) 8 8) {} none) :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Both `va_arg` rules ask `VaShape` of the slot's recorded type: a
-`va_arg` step reads a slot whose recorded type agrees with the `va_arg`
-type in its known lengths, so with `va_shape_vla` a `va_arg(ap, P)`,
-`typedef int (*P)[n]` with `n = 2`, of an `int (*)[3]` argument has no
-step, from the registers or the overflow area. -/
-theorem va_arg_needs_shape {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Spike.Ptr} {fp : Footprint}
-    {m m' : Mem} {r : RExpr} (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m') :
-    ∃ (m₂ : Mem) (bq : BlockId) (oq : Nat),
-      ∀ u t g bo oo, m₂.vaSlots bq oq = some (u, t, g, bo, oo) → VaShape X.act m ty.ty t := by
-  cases h with
-  | vaArgReg _ _ _ _ _ _ _ _ _ _ hsh => exact ⟨_, _, _, hsh⟩
-  | vaArgOvf _ _ _ _ _ _ _ _ _ _ _ _ _ hsh => exact ⟨_, _, _, hsh⟩
+/-- `CallStep.internalVa` records the variadic arguments' types with the
+caller's evaluated lengths (`snapLens`): the rule's layout premise is
+stated here with it, so a rule that recorded the types as written would
+not typecheck against this restatement (`vla_snap_lens` gives the
+recorded type, `int (*)[3]` for `&a` with `int a[m]`, `m == 3`). -/
+theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
+    (h0 : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o)) (h15 : vaLayout L.target gp o
+        (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
+          (vs.drop body.params.size)) =
+        some (lay, osz)) (h16 : (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl)) (h17 : L.target.vaList = .sysvX86_64) :
+    CallStep L E log e c k a stk m none
+        (.stmt (if hasVolParam body then volEntry body else body.body)
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2, gp,
+              vaGpEnd, o⟩ }
+          (.internal e' c k a :: stk)
+          (((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
+            ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2 lay)) :=
+  .internalVa h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17
 
 /-- `sizeof(int[i++]) + i` (C17 6.5p2: the increment, in the size
 expression, and the read of `i` are unsequenced, undefined): the

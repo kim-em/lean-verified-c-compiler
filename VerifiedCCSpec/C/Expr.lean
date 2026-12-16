@@ -615,7 +615,8 @@ def SameShape (a : Act) (m : Mem) : CType → CType → Prop
 
 /-- A variadic argument's type with the variable lengths that the caller's
 activation `a` knows (`lenVal`) replaced by their values, through
-pointers and arrays: the type a call records for the argument's slot
+pointers, arrays, atomic types and function return types (not parameter
+types, which `VaShape` does not compare either): the type a call records for the argument's slot
 (`CallStep.internalVa`, `Mem.vaSlots`), so that a `va_arg` in the callee
 compares its own saved lengths with the caller's evaluated ones
 (`VaShape`; C17 7.16.1.1p2, 6.7.6.2p6). -/
@@ -625,6 +626,8 @@ def snapLens (a : Act) (m : Mem) : CType → CType
       .array (.mk (snapLens a m t) q w) (match l, lenVal a m l with
         | .variable _, some n => .fixed n
         | l, _ => l)
+  | .atomic t sz al => .atomic (snapLens a m t) sz al
+  | .function (.mk (.mk t q w) ps v pr) => .function (.mk (.mk (snapLens a m t) q w) ps v pr)
   | t => t
 
 /-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
