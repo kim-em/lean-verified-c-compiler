@@ -4970,7 +4970,8 @@ environment's function checks its definition (its type against the
 call's, 6.2.7p2, `ExtDefOK`; its contract, which may not return), and a
 call of the copy, the other choice 6.7.4p7 allows, would skip those
 checks (**model restriction**: the semantics does not know the foreign
-definition's declaration when it chooses the copy).
+definition's declaration when it chooses the copy; *Known
+imprecisions*).
 
 A function definition declared `inline` and `weak` is refused
 (`ResolveOK.weakInline`, `weak_inline_refused`,
@@ -5908,6 +5909,24 @@ checked for compatibility (*Type compatibility*).
   list order, can be seen through a pointer to that instance (*Compound
   literals and statement expressions*, *Order*). The queued
   initialiser-store-order pull request is the general fix.
+
+* **An inline-only definition whose external definition is foreign**
+  (6.7.4p7). `ResolveOK.inlineExt` refuses the units when a unit may
+  call an inline-only definition and the external definition is the
+  environment's (no unit defines the function, or the environment
+  overrides a unit's weak one). C17 gives such a program a meaning
+  (each call uses either definition), so this refusal is spurious
+  undefinedness, a **model restriction**: a call of the copy would skip
+  the checks that a call of the environment's definition makes (its
+  type, 6.2.7p2, `ExtDefOK`; its contract, which may be `_Noreturn`).
+  No compiled program reaches it: the intake refuses every unit with an
+  inline-only definition, called or not (`slice.function` in
+  `Slice.checkFunction`; `prune` removes only definitions with internal
+  linkage, so a system header's is checked too; tests/intake/reject
+  `inline.c`, `inline-foreign.c`, `inline-gnu-foreign.c`). TODO: lift it
+  when the slice admits inline-only definitions, by checking the
+  environment's declaration on the path that calls the copy.
+
 
 * **An assembler-name declaration merged into an inline-only
   definition** (6.7.4p7). The frontend merges `int g(void)
