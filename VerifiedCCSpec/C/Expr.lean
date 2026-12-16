@@ -85,11 +85,18 @@ structure Touch where
   kind : TouchKind
   deriving DecidableEq, Repr
 
+/-- Whether the lvalue `e` designates a part of a complex object:
+`__real__` or `__imag__`, or a statement expression whose value is one
+(a GNU lvalue statement expression, which `Step.stmtExprLoc` leaves for
+the enclosing expression to access). -/
+def isPartLv : Ast.Expr → Bool
+  | .mk (.complexPart ..) _ _ _ => true
+  | .mk (.stmtExpr _ _ (some v)) _ _ _ => isPartLv v
+  | _ => false
+
 /-- The kind of an access of chunk `c` through the lvalue `e`. -/
 def touchKind (c : Chunk) (e : Ast.Expr) : TouchKind :=
-  if c.isCplx then .whole else match e.node with
-    | .complexPart .. => .part
-    | _ => .plain
+  if c.isCplx then .whole else if isPartLv e then .part else .plain
 
 abbrev Footprint := List Touch
 
@@ -380,6 +387,24 @@ an access to any of them conflicts with it (`Touch.Same` matches a byte
 with the scalar holding it). -/
 def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
   (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, .plain⟩
+
+/-- The size of the complex elements of `t`, a complex type or an array
+(of arrays) of one. -/
+def cplxElemSize (T : Target) : CType → Option Nat
+  | .complex k => scalarSize T (.complex k)
+  | .array (.mk t _ _) _ => cplxElemSize T t
+  | _ => none
+
+/-- The writes of a zero step (`Red.litZero`) over `n` bytes of block `b`
+from `off`, of a subobject of type `t`, settled: one write of each whole
+complex object for a complex type or an array of one, so that they are
+to the same objects as the complex objects' stores (`Touch.Same`, as
+`Red.litStore`: not to a union member of another type over the same
+bytes), and otherwise `byteWrites`. -/
+def zeroWrites (T : Target) (t : CType) (b : BlockId) (off n : Nat) : Footprint :=
+  match cplxElemSize T t with
+  | some es => (List.range (n / es)).map fun j => ⟨true, b, off + j * es, es, true, false, .whole⟩
+  | none => byteWrites b off n
 /-- The bit-field member `i` of the structure or union of entry `c` of
 `cs`, at the object `p` designates (C17 6.5.2.3p3, p4): its layout `bf`,
 and the block `b` and offset `o` of the whole structure or union, which
@@ -753,13 +778,17 @@ format has no rule). -/
   object (`Mem.PtrAdd` by its size), aligned for its type in every
   placement (C11 6.3.2.3p7, 6.5.3.2p4: a misaligned `p` designates no
   complex object, even where no access follows, as in `&__real__ *p`):
-  undefined otherwise. That check
+  undefined otherwise. A member operand is not checked for alignment, as
+  `Red.member` checks none: a member of a GNU packed structure may be
+  placed off its type's alignment, and `&__real__ s.z` is then its
+  address (an access of the part is decided by the access, as for any
+  packed member). That check
   commits an ambiguous `p` (one past one object and the start of
   another) to the object after it, for either part (`commitAdd` by the
   size). Whether the part may be accessed is decided by the access. -/
   | complexPartLoc {imag e ty p fp m fk f sz q p' al} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
       scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
-      scalarAlign X.L.target e.ty.ty = some al → m.Aligned (m.norm p) al →
+      scalarAlign X.L.target e.ty.ty = some al → (m.Aligned (m.norm p) al ∨ ∃ x c i, e.node = .member x c i) →
       m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
       Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
   /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/
@@ -913,7 +942,8 @@ format has no rule). -/
   p21: every byte zero, which is arithmetic zero and the null pointer),
   of a scalar or an array of them, with the writes in the footprint,
   byte by byte (`byteWrites`), so that they meet an access to any scalar
-  they cover. The subobject is aligned for its type (not a member of a
+  they cover, or for a complex type or an array of one, one write of each
+  whole complex object (`zeroWrites`). The subobject is aligned for its type (not a member of a
   packed structure placed off its alignment, which `Red.litPick` refuses
   for a store: so a zero step, as for `y` in `(struct P){.x = 1}` with
   `P` packed, is refused too, and leaving the member out of the list
@@ -925,7 +955,7 @@ format has no rule). -/
       off + n ≤ blk.size → holdsComp sty.ty = false →
       (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ byteWrites b off n)])
+        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ zeroWrites X.L.target sty.ty b off n)])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- A zero step over a subobject that holds a structure or union: its
   bytes are set to zero (its padding, which 6.7.9p10 zeroes, is no

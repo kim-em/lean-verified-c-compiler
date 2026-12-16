@@ -76,8 +76,11 @@ globals, external calls and callbacks.
 Precisely, the expression nodes with rules are: variables, integer
 constants and `float` and `double` constants, the conversions `lvalue`,
 `arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
-`defaultArgPromotion`, `assign`, `cast` (between integer types, and
-between `float`, `double` and the integer types, and a `cast` to the
+`defaultArgPromotion`, `assign`, `cast` (between integer types;
+between `float`, `double` and the integer types; between `float
+_Complex` or `double _Complex` and each other, those real types or the
+integer types, as for `usualArith` and `assign`, *Complex types*, though
+the intake refuses complex types; and a `cast` to the
 operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
@@ -1593,7 +1596,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   `complexPart_small_ub`), and so is `__real__ *p` with `p` not aligned
   for the complex type, though the whole object fits and no access
   follows (6.3.2.3p7: `(*p)` designates no object of that type;
-  `complexPart_misaligned_ub`). An ambiguous `p` (one past one object and the
+  `complexPart_misaligned_ub`). A member operand is not checked for
+  alignment, as `Red.member` checks none: for `struct
+  __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
+  s.z` is the address at offset 1, as GCC 14 gives it
+  (`complexPart_packed_member`; an access of the part is decided by the
+  access, as for any packed member, and the intake refuses packed
+  structures). An ambiguous `p` (one past one object and the
   start of another) is committed to the object after it, the one that
   holds the whole complex object (`complexPart_amb_commits`). The
   frontend gives `__real__ e` of a real operand as `e` itself, and
@@ -2133,8 +2142,13 @@ the representation of that scalar, so `(x = 1) + (*(unsigned char *)&x
 access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
 load or store of a whole complex object (`cplx_load_touch`; also a
 compound literal's initialisation of a complex subobject, `Red.litStore`,
-`lit_cplx_store_whole`) and `part`
-for an access through `__real__` or `__imag__` (`cplx_part_touch`), the
+`lit_cplx_store_whole`, and its zero step over a complex subobject or an
+array of them, one write of each complex object, `zeroWrites`,
+`lit_cplx_zero_whole`) and `part`
+for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
+through an lvalue statement expression whose value is one (`isPartLv`:
+`({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
+enclosing expression, `stmtExpr_part_touch`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
 is `plain`. A `whole` access and a `part` access at one of its parts'
 places (half its size, at its start or its middle) are to the same

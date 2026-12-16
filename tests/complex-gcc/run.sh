@@ -15,6 +15,12 @@ if ! grep -q '^#define __GNUC__ ' <<<"$macros" || grep -q '^#define __clang__ ' 
   echo "$cc is not GCC; the profile check needs GCC 12 or later: set CC (e.g. CC=gcc14-gcc)" >&2
   exit 2
 fi
+# The profile is GCC's x86-64 libgcc (on AArch64, for one, libgcc's
+# binary64 division fuses multiply-adds): require that target.
+if ! grep -q '^#define __x86_64__ ' <<<"$macros"; then
+  echo "$cc does not target x86-64; the profile check needs an x86-64 GCC 12 or later" >&2
+  exit 2
+fi
 major=$("$cc" -dumpversion | cut -d. -f1)
 if ! [[ "$major" =~ ^[0-9]+$ ]] || (( major < 12 )); then
   echo "$cc is GCC $("$cc" -dumpversion); the profile check needs GCC 12 or later: set CC (e.g. CC=gcc14-gcc)" >&2

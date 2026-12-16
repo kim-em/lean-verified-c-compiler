@@ -548,9 +548,9 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simpa [blk0] using h
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      ha hal (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
+      ha (.inl hal) (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
     .complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      ha hal (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
+      ha (.inl hal) (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- `&__real__ *p` with `p` at offset 4 of a 24-byte object aligned to 8
 (a `double _Complex *` not aligned for its type) is undefined, though
@@ -560,6 +560,8 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
   intro h
   cases h with
   | complexPartLoc _ _ _ _ hal ha =>
+    rcases ha with ha | ⟨_, _, _, hm⟩
+    case inr => cases hm
     rw [hX] at hal
     have e : scalarAlign T zLv.ty.ty = some 8 := rfl
     rw [e] at hal; cases hal
@@ -567,6 +569,21 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
       (by decide) (by simp [blk0])
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- `s.z`, a `double _Complex` member at offset 1 of a GNU packed
+structure (`struct __attribute__((packed)) { char c; double _Complex z;
+} s`): `&__real__ s.z` is its address, at offset 1, though it is not
+aligned for the complex type (GCC 14 returns it): a member operand is
+not checked for alignment, as `Red.member` checks none. -/
+theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
+    Red X (.op (.complexPart false (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy)) dblTy
+        [.loc (.blk 0 1) []]) (cObj 24)
+      (.loc (.blk 0 1) []) ((cObj 24).commitAdd (.blk 0 1) 16) := by
+  have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr ⟨_, _, _, rfl⟩) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
 `double _Complex`) is undefined, though the real part would fit: `*p`
@@ -933,7 +950,8 @@ unary minus, `==` and `!=`, the parts, `__builtin_complex`. Not `%`, `~`
 (GCC's conjugation, which the frontend refuses), the ordered comparisons
 (constraints, 6.5.8p2), and not compound assignment, `++` and `--` (the
 frontend gives no `++` on a complex lvalue; a complex compound assignment
-is outside the domain). -/
+is outside the domain, stuck, with a complex destination, `z += 2.0`, or
+a real one whose complex result is converted back, `d += z`). -/
 theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm : String) :
     NodeInSlice T (.arith .mul .complexDouble a b false) ty ∧
       NodeInSlice T (.arith .div .complexFloat a b false) ty ∧
@@ -944,7 +962,9 @@ theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm
       ¬ NodeInSlice T (.arith .rem .complexDouble a b false) ty ∧
       ¬ NodeInSlice T (.unary .bitNot .complexDouble a) ty ∧
       ¬ NodeInSlice T (.cmp .lt .complexDouble a b false) ty ∧
-      ¬ NodeInSlice T (.compoundAssign .add .complexDouble zLv b cdTy .usualArith .assign false) ty := by
+      ¬ NodeInSlice T (.compoundAssign .add .complexDouble zLv b cdTy .usualArith .assign false) ty ∧
+      ¬ NodeInSlice T (.compoundAssign .add .complexDouble (ex (.var (.local "d")) dblTy) b cdTy .usualArith
+        .assign false) ty := by
   have hd : fltFmt T .double = some .f64 := rfl
   have hf : fltFmt T .float = some .f32 := rfl
   have hz : zLv.ty.ty = .complex .double := rfl
@@ -1894,5 +1914,31 @@ theorem lit_cplx_store_whole :
       (SemTestsCompLit.litMem) (.val .void [⟨true, 0, 0, 16, true, false, .whole⟩]) m' :=
   ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
+
+/-- A compound literal's zero step over a complex subobject (`(float
+_Complex){}`, 6.7.9p21) is one write of the whole complex object
+(`Red.litZero`, `zeroWrites`), as its store would be, not one per byte:
+so for `union U { float _Complex z; unsigned long bits; }` it is not to
+the same object as a read of `bits` over the same bytes (`Touch.Same`),
+as `(u.z = 0) + u.bits` is not. -/
+theorem lit_cplx_zero_whole :
+    Red (SemTestsCompLit.XL cfTy) (.op (SemTestsCompLit.litN #[.zero #[]]) cfTy [.val .void []])
+        (SemTestsCompLit.litMem)
+        (.op (SemTestsCompLit.litN ⟨[]⟩) cfTy [.val .void [⟨true, 0, 0, 8, true, false, .whole⟩]])
+        ((SemTestsCompLit.litMem).update 0
+          (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .undef)) 0 (List.replicate 8 (.int 0)))) ∧
+      ¬ Touch.Same ⟨true, 0, 0, 8, true, false, .whole⟩ ⟨false, 0, 0, 8, false, false, .plain⟩ :=
+  ⟨.litZero (n := 8) (off := 0) (sty := cfTy) (fp := []) (b := 0) (blk := SemTestsMemcpy.obj16 (fun _ => .undef))
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
+      ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩,
+    by unfold Touch.Same; decide⟩
+
+/-- An lvalue statement expression whose value is `__real__ z` is an
+access of a part (`touchKind`, `isPartLv`), as `__real__ z` is: so `(z
+= w) + ({ __real__ z; })` is undefined (6.5p2) as `(z = w) + __real__ z`
+is. -/
+theorem stmtExpr_part_touch (loc : CFrontend.SrcPos) :
+    touchKind (.flt .f64) (.mk (.stmtExpr #[] #[] (some (ex (.complexPart false zLv) dblTy))) dblTy .lvalue loc)
+      = .part := rfl
 
 end VerifiedCC.C.SemTestsComplex

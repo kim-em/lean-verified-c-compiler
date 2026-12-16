@@ -2832,6 +2832,9 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-compatin` | C/Value | tyCompatIn: all complex types are compatible across units | C/SemTestsVarargs `not_ok_complex_ptr_kind` | not measured |
 | `cx-builtin-settle` | C/Expr | Red.builtinComplex: the operands' accesses are not settled when the builtin returns | C/SemTestsComplex `builtinComplex_args_settled` | not measured |
 | `cx-litstore-whole` | C/Expr | Red.litStore: a complex subobject's initialisation is a plain write, not one of a whole complex object | C/SemTestsComplex `lit_cplx_store_whole` | not measured |
+| `cx-part-member` | C/Expr | Red.complexPartLoc: a packed (misaligned) complex member's part designation is undefined | C/SemTestsComplex `complexPart_packed_member` | not measured |
+| `cx-zero-whole` | C/Expr | zeroWrites: a complex subobject's zero step is written byte by byte | C/SemTestsComplex `lit_cplx_zero_whole` | not measured |
+| `cx-stmtexpr-part` | C/Expr | isPartLv: an lvalue statement expression whose value is a complex part is not a part | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
 | `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
 | `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
 | `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_toCplx_not_low64` | not measured |
@@ -2879,7 +2882,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
 | `cx-fcompound-touch` | C/Expr | Red.fcompound: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
 | `cx-fincdec-touch` | C/Expr | Red.fincDec: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
-| `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
+| `cx-touch-part` | C/Expr | isPartLv: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
