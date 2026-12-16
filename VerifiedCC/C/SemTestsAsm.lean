@@ -1161,7 +1161,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | asmUB _ hrs _ _ hpl _ hn =>
     obtain rfl := hrs1 hrs
     exact hn ⟨_, _, _, _, _, _, _, _, _, .inVal rfl rfl (.int rfl) .nil,
-      nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched]), share_none h0,
+      (nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched])), share_none h0,
       fun blk hb hal => allPlaced_kill [] hpl 0 blk hb hal⟩
 
 /-- A block whose contract asks that `z` have no address. -/
