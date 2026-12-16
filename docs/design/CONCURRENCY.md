@@ -427,7 +427,21 @@ anyway; section 5.3 and 7.2 give the argument.
    (GCC gives `_Atomic struct { char a[3]; }` alignment 1, observed, so
    this is a source placement rule, which the compiler's layout meets),
    so a `uintptr_t` cast before the helper call cannot pick an
-   inadmissible one. Ordinary storage reached through the GNU builtins
+   inadmissible one. **Admissible means every subobject at once**: for
+   a block containing several non-lock-free `_Atomic` subobjects (an
+   array of them, or a structure), the base must place all of them in
+   supported classes, since a load chosen by a runtime index can reach
+   any; choosing per element at the call would let the source pick an
+   admissible base for whichever element is loaded, while no fixed
+   target layout supports them all. Some types admit no such base: an
+   array of sixteen `_Atomic struct { char a[3]; }` has stride 3 and
+   meets every offset modulo 16, offset 7 among them. **`Intake`
+   refuses** a unit that defines an object whose type has no admissible
+   base (checked from the type's layout, for every base alignment the
+   placement rules allow), a restriction listed with 1.2.13; a driver
+   test refuses that array, and a regression on an array of four
+   `_Atomic struct { _Alignas(4) char a[3]; }` (size and stride 4)
+   loads an element by runtime index, defined in every execution. Ordinary storage reached through the GNU builtins
    has no such type; there a cast that fixes an inadmissible placement
    before the call leaves that execution `wrong` at the call, and the
    safety claim is narrowed accordingly: `ConcSafe`'s premise fails for
@@ -809,10 +823,13 @@ call into the units at `start` with argument `arg`. So:
   in by the startup code before `main` returns normally, without
   starting exit processing. **Exit processing is tracked at process
   scope**, whichever way it starts: an `exit` call, the return from the
-  hosted `main`, or the end of the last thread. The existing `exit`
-  precondition finds a repeated call from the trace
-  (`VerifiedCCSpec/C/Env.lean`, the `exit` contract), which has no
-  `extCall "exit"` for the two implicit entries. So the machine keeps an
+  hosted `main`, or the end of the last thread. **The repeated-exit
+  check is new**: `VerifiedCCSpec/C/Env.lean` has no built-in `exit`
+  contract (`EnvSpec.contract` defaults to `Contract.any`, and
+  `C/Closed.lean` uses whatever contract is supplied), and a trace has
+  no `extCall "exit"` for the two implicit entries anyway. So the
+  concurrent machine itself, not a contract, enforces it, whatever
+  contract `E` supplies for `exit`, and keeps an
   `exiting` mode at process scope, `normal` (set by all three) or
   `quick` (set by `quick_exit`), and 7.22.4.4p2 and 7.22.4.7p2 are
   checked against it: calling `exit` more than once, or `quick_exit`
@@ -1810,9 +1827,15 @@ variable is invisible to the race check, as the dropped read of a
 runtime order is (1.2.14); and the generic `__atomic_compare_exchange`
 evaluates a side-effecting `weak` argument only for sizes 1, 2, 4, 8
 and 16, as GCC does (observed by the frontend's black-box tests), so for
-a 24-byte object its side effects never happen. Both are frontend
-departures recorded in `docs/TRUST.md`, and a program that relies on
-the read or the side effect is outside the fragment; driver tests pin
+a 24-byte object its side effects never happen. The second is a
+frontend miscompile, since C evaluates every argument (6.5.2.2p4),
+filed as kim-em/lean-c-frontend#160. The driver's `Intake` cannot
+refuse it, because it sees the elaborated AST, in which the side effect
+is already gone, so until the frontend fixes it (by evaluating the
+argument or rejecting it) it stays a recorded departure. Both are
+frontend departures recorded in `docs/TRUST.md`, the second citing
+#160, and a program that relies on the read or the side effect is
+outside the fragment; driver tests pin
 a racing write to a runtime `weak` variable and `weak = (n++, 1)` on a
 24-byte compare-exchange (`n` unchanged). The call's `extRet` must return `ok` (7.17.7.4p8: the
 result of the comparison), which `Contract.allowed` checks against the
@@ -2072,8 +2095,14 @@ gives:
   characters and buffered input and repositions the file at the
   logical position (observed: after reading `a` from a seekable file
   holding `abcdef` and `ungetc('X')`, `fflush(NULL)` makes the next
-  `fgetc` return `a`, not `X`). The contract updates each such stream's
-  state that way, and a regression checks that `fgetc` result. A test has two
+  `fgetc` return `a`, not `X`). **A non-seekable input stream behaves
+  differently** (observed with a pipe holding `abcdef`: after reading
+  `a` and `ungetc('X')`, `fflush(NULL)` returns 0, sets `errno` to
+  `ESPIPE`, and the next reads return `b` and `c`): the pushed-back
+  character is dropped, the buffered input is kept, and `errno` is
+  written (a `tlsPriv` write, 2.3). The contract updates each stream by
+  its kind, and regressions check the `fgetc` results for a seekable
+  file and for a pipe, and `errno` after the pipe case. A test has two
   threads with one buffered output stream each and a caller-provided
   buffer, and a third that calls `fflush(NULL)`; the flush orders after
   each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
@@ -2251,7 +2280,16 @@ relaxed store (1.2.12), and the runtime orders the frontend makes
 `seq_cst` (1.2.14), and the non-lock-free RMWs lowered to a helper
 load and a compare-exchange loop (1.2.18); and they exclude
 executions that access a zero-size allocation's result (1.2.19), and
-executions in which a strong generic compare-exchange fails only
+executions that rely on the **split edges of a lock-path helper
+RMW** (the GNU lock-path exchange orders its ordinary write of `*ret`
+after its acquiring read and before its releasing install, 2.6, while a
+C17 exchange is one atomic RMW, 7.17.7.3p2, with no ordinary access
+inside it: A reads the result buffer and release-stores, B's
+`acq_rel` helper exchange reads A's store and writes the buffer, C
+acquires B's value and reads the buffer; both reads are race-free in
+the machine and not in C17, a regression checks the machine's verdict
+and its exclusion from the corollary), executions in which a strong
+generic compare-exchange fails only
 because the comparison resolved undefined bytes of a representation
 copy independently (2.6: the over-approximation that lets the first
 such attempt fail, which 7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading (1.2.2, D15), not its literal one. And they use **byte-level memory locations**
@@ -2361,8 +2399,14 @@ inductive CState where
 `m` is the authoritative memory. For a location with a history, its
 bytes in `m` are those of the last entry of `mo ℓ`. Non-atomic accesses
 read and write `m` directly. In an execution without races, a non-atomic
-read sees the unique visible side effect (5.1.2.4p20 and NOTE 9), which
-is the last write in the interleaving. Any other case is a race, which
+read sees the unique visible side effect (5.1.2.4p20 and NOTE 9). For
+a location without a history that is the last write in the
+interleaving; **for an atomic object it is the last entry of its
+modification order**, which `m` holds, and which need not be the last
+write executed: in 5.3's middle-insertion schedule, A's store of `1`
+executes before B's exchange installs `2`, but A's store is last in the
+order, so a race-free `memcpy` of the object after joining both
+writers reads `1`. The middle-insertion row of 3.7 adds that read. Any other case is a race, which
 the machine detects.
 
 **A location without a history** (`mo ℓ = none`) behaves as if its
@@ -2651,7 +2695,7 @@ one follows from the rules above and the paragraphs cited.
 | dependent IRIW with a fifth thread storing `a + b` (1.2.2) | relaxed or acquire | `a + b == 2` allowed by the machine (source witness: both readers see `(1, 0)`); forbidden by the bounded TSO enumeration; the hardware run cross-checks | the acyclicity reading of 7.17.3p13 (D15) |
 | two RMWs reading one store | any | forbidden | 7.17.3p12 |
 | A's payload and release store of `x`; B's relaxed RMW of `x`, relaxed store `x = 3`, acquire load of its own `3`; in one variant C's store is inserted between B's two entries at this point; then B's payload read | release, relaxed RMW, relaxed, acquire | B's payload read races in both variants | 5.1.2.4p10, 3.5 |
-| middle insertion, by a fixed schedule: A stores `x = 1` (buffered) and loads 1 from it; B exchanges `x` with 2 and reads 0; A's store drains; a final load reads 1 | relaxed store, `seq_cst` exchange | the source matches this schedule, step by step: B's exchange read the initial entry, so its write goes immediately after it, before A's unpublished store, and A's `1` is last (5.3) | 3.4, 5.3 |
+| middle insertion, by a fixed schedule: A stores `x = 1` (buffered) and loads 1 from it; B exchanges `x` with 2 and reads 0; A's store drains; a final load reads 1, and so does a `memcpy` of `x` after joining both | relaxed store, `seq_cst` exchange | the source matches this schedule, step by step: B's exchange read the initial entry, so its write goes immediately after it, before A's unpublished store, and A's `1` is last (5.3) | 3.4, 5.3 |
 | release sequence through another thread's RMW | release / relaxed RMW / acquire | synchronizes | 5.1.2.4p10 |
 | release sequence through another thread's plain store | release / relaxed / acquire | does not synchronize | 5.1.2.4p10 |
 | a store inserted into a release sequence after an acquire read through it | release, relaxed store; acquire; third thread's store | the insertion is not possible | 1.2.3, 3.5 |
@@ -3036,7 +3080,14 @@ which is a trusted change:
   generic `__atomic_load` from an ordinary object into a `volatile`
   result buffer would make an ordinary `writeRep` with no `Event.vol`.
   It is refused too, and a frontend-to-trace test qualifies only the
-  buffer. **The `atomic_flag` operations** are lowered inline at the
+  buffer. **The static refusal is backed by a resolved-object check**,
+  as for the out-of-line flag calls (6.2): a cast through `void *`
+  removes the qualifier without any non-volatile lvalue access
+  (`atomic_load_explicit((const _Atomic int *)(void *)&v, o)` with a
+  runtime `o` and `v` defined `volatile _Atomic int`), so every
+  `libatomic` helper contract checks whether the object, or a buffer,
+  is defined `volatile`, and goes `wrong` if so, a restriction
+  alongside R11's refusal. A test makes that cast and expects `wrong`. **The `atomic_flag` operations** are lowered inline at the
   reviewed revision (`__atomic_clear` and `__atomic_test_and_set`,
   through `derefAs p ucharT`), and for GCC's structure-based
   `atomic_flag` that cast drops `volatile`: a clear of a `volatile`
@@ -4382,7 +4433,11 @@ simulation proof, not of a particular pass:
   (5.2); and the converse, a program that sets a non-null TSS value
   with a destructor on the initial thread and returns from hosted
   `main`, which runs the `atexit` handler and not the destructor
-  (7.26.6.1p4: process termination does not invoke it).
+  (7.26.6.1p4: process termination does not invoke it); and, on both
+  machines, a handler that writes to a fully buffered stream without
+  calling `fflush` after the last thread's `thrd_exit`, whose output
+  must appear before termination (7.26.5.5p5 gives this path `exit`'s
+  semantics, and 7.22.4.4p4 flushes after the handlers).
 - **Threads and the environment**: a child that makes a `volatile`
   event before its parent's `thrd_create` returns (2.2); a foreign
   worker with nothing pending that releases, lets a compiled worker
