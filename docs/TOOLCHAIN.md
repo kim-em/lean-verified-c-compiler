@@ -2,7 +2,7 @@
 
 ## Lean
 
-`leanprover/lean4:v4.37.0-rc2`, recorded in `lean-toolchain`.
+`leanprover/lean4:v4.37.0`, recorded in `lean-toolchain`.
 
 The same toolchain is used by all four repositories (`lean-x86-float`,
 `lean-c-frontend`, `lean-verified-asm`, `lean-verified-c-compiler`) and by
@@ -30,11 +30,11 @@ until Kraken switched to `hardwarefloat`; issue #60).
 
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
-| Lean core and `Std` | the toolchain | `v4.37.0-rc2` | in use |
+| Lean core and `Std` | the toolchain | `v4.37.0` | in use |
 | `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `16f7e47fa58359fba654218f4d0b6c52bb685c57` | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
-| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31) | `076f3f988cbbb2e0dd7580474e22d0ba037ae9fe` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`, the same commit as here (Lake takes one revision per package, and this repository's pin wins) |
-| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `c4fd9b38ce90205e0c155661a3ebf4f35169ee9c` | not a direct dependency: it comes in through Kraken's manifest (`inherited` in `lake-manifest.json`), which gives Kraken's SSE semantics. It becomes a direct requirement, under the name `hardwarefloat`, when the floats slice imports it |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement) | `e250fa0bb611d8fff43ae586bcbfd619d4a4df20` | pinned in `lakefile.toml`, at the commit `lean-verified-asm` pins; only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31) | `076f3f988cbbb2e0dd7580474e22d0ba037ae9fe` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`; this repository pins `775e797c4` (the Kraken of lean-verified-asm's v4.37.0 bump), and Lake takes one revision per package, so this repository's pin wins |
+| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `1863eea3c374c027fd20a667f13ca93f633c9198` (tag `v4.37.0`) | not a direct dependency: it comes in through Kraken's manifest (`inherited` in `lake-manifest.json`), which gives Kraken's SSE semantics. It becomes a direct requirement, under the name `hardwarefloat`, when the floats slice imports it |
+| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag) | `775e797c4d493017d0f1531f4043db29f39527b1` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 `v4.37.0-rc2` or later, switch back to upstream `main`.
@@ -45,10 +45,10 @@ No Mathlib.
 
 The proof-hygiene checks (PLAN.md, *Proofs* and *Testing* item 11;
 `docs/design/HYGIENE.md`) use only binaries that ship in the
-`v4.37.0-rc2` release toolchain itself (`$(lean --print-prefix)/bin`), so
+`v4.37.0` release toolchain itself (`$(lean --print-prefix)/bin`), so
 they are pinned by `lean-toolchain` and nothing is fetched separately. The
-toolchain's `src/CMakeLists.txt` at tag `v4.37.0-rc2` (Lean commit
-`97c12b4b3a30da846df0acb6ea9bedffa21428ea`) records where each was built
+toolchain's `src/CMakeLists.txt` at tag `v4.37.0` (Lean commit
+`8ace68f13a4e75a6379035dc8cb6366221ca8c1d`; unchanged from `v4.37.0-rc2`) records where each was built
 from:
 
 | Tool | Built from | Version check | Used by |
