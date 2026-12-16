@@ -9,6 +9,9 @@ import VerifiedCC.C.SemTestsMainArgv
 /-!
 # Regression tests of the C semantics: linkage attributes and inline-only definitions
 
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
+
 Definitions-only tests of symbol resolution (`Linked.Resolves`,
 `VerifiedCCSpec/C/LinkAttrs.lean`; docs/C-SEMANTICS.md, *Linkage
 attributes and inline definitions*), on small units written as the
@@ -70,7 +73,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `open_env_bad`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `open_env_bad`, `dropped_init_refused`, `pack_refs_not_live`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -397,7 +400,7 @@ def pW : GlobalVar := { gv "p" .external .definition with type := ptrTy, align :
 
 def LP : Linked := LOf [unitOf #[wDecl, pW] #[]]
 
-/-- A unit declaring `extern int s __attribute__((weak));` and, if
+/-- A unit declaring `EXT int s __attribute__((weak));` and, if
 `use`, a function reading it. -/
 def LWeakSym (s : String) (use : Bool) : Linked :=
   LOf [unitOf #[{ wDecl with name := s, symbol := s }]
@@ -495,7 +498,7 @@ def aDecl : GlobalVar := gv "a" .external .declaration
 
 def useA : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.var (.global "a"))) }
 
-/-- `int t = 1; int a __attribute__((alias("t")));`, and a unit
+/-- `int t = 1; EXT int a __attribute__((alias("t")));`, and a unit
 that uses `a`. -/
 def LAl : Linked := LOf [unitOf #[aAlias, tDef] #[], unitOf #[aDecl] #[useA]]
 
@@ -520,7 +523,7 @@ requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
 theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -576,7 +579,7 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
     rcases al_unit hP with rfl | rfl <;> simp [unitOf] at hf
     subst hf; cases hi
 
-/-- `long t = 1; int a __attribute__((alias("t")));`: the alias's
+/-- `long t = 1; EXT int a __attribute__((alias("t")));`: the alias's
 type is not compatible with its target's. -/
 def LAlLong : Linked :=
   LOf [unitOf #[aAlias, { tDef with type := .mk (.int .long) {} none, align := 8 }] #[useA]]
@@ -783,7 +786,7 @@ theorem alias_undefined_target_refused :
     · exact hst rfl
   · simp [unitOf] at hf
 
-/-- `int t __attribute__((weak)) = 1; int a __attribute__((alias("t")));`
+/-- `int t __attribute__((weak)) = 1; EXT int a __attribute__((alias("t")));`
 with `int t = 2;` in another unit is refused: the alias's target is
 defined in its unit, but weakly, and that definition is overridden, so
 the redirection of `a` to `t` would reach the other unit's object,
@@ -1029,7 +1032,7 @@ theorem inline_no_external_refused : ¬ ∃ ch, (LInl).ResolveOK (undefEnv "sq")
   exact absurd (h.weakRefs 0 _ rfl "sq" (by decide) (by decide) (by decide)) (by decide)
 
 /-- An `inline` `main` (C17 6.7.4p4) has no closed start, inline-only
-(`inline int main(void)`) or an external definition (`extern inline int
+(`inline int main(void)`) or an external definition (`EXT inline int
 main(void)`). -/
 theorem inline_main_refused (c : Linked × CState) :
     (¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ sqInl with name := "main", symbol := "main" }]]) c) ∧
@@ -1152,7 +1155,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1233,6 +1236,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
+  · intro u P hP g hg; exact (mix_glob (mix_unit' hP) hg).elim
 
 /-- An inline-only function whose external definition is the
 environment's, declared (unused) in another unit: the choice of the copy
@@ -1501,7 +1505,8 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by first | exact fun _ _ _ => rfl | exact fun _ _ => rfl,
-    fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩⟩
+    fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
+    fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1607,7 +1612,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1673,6 +1678,7 @@ theorem noop_attrs_dropped :
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro _ P hP; obtain rfl := noop_unit hP; decide
+  · intro u P hP g hg _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_glob hg; cases hdr
 
 /-! ### Unit-local alias checks, external references, bounds, and the
 resolution the state carries -/
@@ -1694,7 +1700,7 @@ theorem alias_cross_kind_refused :
   rintro ⟨ch, h⟩
   exact absurd ((h.aliasLocal _ List.mem_cons_self).2 fAlT List.mem_cons_self "t" rfl) (by decide)
 
-/-- `extern int t; int a __attribute__((weak, alias("t")));`, with a
+/-- `EXT int t; int a __attribute__((weak, alias("t")));`, with a
 strong `int a = 2;` in another unit. -/
 def aWeakUndef : GlobalVar := { gv "a" .external .definition with attrs := { weak := true, aliasOf := some "t" } }
 
@@ -1723,7 +1729,7 @@ theorem static_ref_not_ext :
     LStaticRef.usedExt "sq" = false ∧ LStaticRef.units.any (fun Q => (usedSyms Q).contains "sq") = true := by
   decide
 
-/-- `extern _Thread_local int w;` in one unit; `static int w; _Bool b = &w;`
+/-- `EXT _Thread_local int w;` in one unit; `static int w; _Bool b = &w;`
 in another. -/
 def LTlsStatic : Linked :=
   LOf [unitOf #[{ gv "w" .external .declaration with threadLocal := true }] #[],
@@ -1791,7 +1797,7 @@ theorem mix_resolution_kept (E : EnvSpec) :
     · have e : LMix.resolveWith LinkEnv.plain noInl = LMix.resolveWith LinkEnv.plain allInl := h.1
       rw [e, h2] at h1; exact absurd h1 (by decide)
 
-/-- `extern inline __attribute__((weak)) int f(void) { return 1; }`
+/-- `EXT inline __attribute__((weak)) int f(void) { return 1; }`
 against a strong `f` in another unit. -/
 def LWeakInl : Linked := LOf [unitOf #[] #[{ fDef 1 true with isInline := true }], unitOf #[] #[fDef 2 false]]
 
@@ -1956,7 +1962,7 @@ theorem dot_sym_refused : ¬ ∃ ch, LDotSym.ResolveOK LinkEnv.plain ch := by
   exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self) (by decide)
 
 /-- **A quoted assembler name is refused** (`symSpell`): GNU as reads
-`extern int a __asm__("\"x\"") __attribute__((alias("t")));` as an
+`EXT int a __asm__("\"x\"") __attribute__((alias("t")));` as an
 alias `x`, so another unit's `int x = 4;` is a second strong definition
 GNU ld rejects, where the AST's symbol `"x"` (with its quotes) differs
 from `x`. -/
@@ -1986,7 +1992,7 @@ theorem ld_eh_frame_refused :
   exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide) (by decide)) (by decide)
 
 /-- **A reference to a boundary GNU ld makes is refused** (`ldRefs`):
-with `extern int end(void) __attribute__((weak));`, a call `end()`, and
+with `EXT int end(void) __attribute__((weak));`, a call `end()`, and
 no unit defining `end`, GNU ld's `end` is the end of the image (a `NOTYPE` symbol), not a
 function the environment defines. -/
 def callEnd : Ast.Expr :=
@@ -2022,7 +2028,7 @@ theorem ld_ref_foreign_def :
   decide
 
 /-- **An assembler name with a `.` on an entity with linkage is refused**
-(`symSpell`, `symLinkOK`): with `int a __asm__("x.0")
+(`symSpell`, `symLinkOK`): with `EXT int a __asm__("x.0")
 __attribute__((alias("t")));` and a block-scope `static int x = 7;`, GCC
 names both `x.0` (`x + a` is 8 with `t` 4), where the frontend renames
 the `static` `x.0.1`, keeping two objects (11). -/
@@ -2044,6 +2050,46 @@ theorem sym_spell_cases :
       symSpellOK "x.0" = true ∧ symSpellOK "_f$1" = true := by
   decide
 
+/-- `a + 3` for `static int a[2]`, outside `a` (C17 6.5.6p8). -/
+def aPlus3 : Ast.Expr := ex (.ptrAdd (ex (.var (.global "a"))) (ex (.intConst 3)) 4 false)
+
+/-- `int *w __attribute__((weak)) = a + 3;` with `static int a[2];` in one
+unit, and a strong `int *w = 0;` in another, which drops the weak one. -/
+def LDroppedInit : Linked :=
+  LOf [unitOf #[gv "a" .internal .tentative,
+      { gv "w" .external .definition with attrs := weakA, init := some { typed := .scalar aPlus3, flat := #[] } }] #[],
+    unitOf #[gv "w" .external .definition] #[]]
+
+/-- **A dropped weak definition's initialiser must be one that cannot be
+undefined** (`droppedInit`, `litInit`): resolution removes the
+definition and with it `InitExprsOK`'s check of `a + 3`, which C17 makes
+undefined whichever definition prevails. A literal and an address are
+such initialisers; `a + 3` is not. -/
+theorem dropped_init_refused :
+    (¬ ∃ ch, LDroppedInit.ResolveOK LinkEnv.plain ch) ∧
+      litInit (ex (.intConst 1)) = true ∧ litInit (ex (.addrOf (ex (.var (.global "a"))))) = true ∧
+      litInit aPlus3 = false := by
+  refine ⟨?_, by decide, by decide, by decide⟩
+  rintro ⟨ch, h⟩
+  exact absurd (h.droppedInit 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) (by decide) _ rfl
+    aPlus3 (by simp [staticScalars])) (by decide)
+
+/-- An inline-only `sq(int n, ...)` using the pack whose body also reads
+`missing`, which nothing defines. -/
+def sqPackMissing : FunctionDecl :=
+  let b : FunctionBody :=
+    { params := #[param "n"], locals := #[], body := .ite (ex (.var (.global "missing"))) packBody packBody }
+  { sqInl with type := varTy, body := some b }
+
+/-- **The uses of an inline-only body no call uses do not count**
+(`liveUsedSyms`, `weakRefs`): GCC 11 emits no relocation for the
+`missing` such a body reads, so its link needs no `missing`; and no copy
+of it is made. -/
+theorem pack_refs_not_live :
+    "missing" ∈ usedSyms (unitOf #[] #[sqPackMissing]) ∧ "missing" ∉ liveUsedSyms (unitOf #[] #[sqPackMissing]) ∧
+      ((LOf [unitOf #[] #[sqPackMissing]]).resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline" = none := by
+  decide
+
 /-- `LSpaceSym` is refused (`symSpell`). -/
 theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
@@ -2055,7 +2101,7 @@ theorem quote_sym_refused : ¬ ∃ ch, LQuoteSym.ResolveOK LinkEnv.plain ch := b
   exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- **An alias named like a symbol GNU ld assigns is refused**
-(`ldAssign`): with `extern int _end __attribute__((alias("t")));` ld
+(`ldAssign`): with `EXT int _end __attribute__((alias("t")));` ld
 gives `_end` the end of `.bss`, so another unit's `&_end` is not `&t`. -/
 def LLdAssign : Linked := LOf [unitOf #[{ aAlias with symbol := "_end" }, tDef] #[]]
 
@@ -2078,7 +2124,7 @@ theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := b
 /-- **An environment leaving `end` undefined is refused** (`ldEnv`) when
 a unit refers to it: GNU ld defines it (`PROVIDE (end = .)`), so a weak
 reference to it is not null. With nothing referring to `end`, declared
-(`extern int end __attribute__((weak));` alone) or not (`LP`), GNU ld
+(`EXT int end __attribute__((weak));` alone) or not (`LP`), GNU ld
 emits none, and the environment may leave it undefined. -/
 theorem ld_env_refused :
     (¬ ∃ ch, (LWeakSym "end" true).ResolveOK (undefEnv "end") ch) ∧
@@ -2175,7 +2221,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2231,6 +2277,8 @@ theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
     intro s h1 _ hn _; rcases h1 with h1 | h1
     · exact key _ h1 rfl hn
     · rw [funAliasDef_false (L := LP) (by decide) s] at h1; cases h1
+  · intro u P hP g hg hd hdr; obtain rfl := lp_unit' hP
+    simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp_all [Linked.dropped, wDecl, pW, gv, weakA]
 
 /-- Its resolution: `w` is gone, `p` holds eight zero bytes. -/
 def LP' : Linked := LP.resolveWith (undefEnv "w") noInl

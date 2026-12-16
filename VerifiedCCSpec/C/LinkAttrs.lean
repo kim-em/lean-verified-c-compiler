@@ -7,6 +7,9 @@ import VerifiedCCSpec.C.Closed
 /-!
 # GNU linkage attributes and inline-only definitions: symbol resolution
 
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
+
 The semantics of linked units (`Linked.WF`, `InitMem`, `openLTS`,
 `closedLTS`) is defined for units without symbol attributes and without
 inline-only definitions. This file gives a meaning to units that have
@@ -512,6 +515,24 @@ def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f
     | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
     | none => false
 
+/-- The symbols `P` uses (`usedSyms`) but in the bodies of inline-only
+definitions that use `__builtin_va_arg_pack` (`usesVaPack`), which no
+call uses and of which GCC emits nothing (GCC 11 at `-O0` emits no
+relocation for a `missing` such a body calls). -/
+def liveUsedSyms (P : Program) : List String :=
+  usedSyms { P with functions := ⟨P.functions.toList.filter fun f => !(f.definition == .inlineOnly && usesVaPack f)⟩ }
+
+/-- An initialiser expression with no operation that may be undefined: a
+literal, the address of an object or function, or the decay of an array
+or function, possibly converted. -/
+def litInit : Ast.Expr → Bool
+  | .mk (.intConst _) _ _ _ | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => true
+  | .mk (.addrOf (.mk (.var _) _ _ _)) _ _ _ => true
+  | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
+  | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
+  | .mk (.conv _ e _ _) _ _ _ => litInit e
+  | _ => false
+
 /-- The internal copy of an inline-only definition of unit `u`, under its
 fresh name. -/
 def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
@@ -520,7 +541,8 @@ def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : Fun
 
 /-- Unit `u`, resolved. The entries renamed to an alias's target come
 after the others, so that the target's own entry is the one found by
-symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last. -/
+symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last,
+none for an inline-only definition no call may use (`usesVaPack`). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   { P with
@@ -528,7 +550,7 @@ def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
-      (P.functions.toList.filter (·.definition == .inlineOnly)).map (inlineCopy ch u r)⟩ }
+      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !usesVaPack f).map (inlineCopy ch u r)⟩ }
 
 /-- The symbols that the typed static initialisers of `P`'s definitions
 refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
@@ -910,7 +932,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     sectionOK true false n = true
   /-- No entity with linkage that has a block-scope declaration
   (`blockDecl`) has an alias or a section: GCC ignores `alias` on a
-  block-scope `extern` and rejects `section` there, but the frontend
+  block-scope `EXT` and rejects `section` there, but the frontend
   merges the attribute into the entity, and which declaration supplied
   it is not in the AST, so every such case is refused (**model
   restriction**; a block-scope `static`, of no linkage, may have a
@@ -956,8 +978,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   units (two strong definitions do not link). -/
   envStrong : ∀ s, LE.overrides s = true → L.strongDef s = false
   /-- A symbol nothing defines that a unit uses is declared weak there
-  (an undefined strong reference does not link). -/
-  weakRefs : ∀ (u : Nat) P, L.units[u]? = some P → ∀ s ∈ usedSyms P ++ typedRefs P, declLinkage P s = some .external →
+  (an undefined strong reference does not link); a use in the body of an
+  inline-only definition no call may use does not count (`liveUsedSyms`:
+  GCC emits nothing for it). -/
+  weakRefs : ∀ (u : Nat) P, L.units[u]? = some P → ∀ s ∈ liveUsedSyms P ++ typedRefs P, declLinkage P s = some .external →
     L.nullSym LE s = true → (declAttrs P s).map (·.weak) = some true
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
@@ -1147,6 +1171,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   ldRefs : L.plain = false → ∀ P ∈ L.units,
     (∀ g ∈ P.globals.toList, g.linkage = .external → L.ldRefOK LE g.symbol = true) ∧
     ∀ f ∈ P.functions.toList, f.linkage = .external → L.ldRefOK LE f.symbol = true
+  /-- The typed initialiser of a dropped weak definition has only
+  operations that cannot be undefined (`litInit`): resolution removes the
+  definition, so `InitExprsOK` no longer checks it, where C17 6.6p9 makes
+  `int *w __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]`
+  undefined whichever definition prevails (**model restriction**). -/
+  droppedInit : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, g.status ≠ .declaration →
+    L.dropped LE u g.symbol g.linkage g.attrs = true → ∀ i, g.init = some i →
+      ∀ e ∈ staticScalars i.typed, litInit e = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1355,6 +1387,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro hn; rw [h0] at hn; cases hn
   · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro hn; rw [h0] at hn; cases hn
+  · intro u P hP g hg' hd hdr
+    simp [Linked.dropped, hgd P (hu u P hP) g hg' hd] at hdr
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

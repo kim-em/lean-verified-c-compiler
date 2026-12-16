@@ -9,6 +9,9 @@ import Lean.Elab.Tactic
 /-!
 # Linkage attributes and inline-only definitions at the frontend boundary
 
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
+
 Symbol resolution (`Linked.Resolves`, `VerifiedCCSpec/C/LinkAttrs.lean`)
 reads the frontend's elaborated units: the symbol attributes
 (`SymbolAttrs`), `GlobalVar.common` and `FunctionDef.inlineOnly`. These
@@ -330,7 +333,7 @@ theorem frontend_asm_inline_body_erased : True := by
   trivial
 
 /-- A quoted assembler name keeps its quotes: the symbol of
-`extern int a __asm__("\"x\"")` is `"x"`, which GNU as reads as `x`, so
+`EXT int a __asm__("\"x\"")` is `"x"`, which GNU as reads as `x`, so
 `ResolveOK.symSpell` refuses it (`quote_sym_refused`); so does a
 trailing space (`__asm__("x ")`, `space_sym_refused`). -/
 theorem frontend_asm_quoted : True := by
