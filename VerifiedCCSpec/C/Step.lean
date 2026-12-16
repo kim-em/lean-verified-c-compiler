@@ -793,6 +793,14 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
 
 variable (log : List Event)
 
+/-- Accesses `fp` conflict with those of an operand of an `asm`
+statement evaluated before (C11 6.5p2, as `Step.asmConflictUB` applies
+it), when the expression is one of its operands (docs/C-SEMANTICS.md,
+*Inline assembly*). -/
+def ExprCont.asmConflict : ExprCont → Footprint → Prop
+  | .asmOp _ _ _ res _, fp => ∃ (j : Nat) (r' : RExpr), res[j]? = some (some r') ∧ Conflict fp r'.touched
+  | _, _ => False
+
 /-- The step relation, after the trace `log` of the execution so far
 (which the contracts see, `Contract.allowed`; `openLTS` keeps it). -/
 inductive Step : State → Option Event → State → Prop
@@ -1274,11 +1282,12 @@ inductive Step : State → Option Event → State → Prop
   with the accesses of an operand evaluated before (C11 6.5p2, applied to
   the operands as by `asmConflictUB`: `asm ("" :: "r"(v = 4), "r"(v++))`
   once the assignment is made) is undefined once the read is made, after
-  the read's event and without the write, as `volRMWReadConflictUB` is
-  within one expression. -/
-  | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} {j : Nat} {r'' : RExpr} :
+  the read's event and without the write (`ExprCont.asmConflict`; and
+  `volRMW` does not make it), as `volRMWReadConflictUB` is within one
+  expression. -/
+  | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} :
       ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' →
-      res[j]? = some (some r'') → Conflict eR.touched r''.touched →
+      (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- Every operand evaluated, and the block cannot start: an operand's
   lvalue designates no object of its type, or a memory output's a
@@ -1360,9 +1369,10 @@ inductive Step : State → Option Event → State → Prop
   (`State.emit`), recorded in that order for the contract of a pending
   external call (`recordEv`, as `Step.vol`). Its read conflicts with no
   unsequenced access (`rmwAfterRead`: the expression after the read
-  alone, at the same position, `Plug2`, has no conflict). -/
+  alone, at the same position, `Plug2`, has no conflict, nor with an
+  `asm` operand evaluated before, `ExprCont.asmConflict`). -/
   | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
-      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR →
+      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
       Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
   /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
   `(v = 4) + v++`, once the assignment is made) is undefined once the

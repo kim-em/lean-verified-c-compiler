@@ -2844,6 +2844,7 @@ Each was run once with
 | `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
 | `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
 | `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-volrmw-nowrite` | C/Step | Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
 | `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
 | `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
 | `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
@@ -2853,6 +2854,7 @@ Each was run once with
 | `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
 | `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
 | `asm-outmem-dead` | C/Step | Step.asmEnter: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
+| `asm-kill-after-share` | C/Step | Step.asmEnter: dead output values are killed after sharing, so what they reach is shared | VerifiedCC/C/SemTestsAsm `asm_dead_out_not_shared` | not measured |
 | `asm-outmem-rw-dead` | C/Asm | AsmArgs.outMem: a read-write memory output's previous value is dead | VerifiedCC/C/SemTestsAsm `asm_mem_rw_keeps` | not measured |
 | `asm-read-share-drop` | C/Asm | Mem.AsmOps.read: a "memory" block's read shares nothing | VerifiedCC/C/SemTestsAsm `asm_frag_read_shares` | not measured |
 | `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_frag_read_exposes` | not measured |

@@ -6723,6 +6723,12 @@ MUTATIONS += [
          file=C_ASM,
          hunks=[("(accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧", "(accessOf T it.ty).isSome) ∧")],
          test=(ASM_TESTS, "asm_bits_out_refused")),
+    dict(id="asm-volrmw-nowrite",
+         what="Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write",
+         file=C_STEP,
+         hunks=[("      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →",
+                 "      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ False →")],
+         test=(ASM_TESTS, "asm_vol_rmw_read_conflict_ub")),
     dict(id="asm-volrmw-conflict",
          what="Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too",
          file=C_STEP,
@@ -6780,6 +6786,16 @@ MUTATIONS += [
          hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →",
                  "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals m₂.envView →")],
          test=(ASM_TESTS, "asm_mem_out_dead")),
+    dict(id="asm-kill-after-share",
+         what="Step.asmEnter: dead output values are killed after sharing, so what they reach is shared",
+         file=C_STEP,
+         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →\n"
+                 "      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))\n"
+                 "        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)",
+                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals (asmKill regs m₂).envView →\n"
+                 "      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))\n"
+                 "        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) (asmKill regs m₂))")],
+         test=(ASM_TESTS, "asm_dead_out_not_shared")),
     dict(id="asm-outmem-rw-dead",
          what="AsmArgs.outMem: a read-write memory output's previous value is dead",
          file=C_ASM,

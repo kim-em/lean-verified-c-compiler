@@ -2647,10 +2647,16 @@ template rather than through an operand. Two cases:
   `"memory"` block may access it. An object declared `extern` that no
   linked unit defines and that only templates name is not: a unit's
   declarations are its symbols only when its C code uses them
-  (`usedSyms`), so the link has no block for it, and its
-  accesses are outside every object of the semantics, the environment's
-  violation. The C code must use it (an operand naming it, or any other
-  use);
+  (`usedSyms`), so the link has no block for it. Its accesses are then
+  outside every object of the units, but not necessarily outside every
+  object of the semantics: the startup memory may hold an object of the
+  environment at that address (`InitMem.envStatic`, owned by the
+  environment and shared, `ExportReach.env`), and a `"memory"` block
+  may access it (`Mem.AsmAccess` checks the address, not the symbol).
+  Otherwise the access is the environment's violation. Which of the two
+  holds is the startup memory's, not the C code's, so the C code should
+  use the object (an operand naming it, or any other use) to make it a
+  symbol of the link;
 * a file-scope `static` object named by its assembler name. Whether
   GCC emits it depends on the optimisation level: at `-O0` it emits one
   that only the template names, and at `-O2` it may fold the C code's
@@ -2662,6 +2668,14 @@ template rather than through an operand. Two cases:
   is kept without one need not have an escaped address: a `"memory"`
   block that accesses it while it is private breaks its permissions,
   the environment's contract violation, which no contract can permit.
+  A block that only produces its address (`leaq s(%rip), %0` with an
+  `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
+  nothing, but the address it gives back has no provenance in the
+  semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
+  which finds only exposed objects, so `p` designates no object, and
+  dereferencing it is undefined in the semantics, although it is `s` in
+  the compiled program. Such a program is not covered past that use
+  (restriction 15).
 
 Restriction 15 lists both. TODO: the symbols the units' templates name,
 as symbols of the link and roots of the memory a block may reach.
@@ -3474,9 +3488,15 @@ justified*):
    block that accesses a private object of the units (one never shared,
    a file-scope `static` named in the template), or an `extern` object
    that no linked unit defines and only templates name (it is no
-   symbol of the link), is the
+   symbol of the link) unless the startup memory has an object of the
+   environment at its address, is the
    environment's violation, so an execution that makes such a block
-   access it is not covered from that access on.
+   access it is not covered from that access on. A block that gives back
+   the address of a private object named only in its template (an
+   `"=r"` output of `leaq s(%rip)`) gives a pointer that designates no
+   object (`Mem.IntToPtr` finds only exposed objects), so a use of it
+   is undefined in the semantics though not in the compiled program:
+   such an execution is not covered past that use.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,

@@ -1418,6 +1418,64 @@ theorem asm_amb_mem_out_commits (log : List Event) (k : Cont) (a : Act) :
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
 
+theorem share_mem {info : AsmInfo} {roots : List Val} {m m' : Mem} (h : asmMemory info = true)
+    (hc : Mem.ExposeClosure roots m m') : AsmShare (asmMemory info) roots m m' := h ▸ .memory hc
+
+/-! ### A dead output's pointer reaches nothing
+
+`p` (block 0, at 16) holds the only pointer to `y` (block 1, at 32);
+both are private. -/
+
+def kmem : Mem :=
+  { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) with
+        size := 8, align := 8 }
+      else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
+    next := 2, clock := 1 }
+
+theorem kmem_placed : kmem.AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | _ | b <;> simp [kmem] at hb <;> (subst hb; rfl)
+
+def ptrTy : QualType := .mk (.pointer intTy) {} none
+
+/-- `asm ("" : "=m"(p) :: "memory")`. -/
+def memOutMemInfo : AsmInfo := mkInfo #[oM] #[] #["memory"]
+
+/-- **A write-only memory output is made dead before sharing**: with
+`"memory"`, the block shares what the environment can then reach, after
+`p`'s previous value is made indeterminate (`asmKill`, then `AsmShare`,
+`Step.asmEnter`): `p` is shared, but `y`, which only `p`'s dead value
+pointed to, is not. -/
+theorem asm_dead_out_not_shared (log : List Event) (k : Cont) (a : Act) :
+    ∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memOutMemInfo #[lv ptrTy] #[] [none] 0) k a [] kmem)
+      (some (.asm memOutMemInfo [some (.mk 64 16)]))
+      (.wait [.asm memOutMemInfo [some (.mk 64 16)] [] [⟨0, 0, 8, true, true⟩] [] k a] m') ∧
+      (m'.blocks 1).map (·.shared) = some false := by
+  refine ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
+    (fun it hit => by
+      simp [asmItems, memOutMemInfo, mkInfo, oM] at hit; subst hit
+      exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
+    .refl kmem_placed
+    (.outMem (p := .blk 0 0) (fp := []) (n := 8) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, memOutMemInfo, mkInfo, RExpr.touched])) disj_nil
+    (share_mem (by simp [asmMemory, memOutMemInfo, mkInfo])
+      (.step (.mk (b := 0) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_))) trivial, by decide⟩
+  · exact ⟨by simp [Mem.isAlive, asmKill, Mem.update, Mem.commit, kmem, blkAt], .inl ⟨_, rfl, rfl⟩⟩
+  · rintro b blk ⟨-, ⟨blk', hb', he⟩ | ⟨_, hv, -⟩ | ⟨b', blk'', i, hb'', -, hsh, hi, hw⟩⟩ hb
+    · rcases b with _ | _ | b <;> simp [asmKill, Mem.update, Mem.commit, kmem, blkAt] at hb hb' <;>
+        subst hb hb' <;> simp_all
+    · simp at hv
+    · obtain ⟨p, hp, -⟩ := hw
+      rcases b' with _ | _ | b' <;> simp [asmKill, Mem.update, Mem.commit, kmem, blkAt] at hb''
+      · subst hb''
+        have : i = 0 := by simp at hi; omega
+        subst this
+        simp [Mem.getBytes, Mem.wholePtr, asmCovers] at hp
+        rw [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl] at hp
+        simp at hp
+      · subst hb''; simp at hsh
+
 /-- `x` of GCC's 40-bit integer type (`__typeof__((0, s.a))` for a
 40-bit field `a`). -/
 def bitsTy : QualType := .mk (.int (.bits true 40)) {} none
@@ -1547,21 +1605,43 @@ first operand is evaluated (its write of `v` in its footprint), with
 /-- `asm ("" :: "r"(...), "r"(...))`. -/
 def twoInInfo : AsmInfo := mkInfo #[] #[iR, iR]
 
+def vconfC : ExprCont :=
+  .asmOp twoInInfo #[] #[rv intTy, rv intTy] [some (.val (.int 4) [SemTestsVolRMW.wr]), none] 1
+
+theorem vconf_read_conflicts : vconfC.asmConflict [SemTestsVolRMW.rd] :=
+  ⟨0, _, rfl, ⟨SemTestsVolRMW.rd, by simp, SemTestsVolRMW.wr, by simp [RExpr.touched],
+    ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩⟩
+
 /-- **The increment's read conflicts with the earlier operand's write**
 (C11 6.5p2): undefined after the read's event, without the write
-(`Step.asmVolRMWConflictUB`). -/
+(`Step.asmVolRMWConflictUB`), and no step makes the write
+(`Step.volRMW` asks for no conflict with an earlier operand). -/
 theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    Step SemTestsVolatile.L E log
-      (.expr (SemTestsVolRMW.vinc false true)
-        (.asmOp twoInInfo #[] #[rv intTy, rv intTy] [some (.val (.int 4) [SemTestsVolRMW.wr]), none] 1) k a []
+    Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
         (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
-      none (.emit [SemTestsVolRMW.rdEv] .wrong) := by
+      none (.emit [SemTestsVolRMW.rdEv] .wrong) ∧
+    ∀ evs e' stk' m', ¬ Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none (.emit evs (.expr e' vconfC k a stk' m')) := by
   obtain ⟨m', hv⟩ := SemTestsVolRMW.vol_postinc_events
-  refine Step.asmVolRMWConflictUB (L := SemTestsVolatile.L) (j := 0) (r := SemTestsVolRMW.vinc false true)
-    (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr]) (r'' := .val (.int 4) [SemTestsVolRMW.wr])
-    (res := [some (.val (.int 4) [SemTestsVolRMW.wr]), none])
-    (SemTestsVolatile.noConflict_le1 (SemTestsVolRMW.vinc false true) (by decide)) .here hv rfl ?_
-  exact ⟨SemTestsVolRMW.rd, by simp [rmwAfterRead, RExpr.touched], SemTestsVolRMW.wr, by simp [RExpr.touched],
-    ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩
+  refine ⟨Step.asmVolRMWConflictUB (L := SemTestsVolatile.L)
+    (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr])
+    (SemTestsVolatile.noConflict_le1 (SemTestsVolRMW.vinc false true) (by decide)) .here hv
+    vconf_read_conflicts, fun evs e' stk' m' h => ?_⟩
+  cases h with
+  | volRMW _ hp hv' hnc0 hnc =>
+    cases hp with
+    | here =>
+      cases hv' with
+      | incDec _ hacc _ _ _ hl =>
+        cases hacc
+        cases hl with
+        | mk hres =>
+          cases hres
+          exact hnc vconf_read_conflicts
+    | kid hk hp =>
+      rename_i i _ _ _
+      match i, hk with
+      | 0, hk => cases hk; cases hp; cases hv'
+  | call _ hc => cases hc
 
 end VerifiedCC.C.SemTestsAsm
