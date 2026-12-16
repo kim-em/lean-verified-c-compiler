@@ -5711,6 +5711,17 @@ checked for compatibility (*Type compatibility*).
   nondeterministic restores the undefined behaviour of these examples
   (their tests are to flip); that change is queued as its own design
   task.
+* **A member reached through a loaded pointer is a member access.**
+  `p->c`, with `p` a pointer read from an object (a parameter, a
+  variable, a union member holding `&x` read as a `union u *`), is not
+  flagged (`memberBaseCast` sees only the conversions written in the
+  lvalue, `ptrCast`). If `p` in fact points into another object `x`
+  (no `union u` there, which C17 makes undefined, 6.5.2.3p4), the byte
+  read does not conflict with an unsequenced store to `x`, so the
+  semantics misses that undefined behaviour: more defined than C, the
+  safe direction. The false positives of the next entry go the other
+  way. Both need the pointer value to carry the designated object
+  (pointer provenance, queued).
 * **The classification is syntactic and conservative.** `lvRepr` flags
   every pointer form it does not recognise, so some that designate a
   declared byte member are checked as representation accesses: a

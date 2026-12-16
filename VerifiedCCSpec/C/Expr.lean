@@ -65,7 +65,8 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
 mutual
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
-changes more than qualifiers (`qualOnlyPtrConv`), through identity casts
+changes more than qualifiers (`qualOnlyPtrConv`) or one from an integer
+(`(union U *)(unsigned long)&x`), through identity casts
 (`.cast`: a cast of a pointer to its own type), conditionals,
 comma expressions, pointer arithmetic and assignments (whose value is the
 stored one, 6.5.16p3), or the address or decay of an
@@ -75,6 +76,7 @@ lvalue whose structure or union is reached through one
 def ptrCast : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
   | .mk (.conv .cast x _ _) .. => ptrCast x
+  | .mk (.conv .intToPointer _ _ _) .. => true
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q

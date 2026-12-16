@@ -118,6 +118,7 @@ def src : String :=
   "  ((x = 2) != 0) + ((union u *)(union u *)&x)->c;\n" ++
   "  ((g.i = 2) != 0) + *(unsigned char *)g.b;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)g.b)[1];\n" ++
+  "  ((x = 2) != 0) + ((union u *)(unsigned long)&x)->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -182,7 +183,8 @@ pointer, `((struct s *)&x)->m.c`, through `&*`, `(&*(union u *)&x)->c`,
 through a decayed member array, `((struct t *)&x)->a[0].c`, and the
 address of a member, `(&((struct s *)&x)->m)->c`, an assignment's value,
 `(p = (union u *)&x)->c`, and through an identity cast,
-`((union u *)(union u *)&x)->c` (`memberBaseCast`, a
+`((union u *)(union u *)&x)->c`, and a pointer made from an integer,
+`((union u *)(unsigned long)&x)->c` (`memberBaseCast`, a
 model rule: C17 makes these undefined unless such an object is there,
 6.5.2.3p4); and, conservatively, the cast back to the enclosing union,
 `((union u *)&g.i)->c` (6.7.2.1p16; *Known imprecisions*). -/
@@ -213,6 +215,7 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 40 ["w", "r*"]
     expectStmt 41 ["w", "w", "r*"]
     expectStmt 42 ["w", "r*"]
+    expectStmt 45 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -664,6 +667,40 @@ ranges. -/
 theorem agg_bits_wide_field_conflict : Conflict (aggBits 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
   unfold Conflict Touch.Same; decide
 
+/-- Volatile updates of a byte member, `gv.c += 1` with a settled store to
+a wider member in the right operand (`gv.c += (gv.i = 2, 1)`) and
+`++gv.c` with one pending in its designator: distinct members, so the
+read and store guards pass and each update takes its step
+(`VolRMW.compound`, `VolRMW.incDec`; through `q`,
+`vol_compound_repr_over_wide_ub`, `vol_incdec_repr_pending_wide_ub`). -/
+theorem vol_member_update_pending_wide_ok :
+    (∃ evs m', VolRMW SemTestsVolatile.L.target
+      (.op (.compoundAssign .add kInt gMemberV (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
+        [.loc (.blk 0 4) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false⟩]])
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+      (.val (.int 8) [⟨true, 0, 4, 4, true, false, false⟩, ⟨false, 0, 4, 1, false, false, false⟩,
+        ⟨true, 0, 4, 1, false, false, false⟩]) m') ∧
+    (∃ evs m', VolRMW SemTestsVolatile.L.target
+      (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩]])
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+      (.val (.int 8) [⟨true, 0, 4, 4, false, false, false⟩, ⟨false, 0, 4, 1, false, false, false⟩,
+        ⟨true, 0, 4, 1, false, false, false⟩]) m') :=
+  ⟨⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
+    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩,
+   ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
+    rfl rfl rfl rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩⟩
+
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5
 
@@ -678,6 +715,32 @@ theorem fcompound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add .double
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+/-- A floating compound assignment to a byte through `q` (`*q += 1.5`):
+with a settled store to `g.i` in the right operand, the implicit read
+conflicts with it; with one pending in the designator, the store clashes
+with it. Neither steps (`Red.fcompound`'s two guards). -/
+theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
+    (¬ Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
+      SemTestsFltCompound.dQT .usualArith .assign false) charTy
+      [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) [⟨true, 0, 0, 4, true, false, false⟩]]) unionObj r' m') ∧
+    (¬ Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
+      SemTestsFltCompound.dQT .usualArith .assign false) charTy
+      [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.f64 SemTestsFltCompound.onePt5d) []]) unionObj r' m') := by
+  have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | fcompound _ hacc hnc hl =>
+      rw [this] at hacc; cases hacc
+      cases hl with
+      | mk hr => cases hr with
+        | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+  · cases h with
+    | fcompound _ hacc _ _ _ _ _ _ hs hc =>
+      rw [this] at hacc; cases hacc
+      cases hs with
+      | mk hr => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
 /-- `g.c += (g.i = 2, 1)`: `Red.compound` steps, its implicit read of the
 byte member not conflicting with the (settled) write to `g.i`. -/
@@ -736,10 +799,10 @@ here. C17 also allows the read before the store, which gives 1, an
 increment of `a[1]`, and a conflict. -/
 theorem order_compound_member_defined : ∃ m',
     Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy) intTy .intPromotion .assign false) charTy
-      [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]]) (uMem 2)
-      (.val (.int 3) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+      [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]]) (uMem 2)
+      (.val (.int 3) [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
         ⟨true, 0, 0, 1, false, false, false⟩]) m' ∧
-    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+    ¬ Conflict [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
         ⟨true, 0, 0, 1, false, false, false⟩, ⟨false, 1, 12, 4, false, false, false⟩, ⟨true, 1, 12, 4, false, false, false⟩]
       [⟨false, 1, 4, 4, false, false, false⟩] :=
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := uMem 2) (m₂ := uMem 2) (m₃ := uMem 2)
