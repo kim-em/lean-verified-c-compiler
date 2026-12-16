@@ -5085,8 +5085,10 @@ restriction**; a C program cannot otherwise declare these, 7.1.3p2
 makes it undefined). The environment may not leave undefined a symbol
 GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
 symbols such as `end`, `etext` and `__init_array_start`, and
-`__ehdr_start`; `ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to
-`end` is not null with GNU ld. Nor, link-wide again, may a unit
+`__ehdr_start`) that a unit declares (`Linked.declaresExt`;
+`ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to `end` is not
+null with GNU ld. One that nothing refers to may be absent: GNU ld
+emits no `end` for a link that does not refer to it. Nor, link-wide again, may a unit
 declare with external linkage a symbol GNU ld may make unless the
 semantics has its definition (`ResolveOK.ldRefs`, `Linked.ldRefOK`):
 never an `ldAssigned` one; an `ldProvided` one only when a unit defines
@@ -5110,7 +5112,9 @@ script does not provide `__rela_iplt_start`, so each may leave a weak
 reference undefined, which `ldEnv` refuses). The semantics states this
 profile but does not check it; the queued driver follow-up closes the
 gap: lean-cc refuses `-static`, `-static-pie`, `-pie` and `-nostdlib`
-links that contain an attributed unit, or else checks them likewise.
+links that contain an attributed unit, and a host GCC that defaults to
+PIE, or else checks them likewise. M6 makes PIE a supported code model,
+so the follow-up may model a PIE profile instead of refusing it.
 
 When any unit of the link has attributes or inline-only definitions
 (`L.plain = false`), every entity's symbol in every unit, attributed or
@@ -5310,7 +5314,12 @@ evaluation. 6.7.4p7 allows a different choice at each evaluation of a
 call; the semantics fixes one per call position for the whole execution.
 A compiler that inlines one evaluation of a call and not another (by
 loop peeling, say) is covered only where the two definitions behave
-alike. This restricts the compiler, never the program.
+alike. This restricts the compiler, and it can also hide undefined
+behaviour of the program: with an inline definition returning 1 and an
+external one returning 2, a loop storing two results of one call `f()`
+and then evaluating `10 / (r[0] == r[1])` is 10 under every choice of
+the semantics, where 6.7.4p7 lets the two evaluations use different
+definitions, making the division undefined (**model restriction**).
 
 An inline-only definition that uses `__builtin_va_arg_pack()` or
 `__builtin_va_arg_pack_len()` is never used: every call of it calls the

@@ -845,11 +845,13 @@ assembler name `x.0` is taken, where GCC gives both the one symbol
 def symLinkOK (l : Linkage) (s : String) : Bool :=
   symSpellOK s && (l == .none || !s.toList.contains '.')
 
-/-- The symbols GNU ld gives its own value over any definition in an
-object file: those its default x86-64 ELF script (`ld --verbose`)
-assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
-which it makes for a dynamically linked executable, and
-`__GNU_EH_FRAME_HDR`, which it makes with `--eh-frame-hdr`. The
+/-- The symbols GNU ld makes whatever the object files define: those its
+default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
+`_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
+linked executable, all of which it gives its own value over any
+definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
+with `--eh-frame-hdr`, replacing a weak definition and rejecting a
+strong one as a multiple definition. The
 semantics takes the link to be GCC 11's default x86-64 one here, a
 dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
 for which GCC passes `--eh-frame-hdr` (**model restriction**: a
@@ -857,7 +859,9 @@ for which GCC passes `--eh-frame-hdr` (**model restriction**: a
 a PIE link's script does not provide `__rela_iplt_start`, so each may
 leave a weak reference undefined; the queued driver follow-up, lean-cc
 refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
-attributed unit or checking them likewise, enforces the profile). -/
+attributed unit or checking them likewise, and a host GCC that defaults
+to PIE, enforces the profile; with M6 making PIE a supported code
+model, that follow-up may model a PIE profile instead of refusing it). -/
 def ldAssigned : List String :=
   ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
 
@@ -868,6 +872,15 @@ def ldProvided : List String :=
   ["__ehdr_start", "__etext", "__executable_start", "__fini_array_end", "__fini_array_start",
     "__init_array_end", "__init_array_start", "__preinit_array_end", "__preinit_array_start",
     "__rela_iplt_end", "__rela_iplt_start", "__tdata_start", "_etext", "edata", "end", "etext"]
+
+/-- A unit declares `s` with external linkage. -/
+def Linked.declaresExt (L : Linked) (s : String) : Bool :=
+  L.units.any fun P => declLinkage P s == some .external
+
+/-- The environment does not leave undefined a symbol GNU ld defines
+that a unit declares. -/
+def Linked.LdEnvOK (L : Linked) (LE : LinkEnv) : Prop :=
+  ∀ s ∈ ldAssigned ++ ldProvided, L.declaresExt s = true → LE.undefined s = false
 
 /-- An external reference to `s` is to a definition the semantics has,
 not to a boundary GNU ld makes: never for `ldAssigned` (ld's value
@@ -1124,8 +1137,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   ldAssign : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, ldAssigned.contains g.symbol = false) ∧
     ∀ f ∈ P.functions.toList, ldAssigned.contains f.symbol = false
   /-- The environment does not leave undefined a symbol GNU ld defines
-  (`ldAssigned`, `ldProvided`): a weak reference to `end` is not null. -/
-  ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false
+  (`ldAssigned`, `ldProvided`) that a unit declares (`declaresExt`): a
+  weak reference to `end` is not null. One nothing refers to may be
+  absent (GNU ld emits no `end` then). -/
+  ldEnv : L.LdEnvOK LE
   /-- Every external declaration of a symbol GNU ld may define is of a
   definition the semantics has (`Linked.ldRefOK`): ld's own is a section
   boundary (a zero-size `NOTYPE` symbol), neither an object nor a
@@ -1338,7 +1353,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP f hf' _ _ hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro hn; rw [h0] at hn; cases hn
   · intro hn; rw [h0] at hn; cases hn
-  · intro _ _; rfl
+  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro hn; rw [h0] at hn; cases hn
 
 /-- **Units without attributes resolve to themselves**, and only to

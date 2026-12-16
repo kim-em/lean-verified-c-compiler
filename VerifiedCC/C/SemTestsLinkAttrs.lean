@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -517,6 +517,7 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
+    | (unfold Linked.LdEnvOK; decide)
     | (intro _ P hP; rcases al_unit hP with rfl | rfl <;> decide; done)
     | (intro P hP; rcases al_unit hP with rfl | rfl <;> decide; done)
     | (intro u P hP; rcases al_unit' hP with rfl | rfl <;> decide; done)
@@ -1224,7 +1225,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases mix_fun (mix_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
-  · intro _ _; rfl
+  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
 
 /-- An inline-only function whose external definition is the
@@ -1493,7 +1494,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
-    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, fun _ _ => rfl,
+    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by first | exact fun _ _ _ => rfl | exact fun _ _ => rfl,
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
@@ -1664,7 +1665,7 @@ theorem noop_attrs_dropped :
   · intro u P hP f hf _ _ hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · intro _ P hP; obtain rfl := noop_unit hP; decide
-  · intro _ _; rfl
+  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
   · intro _ P hP; obtain rfl := noop_unit hP; decide
 
 /-! ### Unit-local alias checks, external references, bounds, and the
@@ -1964,9 +1965,11 @@ theorem digit_sym_refused : ¬ ∃ ch, LDigitSym.ResolveOK LinkEnv.plain ch := b
 
 /-- An environment leaving `__GNU_EH_FRAME_HDR` undefined is refused
 (`ldEnv`): GNU ld makes it with `--eh-frame-hdr`. -/
-theorem ld_eh_frame_refused : ¬ ∃ ch, LP.ResolveOK (undefEnv "__GNU_EH_FRAME_HDR") ch := by
+theorem ld_eh_frame_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ wDecl with name := "__GNU_EH_FRAME_HDR", symbol := "__GNU_EH_FRAME_HDR" }] #[]]).ResolveOK
+      (undefEnv "__GNU_EH_FRAME_HDR") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide)) (by decide)
+  exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide) (by decide)) (by decide)
 
 /-- **A reference to a boundary GNU ld makes is refused** (`ldRefs`):
 with `extern int end(void) __attribute__((weak));`, a call `end()`, and
@@ -2019,6 +2022,14 @@ theorem dot_link_refused : (¬ ∃ ch, LDotLink.ResolveOK LinkEnv.plain ch) ∧ 
   rintro ⟨ch, h⟩
   exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
+/-- `symSpellOK` alone, apart from `symLinkOK`'s ban on `.` for entities
+with linkage: a leading `.`, a leading digit, an inner space, and the
+empty symbol are refused, an inner `.` is not. -/
+theorem sym_spell_cases :
+    symSpellOK ".text" = false ∧ symSpellOK "9f" = false ∧ symSpellOK "x y" = false ∧ symSpellOK "" = false ∧
+      symSpellOK "x.0" = true ∧ symSpellOK "_f$1" = true := by
+  decide
+
 /-- `LSpaceSym` is refused (`symSpell`). -/
 theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
@@ -2050,12 +2061,16 @@ theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := b
   rintro ⟨ch, h⟩
   exact absurd ((h.ldAssign (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
-/-- **An environment leaving `end` undefined is refused** (`ldEnv`): GNU
-ld defines it (`PROVIDE (end = .)`), so a weak reference to it is not
-null. -/
-theorem ld_env_refused : ¬ ∃ ch, LP.ResolveOK (undefEnv "end") ch := by
+/-- **An environment leaving `end` undefined is refused** (`ldEnv`) when
+a unit declares it: GNU ld defines it (`PROVIDE (end = .)`), so a weak
+reference to it is not null. With nothing referring to `end` (`LP`),
+GNU ld emits none, and the environment may leave it undefined. -/
+theorem ld_env_refused :
+    (¬ ∃ ch, (LOf [unitOf #[{ wDecl with name := "end", symbol := "end" }] #[]]).ResolveOK (undefEnv "end") ch) ∧
+      LP.LdEnvOK (undefEnv "end") := by
+  refine ⟨?_, by unfold Linked.LdEnvOK; decide⟩
   rintro ⟨ch, h⟩
-  exact absurd (h.ldEnv "end" (by decide)) (by decide)
+  exact absurd (h.ldEnv "end" (by decide) (by decide)) (by decide)
 
 /-- A block-scope declaration (storage class as written: none recorded
 here, `default`). -/
@@ -2148,6 +2163,7 @@ theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
+    | (unfold Linked.LdEnvOK; decide)
     | (intro _ P hP; obtain rfl := lp_unit hP; decide; done)
     | (intro P hP; obtain rfl := lp_unit hP; decide; done)
     | (intro u P hP; obtain rfl := lp_unit' hP; decide; done)
@@ -2213,6 +2229,7 @@ theorem lp'_wf : LP'.WF := by
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals first
     | decide
+    | (unfold Linked.LdEnvOK; decide)
     | (intro d hd; simp [List.isEmpty_iff.1 hfd] at hd; done)
     | (intro d hd; simp [List.isEmpty_iff.1 hfD] at hd; done)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
