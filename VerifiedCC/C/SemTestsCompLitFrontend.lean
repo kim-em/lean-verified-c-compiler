@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Names
 import CFrontend.Frontend
 import Lean.Elab.Tactic
 
@@ -25,10 +26,13 @@ representation:
   body gets a new one each iteration, p16), while a literal in a loop's
   controlling expression is a local of a block around the loop
   (`frontend_lit_loop_header_block`: the same object on every test);
+* C17 6.5.2.5p15's example as written has its literal in the block
+  holding `again`, one store of `j++` into `i` (`frontend_lit_p15_example`);
 * a file-scope compound literal is a global `__compound_literal.N` with no
   linkage and a static initialiser, which the program's start
   initialises as any other object of static storage duration
-  (`frontend_lit_file_scope`, 6.5.2.5p5);
+  (`frontend_lit_file_scope`, 6.5.2.5p5), and whose symbol the intake
+  refuses (`names.symbol`: it has a dot);
 * a GNU range designator with side effects in a literal uses the
   temporary the intake refuses (`frontend_lit_range_temp`);
 * `(union U){.i = 7}` is one store, `(int[2]){}` one zero step and
@@ -137,11 +141,12 @@ theorem frontend_lit_loop_header_block : True := by
       | none => throwError m!"no block around the loop: {blockLocals b}"
   trivial
 
-/-- The steps of the compound literals in an expression (under `&` and
-conversions). -/
+/-- The steps of the compound literals in an expression (under `&`,
+conversions, the right of an assignment and the operands of a comma). -/
 partial def litSteps : Ast.Expr → List (Array InitStep)
   | .mk (.compoundLit _ steps) _ _ _ => [steps]
-  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _) _ _ _ => litSteps e
+  | .mk (.addrOf e) _ _ _ | .mk (.conv _ e _ _) _ _ _ | .mk (.assign _ e) _ _ _ => litSteps e
+  | .mk (.comma a b) _ _ _ => litSteps a ++ litSteps b
   | _ => []
 
 /-- The steps of the compound literals in a statement's expressions and
@@ -149,6 +154,7 @@ initialisers. -/
 partial def stmtLitSteps : Stmt → List (Array InitStep)
   | .block _ ss => ss.toList.flatMap stmtLitSteps
   | .expr e => litSteps e
+  | .label _ s => stmtLitSteps s
   | .init _ steps => steps.toList.flatMap fun | .store _ e => litSteps e | _ => []
   | _ => []
 
@@ -184,11 +190,38 @@ theorem frontend_lit_goto_same_block : True := by
     expectOk ((bodyOf src).map blockLocals) [["p", "q", "__compound_literal.0"], []]
   trivial
 
+/-- C17 6.5.2.5p15 (EXAMPLE 8) as written, in strict C17: the literal
+`(struct s){ j++ }` is a local of the function body's block, which holds
+the label `again` (so the backward `goto` keeps its object), and is a
+single store of the post-increment `j++` into member `i`: the shape
+`SemTestsCompLit.lit_p15_struct` runs twice, the second time over the
+initialised object (`oneStep`). The whole program is not run: that needs
+an executable stepper for the semantics. -/
+theorem frontend_lit_p15_example : True := by
+  run_tac do
+    let src := "struct s { int i; };\nint f(void) {\n  struct s *p = 0, *q;\n  int j = 0;\nagain:\n  q = p, p = &((struct s){ j++ });\n  if (j < 2) goto again;\n  return p == q && q->i == 1;\n}"
+    match bodyOf src with
+    | .error e => throwError m!"{e}"
+    | .ok b =>
+      match blockLocals b with
+      | xs :: _ =>
+        unless xs.contains "__compound_literal.0" && xs.contains "p" && xs.contains "j" do
+          throwError m!"the body's block: {xs}"
+      | [] => throwError "no block"
+      match stmtLitSteps b with
+      | [steps] => match steps.toList with
+        | [.store #[.member _ 0] (.mk (.incDec false true _ _ _ _) _ _ _)] => pure ()
+        | _ => throwError m!"{steps.size} steps, not one store of j++ into i"
+      | ls => throwError m!"{ls.length} literals"
+  trivial
+
 /-- A file-scope compound literal is an object of static storage duration
 (6.5.2.5p5): a global with no linkage, a definition, and a static
 initialiser, which the program's start writes (`InitMem`) as for any
 global: here the data `1, 2`; `p`'s data is the address of the literal's
-global. -/
+global. The literal is representable, not compiled: its symbol has a dot,
+which the intake's `names.symbol` check refuses, for the object and for
+the address in `p`'s initialiser. -/
 theorem frontend_lit_file_scope : True := by
   run_tac do
     match parse "int *p = (int[]){1, 2}; int f(void) { return p[1]; }" with
@@ -202,6 +235,9 @@ theorem frontend_lit_file_scope : True := by
           throwError m!"the literal's data: {repr (g.init.map (·.flat))}"
         unless (gp.init.map (·.flat.toList)) == some [.addr "__compound_literal.0" 0] do
           throwError m!"p's data: {repr (gp.init.map (·.flat))}"
+        unless g.symbol == "__compound_literal.0" &&
+            ((VerifiedCC.Frontend.Names.check p).map (·.id)).toList == ["names.symbol", "names.symbol"] do
+          throwError m!"the literal's symbol {g.symbol} is not refused by Names"
       | _, _ => throwError "no global for the literal or for p"
   trivial
 

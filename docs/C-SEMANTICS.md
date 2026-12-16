@@ -1454,7 +1454,11 @@ node (`Slice`, `slice.expr`), so no proof uses these rules yet, and no
 program the intake accepts reaches the states they leave stuck. A
 file-scope literal has no such node: the frontend lowers it to a static
 object and an address initialiser, which the intake checks as globals
-and the existing startup semantics initialises (*Storage*, below). The tests are
+and the existing startup semantics initialises (*Storage*, below). That
+makes such a literal representable in the semantics, not accepted by the
+compiler: the static object is named `__compound_literal.N`, and
+`Frontend.Names.nameOk` rejects a symbol containing a dot, so the
+intake's `names.symbol` check refuses the unit (`frontend_lit_file_scope`). The tests are
 `VerifiedCC/C/SemTestsCompLit.lean` (definitions only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
 
 ### Compound literals (`Red.litStart` to `Red.litDone`)
@@ -1473,7 +1477,10 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   the loop designates the same object, as after a backward `goto`. A backward `goto` that stays in the
   block keeps the instance, so evaluating the literal again designates
   the same object (6.5.2.5p15; `frontend_lit_goto_same_block`,
-  `lit_goto_same_object`). At file
+  `lit_goto_same_object`). The example of p15 as written parses to that
+  shape (`frontend_lit_p15_example`), and `lit_p15_struct` runs its
+  literal twice. The whole program is not run, because the semantics has
+  no executable stepper. At file
   scope the frontend makes the literal a global with no linkage and a
   static initialiser (`frontend_lit_file_scope`). The startup memory
   initialises it like any other object of static storage duration
