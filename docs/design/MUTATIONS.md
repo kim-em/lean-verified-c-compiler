@@ -3482,3 +3482,59 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+
+## Bit-fields in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Bit-fields*
+(`VerifiedCCSpec/C/BitField.lean`, the bit-field rules of `Red`,
+`BFRedex`, `RedUB.bitField`, `bfSubobject`, `BFInit` and the bit-field
+initialisation steps), each killed by a test of
+`VerifiedCC/C/SemTestsBitfields.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bf-value-sign` | C/BitField | bfValue: a signed bit-field reads as unsigned | VerifiedCC/C/SemTestsBitfields `bf_values` | not measured |
+| `bf-cover-off` | C/BitField | bfCoverOff: the bytes read start at the unit, not at the byte of the field's first bit | VerifiedCC/C/SemTestsBitfields `bf_load_straddle` | not measured |
+| `bf-cover-len` | C/BitField | bfCoverLen: rounded down, losing the field's last byte | VerifiedCC/C/SemTestsBitfields `bf_load_value` | not measured |
+| `bf-merge-keep` | C/BitField | bfMerge: a store clears the other bits of the bytes it writes | VerifiedCC/C/SemTestsBitfields `bf_merge_keeps` | not measured |
+| `bf-wrap-signed` | C/BitField | bfWrap: a signed field's value is reduced into the unsigned range | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-read-indet` | C/BitField | bfVal: a field with an indeterminate byte reads as 0 | VerifiedCC/C/SemTestsBitfields `bf_indet_read` | not measured |
+| `bf-fill` | C/BitField | fillIndet: an indeterminate byte's other bits become 0 whatever the fill | VerifiedCC/C/SemTestsBitfields `bf_store_indet_fill` | not measured |
+| `bf-at-size` | C/Expr | BFAt: the object need hold one byte, not the whole structure | VerifiedCC/C/SemTestsBitfields `bf_too_short_ub` | not measured |
+| `bf-touch-unit` | C/Expr | bfTouch: the footprint is the field's first byte, so neighbouring bit-fields conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-load-volatile` | C/Expr | Red.bfLoad: a volatile bit-field is read silently | VerifiedCC/C/SemTestsBitfields `bf_volatile_stuck` | not measured |
+| `bf-load-clash` | C/Expr | Red.bfLoad: a load ignores unsettled writes in its designator's footprint | VerifiedCC/C/SemTestsBitfields `bf_load_clash` | not measured |
+| `bf-incdec-dec` | C/Expr | Red.bfIncDec: -- adds one | VerifiedCC/C/SemTestsBitfields `bf_postdec` | not measured |
+| `bf-fcompound-fit` | C/Expr | Red.bfFCompound: a floating result that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_no_step` | not measured |
+| `bf-fcompound-redex` | C/Expr | BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_fcompound_redex` | not measured |
+| `bf-fcompound-back` | C/Expr | RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_ub` | not measured |
+| `bf-sub-member-offset` | C/Step | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
+| `bf-fcompound-bool` | C/Expr | Red.bfFCompound: the result converts back by the node's kind, not fltBack | VerifiedCC/C/SemTestsBitfields `bf_fcompound_bool` | not measured |
+| `bf-assign-writable` | C/Expr | Red.bfAssign: a read-only object may be stored to | VerifiedCC/C/SemTestsBitfields `bf_readonly_ub` | not measured |
+| `bf-assign-value` | C/Expr | Red.bfAssign: the value is the one before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-assign-clash` | C/Expr | Red.bfAssign: no `BFClash` check, so `s.a = s.a++` is defined | VerifiedCC/C/SemTestsBitfields `bf_assign_clash_ub` | not measured |
+| `bf-compound-value` | C/Expr | Red.bfCompound: the value is the result before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_compound_wraps` | not measured |
+| `bf-incdec-post` | C/Expr | Red.bfIncDec: a postfix operator yields the new value | VerifiedCC/C/SemTestsBitfields `bf_postinc` | not measured |
+| `bf-redex-ub` | C/Expr | RedUB.bitField: applies only to a redex every result is a step of, so a bit-field access of a null pointer is stuck | VerifiedCC/C/SemTestsBitfields `bf_null_ub` | not measured |
+| `bf-redex-enum` | C/Expr | BFRedex.load: a bit-field of an enumerated type is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_enum_not_redex` | not measured |
+| `bf-sub-offset` | C/Step | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile` | C/Step | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-init-store` | C/Step | Step.initStoreBF: the initialisation's other steps are dropped | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-zero` | C/Step | Step.initZeroBF: the zero step stores 1 | VerifiedCC/C/SemTestsBitfields `bf_init_zero` | not measured |
+| `bf-init-value` | C/Step | Step.initBFV: the value stored is not the initialiser's | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-ub` | C/Step | Step.initBFUB: undefined only if no integer could be stored, so the missing value of a call is stuck | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-assign-indet` | C/Expr | Red.bfAssignIndet: no indeterminate value is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_store_indet_copy` | not measured |
+| `bf-init-indet` | C/Step | Step.initBFIndet: no indeterminate initialiser is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-init-bounds` | C/Step | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
+| `bf-float-source` | C/BitField | bfFromFloat: no conversion is from a floating value | VerifiedCC/C/SemTestsBitfields `frontend_float_sources` | not measured |
+| `bf-assign-float` | C/Expr | Red.bfAssign: a floating value that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_assign_float` | not measured |
+| `bf-init-float` | C/Step | Step.initBFV: a floating initialiser that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_init_float` | not measured |
+| `bf-sub-volatile-object` | C/Step | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
+| `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
+| `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
+| `bf-foot-bytes` | C/Expr | bfFoot: no read of the bytes holding the field, so a character store does not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-foot-write` | C/Expr | bfFoot: the byte entries are writes, so two bit-fields of one byte conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
+| `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
+| `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.FltCompound
+import VerifiedCCSpec.C.BitField
 
 /-!
 # Expressions
@@ -256,6 +257,9 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
+  -- A bit-field member: its operand, the structure or union designator
+  -- (`Red.bfLoad` and the other bit-field rules consume the node).
+  | .bitField e _ _ => some [e]
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
@@ -339,6 +343,65 @@ def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
   | .array (.mk t _ _) (.fixed n) => (n * (objSize T cs t).getD 0, (objAlign T cs t).getD 1)
   | .array (.mk t _ _) _ => ((objSize T cs t).getD 1, (objAlign T cs t).getD 1)
   | _ => (0, 1)
+
+/-- The bit-field member `i` of the structure or union of entry `c` of
+`cs`, at the object `p` designates (C17 6.5.2.3p3, p4): its layout `bf`,
+and the block `b` and offset `o` of the whole structure or union, which
+must lie within a live object (`Mem.Resolve` of its size, at alignment
+1: no alignment is checked, docs/C-SEMANTICS.md, *Bit-fields*); a null,
+dangling or too short `p` designates no such object, and the access is
+undefined, as for `Red.member`. The member's declared type is an integer
+type (an enumerated one is outside the semantics). -/
+def BFAt (cs : Array Composite) (m : Mem) (c : CompositeId) (i : Nat) (p : Ptr) (bf : BitFieldLayout)
+    (b : BlockId) (o : Nat) : Prop :=
+  ∃ mb sz k, memberOf cs c i = some mb ∧ mb.bitField = some bf ∧ mb.type.ty = .int k ∧
+    compSize cs c = some sz ∧ m.Resolve (m.norm p) sz 1 b o
+
+/-- Where the footprints of bit-field accesses lie (`bfTouch`): above
+every byte offset of every object (objects are below `2 ^ 47` bytes,
+`Mem.addrBound`), so that a bit-field's footprint entry never overlaps
+an ordinary access's. -/
+def bfTouchBase : Nat := 2 ^ 64
+
+/-- A bit-field access (`write` or a read) to the field `bf` of the
+structure or union at offset `o` of block `b`, as a footprint entry
+(C17 6.5p2): the field's own bits, numbered from `bfTouchBase` (bit `n`
+of the object at `bfTouchBase + n`), as `width` positions. The bit-field
+is its own scalar object, so only an access to the same bit-field (or to
+an overlapping one, of a union) conflicts with it (`Touch.Same`: the same
+range, or a range of one bit inside the other); accesses to two
+bit-fields of one memory location (3.14) do not, and each store is one
+read-modify-write step of its bits, so two of them compose in either
+order (docs/C-SEMANTICS.md, *Bit-fields*). -/
+def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
+  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, .plain⟩
+
+/-- The footprint of a bit-field access: its own bits (`bfTouch`), and a
+read of each byte that holds them. The reads make a write to one of
+those bytes by another access (a character store, or an overlapping
+member of a union) conflict with the bit-field access (C17 6.5p2: it
+modifies the field's representation), while two bit-fields sharing a
+byte do not conflict, their byte entries being reads. An unsequenced
+character read of the bytes does not conflict with a store to the
+field: it reads them before or after the field's read-modify-write, one
+of the orders (docs/C-SEMANTICS.md, *Bit-fields*). -/
+def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
+  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, .plain⟩
+
+/-- A store to the field `bf` clashes with an unsettled side effect among
+its operands' (`WriteClash`): on the same bit-field, or on a byte
+holding it (C17 6.5.16p3, 6.5p2). -/
+def BFClash (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Prop :=
+  ∃ t ∈ bfFoot bf true b o, WriteClash fp t
+
+/-- The conflict check of a compound assignment to the field `bf`, as
+`CompoundNoConflict` for an ordinary one: the operands do not conflict,
+and the field's read (`bfFoot bf false b o`) does not conflict with the
+right operand's accesses, except those settled by a call, which precede
+the compound's operation (C17 6.5.16.2p3, 6.5.2.2p10): `s.a += f(s.a = 3)`
+is defined, `s.a += (s.a = 3, 4)` is not. -/
+def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (f₂ : Footprint) : Prop :=
+  NoConflict [f₁, f₂] ∧ ¬ Conflict (bfFoot bf false b o) (f₂.filter (·.byCall = false))
 
 /-! ### Redexes -/
 
@@ -808,6 +871,127 @@ format has no rule). -/
       NullVal x → NullVal y → (x = .int 0 ∨ y = .int 0) → NoConflict [f₁, f₂] →
       Red X (.op (.cmp o .pointer a b fe) ty [.val x f₁, .val y f₂]) m
         (.val (.int (if o == .eq then 1 else 0)) (f₁ ++ f₂)) m
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*). A bit-field
+  -- designator is the node `.op (.bitField x c i) bty [.loc p fp]`, `p`
+  -- designating the structure or union; it has no rule of its own, and the
+  -- rules below consume it. With no step they are undefined
+  -- (`RedUB.bitField`).
+  /-- The lvalue conversion of a non-volatile bit-field (C17 6.3.2.1p2,
+  6.7.2.1p10): the field's value (`Mem.BFRead`), of its declared type;
+  indeterminate if one of its bytes is. Undefined if the composite is no
+  live object (`BFAt`), or if the designator's evaluation left an
+  unsettled write to the field or to a byte holding it (`BFClash`:
+  `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
+  6.5p2, 6.5.2.4p2). -/
+  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → ¬ BFClash fp bf b o → (m.commit p true).BFRead bf b o m₁ v →
+      Red X (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+        (.val v (fp ++ bfFoot bf false b o)) m₁
+  /-- Simple assignment to a non-volatile bit-field (C17 6.5.16.1p2): the
+  right operand, already converted to the field's declared type, is
+  stored in the field's width (`Mem.BFWrite`, `bfWrap`: modulo
+  `2 ^ width`, GCC's choice for a signed field, 6.3.1.3p3); the value is
+  the field's value after the store (6.5.16p3: the value of the left
+  operand after the assignment). An indeterminate right operand that
+  needed a conversion never gets here (the conversion has no rule for it,
+  *Bytes and the uninitialised-read rule*); one copied without a
+  conversion is `bfAssignIndet`. Undefined if the object is not writable
+  (6.7.3p6), a floating value converted to the field does not fit its
+  width (`bfFromFloat`, 6.3.1.4p1), or an operand has an unsettled write
+  to the field or to a byte holding it (6.5p2, 6.5.16p3; `BFClash`: a
+  pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
+  is not). -/
+  | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      (bfFromFloat r = true → bfWrap bf v = v) →
+      NoConflict [f₁, f₂] → (m.commit p true).BFWrite bf b o v m₁ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int v) f₂]) m
+        (.val (.int (bfWrap bf v)) (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
+  /-- Simple assignment of an indeterminate value to a non-volatile
+  bit-field (`bfIndetVal`). The frontend gives the right operand without a
+  conversion when it already has the field's declared type (`s.b = s.a`,
+  both `unsigned` fields, `s.a` indeterminate; `unsigned u; s.b = u;`), and
+  a copy of an indeterminate value is not undefined (*Bytes and the
+  uninitialised-read rule*). *Model choice:* the field's bits take an
+  arbitrary value of its width (`x`; as `fillIndet` does for the bits
+  around a store), and the value of the assignment is indeterminate. C
+  leaves the field's value indeterminate, so this is more defined than C,
+  and holds of the compiler, which stores some bits. Conflicts are as for
+  `bfAssign`. -/
+  | bfAssignIndet {l r ty x c i bty p v f₁ f₂ m bf b o blk x' m₁} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      bfIndetVal v = true → NoConflict [f₁, f₂] → bfWrap bf x' = x' → (m.commit p true).BFWrite bf b o x' m₁ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂]) m
+        (.val .undef (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
+  /-- Compound assignment to a non-volatile bit-field (C17 6.5.16.2p3):
+  as `compound`, with the field read once and the result stored in the
+  field's width; the value is the field's value after the store. -/
+  | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
+      arithIntOf k = some (s, w) → intArith op s w a y = some z →
+      Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int y) f₂]) m
+        (.val (.int (bfWrap bf z')) (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
+  /-- Compound assignment to a non-volatile bit-field with a floating
+  computation type (C17 6.5.16.2p3, 6.3.1.8), as `fcompound`: the field is
+  read once (`Mem.BFRead`) and converted to `ct`, combined with `r` by
+  `FltArith`, and the result is converted back to the field's declared
+  type (`fltBack`) and stored. The field has a type of its `width` bits
+  (6.7.2.1p10), so the conversion back is undefined if the truncated
+  result does not fit those bits (6.3.1.4p1, as `bfFromFloat` is for `=`):
+  `s.b += 1.5` with `unsigned b:5` holding 0 stores 1, and holding 31 it
+  is undefined (32 does not fit). To `_Bool` it is a comparison with 0.
+  The value is the stored value. Where `FltArith` permits several results
+  and some of them do not fit, the step is undefined although others take
+  it (`RedUB.bfFcompoundBack`). -/
+  | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      arithFltOf X.L.target k = some f → FltArith f op a y z →
+      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
+      m₃.BFWrite bf b o z' m₄ → ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
+        (.val (.int z') (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
+  /-- `++`/`--` of a non-volatile bit-field (C17 6.5.2.4, 6.5.3.1): as
+  `incDec`, the result stored in the field's width; a prefix operator's
+  value is the field's value after the store, a postfix one's the old
+  value. -/
+  | bfIncDec {pre inc l k ct fe ty x c i bty p fp m bf b o blk m₁ v kl kc s w r m₂} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      (m.commit p true).BFRead bf b o m₁ (.int v) →
+      intArith (if inc then .add else .sub) s w (convInt X.L.target kc v) 1 = some r →
+      m₁.BFWrite bf b o (convInt X.L.target kl r) m₂ →
+      ¬ BFClash fp bf b o →
+      Red X (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+        (.val (.int (if pre then bfWrap bf (convInt X.L.target kl r) else v))
+          (fp ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₂
+
+/-- A bit-field access with its operands evaluated, of a non-volatile
+bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
+ordinary counterparts, so `FltCompoundInSlice` for a floating
+computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
+inductive BFRedex (T : Target) : RExpr → Prop
+  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | incDec {pre inc l k ct fe ty x c i bty p fp kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
@@ -944,6 +1128,32 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   in one placement and not in another, and the placement is not
   angelic). -/
   | nullptrAccess {r m m₁} : NullptrRedex r → Mem.RevealMore m m₁ → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  /-- As `fcompoundBack`, for a bit-field (`Red.bfFCompound`): where
+  `FltArith` permits several results and one of them does not convert
+  back to the field's declared type or does not fit its width, the step
+  is undefined although others take it. -/
+  | bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z} :
+      FltCompoundInSlice X.L.target op k l.ty.ty ct.ty tc fc →
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      arithFltOf X.L.target k = some f → FltArith f op a y z →
+      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
+      RedUB X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
+  /-- A bit-field access (`BFRedex`) with no step, in this memory or once
+  some addresses are revealed (as `placed`), is undefined: the cases of
+  `Red.bfLoad`, `bfAssign`, `bfCompound`, `bfFCompound` and `bfIncDec`. -/
+  | bitField {r m m₁} : Mem.RevealMore m m₁ → BFRedex X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  /-- A designator of a non-volatile bit-field of an integer type whose
+  structure or union is no object large enough for it (a null, dangling
+  or too short pointer: `BFAt`), in this memory or once some addresses
+  are revealed, is undefined as soon as its operand is evaluated (C17
+  6.3.2.1p1, 6.5.2.3p4), as `Red.member` is, whatever the state of the
+  access's other operands (`p->a = f()` with `p` null may be undefined
+  before `f` is called, in an execution evaluating `p` first). -/
+  | bitFieldAt {x c i bty p fp m m₁ mb bf k} : Mem.RevealMore m m₁ → bty.quals.volatile = false →
+      memberOf (X.L.comps X.act.unit) c i = some mb → mb.bitField = some bf → mb.type.ty = .int k →
+      (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →
+      RedUB X (.op (.bitField x c i) bty [.loc p fp]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

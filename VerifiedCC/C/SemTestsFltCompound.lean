@@ -640,6 +640,7 @@ theorem fcompound_back_out_no_ub :
   | placed _ hin _ => exact fcompound_back_out hin.2
   | fcompoundBack hs => exact fcompound_back_out ⟨rfl, rfl, .inr hs⟩
   | nullptrAccess h => exact h.elim
+  | bitField _ hb _ => cases hb
 
 /-- `x += 4.0` on `SemTestsR3`'s `int x` whose low byte is the low byte of
 a pointer to block 1: the read exposes block 1, and in the executions
@@ -746,6 +747,7 @@ theorem fcompound_bool_back_total
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | nullptrAccess h => exact h.elim
+  | bitField _ hb _ => cases hb
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
     | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn

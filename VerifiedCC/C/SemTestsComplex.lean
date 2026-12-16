@@ -1175,7 +1175,11 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
     intro q r r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl <;> cases hp <;>
-      exact ⟨id, fun h => by cases h with | placed _ hin _ => exact hin | nullptrAccess hn => exact hn, id⟩
+      exact ⟨id, (fun h => by
+        cases h with
+        | placed _ hin _ => exact hin
+        | nullptrAccess hn => exact hn
+        | bitField _ hb _ => cases hb), id⟩
   have kidOp : ∀ (q : RExpr) n ty kids r' e', q ∈ ks → ¬ Plug q (.op n ty kids) r' e' := by
     intro q n ty kids r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
@@ -1199,6 +1203,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
+      | bitField _ hb _ => cases hb
       | volCplxLoad _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1215,6 +1220,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
+      | bitField _ hb _ => cases hb
       | volCplxStore _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1466,6 +1472,7 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
     cases hu with
     | placed _ hin _ => simp [RedInSlice] at hin
     | nullptrAccess hn => exact hn.elim
+    | bitField _ hb _ => cases hb
   | _ => first
     | (simp_all; done)
     | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> first | exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice]) | exact ‹NullptrRedex _›))

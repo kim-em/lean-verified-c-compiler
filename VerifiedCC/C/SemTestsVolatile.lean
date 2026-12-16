@@ -743,6 +743,10 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   intro h
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | i <;> simp at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | i
@@ -795,6 +799,10 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     ∃ m', s = .stmt .null (.initRest 0 arrTy [z1] k) a [] m' := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z0, z1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | i <;> simp [z0, z1] at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | _ | i
@@ -840,6 +848,10 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
     s = .expr (.src one) (.init b 0 vintTy) (.initRest b arrTy [s1] k) a [] m := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, s1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -873,6 +885,10 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
   have h0 : volStep L.target (L.comps a.unit) arr3Ty s0 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -920,6 +936,10 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
   have h1 : volStep L.target (L.comps a.unit) arr3Ty z1 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [z1] at hs

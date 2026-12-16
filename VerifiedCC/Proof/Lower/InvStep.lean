@@ -75,6 +75,14 @@ theorem objPos_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m
   | mk _ hb _ _ =>
     exact objPos_setBytes (objPos_commit hp _ _) (by rw [commit_blocks]; exact hb) _ _
 
+theorem objPos_bfRead {m m' : Mem} {bf b o v} (h : m.BFRead bf b o m' v) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ he => exact objPos_exposeFrags he hp
+
+theorem objPos_bfWrite {m m' : Mem} {bf b o x} (h : m.BFWrite bf b o x m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact objPos_setBytes (objPos_exposeFrags he hp) hb₁ _ _
+
 theorem objPos_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) (hp : ObjPos m) : ObjPos m' := by
   cases h <;> first | exact hp | exact objPos_commit hp _ _
 
@@ -108,6 +116,14 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
     exact objPos_store hs (objPos_conv hc (objPos_commitAdd (objPos_load hl hp) _ _))
   | loadNullptr _ _ hl => exact objPos_load hl hp
   | assignNullptr _ _ _ _ hs _ => exact objPos_store hs hp
+  | bfLoad _ _ _ hr => exact objPos_bfRead hr (objPos_commit hp _ _)
+  | bfAssign _ _ _ _ _ _ hw _ => exact objPos_bfWrite hw (objPos_commit hp _ _)
+  | bfAssignIndet _ _ _ _ _ _ _ hw _ => exact objPos_bfWrite hw (objPos_commit hp _ _)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw _ =>
+    exact objPos_bfWrite hw (objPos_conv hc₂ (objPos_conv hc₁ (objPos_bfRead hr (objPos_commit hp _ _))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact objPos_bfWrite hw (objPos_bfRead hr (objPos_commit hp _ _))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
+    exact objPos_bfWrite hw (objPos_conv hc₂ (objPos_conv hc₁ (objPos_bfRead hr (objPos_commit hp _ _))))
   | _ => exact hp
 
 theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
@@ -150,6 +166,9 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
   | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
   | initZero _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initString _ _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
+  | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
+  | initBFIndet _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initZeroVol _ _ _ _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
   | initAgg _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
