@@ -126,15 +126,26 @@ def boolOk : TokKind → Bool
   | .punct p => boolPunct p
   | _ => false
 
+section
+variable {M : Type → Type} [Monad M] (tick : M Unit)
+
+/-- The first token of `ts` outside the `_Bool` allowlist. `tick` runs
+once per token visited (issue #125). -/
+def boolScanBy : List Token → M (Option SrcPos)
+  | [] => pure none
+  | t :: ts => do
+    tick
+    if boolOk t.kind then boolScanBy ts else pure (some t.pos)
+
 /-- The first token of a `_Bool` object's initialiser `ts` outside the
 allowlist: any but its first and last token being a brace (one outer
 pair) counts. -/
-def boolInitBad (ts : List Token) : Option SrcPos :=
+def boolInitBadBy (ts : List Token) : M (Option SrcPos) :=
   let braced : Bool := match ts.head?, ts.getLast? with
     | some f, some l => f.kind == TokKind.punct .lbrace && l.kind == TokKind.punct .rbrace && ts.length ≥ 2
     | _, _ => false
   let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts
-  (inner.find? fun t => !boolOk t.kind).map (·.pos)
+  boolScanBy tick inner
 
 /-- The first identifier or `_Bool` keyword of an integer object's
 initialiser, outside the operands of `sizeof` and `_Alignof` (not
@@ -144,47 +155,60 @@ unary operators, a primary token (or `_Generic` and its group) and its postfix g
 less than the operand only refuses more. `sd` is the nesting depth inside
 a skipped group (0 outside); `m` the mode: 0 ordinary, 1 after `sizeof`
 or `_Alignof` (or a unary operator of its operand), 2 after a primary of
-the operand (postfix may follow), 3 after `.` or `->` in it. -/
-def intInitBad : List Token → Nat → Nat → Option SrcPos
-  | [], _, _ => none
-  | t :: ts, sd, m =>
+the operand (postfix may follow), 3 after `.` or `->` in it. `tick` runs
+once per token visited (issue #125), so that a test counts the scan's
+steps, in a state monad, instead of timing it. -/
+def intInitBadBy : List Token → Nat → Nat → M (Option SrcPos)
+  | [], _, _ => pure none
+  | t :: ts, sd, m => do
+    tick
     let k := t.kind
     let op := k == .punct .lparen || k == .punct .lbracket
     let cl := k == .punct .rparen || k == .punct .rbracket
     -- A function, so that the ordinary step is computed only where it is
     -- taken (each token is visited once).
-    let ordinary : Unit → Option SrcPos := fun _ => match k with
-      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1
-      | .ident _ | .kw .bool => some t.pos
+    let ordinary : Unit → M (Option SrcPos) := fun _ => match k with
+      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1
+      | .ident _ | .kw .bool => pure (some t.pos)
       -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
       -- `_Bool` (`(typeof(true))p`, issue #62).
-      | .kw .typeof | .kw .typeofUnqual => some t.pos
-      | _ => intInitBad ts 0 0
+      | .kw .typeof | .kw .typeofUnqual => pure (some t.pos)
+      | _ => intInitBadBy ts 0 0
     if sd > 0 then
-      if op then intInitBad ts (sd + 1) m
-      else if cl then (if sd == 1 then intInitBad ts 0 2 else intInitBad ts (sd - 1) m)
-      else intInitBad ts sd m
+      if op then intInitBadBy ts (sd + 1) m
+      else if cl then (if sd == 1 then intInitBadBy ts 0 2 else intInitBadBy ts (sd - 1) m)
+      else intInitBadBy ts sd m
     else if m == 1 then
-      if op then intInitBad ts 1 m
+      if op then intInitBadBy ts 1 m
       else match k with
         | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
         | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
-        | .punct .inc | .punct .dec => intInitBad ts 0 1
+        | .punct .inc | .punct .dec => intInitBadBy ts 0 1
         -- A generic selection: its parenthesised group is skipped next.
-        | .kw .generic => intInitBad ts 0 1
-        | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBad ts 0 2
+        | .kw .generic => intInitBadBy ts 0 1
+        | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBadBy ts 0 2
         | _ => ordinary ()
     else if m == 2 then
-      if op then intInitBad ts 1 2
+      if op then intInitBadBy ts 1 2
       else match k with
-        | .punct .dot | .punct .arrow => intInitBad ts 0 3
-        | .punct .inc | .punct .dec => intInitBad ts 0 2
+        | .punct .dot | .punct .arrow => intInitBadBy ts 0 3
+        | .punct .inc | .punct .dec => intInitBadBy ts 0 2
         | _ => ordinary ()
     else if m == 3 then
       match k with
-      | .ident _ => intInitBad ts 0 2
+      | .ident _ => intInitBadBy ts 0 2
       | _ => ordinary ()
     else ordinary ()
+
+end
+
+/-- `intInitBadBy` run with no counting: the scan the driver uses. -/
+def intInitBad (ts : List Token) (sd m : Nat) : Option SrcPos :=
+  Id.run (intInitBadBy (pure ()) ts sd m)
+
+/-- `boolInitBadBy` run with no counting: the scan the driver uses. -/
+def boolInitBad (ts : List Token) : Option SrcPos :=
+  Id.run (boolInitBadBy (pure ()) ts)
 
 /-- The type holds structures or unions: one, or an array of them. -/
 def cHasComp : CType → Bool

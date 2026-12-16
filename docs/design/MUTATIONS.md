@@ -3517,3 +3517,22 @@ refusals' messages, not only their id.
 |---|---|---|---|---|
 | `i121-core-target-fixed` | Driver/CLinkCheck | coreProblem: a fixed target name | tests/lean/DriverTests `core_problem_target` | not measured |
 | `i121-walk-first-unit` | Driver/CLinkCheck | enumWalks: the first unit only | tests/lean/DriverTests `enum_second_unit` | not measured |
+
+**Issue #125.** `bool_init_linear` counts the static-initialiser scan's
+steps instead of timing it: `intInitBad` is `intInitBadBy` with no
+counting (`intInitBad_eq`, by `rfl`), and the test runs `intInitBadBy`
+in a state monad with a tick per token visited, asking for at most one
+step per token. A wall-clock limit of a second failed under load (1,150
+to 2,078 ms at load averages over 100). `m4b-boolinit-eager`, the
+exponential scan (its hunk now on `intInitBadBy`), is killed by the
+count, and so is `i125-sizeof-lookahead`, a look-ahead made through the
+tick. The count sees only the work done through the tick: a traversal in
+a pure helper (`ts.length` at each `sizeof`) is not seen (Codex round 1
+on PR #136). The driver's uncounted scan is compared with the counted
+one on a small initialiser only, so that an ordinary step built eagerly,
+which `Id` runs at every token, cannot stall the build. The `_Bool`
+allowlist scan is counted the same way (`boolInitBadBy`, `boolScanBy`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i125-sizeof-lookahead` | Driver/BoolInit | intInitBad: each `sizeof` walks the rest of the initialiser once more (quadratic) | tests/lean/DriverTests `bool_init_linear` | not measured |

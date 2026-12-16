@@ -5698,13 +5698,13 @@ MUTATIONS += [
          what="BoolInit.intInitBad: an identifier in an integer object's static initialiser is accepted, "
               "so `int x = (B)(a + 100);` through a typedef B of _Bool passes, and an enumerator too",
          file=BINIT,
-         hunks=[("      | .ident _ | .kw .bool => some t.pos", "      | .kw .bool => some t.pos")],
+         hunks=[("      | .ident _ | .kw .bool => pure (some t.pos)", "      | .kw .bool => pure (some t.pos)")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-boolkw",
          what="BoolInit.intInitBad: a _Bool cast in an integer object's static initialiser is accepted, "
               "so `int x = (_Bool)(a + 100);` passes",
          file=BINIT,
-         hunks=[("      | .ident _ | .kw .bool => some t.pos", "      | .ident _ => some t.pos")],
+         hunks=[("      | .ident _ | .kw .bool => pure (some t.pos)", "      | .ident _ => pure (some t.pos)")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-kw",
          what="BoolInit.boolOk: keywords (casts, sizeof) are in the _Bool allowlist, so "
@@ -5728,33 +5728,33 @@ MUTATIONS += [
          what="BoolInit.intInitBad: the operand of sizeof is checked too, so "
               "`sizeof(g) / sizeof(g[0])` is refused",
          file=BINIT,
-         hunks=[("      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n      | .ident _ | .kw .bool",
-                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 0\n      | .ident _ | .kw .bool")],
+         hunks=[("      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1\n      | .ident _ | .kw .bool",
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 0\n      | .ident _ | .kw .bool")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-postfix",
          what="BoolInit.intInitBad: the operand of an unparenthesised sizeof never ends, so everything "
               "after `sizeof g[0]` is skipped (`int q = sizeof g[0] + (_Bool)g;` passes)",
          file=BINIT,
-         hunks=[("        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => ordinary ()",
-                 "        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => intInitBad ts 0 2")],
+         hunks=[("        | .punct .inc | .punct .dec => intInitBadBy ts 0 2\n        | _ => ordinary ()",
+                 "        | .punct .inc | .punct .dec => intInitBadBy ts 0 2\n        | _ => intInitBadBy ts 0 2")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-eager",
          what="BoolInit.intInitBad: the ordinary step is computed at every token, also where the scan "
               "skips a sizeof operand, so each sizeof doubles the work (exponential)",
          file=BINIT,
-         hunks=[("    let ordinary : Unit → Option SrcPos := fun _ => match k with\n"
-                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
-                 "      | .ident _ | .kw .bool => some t.pos\n"
+         hunks=[("    let ordinary : Unit → M (Option SrcPos) := fun _ => match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1\n"
+                 "      | .ident _ | .kw .bool => pure (some t.pos)\n"
                  "      -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be\n"
                  "      -- `_Bool` (`(typeof(true))p`, issue #62).\n"
-                 "      | .kw .typeof | .kw .typeofUnqual => some t.pos\n"
-                 "      | _ => intInitBad ts 0 0",
-                 "    let o : Option SrcPos := match k with\n"
-                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
-                 "      | .ident _ | .kw .bool => some t.pos\n"
-                 "      | .kw .typeof | .kw .typeofUnqual => some t.pos\n"
-                 "      | _ => intInitBad ts 0 0\n"
-                 "    let ordinary : Unit → Option SrcPos := fun _ => if o.isSome || ts.length > 0 then o else o")],
+                 "      | .kw .typeof | .kw .typeofUnqual => pure (some t.pos)\n"
+                 "      | _ => intInitBadBy ts 0 0",
+                 "    let o ← match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1\n"
+                 "      | .ident _ | .kw .bool => pure (some t.pos)\n"
+                 "      | .kw .typeof | .kw .typeofUnqual => pure (some t.pos)\n"
+                 "      | _ => intInitBadBy ts 0 0\n"
+                 "    let ordinary : Unit → M (Option SrcPos) := fun _ => pure o")],
          test=(DTESTS, "bool_init_linear")),
     dict(id="m4b-boolinit-zero",
          what="BoolInit.boolInitPtrs: an object without an initialiser (zero-initialised) is refused",
@@ -5780,7 +5780,7 @@ MUTATIONS += [
               "`sizeof _Generic(0, int: a)` is refused",
          file=BINIT,
          hunks=[("        -- A generic selection: its parenthesised group is skipped next.\n"
-                 "        | .kw .generic => intInitBad ts 0 1\n", "")],
+                 "        | .kw .generic => intInitBadBy ts 0 1\n", "")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-overflow-errors",
          what="Overflow.overflowIn: an error of the second elaboration (without the system headers' "
@@ -5796,7 +5796,7 @@ MUTATIONS += [
          what="BoolInit.intInitBad: a type name spelled with typeof is accepted, so C23's "
               "`int x = (typeof(true))((int *)0 + 1);` passes",
          file=BINIT,
-         hunks=[("      | .kw .typeof | .kw .typeofUnqual => some t.pos\n", "")],
+         hunks=[("      | .kw .typeof | .kw .typeofUnqual => pure (some t.pos)\n", "")],
          test=(DTESTS, "bool_init_typeof")),
 ]
 
@@ -7683,6 +7683,23 @@ MUTATIONS += [
          hunks=[("  L.units.zipIdx.map fun (P, u) =>\n",
                  "  (L.units.zipIdx.take 1).map fun (P, u) =>\n")],
          test=(DTESTS, "enum_second_unit")),
+]
+
+# Issue #125: bool_init_linear counts the scan's steps (intInitBadBy with a
+# counting tick) instead of timing it; m4b-boolinit-eager (each sizeof
+# doubles the work) is killed by it too.
+MUTATIONS += [
+    dict(id="i125-sizeof-lookahead",
+         what="BoolInit.intInitBad: at each sizeof the rest of the initialiser is walked once more "
+              "(a look-ahead per sizeof operand), so the scan is quadratic in the sizeof terms",
+         file=BINIT,
+         hunks=[("    let ordinary : Unit → M (Option SrcPos) := fun _ => match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1\n",
+                 "    let ordinary : Unit → M (Option SrcPos) := fun _ => match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => do\n"
+                 "        for _ in ts do tick\n"
+                 "        intInitBadBy ts 0 1\n")],
+         test=(DTESTS, "bool_init_linear")),
 ]
 
 if __name__ == "__main__":

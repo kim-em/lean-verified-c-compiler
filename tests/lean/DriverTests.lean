@@ -1235,29 +1235,76 @@ theorem folded_rems_comp : True := by
 def lexToks (src : String) : List CFrontend.Syntax.Token :=
   (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
 
+/-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
+steps counted below are the driver's scan's. -/
+theorem intInitBad_eq (ts : List CFrontend.Syntax.Token) (sd m : Nat) :
+    BoolInit.intInitBad ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) ts sd m) :=
+  rfl
+
+/-- `boolInitBad` is `boolInitBadBy` with no counting. -/
+theorem boolInitBad_eq (ts : List CFrontend.Syntax.Token) :
+    BoolInit.boolInitBad ts = Id.run (BoolInit.boolInitBadBy (pure ()) ts) :=
+  rfl
+
+/-- The `_Bool` scan is the first token outside the allowlist, as
+`List.find?` gives it. -/
+theorem boolScan_find (l : List CFrontend.Syntax.Token) :
+    Id.run (BoolInit.boolScanBy (pure ()) l) = (l.find? fun t => !BoolInit.boolOk t.kind).map (·.pos) := by
+  induction l with
+  | nil => rfl
+  | cons t ts ih =>
+    simp only [BoolInit.boolScanBy, List.find?_cons]
+    cases h : BoolInit.boolOk t.kind <;> simp_all [Id.run] <;> rfl
+
+/-- The scan of `ts` (from the start, mode 0), counting its steps. -/
+def countedScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+  (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) ts 0 0).run 0 |>.run
+
+/-- The `_Bool` scan of `ts`, counting its steps. -/
+def countedBoolScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+  (BoolInit.boolInitBadBy (M := StateM Nat) (modify (· + 1)) ts).run 0 |>.run
+
 /-- PR #53, review 3: the scan of a static initialiser visits each token
 once. Before, every `sizeof` operand made the scan of the rest of the
-initialiser twice over (16 `sizeof (int)` terms took seconds); an
-initialiser of 10,000 tokens (2,000 `sizeof (int)` terms) and one of a
-`_Bool` (10,000 tokens) are checked in under a second, interpreted. -/
+initialiser twice over (16 `sizeof (int)` terms took seconds). Counted,
+not timed (issue #125: a wall-clock limit failed under load): the scan
+takes at most one step per token, for growing counts of `sizeof` terms
+and for an initialiser of 10,000 tokens (2,000 `sizeof (int)` terms); a
+scan that redoes work through the tick per `sizeof` takes more (work in a
+pure helper is not counted). The driver's uncounted scan is compared with
+the counted one on a small initialiser. The `_Bool` allowlist scan
+(`boolInitBad`, the `List.find?` it was: `boolScan_find`) is counted the
+same way, on 10,000 tokens. -/
 theorem bool_init_linear : True := by
   run_tac do
-    -- Growing sizeof counts first, so a scan exponential in them fails at a
-    -- small count (within a few seconds) instead of running forever.
+    -- Growing sizeof counts first, so that a scan exponential in them
+    -- fails at a small count instead of running for long.
     for n in (List.range 16).map (2 * · + 2) do
-      let s := String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
-      let t0 ← IO.monoMsNow
-      if (BoolInit.intInitBad (lexToks s) 0 0).isNone then throwError "the cast at the end is not found"
-      let t1 ← IO.monoMsNow
-      if t1 - t0 > 1000 then throwError s!"the scan of {n} sizeof terms took {t1 - t0} ms"
-    let big := String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
-    let bigB := String.join ((List.range 5000).map fun _ => "1 + ") ++ "g"
-    let t0 ← IO.monoMsNow
-    let r := BoolInit.intInitBad (lexToks big) 0 0
-    let rb := BoolInit.boolInitBad (lexToks bigB)
-    if r.isNone || rb.isNone then throwError "the identifier at the end is not found"
-    let t1 ← IO.monoMsNow
-    if t1 - t0 > 1000 then throwError s!"the scan took {t1 - t0} ms"
+      let ts := lexToks (String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
+      let (r, c) := countedScan ts
+      if r.isNone then throwError "the cast at the end is not found"
+      if c > ts.length then throwError s!"the scan of {n} sizeof terms took {c} steps for {ts.length} tokens"
+    -- The driver's uncounted scan, on a small initialiser only: `Id` runs an
+    -- ordinary step built eagerly at every token, which a state monad defers,
+    -- so on a long one that regression would stall the build (Codex round 1
+    -- on PR #136).
+    let small := lexToks "sizeof (int) + sizeof x[1] + (_Bool)g"
+    if (countedScan small).1 != BoolInit.intInitBad small 0 0 then
+      throwError "the driver's scan disagrees with the counted one"
+    let big := lexToks (String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
+    let (r, c) := countedScan big
+    if r.isNone then throwError "the identifier at the end is not found"
+    if c > big.length then throwError s!"the scan took {c} steps for {big.length} tokens"
+    -- The `_Bool` scan (Codex round 1 on PR #136), counted the same way.
+    let bigB := lexToks (String.join ((List.range 5000).map fun _ => "1 + ") ++ "g")
+    let (rb, cb) := countedBoolScan bigB
+    if rb.isNone then throwError "the identifier at the end of the _Bool initialiser is not found"
+    if cb > bigB.length then throwError s!"the _Bool scan took {cb} steps for {bigB.length} tokens"
+    for src in ["{ 1 + 2 }", "1 + g", "{ g }", "{ 1, 2 }"] do
+      let ts := (lexToks src).filter (·.kind != .eof)
+      let (r, c) := countedBoolScan ts
+      if r != BoolInit.boolInitBad ts then throwError s!"the driver's _Bool scan of {src} disagrees with the counted one"
+      if c > ts.length then throwError s!"the _Bool scan of {src} took {c} steps"
   trivial
 
 /-! PR 21's eleventh review (issue #40). -/
