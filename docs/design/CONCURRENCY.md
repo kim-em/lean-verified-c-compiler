@@ -4593,6 +4593,16 @@ not part of this table.
 Each item can be read on its own: the question, the options with what
 each one costs, the recommendation, and where the document argues it.
 
+**Every item is resolved**: D1, D3–D6 and D9–D11 by Kim on
+2026-12-16 via umbrella decision 44; D2, D7, D8, D12, D13 and D15 by
+Kim on 2026-12-16 via umbrella decision 43 (follow the pinned
+implementation where C17 is loose); D14 by the coordinator's ruling.
+Later departures of decision 43's kind (following the pinned
+implementation where C17 is loose, and restrictions the pinned glibc
+or frontend force) are listed in section 1.2 without a new decision;
+architecture questions within the principle of layering on the
+sequential semantics go to the coordinator.
+
 - **D1. Which presentation of the C memory model is trusted?**
   (a) The operational machine of section 3 is trusted. An axiomatic
   transcription of C17 5.1.2.4 and 7.17.3–4 sits outside the trusted
@@ -4639,7 +4649,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 1.2 (items 1–23).
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
@@ -4696,14 +4706,14 @@ each one costs, the recommendation, and where the document argues it.
   (b) No: split misaligned and wide plain accesses into byte accesses
   in the model, which costs simulation complexity for every such
   access.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 5.4.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 5.4.
 - **D8. What does access to a thread-local or automatic object from
   another thread mean?** It is implementation-defined (6.2.4p4–5).
   (a) An ordinary access while the object lives, subject to the race
   rules, as GCC and glibc behave. This needs a `docs/PROFILE.md` entry.
   (b) Undefined, which refuses common programs that pass pointers to
   locals to worker threads.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Sections 2.3, 2.4.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Sections 2.3, 2.4.
 - **D9. How is the C library's own synchronisation (thread creation and
   join, mutexes, `call_once`, the allocator, stream locks) modelled?**
   (a) Abstract environment channels, `syncRel`/`syncAcq` on keys:
@@ -4747,7 +4757,7 @@ each one costs, the recommendation, and where the document argues it.
   (b) C17's memory locations per scalar object (3.14). That needs
   effective types (6.5p6) in `Mem`, which the semantics does not
   model.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Section 1.2 (item 11).
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (item 11).
 - **D13. Is `atomic_init` a non-atomic store, as 7.17.2.2p3 says, or a
   relaxed atomic store, as GCC 11's `<stdatomic.h>` and the frontend
   make it?**
@@ -4757,7 +4767,7 @@ each one costs, the recommendation, and where the document argues it.
   (b) A non-atomic store, as C17 says. That needs requirement R10: the
   frontend has to own `<stdatomic.h>`'s `atomic_init` macro, which is
   the conditional second item of the frontend request in section 11.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Sections 1.2 (item 12), 3.2, 4.5.
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Sections 1.2 (item 12), 3.2, 4.5.
 - **D14 (resolved by coordinator ruling). How closely must the library
   contracts follow the pinned glibc's internal paths?**
   (a) Path-exact everywhere: every glibc path's byte spans and locked
@@ -4793,7 +4803,7 @@ each one costs, the recommendation, and where the document argues it.
   3.4 throughout.
   (c) Transcribe the literal reading in `C17Exec` and exclude the
   executions it rules out from the corollary by hypothesis.
-  *Recommended: (a); provisional, open under umbrella decision 43 (follow the pinned implementation where C17 is loose).* Nothing in the target can produce the outcome,
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Nothing in the target can produce the outcome,
   and (a) keeps 3.4 as it is. Section
   1.2 item 2.
 
