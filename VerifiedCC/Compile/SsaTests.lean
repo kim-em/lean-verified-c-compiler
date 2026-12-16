@@ -33,13 +33,17 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   definition in `entry` used in `live` passes the check (the greatest
   dominator solution, over the reachable predecessors);
 * `domLoop`: `entry → a → b` with a self-loop at `b`: the dominators of
-  `b` include `entry` and `a` (the iteration starts from every label);
+  `b` include `entry` and `a` (the greatest solution);
 * the checker refuses a use not dominated by its definition and a
   temporary defined twice;
-* C programs (`checkC`): each accepted program of `tests/intake/accept`
-  constructs to a unit that passes `Ssa.checkUnit`; `?:` gets a
-  parameter for its result (`cond`), and so does the counter of the loop
-  that zeroes `int a[100] = {1};` (`agg`).
+* `bothParams`: a join with an original parameter and an added one; each
+  incoming edge passes its renamed original argument first and its own
+  version of the added one after it;
+* C programs: `?:` gets a parameter for its result (`cond`), and so does
+  the counter of the loop that zeroes `int a[100] = {1};` (`agg`); every
+  program of `RegallocTests.checkCorpus` passes `Ssa.checkUnit` after the
+  middle end (run by tests/regalloc-corpus.sh, on the driver's
+  preprocessed inputs).
 
 `tests/regalloc-corpus.sh` runs `tests/regalloc/cond-div.c` (only the
 selected arm of a conditional is evaluated, C17 6.5.15p4) and
@@ -107,6 +111,39 @@ def diamond : Func := fn 0
 
 #guard (paramsOf (ssaOf diamond) 3).isEmpty
 #guard Ssa.check (ssaOf diamond)
+
+/-! ### Original and added parameters -/
+
+def pt : Temp .cint := ⟨2⟩
+def ap : ATemp := ⟨.cint, pt⟩
+
+/-- A join `3` with an original parameter `p`, receiving `y` from each
+arm, and `x` defined differently in each arm and live at the join: the
+join gets a parameter for `x` after `p`. -/
+def bothParams : Func := fn 0
+  [(0, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+   (1, blk [] [.op (.set y (c 5)), .op (.set x (c 10))] (.jump ⟨3, [⟨.cint, .temp y⟩]⟩)),
+   (2, blk [] [.op (.set y (c 6)), .op (.set x (c 20))] (.jump ⟨3, [⟨.cint, .temp y⟩]⟩)),
+   (3, blk [ap] [] (.ret (some ⟨.cint, .bin .add tx (.temp pt)⟩)))]
+
+/-- The destinations of block `l`'s assignments, in order. -/
+def dests (f : Func) (l : IR.Label) : List Nat :=
+  match f.block l with
+  | some b => b.body.filterMap fun | .op (.set d _) => some d.idx | _ => none
+  | none => []
+
+#guard (paramsOf (ssaOf bothParams) 3).length == 2
+/- Each arm's edge passes its own `y` (the original argument, renamed)
+first, then its own `x` (the added one): the versions its body defines,
+in that order. -/
+#guard edgeArgIdx (ssaOf bothParams) 1 == dests (ssaOf bothParams) 1 &&
+  edgeArgIdx (ssaOf bothParams) 2 == dests (ssaOf bothParams) 2 &&
+  (dests (ssaOf bothParams) 1).length == 2 && dests (ssaOf bothParams) 1 != dests (ssaOf bothParams) 2
+/- The join's first parameter is `p`'s version, its second `x`'s. -/
+#guard match paramsOf (ssaOf bothParams) 3 with
+  | [p, q] => p.2.idx != q.2.idx && !(idxs [p, q]).contains x.idx && !(idxs [p, q]).contains pt.idx
+  | _ => false
+#guard Ssa.check (ssaOf bothParams)
 
 /-! ### Unreachable code -/
 
@@ -226,22 +263,5 @@ def agg : String := "int agg(int k) { int a[100] = {1}; a[k] = 5; return a[0] + 
   | .ok g => Ssa.checkUnit g && paramCount g ≥ 1
   | .error _ => false
 
-/-- Every accepted program without `#include` constructs to SSA form. -/
-def checkC : IO PUnit := do
-  let dir : System.FilePath := "tests/intake/accept"
-  let cs := (← dir.readDir).filter (·.path.extension == some "c")
-  if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
-  let mut n := 0
-  for f in cs do
-    let src ← IO.FS.readFile f.path
-    if (src.splitOn "#include").length > 1 then continue
-    match middleOf src with
-    | .error e => throw (IO.userError s!"{f.path}: {e}")
-    | .ok g =>
-      unless Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the constructed unit fails Ssa.check")
-      n := n + 1
-  if n == 0 then throw (IO.userError "no program checked")
-
-#eval checkC
 
 end VerifiedCC.Compile.SsaTests

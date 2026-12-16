@@ -34,7 +34,7 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
     cases hs with
     | op hcall hx =>
       rw [h.cbody]
-      obtain ⟨ρ', hx', _⟩ := step_ren' (d := uRen (cf _).N (updEnv (σAt _ l done) ((cf _).baseOf l + done.length) _))
+      obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
       exact ⟨_, .op (by rwa [isCall_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
     | opUB hcall hno =>
@@ -53,7 +53,7 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.cbody]
       refine ⟨_, .callUB ?_⟩
       rintro ⟨lb', s'', hc⟩
-      rw [← rest_eq] at hc
+      rw [← rest_eq, dRen_call _ (σAt _ l done)] at hc
       obtain ⟨s, hcs, _⟩ := callStep_back hall hstk h hc
       exact hno ⟨_, _, hcs⟩
     | alloc ha =>

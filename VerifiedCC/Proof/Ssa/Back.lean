@@ -42,7 +42,7 @@ theorem op_inv {i' : Instr} {rest' : List Inst} (h : RunAt a' (.op i' :: rest') 
     cases j with
     | op i =>
       simp only [rwBody, rwInst, List.cons.injEq, Inst.op.injEq] at hc
-      refine ⟨i, rest, rfl, hc.1, ?_⟩
+      refine ⟨i, rest, rfl, hc.1.trans (dRen_eq _ _ _ i), ?_⟩
       rw [hc.2, RunAt.σAt_snoc]; simp [Nat.add_assoc]
     | alloc _ => cases hc
     | free _ => cases hc

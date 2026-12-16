@@ -146,12 +146,51 @@ def updEnv (σ : Env) (n : Nat) : Inst → Env
     | none => σ
   | .alloc _ | .free _ => σ
 
+/-- The renaming of the destination of the instruction at position `n`:
+its new version, `defK n`, or 0 for a floating temporary (`Env.get`). -/
+def dRen (N : Nat) (n : Nat) : ATemp → Nat := fun x => ver N x (if x.1.isFlt then 0 else defK n)
+
 /-- An instruction at position `n`, rewritten from `σ`: its operands
-read their current versions, its destination is its new version. -/
+read their current versions, its destination is its new version. (The
+destination's version is computed directly, not read back from the
+updated environment, so that `σ` is not copied.) -/
 def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
-  | .op i => .op (renI (uRen N σ) (uRen N (updEnv σ n (.op i))) i)
+  | .op i => .op (renI (uRen N σ) (dRen N n) i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
+
+/-- `renI` reads its destination renaming only at the destination. -/
+theorem renI_congr_d (u : ATemp → Nat) {d d' : ATemp → Nat} :
+    ∀ (i : Instr), (∀ x, instrDef i = some x → d x = d' x) → renI u d i = renI u d' i := by
+  intro i h
+  cases i <;> simp only [renI, renT, instrDef] at h ⊢ <;>
+    first
+    | (congr 2; exact h _ rfl)
+    | (congr 1; exact h _ rfl)
+    | rfl
+    | skip
+  case call dst f sig args =>
+    cases dst with
+    | none => rfl
+    | some x => simp only [Option.map_some, h x rfl]
+
+/-- The destination renaming is the operand renaming after the
+instruction. -/
+theorem dRen_eq (N : Nat) (σ : Env) (n : Nat) (i : Instr) :
+    renI (uRen N σ) (dRen N n) i = renI (uRen N σ) (uRen N (updEnv σ n (.op i))) i := by
+  apply renI_congr_d
+  intro x hx
+  simp only [dRen, uRen, updEnv, hx, Env.get]
+  split <;> simp
+
+/-- `dRen_eq` for a call's destination. -/
+theorem dRen_call (N : Nat) (σ : Env) (n : Nat) (dst : Option ATemp) (f : Callee) (sig : Sig)
+    (args : List AExpr) :
+    dst.map (fun x => (⟨x.1, ⟨dRen N n x⟩⟩ : ATemp)) =
+      dst.map (fun x => ⟨x.1, ⟨uRen N (updEnv σ n (.op (.call dst f sig args))) x⟩⟩) := by
+  have := dRen_eq N σ n (.call dst f sig args)
+  simp only [renI, Instr.call.injEq] at this
+  exact this.1
 
 /-- A body from position `n`, rewritten from `σ`, and the environment at
 its end. -/
@@ -271,7 +310,8 @@ def order (f : Func) (pm : Std.HashMap Label (List Label)) : List Label :=
   let all := Std.HashSet.ofList labels
   let cand := fun l => l != f.entry && (pm.getD l []).length == 1
   let roots := labels.filter fun l => !cand l
-  let succ := fun l => (((f.index[l]?).map fun b => b.term.edges.map (·.target)).getD [])
+  let ix := f.index
+  let succ := fun l => (((ix[l]?).map fun b => b.term.edges.map (·.target)).getD [])
   let r := orderGo all labels (fun l h => by simpa [all, Std.HashSet.contains_ofList] using h) succ cand {} roots []
   r.1.reverse ++ labels
 

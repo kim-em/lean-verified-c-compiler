@@ -19,7 +19,7 @@ argument is the end of its source block. A temporary with no definition
 site is defined at the entry, with the indeterminate value.
 
 `Ssa.check` decides it, and `Ssa.check_sound` proves the check sound. It
-computes the blocks reachable from the entry by a breadth-first search,
+computes the blocks reachable from the entry by a depth-first search,
 and the dominator sets from the definition: `d` dominates `b` if `b` is
 `d` or is not reachable from the entry without passing `d` (one search
 per reachable label; Cooper and Torczon, *Engineering a Compiler*,
@@ -101,32 +101,33 @@ def succsIn (ix : Std.HashMap Label Block) (l : Label) : List Label :=
 theorem succsIn_index (f : Func) (l : Label) : succsIn f.index l = succs f l := by
   simp only [succsIn, succs, Func.index_get]
 
-/-- The successors of the labels `fr`. -/
-def nextOf (sc : Label → List Label) (fr : List Label) : Std.HashSet Label :=
-  fr.foldl (fun s l => s.insertMany (sc l)) {}
-
-/-- The labels of `rest` not in `s`. -/
-def outside (s : Std.HashSet Label) (rest : List Label) : List Label := rest.filter fun l => !s.contains l
-
-/-- Breadth-first search: the labels of `rest` reachable from the
-frontier `fr` along `sc`, added to `acc`. Each step moves the frontier's
-successors out of `rest`, so `rest` shrinks. -/
-def bfs (sc : Label → List Label) (rest fr acc : List Label) : List Label :=
-  let nx := nextOf sc fr
-  if _h : rest.any nx.contains then
-    bfs sc (outside nx rest) (rest.filter nx.contains) (rest.filter nx.contains ++ acc)
-  else acc
-termination_by rest.length
+/-- Depth-first search along `sc` from the stack `st`, over the labels of
+`all` (those of `labels`), skipping the labels of `vis`; the labels
+reached are added to `acc`. Each label is pushed once per edge into it
+and expanded once. Terminates because each expansion marks one more of
+`labels`, and every other step shortens the stack. -/
+def dfsGo (all : Std.HashSet Label) (labels : List Label) (hall : ∀ l, all.contains l = true → l ∈ labels)
+    (sc : Label → List Label) (vis : Std.HashSet Label) (st acc : List Label) : List Label :=
+  match st with
+  | [] => acc
+  | l :: st =>
+    if _h : all.contains l = true ∧ vis.contains l = false then
+      dfsGo all labels hall sc (vis.insert l) (sc l ++ st) (l :: acc)
+    else dfsGo all labels hall sc vis st acc
+termination_by ((labels.filter fun x => !vis.contains x).length, st.length)
 decreasing_by
-  apply List.length_filter_lt_length_iff_exists.2
-  obtain ⟨x, hx, hc⟩ := List.any_eq_true.1 _h
-  have hc' : (nextOf sc fr).contains x = true := hc
-  exact ⟨x, hx, by simp [hc']⟩
+  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall l _h.1) ?_ ?_)
+    · simp only [Std.HashSet.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+      exact hx.2
+    · simpa using _h.2
+    · simp [Std.HashSet.contains_insert]
+  · exact Prod.Lex.right _ (by simp)
 
 /-- The labels reachable from the entry without passing `d`. -/
 def reachAvoid (f : Func) (sc : Label → List Label) (d : Option Label) : List Label :=
-  if d = some f.entry then [] else
-    bfs sc ((labels f).filter fun l => l != f.entry && d != some l) [f.entry] [f.entry]
+  let all := Std.HashSet.ofList (labels f)
+  let vis : Std.HashSet Label := match d with | some d => ({} : Std.HashSet Label).insert d | none => {}
+  dfsGo all (labels f) (fun l h => by simpa [all, Std.HashSet.contains_ofList] using h) sc vis [f.entry] []
 
 /-- The blocks reachable from the entry, in storage order. -/
 def reach (f : Func) : List Label :=

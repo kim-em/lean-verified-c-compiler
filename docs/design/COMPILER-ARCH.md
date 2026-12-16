@@ -29,7 +29,10 @@ exists, and otherwise the names the owning lane must use.
  Cfg.Unit  (block memory)             basic blocks with block parameters, alloc/free of slots
    │  ssa                  ─────────  Compile/Ssa.lean            (milestone 7)
    ▼
- Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters
+ Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters;
+   │                                  proved: the same behaviour (Ssa.correct). SSA form is
+   │                                  checked in tests, not proved (construct_ssa, PR 7), and
+   │                                  needs no floating temporary assigned twice (SSA.md 3.4)
    │   ┊ [milestone 8: optimisations, all Cfg → Cfg]
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)

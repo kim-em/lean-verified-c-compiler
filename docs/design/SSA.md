@@ -152,36 +152,36 @@ of the program's paths, independently of how a checker computes it
 4. **Simultaneous transfer** is the semantics itself (above).
 
 `Ssa.check f : Bool` decides it, with `Ssa.check_sound : Ssa.check f =
-true → Cfg.Ssa f` *(proved, PR 5: `Cfg.Ssa.check_sound`, `IR/Cfg/Ssa.lean`)*. It computes dominator sets by the
-iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
-⋂ Dom(p)` over the **reachable** predecessors `p`; Cooper and Torczon, *Engineering a
+true → Cfg.Ssa f` *(proved, PR 5: `Cfg.Ssa.check_sound`, `IR/Cfg/Ssa.lean`)*. The
+dominator sets are the greatest solution of the iterative data-flow
+equations (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪ ⋂ Dom(p)` over the
+**reachable** predecessors `p`; Cooper and Torczon, *Engineering a
 Compiler*, chapter 9; Appel, chapter 19), on the subgraph reachable
-from the entry (computed first; an unreachable block is dominated by
-everything and its uses are not checked, since no path reaches them).
-Restricting to the reachable subgraph is a simplification, not a
-correction: every predecessor of an unreachable block is unreachable,
-so at the greatest solution each unreachable block keeps every label
-and never shrinks a reachable block's intersection. With `entry → live`
-and `dead → live`, `dead` unreachable (C17 allows it: a label reached
-only by a `goto` in dead code), the greatest solution over all
-predecessors gives `Dom(live) = {entry, live}` too. What would go wrong
-is seeding an unreachable block with `{dead}` (a least-style start, or
-an implementation that treats a block without predecessors as the
-entry): then `Dom(live) = {live}`, and a definition in `entry` used in
-`live` would be refused though it dominates the use on every path.
-`SsaTests` has the case. The iteration starts from the set of all
-labels and shrinking, so it terminates on lattice height (PLAN.md, *No
-fuel*) at the **greatest** solution of the equations. Soundness needs
-only that the result satisfies `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b}
-∪ ⋂ Dom(p)`: then, by induction on a path from the entry, every label in
-`Dom(b)` lies on every path to `b`. Every solution satisfies this, small
-ones too (`Dom(b) = {b}`), so soundness does not depend on which one the
-iteration reaches. Completeness does: the dominator relation is the
-greatest solution (for `entry → a → b` with a self-loop at `b`, `Dom(b)
-= {b}` is a solution that omits `entry` and `a`), so the checker is
-complete only because it starts from the full set and computes the
-greatest one, which tests check (`SsaTests`: the dominators of such a
-loop include every block on the way to it).
+from the entry (an unreachable block is dominated by everything and its
+uses are not checked, since no path reaches them). The checker does
+not iterate the equations: it computes the sets from the definition,
+`d ∈ Dom(b)` when `b = d` or `b` is not reachable from the entry
+without passing `d` (one depth-first search per reachable label, 3.4),
+which is the dominator relation itself, so the greatest solution.
+Restricting to the reachable subgraph matters for an iteration, not for
+the definition: with `entry → live` and `dead → live`, `dead`
+unreachable (C17 allows it: a label reached only by a `goto` in dead
+code), `Dom(live) = {entry, live}`, whereas an iteration that seeded an
+unreachable block with `{dead}` (a least-style start, or one that
+treats a block without predecessors as the entry) would give `Dom(live)
+= {live}`, and a definition in `entry` used in `live` would be refused
+though it dominates the use on every path. `SsaTests` has the case.
+Soundness needs only that the sets satisfy `Dom(entry) ⊆ {entry}` and
+`Dom(b) ⊆ {b} ∪ Dom(p)` for every edge from a reachable `p` to `b`,
+which the check verifies: then, by induction on a path from the entry,
+every label in `Dom(b)` lies on every path to `b`. Every solution
+satisfies this, small ones too (`Dom(b) = {b}`), so soundness does not
+depend on how the sets are computed (`checkWith_sound`). Completeness
+does: for `entry → a → b` with a self-loop at `b`, `Dom(b) = {b}` is a
+solution that omits `entry` and `a`, so the checker is complete only
+because it computes the dominator relation, the greatest solution,
+which tests check (`SsaTests`: the dominators of such a loop include
+every block on the way to it).
 
 Who relies on `Cfg.Ssa`: the milestone-8 SSA passes, each of which
 states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
@@ -548,12 +548,14 @@ what the code does.
   ones (`middle_eq`).
 * **`Cfg.Ssa`** (`IR/Cfg/Ssa.lean`) also asks for distinct block
   parameters (two equal parameters are one definition site holding two
-  values). `Ssa.check` computes the reachable labels by a breadth-first
-  search and the dominator sets from the definition (`d` dominates `b`
-  if `b` is `d` or is not reachable without passing `d`: one search per
-  reachable label), not by the iterative formulation, whose list-based
-  form took minutes on the intake's `memcpy.c` in `#eval`. The search's
-  measure is the labels not yet reached. `check_sound` (through
+  values). `Ssa.check` computes the reachable labels by a depth-first
+  search (`dfsGo`, which expands each label once and pushes only the
+  successors of the label it expands) and the dominator sets from the
+  definition (`d` dominates `b` if `b` is `d` or is not reachable
+  without passing `d`: one search per reachable label), not by the
+  iterative formulation, whose list-based form took minutes on the
+  intake's `memcpy.c` in `#eval`. The search's measure is the labels
+  not yet expanded, then the stack's length. `check_sound` (through
   `checkWith_sound`, for any reachable set and dominator sets) reads
   neither computation, only the facts the check verifies (3.3's two
   inclusions, the entry in the reachable set, the set closed under
@@ -564,9 +566,11 @@ what the code does.
   (loop-carried temporary, trivial parameter, unreachable self-loop
   aliasing, predecessor-free block, unreachable cycle, undefined
   return, added entry, dominators over a dead predecessor and of a
-  self-loop), the checker's refusals, `?:` and `int a[100] = {1};` from
-  C, and every accepted intake program checked by `Ssa.checkUnit` after
-  the middle end. `tests/regalloc-corpus.sh` runs
+  self-loop, a join with an original and an added parameter), the
+  checker's refusals, and `?:` and `int a[100] = {1};` from C.
+  `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
+  the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
+  middle end for every program of its corpus, and the script runs
   `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` through
   lean-cc.
 
