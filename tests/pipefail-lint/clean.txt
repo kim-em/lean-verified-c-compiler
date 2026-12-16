@@ -49,3 +49,18 @@ producer | # pipefail-ok: the producer writes one short line (#104: exempts the 
   {
     grep -q pat
   }
+producer | env -i CACHE=/opt/grep-cache cat   # an assignment value naming grep (#104)
+producer | "$COMMAND" --sort n   # not an abbreviation of --silent (#104)
+producer | { grep -q pat 00</dev/null; }   # descriptor zero, zero-padded (#104)
+cat <<EOF | {
+producer | grep -q pat (a here-document read before the group, #104)
+EOF
+  wc -l
+}
+cat <<$'EOF'
+producer | grep -q pat (an ANSI-C quoted delimiter, #104)
+EOF
+cat <<EOF
+\
+EOF
+producer | has pat   # the delimiter after a joined empty line ended the document (#104)

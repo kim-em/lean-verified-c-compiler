@@ -100,7 +100,7 @@ function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
-  KST[k] = 0; PST[k] = 0 }
+  KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
@@ -109,7 +109,7 @@ function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
   if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (CL[o] ? CL[o] : FNR)) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
-function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner() }
+function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()] }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
 # GNU grep 3 long option a word names, resolving an unambiguous
@@ -161,11 +161,19 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b) {
     while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break } if (WD[k, i] ~ /[vV]/) return; i++ }
   }
   if (base(WD[k, i]) == "env") {
+    # Options, then assignments, then the command. `env -S "grep -q pat"`
+    # splits its string: one naming grep is reported (#104).
     i++
+    while (i <= n && WD[k, i] ~ /^-/) {
+      if (WD[k, i] == "--") { i++; break }
+      if (WD[k, i] ~ /^(-[A-Za-z]*S|--s[a-z-]*(=|$))/) {
+        for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string split by env -S)"); return }
+        return
+      }
+      if (WD[k, i] ~ /^(-[A-Za-z]*[uC]|--unset|--chdir)$/) i++
+      i++
+    }
     while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*=/) i++
-    # With options (`env -S "grep -q pat"` splits its string), any word
-    # naming grep (#104).
-    if (WD[k, i] ~ /^-/) { for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep under env with options)"); return } return }
   }
   w = WD[k, i]
   if (isgrep(w)) {
@@ -178,7 +186,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b) {
   for (j = i + 1; j <= n; j++) {
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")"); return }
     if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")"); return }
-    if (w ~ /\001/ && WD[k, j] ~ /^(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent|--q[a-z]*|--s[a-z]*)$/) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")"); return }
+    if (w ~ /\001/ && (WD[k, j] ~ /^-[A-Za-z]*q[A-Za-z]*$/ || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")"); return }
   }
 }
 function endcmd(k) {
@@ -237,12 +245,13 @@ function pipe(   k) {
 }
 function sep(op,   k) {
   endword(); k = owner(); endcmd(k)
-  PIPED[k] = 0; PS[k] = 0; CL[k] = 0; CONT[k] = (op == "&&" || op == "||")
+  PIPED[k] = 0; PS[k] = 0; CL[k] = 0; CONT[k] = (op == "&&" || op == "||"); PLN[k] = ++NPL
 }
-# An exemption, with the depth of the frame it is in: it exempts the
-# findings of that frame and of the frames inside it, not of the
-# pipelines around it (a comment inside a substitution; #104).
-function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) EX[FNR] = k } }
+# An exemption, with the depth of the frame it is in and the pipeline of
+# that frame it follows: it exempts the findings of that pipeline and of
+# the frames inside the frame, not of the pipelines around it (a comment
+# inside a substitution) nor of another pipeline of its frame (#104).
+function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k] } } }
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
@@ -255,21 +264,22 @@ function hdword(line, i,   n, c, q) {
   while (i <= n) {
     c = substr(line, i, 1)
     if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW substr(line, i, 1) } else HDW = HDW c; i++; continue }
+    if (c == "$" && i < n && index("\047\"", substr(line, i + 1, 1))) { i++; continue }
     if (c == "\047" || c == "\"") { q = c; HDQW = 1; i++; continue }
+    if (c == "\\" && i == n) { HDCONT = 1; i++; continue }
     if (c == "\\" && i < n) { HDQW = 1; HDW = HDW substr(line, i + 1, 1); i += 2; continue }
     if (index(" \t;|&<>()", c)) break
     HDW = HDW c; i++
   }
   return i
 }
-function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
+function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {
   if (inhd) {
     # In an unquoted body, a line ending in an odd number of backslashes
     # joins the next before the delimiter is looked for (#104).
-    if (HJ) { HJ = !HDQ[hi] && oddbs(line); return }
-    if (HDT[hi]) sub(/^\t+/, "", line)
+    if (HJ) { line = HJP line; HJ = 0 } else if (HDT[hi]) sub(/^\t+/, "", line)
     if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } return }
-    HJ = !HDQ[hi] && oddbs(line)
+    if (!HDQ[hi] && oddbs(line)) { HJ = 1; HJP = substr(line, 1, length(line) - 1) }
     return
   }
   n = length(line); i = 1; join = 0
@@ -365,10 +375,11 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
       fd = ""
       if (INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
-      toin = (fd == "" || fd == "0")
+      toin = (fd == "" || fd ~ /^0+$/)
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
-        i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        HDCONT = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        if (HDCONT) finding(FNR, FNR, "unsupported (a here-document delimiter continued on the next line)")
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
         if (toin) SIN[k] = 1
         continue
@@ -388,12 +399,16 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
   if (!CONT[k]) sep("\n")
   # Pending here-documents are read after a newline of the frame that
   # opened them, not one inside a substitution still open (#104).
-  if (nh > 0 && d <= HDD[1]) { inhd = 1; hi = 1; HJ = 0 }
+  if (nh > 0) {
+    # Groups and subshells opened since do not delay it (`cat <<EOF | {`).
+    hs = 0; for (x = HDD[1] + 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
+    if (!hs) { inhd = 1; hi = 1; HJ = 0 }
+  }
 }
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)
   d = 0; T[0] = "top"; reset(0); nf = 0; nh = 0; inhd = 0
-  split("", EX); split("", src)
+  split("", EX); split("", EXP); split("", src)
 }
 function endfile(   i, l, ex) {
   if (fname == "") return
@@ -402,7 +417,7 @@ function endfile(   i, l, ex) {
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
     ex = 0
-    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && EX[l] <= FD[i]) ex = 1
+    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && (EX[l] < FD[i] || (EX[l] == FD[i] && EXP[l] == FP[i]))) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""

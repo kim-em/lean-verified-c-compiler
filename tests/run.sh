@@ -1229,7 +1229,7 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); asse
   "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
 rm -f "$out/time.jsonl"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" 2>/dev/null
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit+print:") for x in n), n' \
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
 # --- Driver behaviour.
@@ -1378,8 +1378,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "38 39 40 41 60 61 62 " ] && pass "#84, #104: a wrapper, a command named by an expansion, sh -c and env with options, path-qualified or not, and env -S are reported as unsupported" \
-  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 41 60 61 62 '"
+[ "$got" = "38 39 40 60 61 62 " ] && pass "#84, #104: a wrapper, a command named by an expansion and sh -c, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 60 61 62 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -1400,6 +1400,10 @@ if plt=$(mktemp -d); then
   # #104: no synthetic last line closes a here-document.
   printf "cat <<''\n" > "$plt/openhd.sh"
   lint_cannot "$plt/openhd.sh"
+  # A here-document delimiter continued on the next line is not followed
+  # (#104): reported unsupported, and the scan fails.
+  printf 'cat <<EO\\\nF\nbody\nEOF\n' > "$plt/hdcont.sh"
+  lint_cannot "$plt/hdcont.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

@@ -169,17 +169,38 @@ def reach (env : Environment) (root : Name) (stop : Name → Bool) (bad : Name �
         seen := seen.insert r; parent := parent.insert r c; work := work.push r
   return (none, found)
 
-/-- The module initialisers of the environment's modules outside Lean's
-own (`Init`, `Std`, `Lean`, `Lake`, which cannot reach this repository's
-code): the functions an `initialize` or `builtin_initialize` declaration
-runs when the executable starts, before `main` (issue #110: a native
-edge `main`'s code does not show). -/
-def initRoots (env : Environment) : Array Name := Id.run do
+/-- The modules `root` imports, transitively, with itself. -/
+def importClosure (env : Environment) (root : Name) : Std.HashSet Name := Id.run do
+  let mut idx : Std.HashMap Name Nat := {}
+  for h : i in [0:env.header.moduleNames.size] do idx := idx.insert env.header.moduleNames[i] i
+  let mut seen : Std.HashSet Name := {}
+  let mut todo := [root]
+  for _ in [0:env.header.moduleNames.size + 1] do
+    match todo with
+    | [] => break
+    | m :: rest =>
+      todo := rest
+      if seen.contains m then continue
+      seen := seen.insert m
+      if let some i := idx[m]? then
+        if let some d := env.header.moduleData[i]? then
+          todo := d.imports.toList.map (·.module) ++ todo
+  return seen
+
+/-- The module initialisers of the modules the executable's root module
+`root` imports (`importClosure`), outside Lean's own (`Init`, `Std`,
+`Lean`, `Lake`, which cannot reach this repository's code): the
+functions an `initialize` or `builtin_initialize` declaration runs when
+the executable starts, before `main` (issue #110: a native edge
+`main`'s code does not show). A proof-only module's initialiser never
+runs in the executable. -/
+def initRoots (env : Environment) (root : Name) : Array Name := Id.run do
+  let mods := importClosure env root
   let mut out := #[]
   for attr in [regularInitAttr, builtinInitAttr] do
     for h : i in [0:env.header.moduleNames.size] do
       let m := env.header.moduleNames[i]
-      if [`Init, `Std, `Lean, `Lake].contains m.getRoot then continue
+      if [`Init, `Std, `Lean, `Lake].contains m.getRoot || !mods.contains m then continue
       for (decl, fn) in attr.ext.getModuleEntries env i do
         out := out.push (if fn.isAnonymous then decl else fn)
   return out
@@ -276,7 +297,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"check-statement-type: the executable's {exe} does not reach {d}"; ok := false
       | (none, true) => IO.println s!"'{exe}' reaches the compiler only through '{d}'{if allowed.isEmpty then "" else s!" (and the checks {allowed})"}"
       -- The module initialisers run too, before `main` (issue #110).
-      for r in initRoots env do
+      for r in initRoots env exeMod.toName do
         if let (some path, _) := reach env r stop inPipe d.toName then
           IO.eprintln s!"check-statement-type: a module initialiser reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false
       match reach env exe.toName (fun _ => false) (fun _ => false) tpath.toName with

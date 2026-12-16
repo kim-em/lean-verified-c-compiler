@@ -42,7 +42,7 @@ for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=
 # With the driver's equations of scripts/main-compiler.txt (issue #110):
 # `driver-eq` and `emit-eq` name them, in the `driver` line's module.
 drv_names=(); drv_mod=
-while read -r k a _; do
+while read -r k a _ || [ -n "$k" ]; do
   case "$k" in driver) drv_mod=$a ;; driver-eq|emit-eq) drv_names+=("$a") ;; esac
 done < scripts/main-compiler.txt
 [ -n "$drv_mod" ] && [ "${#drv_names[@]}" -eq 2 ] || { echo "kernel-check: scripts/main-compiler.txt names no driver module or not both equations" >&2; exit 2; }
