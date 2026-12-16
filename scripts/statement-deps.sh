@@ -34,7 +34,7 @@ cleanup() {
   rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
 }
 trap cleanup EXIT
-lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
+LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }

@@ -90,7 +90,7 @@ run_lean() { "$bin/leanchecker" --silent --from-export "$1"; }
 run_paranoid() { "$bin/leanchecker-paranoid" --silent --from-export "$1"; }
 
 # --- The main theorems.
-lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
+LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
 exp="$scratch/main.ndjson"
 t0=$(now)
 do_export "$exp" "$mt_modules" "${mt_names[@]}" || { echo "FAIL kernel-check: export"; exit 1; }
@@ -119,7 +119,7 @@ theorem probeGood : (12345678901 : Nat) + 1 = 12345678902 := rfl
 axiom probeAx : False
 theorem probeBad : False := probeAx
 LEAN
-lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
+LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
 pg="$scratch/good.ndjson"; pt="$scratch/tampered.ndjson"; pb="$scratch/bad.ndjson"
 do_export "$pg" VerifiedCC.KernelProbe probeGood && do_export "$pb" VerifiedCC.KernelProbe probeBad \
   || { echo "FAIL kernel-check selftest: probe export"; exit 1; }
