@@ -76,7 +76,6 @@ theorem toplevel_zero_envBad :
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc
   | callInUB h => exact absurd h hc
-  | callInFltUB h => exact absurd h hc
   | envBad => rfl
   | asmBad => rfl
 

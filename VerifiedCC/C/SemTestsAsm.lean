@@ -629,7 +629,6 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc
   | callInUB h => exact absurd h hc
-  | callInFltUB h => exact absurd h hc
   | envBad => rfl
   | asmBad => rfl
 
@@ -1258,7 +1257,6 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
   | callIn => exact .inl ⟨_, _, _, _, rfl⟩
   | callInVol => exact .inl ⟨_, _, _, _, rfl⟩
   | callInUB => exact .inr (.inl rfl)
-  | callInFltUB => exact .inr (.inl rfl)
   | envBad => exact .inr (.inr rfl)
   | asmBad => exact .inr (.inr rfl)
 

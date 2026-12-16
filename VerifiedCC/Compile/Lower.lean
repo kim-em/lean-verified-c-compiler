@@ -276,7 +276,7 @@ def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Exp
   emitI (.set o (.conv ek))
   let o' ← negIf o sub
   let x ← fresh .ptr
-  emitI (.ptrAdd x p (.temp o') scale)
+  emitI (.ptrAdd x p (.temp o') scale none)
   pure (.temp x)
 
 /-- The address `off` bytes into the object at `base`: `base` itself, or
@@ -284,8 +284,14 @@ a fresh temporary. -/
 def offsetAddr (base : Expr .ptr) (off : Nat) : LM (Expr .ptr) :=
   if off = 0 then pure base else do
     let x ← fresh .ptr
-    emitI (.ptrAdd x base (constOf .b64 true off) 1)
+    emitI (.ptrAdd x base (constOf .b64 true off) 1 none)
     pure (Expr.temp x)
+
+/-- The `whole` hint of a member's address in structure or union `c` of
+the table `cs` (`Instr.ptrAdd`): its size, if it is complete and
+positive. -/
+def memberWhole (cs : Array Ast.Composite) (c : Nat) : Option Nat :=
+  (C.compSize cs c).filter (0 < ·)
 
 /-! ### Expressions -/
 
@@ -490,7 +496,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let q ← fresh .ptr
     emitI (.load q a al)
     let q' ← fresh .ptr
-    emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz)
+    emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty => do
@@ -576,12 +582,14 @@ def lvalueNode (X : ECtx) : ExprNode → LM (Expr .ptr)
   | .deref e _ => do asTy .ptr (← needVal (← rvalue X e))
   | .member e c i => do
     -- The member at its offset in the unit's composite table
-    -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1).
+    -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1),
+    -- committing an ambiguous base by the size of the whole object, as
+    -- `Red.member` does (`whole`; an incomplete one has no `Red.member`).
     let base ← lvalue X e
     match C.memberOf X.P.composites c i with
     | some mb =>
       let x ← fresh .ptr
-      emitI (.ptrAdd x base (constOf .b64 true mb.offset) 1)
+      emitI (.ptrAdd x base (constOf .b64 true mb.offset) 1 (memberWhole X.P.composites c))
       pure (.temp x)
     | none => fail "a member the structure or union does not have"
   | _ => fail "an lvalue outside the lowering's scope"
@@ -718,7 +726,7 @@ temporary `p`: leave the loop once `i` is `k`; store a zero of `es` bytes
 at `base + i * es`; count. -/
 def zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) : Lc.Stmt :=
   .seq (.ite (.cmp .lt (.temp i) (constOf .b64 true k)) .skip (.exit 0))
-    (.seq (.instr (.ptrAdd p base (.temp i) es))
+    (.seq (.instr (.ptrAdd p base (.temp i) es none))
       (.seq (.instr (.init (.temp p) (constOf w false 0) 1))
         (.instr (.set i (.bin .add (.temp i) (constOf .b64 true 1))))))
 

@@ -185,7 +185,7 @@ theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hns : C.NodeInSlice L.target (.ptrIncDec pre inc lv sz) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
     EnterOK L a G ρ m mL (.load (⟨n₁⟩ : Temp .ptr) a' al) n₀
-      [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+      [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
       (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
       (.op (.ptrIncDec pre inc lv sz) ty [.loc q fp]) := by

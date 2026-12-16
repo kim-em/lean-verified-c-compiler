@@ -696,6 +696,7 @@ old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 | members of a structure at increasing offsets, of a union at offset 0; size and alignment with padding (System V) | 6.7.2.1p15–p17, 6.2.8 | the frontend's table (`compSize`, `memberOf`) |
 | `e.f` and `p->f` (the frontend's `(*p).f`): the member's designator, at the entry's offset within the object designated by `e` | 6.5.2.3p3, p4 | `Red.member` |
 | the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
+| an ambiguous `e` (TS 6010: an integer converted to a pointer that is both one past the end of one object and the start of the next) is committed to the object after it: the access is defined only if a whole structure fits there from its address (one past the end of the object before holds none), and commits by the structure's size (`Mem.commitAdd`), so also for a member at offset 0 (the member's offset is at most that size, 6.7.2.1p15, p16), and `&p->f - 1` cannot reach back into the object before it (`member_amb_ok`, `member_amb_sub_ub`). Without the member access, `p - 1` may pick the object before, when one `struct` fits in it (`Mem.PtrAdd.ambDown`, `amb_sub_ok`) | 6.5.2.3p4, 6.5.6p8 | `Red.member` |
 | the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
 | arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
 | a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
@@ -949,27 +950,50 @@ undefined:
   value is the bit pattern, at the object's full width (`VolAbi.f32`,
   `VolAbi.f64`, `vol_double_bits`; *Volatile accesses*).
 
+* **The boundary** (psABI §3.2.3): a `float` or `double` crosses it as
+  an SSE value of its bit pattern, `AbiVal.sse 32` or `AbiVal.sse 64`,
+  unchanged (a NaN keeps its sign and payload): `ToAbi.f32`,
+  `ToAbi.f64` for the arguments of a call of the environment's function
+  and a value returned to it, `OfAbi.f32`, `OfAbi.f64` for its result
+  and the arguments of its calls in, any bit pattern (`toAbi_flt`,
+  `ofAbi_flt`, `external_dbl`, `retOut_dbl`, `extRet_dbl`,
+  `callIn_dbl_readable`, `callIn_dbl`). An INTEGER value is no floating value, nor an
+  SSE value an integer or a pointer (`ofAbi_class_mismatch`), so a
+  callback passing a `double` in an integer register is the
+  environment's violation. A `double` function that reached its
+  closing `}` returns any SSE bits (`ToAbiRet.missingFlt`).
+
 Restrictions (later PRs of the slice): the intake refuses floating point
-(no program of the theorems' domain has a floating value yet); floating
-types have no ABI value yet (`abiWidth` is `none` for them), so a call
-of a function of the environment with a floating argument or result, and
-a return of a floating value to the environment, are outside the domain,
-as is a compatible call of a K&R definition with a `float` parameter,
-whose promoted `double` argument `entryVal` does not convert yet
-(6.9.1p10), and the environment's call of a function with a floating
-parameter (`EnvViolation.callIn` does not blame the environment for
-the floating arguments it cannot read, `ArgsReadable`, but still for
-the wrong number of arguments or an unreadable other one). Each is
-outside the domain only where it would otherwise be defined: returning
-an indeterminate floating value to the environment stays undefined, as
-does a floating call with an indeterminate or missing argument, and a
-callback with a floating parameter whose parameters, each with a size
-and an access (`ParamsLaidOut`), cannot be placed (`Step.callInFltUB`;
-a callback into `int f(long double x)` stays outside the domain,
-`callIn_ldouble_no_ub`). They have
-no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
-`Step.retOutUB` a floating result; `CallStep.external` makes no call
-with a floating result), so they are stuck, not undefined. A call of a
+(no program of the theorems' domain has a floating value yet); `long
+double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
+(PLAN.md), whatever its format: on the default target it is of class
+X87 (an argument passed in memory and a result returned in `%st(0)`,
+psABI §3.2.3, neither of which the slice models) and the frontend
+refuses its values; on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
+which passes it as SSE) it is still excluded, so a callback with a
+`long double` parameter there is outside the domain whether or not its
+parameters can be placed (`Step.callInUB` needs its arguments read).
+So a call of a function of the environment
+with a `long double` argument or result, a return of one to the
+environment, and the environment's call of a function with a `long
+double` parameter are outside the domain (`EnvViolation.callIn` does
+not blame the environment for the `long double` arguments it cannot
+read, `ArgsReadable`, but still for the wrong number of arguments or an
+unreadable other one), as is a compatible call, by the units or the
+environment, of a K&R definition with a `float` parameter, whose
+promoted `double` argument `entryVal` does not convert yet (6.9.1p10;
+`FltCallOut`, and the premise of `Step.callInUB`, `callIn_knr_float_no_ub`;
+as for a call from the units, only when some values can be placed in
+the parameters: otherwise the callback is undefined as any other,
+`callIn_knr_float_unplaceable_ub`).
+Each is outside the domain only where it would otherwise be defined:
+returning an indeterminate `long double` to the environment stays
+undefined, as does such a call with an indeterminate or missing
+argument (a callback into `int f(long double x)` stays outside the
+domain, `callIn_ldouble_no_ub`). They have no undefined behaviour rule
+(`Step.callUB` excludes `FltCallOut`, `Step.retOutUB` a `long double`
+result; `CallStep.external` makes no call with a `long double` result),
+so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
 6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and
@@ -3602,6 +3626,24 @@ checked for compatibility (*Type compatibility*).
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
 
+* The decay of an array designated through an ambiguous pointer does not
+  commit it (`Red.arrayDecay` checks the array with `Mem.Resolve`, which
+  takes the object after the pointer, but leaves the memory unchanged).
+  Given `int (*p)[2]` both one past one object and the start of an
+  `int[2]` after it, `*p - 1` may still pick the end of the first
+  object, although `*p` designates the second (6.5.3.2p4, 6.5.6p8). This
+  is outside the compiler's slice (pointers to arrays are not slice
+  types; the operand of a decay there is a variable or a member, which
+  `Red.member` has committed). The fix is for `Red.arrayDecay` to commit
+  an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
+  resolves it to (`Resolve.amb`: the object after it), and to leave a
+  pointer `Mem.norm` has already resolved (a candidate dead) as it is;
+  not to commit by the extent it checks, which can be 0 (an array of
+  fixed length of arrays: `arrayExtent` has no element size for an array
+  element; for an outer bound that is not fixed, it asks one byte), and
+  committing by 0 commits nothing. It needs the compiler's proof to know
+  that the operand of a decay in the slice is never an unresolved
+  ambiguous pointer.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

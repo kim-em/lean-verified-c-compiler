@@ -125,7 +125,7 @@ theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : M
     (h : Step L E log (.wait stk m) l .wrong) :
     (∃ f args ops, l = some (.callIn f args ops)) ∨ ∃ outs ops, l = some (.asmRet outs ops none) := by
   cases h with
-  | callInUB | callInFltUB => exact .inl ⟨_, _, _, rfl⟩
+  | callInUB => exact .inl ⟨_, _, _, rfl⟩
   | asmStoreUB => exact .inr ⟨_, _, rfl⟩
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
