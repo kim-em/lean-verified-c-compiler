@@ -84,8 +84,10 @@ inductive Event where
   /-- An `asm` statement of the units starts (GCC manual, *Extended
   Asm*), with its operands evaluated: `info` identifies the block (its
   template, constraints, clobbers and position, `AsmInfo`), and `ins`
-  holds what the block receives for each operand, outputs then inputs, in
-  GCC's numbering (`AsmArgs`): the current value of a read-write (`+`)
+  holds what the block receives for each written operand, outputs then
+  inputs, one slot each (`AsmArgs`; GCC's implicit input for a `+`
+  output, numbered after the written operands, has no slot: its value is
+  in the output's): the current value of a read-write (`+`)
   register output and the value of a register or immediate input, as ABI
   values (`ToAbi`: a pointer is its address, and exposes its block); the
   address of a memory operand (which exposes its object); `none` for a

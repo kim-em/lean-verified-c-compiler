@@ -284,6 +284,12 @@ theorem funBack_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') 
   | memory h => exact funBack_exposeClosure h
   | none => exact .refl _
 
+theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
+  intro b blk' hb hf
+  simp only [asmKill, Option.map_eq_some_iff] at hb
+  obtain ⟨blk, hb0, rfl⟩ := hb
+  exact ⟨blk, hb0, hf⟩
+
 theorem funBack_asmOps {A mem rs} {m m' : Mem} {ops} (h : Mem.AsmOps A mem rs m ops m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
@@ -300,11 +306,7 @@ theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
   | nil => exact .refl _
   | outW _ _ _ _ _ _ _ _ _ ih => exact ih
   | outRW _ _ _ _ _ _ _ hl ht _ ih => exact (funBack_load hl).trans ((funBack_toAbi ht).trans ih)
-  | outMem _ _ _ _ _ _ _ _ hr hb₁ hm₂ _ ih =>
-    refine ((funBack_commit _ _ _).trans (funBack_expose hr)).trans (FunBack.trans ?_ ih)
-    subst hm₂; split
-    · exact .refl _
-    · exact funBack_update_of hb₁ (by rfl)
+  | outMem _ _ _ _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
   | inVal _ _ ht _ ih => exact (funBack_toAbi ht).trans ih
   | inMem _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
 
@@ -451,7 +453,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs (funBack_envOps hops)
   | asmEnter _ _ _ ha _ _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_asmArgs ha).trans (funBack_asmShare hsh))
+    exact ScopeObjs.back hs (((funBack_asmArgs ha).trans (funBack_asmShare hsh)).trans (funBack_asmKill _ _))
   | asmS0 _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_asmShare hsh)

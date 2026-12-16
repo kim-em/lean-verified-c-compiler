@@ -1203,7 +1203,9 @@ inductive Step : State → Option Event → State → Prop
   (and the read of a read-write register output) do not conflict (C11
   6.5p2), the register outputs designate objects with no byte in common
   (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
-  (`AsmShare`), and the contract's precondition holds. The event is
+  (`AsmShare`), and the contract's precondition holds. The bytes of its
+  write-only memory outputs that no other memory operand covers become
+  indeterminate (`asmKill`). The event is
   recorded for a pending external call (the block runs during it, in a
   callback), and the environment has control. -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
@@ -1213,7 +1215,7 @@ inductive Step : State → Option Event → State → Prop
       NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals m₂.envView →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
-        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)
+        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) (asmKill regs m₂))
   /-- An `asm` statement without operands (a basic `asm`, or an extended
   one with none) starts at once. -/
   | asmS0 {info outs ins k a stk m m₂} : outs.size + ins.size = 0 → AsmShare (asmMemory info) [] m m₂ →

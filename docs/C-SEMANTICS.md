@@ -1829,14 +1829,27 @@ choice:* operands are not interleaved with one another. Operands
 interleaved without a conflict can differ only in the order of calls,
 which are indeterminately sequenced anyway (6.5.2.2p10), and of
 volatile accesses. So the semantics drops some orders of volatile
-accesses in two different operands of one block. That is a refinement
-of GCC's latitude, not an addition to it.
+accesses in two different operands of one block. It also drops values:
+with inputs `"r"(bump())` (which increments `x`) and `"r"((t = x, x -
+t))`, both whole-operand orders pass 0 as the second input, while an
+interleaving that runs `bump`'s body between the two reads of `x`
+(6.5.2.2p10: the body is indeterminately sequenced with the caller's
+other evaluations, so no conflict) passes 1. That is a refinement of
+GCC's latitude, not an addition to it: the semantics allows fewer
+executions than the standard's rules would, and a compiler that
+evaluates each operand whole (as GCC gimplifies them, one at a time)
+has only those.
 
 **Starting the block** (`Step.asmEnter`, `AsmArgs`; `asmS0` for a block
 without operands). The assembly is sequenced after the operands'
 evaluation. The block receives, per operand, in GCC's numbering
 (`Event.asm info ins`, `asm_rw_enter`, `asm_mem_in_enter`,
-`asm_s0_event`):
+`asm_s0_event`). The slots of `ins` are the written operands, outputs
+then inputs, one each. GCC also numbers an implicit input after the
+written operands for each `+` output (`asm("movl %1, %0" : "+r"(x))`
+has a valid `%1`), but that operand has no slot of its own: its value is
+in the output's slot. A contract indexes `ins` by written operand, not
+by template operand number.
 
 * for a *register output* (`AsmItem.regOut`: a constraint that allows a
   register, and a scalar type), which the semantics stores after the
@@ -1867,9 +1880,14 @@ evaluation. The block receives, per operand, in GCC's numbering
   memory output's previous value is dead: GCC drops a store to the
   object before such a block (observed at `-O2`, where `"+m"` keeps the
   initialiser and `"=m"` does not). So its bytes are indeterminate when
-  the block starts (`asm_mem_out_dead`): a read before the block writes
-  them may see anything, and a byte the block leaves unwritten stays
-  indeterminate after it.
+  the block starts (`asmKill`, after every operand is prepared,
+  `asm_mem_out_dead`): a read before the block writes them may see
+  anything, and a byte the block leaves unwritten stays indeterminate
+  after it. A byte that another memory operand of the block also covers
+  keeps its value: with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
+  initialiser for the input (`asm_kill_spares_inputs`). The bytes are
+  killed only after every operand is prepared, so a later `"+r"` or
+  `"r"` operand of the same object reads its value too.
 
 An output whose constraint allows a register or memory (`"=rm"`) is a
 register output when its type is scalar. Which place GCC chooses is the
@@ -1921,7 +1939,8 @@ for blocks with operands and without (`asmUB`, `asmS0UB`), after the
 addresses of more blocks may have been fixed (`Mem.RevealMore`): a contract whose precondition asks a memory operand's
 address to be 16-byte aligned is undefined in the executions where the
 object, aligned to 4, is placed at another address, even if some
-placement would meet it.
+placement would meet it (`asm_pre_placement`, for a block without
+operands).
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -1954,7 +1973,9 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   its operations in an `asmStep` and then call or exit; and it keeps a
   forbidden operation from being both a violation and a permitted
   response (`asm_nomem_callIn_bad`, `asm_callIn_mem_ops_bad`,
-  `asm_memory_callIn_ok`). Volatile accesses and the units' returns
+  `asm_memory_callIn_ok`). The callee runs above the pending block, and
+  its return gives control back to the environment with the block still
+  pending (`asm_callback_frames`, `asm_callback_return`). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
   (in a callback) is recorded in that call's history.
@@ -2023,9 +2044,12 @@ of the same kind as the external functions' contracts, not about C.
 
 **File-scope `asm`** is assembler text emitted at file scope. It is
 foreign code in the link, part of the environment. The semantics has no
-rule for it. The symbols it defines are environment functions and
-objects, specified by their contracts (`EnvSpec.contract`) like any
-other foreign definition.
+rule for it. The functions it defines are environment functions,
+specified by their contracts (`EnvSpec.contract`) like any other foreign
+definition. The objects it defines, declared in C without a C
+definition, are objects of the environment (`InitBlock.objEnv`), whose
+initial bytes are constrained by the startup memory (`InitMem.envBytes`),
+as for any object a foreign unit defines.
 
 **Symbols named in a template.** A block can name an object in its
 template rather than through an operand: an `extern` object, which is

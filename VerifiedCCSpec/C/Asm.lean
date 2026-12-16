@@ -59,13 +59,31 @@ def asmRespOK (mem : Bool) : Event → Prop
   | _ => True
 
 /-- An object a block may access through a memory operand: `size` bytes
-at offset `off` of block `blk`, writable for an output operand. -/
+at offset `off` of block `blk`, writable for an output operand, and
+`dead` for a write-only (`=`) memory output, whose previous value the
+block does not read (`asmKill`). -/
 structure AsmRegion where
   blk : BlockId
   off : Nat
   size : Nat
   writable : Bool
+  dead : Bool
   deriving DecidableEq, Repr
+
+/-- Whether byte `j` of block `b` is in one of the regions `rs` whose
+`dead` flag is `d`. -/
+def asmCovers (rs : List AsmRegion) (d : Bool) (b : BlockId) (j : Nat) : Bool :=
+  rs.any fun r => r.dead == d && r.blk == b && r.off ≤ j && j < r.off + r.size
+
+/-- The memory when a block starts: the bytes of its write-only memory
+outputs are indeterminate (their previous values are dead: GCC drops a
+store to such an object before the block), except those that another of
+its memory operands covers (`"=m"(x)` with `"m"(x)` as an input: GCC
+keeps the input's value), after every operand has been prepared. -/
+def asmKill (rs : List AsmRegion) (m : Mem) : Mem :=
+  { m with blocks := fun b => (m.blocks b).map fun blk =>
+      { blk with contents := fun j =>
+          if asmCovers rs true b j && !asmCovers rs false b j then .undef else blk.contents j } }
 
 /-- With a `"memory"` clobber, the block may access the memory the
 environment may: what is reachable from the values it receives is
@@ -232,11 +250,10 @@ values that cross to the environment (`roots`, shared with it by a
   address has escaped to foreign code, which may give it back as an
   output, `lea`), but does not share it: without `"memory"` the block may
   access no more than the object. A write-only (`=`) memory output's
-  previous value is dead (GCC drops a store to it before the block): its
-  bytes are indeterminate when the block starts, so a read of one before
-  the block writes it may see anything, and a byte the block leaves
-  unwritten is indeterminate after it. An ambiguous pointer (TS 6010) is
-  resolved as an access resolves it (`Mem.commit`, as `Mem.Load`);
+  region is `dead`: its previous value is made indeterminate when the
+  block starts, after every operand (`asmKill`, `Step.asmEnter`). An
+  ambiguous pointer (TS 6010) is resolved as an access resolves it
+  (`Mem.commit`, as `Mem.Load`);
 * `inVal`: a register or immediate input is a value, received as an ABI
   value (`ToAbi`);
 * `inMem`: a memory input designates a live object of its type's size
@@ -258,14 +275,12 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)
-  | outMem {m it items p fp n al b off blk m₁ base blk₁ m₂ m' ins vals rs ds xs ws roots} : it.output = true →
+  | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
-      (m.commit p true).Expose b m₁ base → m₁.blocks b = some blk₁ →
-      m₂ = (if it.rw then m₁ else m₁.update b (Mem.setBytes blk₁ off (List.replicate n .undef))) →
-      AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
+      (m.commit p true).Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
-        (⟨b, off, n, true⟩ :: rs) ds ([] :: xs) ws roots
+        (⟨b, off, n, true, !it.rw⟩ :: rs) ds ([] :: xs) ws roots
   | inVal {m it items v fp m₁ av m' ins vals rs ds xs ws roots} : it.output = false → it.res = .val v fp →
       ToAbi T m it.ty.ty v m₁ av → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
@@ -274,7 +289,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       m.Resolve (m.norm p) n al b off → (m.commit p true).Expose b m₁ base →
       AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
-        (⟨b, off, n, false⟩ :: rs) ds ([] :: xs) ws roots
+        (⟨b, off, n, false, false⟩ :: rs) ds ([] :: xs) ws roots
 
 /-- The objects the register outputs are stored to after the block
 (`AsmArgs`'s `writes`) do not overlap: no byte of one is a byte of

@@ -176,7 +176,7 @@ theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args 
         [.pending f args [] rt e c k' a'] mem)
       (some (.asm addInfo [some (.mk 32 7), some (.mk 32 5)]))
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
-        .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] mem) :=
+        .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] (asmKill [] mem)) :=
   .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl (addInfo_ok _ _ _ _)
     (.outRW rfl rfl rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (nc_reads (by simp [asmFootprints, asmItems, addInfo, mkInfo, RExpr.touched]))
@@ -240,14 +240,14 @@ def memX (v : BitVec 8) : Mem := (mem).update 0 (Mem.setBytes (blkAt 16 (intByte
 /-- **A memory output's object may be written**: `asm ("" : "=m"(x))`
 writes `x`'s first byte, inside its region. -/
 theorem asm_mem_out_write_ok :
-    Mem.AsmOps (fun _ => False) false [⟨0, 0, 4, true⟩] mem [.write 16 1] (memX 1) :=
+    Mem.AsmOps (fun _ => False) false [⟨0, 0, 4, true, false⟩] mem [.write 16 1] (memX 1) :=
   .write (b := 0) (blk := blkAt 16 (intBytes 7)) (base := 16)
     (.inl ⟨_, List.mem_singleton_self _, rfl, fun _ => rfl, rfl, rfl, rfl, by decide, by decide⟩) .nil
 
 /-- **A memory input's object is read-only to the block**: writing it is
 outside its permissions, a violation. -/
 theorem asm_mem_in_write_bad :
-    Mem.AsmBadOps (fun _ => False) false [⟨0, 0, 4, false⟩] mem [.write 16 1] :=
+    Mem.AsmBadOps (fun _ => False) false [⟨0, 0, 4, false, false⟩] mem [.write 16 1] :=
   .writeBad fun b blk base h => by
     rcases h with ⟨r, hr, -, hw, -⟩ | ⟨h, -⟩
     · simp at hr; subst hr; exact absurd (hw rfl) (by decide)
@@ -276,7 +276,7 @@ theorem closure_mem : Mem.ExposeClosure [] mem mem := .done fun b blk hr hb => b
 
 /-- **A memory input's object may be read**: the block sees `x`'s byte 7. -/
 theorem asm_mem_in_read_ok :
-    Mem.AsmOps (fun _ => False) false [⟨0, 0, 4, false⟩] mem [.read 16 7] mem :=
+    Mem.AsmOps (fun _ => False) false [⟨0, 0, 4, false, false⟩] mem [.read 16 7] mem :=
   .read (b := 0) (blk := blkAt 16 (intBytes 7)) (base := 16)
     (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
     (exposeInts _ [7]) (.inl rfl) .none .nil
@@ -491,7 +491,7 @@ shared. -/
 theorem asm_mem_in_enter (log : List Event) (k : Cont) (a : Act) :
     ∃ m', Step L .any log (.expr (.loc (.blk 1 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv intTy] [none] 0) k a [] mem)
       (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 32)]))
-      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 32)] [] [⟨1, 0, 4, false⟩] [] k a] m') ∧
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 32)] [] [⟨1, 0, 4, false, false⟩] [] k a] m') ∧
       (m'.blocks 1).map (fun b => (b.exposed, b.shared)) = some (true, false) :=
   ⟨_, .asmEnter (rs := [.loc (.blk 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
@@ -745,16 +745,16 @@ violation**: a block that reads 9 from `y` (which holds 5), then writes
 `envWrong`: the target never makes that read, so the write after it
 cannot excuse anything. -/
 theorem asm_read_mismatch_no_step (log : List Event) (k : Cont) (a : Act) (s' : State) :
-    ¬ Step L .any log (.wait [.asm addInfo [] [] [⟨1, 0, 4, false⟩] [] k a] mem)
+    ¬ Step L .any log (.wait [.asm addInfo [] [] [⟨1, 0, 4, false, false⟩] [] k a] mem)
       (some (.asmStep [.read 32 9, .write 32 1])) s' := by
-  have hacc : ∀ {b blk base}, Mem.AsmAccess false [⟨1, 0, 4, false⟩] mem false 32 b blk base →
+  have hacc : ∀ {b blk base}, Mem.AsmAccess false [⟨1, 0, 4, false, false⟩] mem false 32 b blk base →
       b = 1 ∧ blk = blkAt 32 (intBytes 5) ∧ base = 32 := by
     intro b blk base h
     rcases h with ⟨r, hr, hb, -, hbk, -, hba, -⟩ | ⟨h, -⟩
     · simp at hr; subst hr; simp at hb; subst hb
       simp [mem] at hbk; subst hbk; simp [blkAt] at hba; exact ⟨rfl, rfl, hba.symm⟩
     · cases h
-  have hrd : ∀ {b blk base m₁}, Mem.AsmAccess false [⟨1, 0, 4, false⟩] mem false 32 b blk base →
+  have hrd : ∀ {b blk base m₁}, Mem.AsmAccess false [⟨1, 0, 4, false, false⟩] mem false 32 b blk base →
       Mem.ExposeFrags mem [blk.contents (32 - base)] m₁ →
       ¬ (Mem.intByte m₁ (blk.contents (32 - base)) = some 9 ∨ Mem.intByte m₁ (blk.contents (32 - base)) = none) := by
     intro b blk base m₁ h _ hv
@@ -791,11 +791,11 @@ indeterminate. -/
 theorem asm_mem_out_dead (log : List Event) (k : Cont) (a : Act) :
     ∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memOutInfo #[lv intTy] #[] [none] 0) k a [] mem)
       (some (.asm memOutInfo [some (.mk 64 16)]))
-      (.wait [.asm memOutInfo [some (.mk 64 16)] [] [⟨0, 0, 4, true⟩] [] k a] m') ∧
+      (.wait [.asm memOutInfo [some (.mk 64 16)] [] [⟨0, 0, 4, true, true⟩] [] k a] m') ∧
       (m'.blocks 0).map (fun b => b.contents 0) = some .undef :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl memOutInfo_ok
     (.outMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
-      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) rfl rfl .nil)
+      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
 
@@ -813,5 +813,69 @@ theorem asm_mem_layout_refused :
   have := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
   simp [arr22, arr2] at this
   exact absurd this.1 (by decide)
+
+/-- **An input that aliases a write-only memory output keeps its
+value**: with `"=m"(x)` and `"m"(x)`, `x`'s bytes are not made
+indeterminate (GCC keeps the initialiser), whereas with `"=m"(x)` alone
+they are. -/
+theorem asm_kill_spares_inputs :
+    ((asmKill [⟨0, 0, 4, true, true⟩, ⟨0, 0, 4, false, false⟩] mem).blocks 0).map (fun b => b.contents 0) =
+      some (.int 7) ∧
+    ((asmKill [⟨0, 0, 4, true, true⟩] mem).blocks 0).map (fun b => b.contents 0) = some .undef := by
+  decide
+
+/-- A memory of one private 4-byte object, `z` (block 0), not placed yet. -/
+def pmem : Mem :=
+  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) with addr := none } else none, next := 1, clock := 1 }
+
+theorem pmem_valid : pmem.ValidAddr 0 { blkAt 0 (intBytes 0) with addr := none } 0x1008 := by
+  refine ⟨by decide, by decide, by simp [blkAt, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_, fun _ => 0x1008, ?_, rfl⟩
+  · simp [pmem, hne] at hb'
+  · refine ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by simp [pmem] at hc⟩
+    · simp only [pmem] at hb; split at hb
+      · cases hb; simp [blkAt, Mem.addrBound]
+      · cases hb
+    · simp only [pmem] at hb hb'; split at hb <;> split at hb' <;> simp_all
+
+/-- A block whose contract asks `z` not to be at `0x1008`. -/
+def notAtSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr ≠ some 0x1008 } }
+
+/-- **A precondition that depends on the placement**: `z` is not placed
+yet, so the block may start, but in the executions that place `z` at
+`0x1008` (a valid address) its precondition fails: undefined there
+(`asmS0UB` with `Mem.RevealMore`). -/
+theorem asm_pre_placement (log : List Event) (k : Cont) (a : Act) :
+    Step L notAtSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) (some (.asm (mkInfo #[] #[]) []))
+      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] pmem) ∧
+    Step L notAtSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) none .wrong := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  refine ⟨.asmS0 rfl (share_none h0) fun blk hb => ?_,
+    .asmS0UB rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) fun ⟨m₂, hs, hp⟩ => ?_⟩
+  · simp [pmem, Mem.envView] at hb; subst hb; simp
+  · rw [h0] at hs; cases hs
+    exact hp _ rfl rfl
+
+/-- **A callback from a block runs above it**: its event goes to the
+block's history, and the block stays pending under the callee. -/
+theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk m f args ops s'}
+    (h : Step L E log (.wait (.asm addMemInfo ins [] rs ds k a :: stk) m) (some (.callIn f args ops)) s') :
+    (∃ body k' a' m', s' = .stmt body k' a' (.asm addMemInfo ins [.callIn f args ops] rs ds k a :: stk) m') ∨
+      s' = .wrong ∨ s' = .envWrong := by
+  cases h with
+  | callIn => exact .inl ⟨_, _, _, _, rfl⟩
+  | callInVol => exact .inl ⟨_, _, _, _, rfl⟩
+  | callInUB => exact .inr (.inl rfl)
+  | callInFltUB => exact .inr (.inl rfl)
+  | envBad => exact .inr (.inr rfl)
+  | asmBad => exact .inr (.inr rfl)
+
+/-- **The callback's return goes back to the block**: the environment has
+control again with the block pending, the return in its history. -/
+theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r s'}
+    (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r)) s') :
+    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r]) rs ds k a :: stk) m' := by
+  cases h with
+  | retOut => exact ⟨_, rfl⟩
 
 end VerifiedCC.C.SemTestsAsm
