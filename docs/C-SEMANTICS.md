@@ -731,10 +731,11 @@ without an initialiser, compound literals. Each restriction covers
 the structures and unions held by value at any depth (`Slice.compOk`),
 and applies wherever such a type is used: objects, member accesses, and
 pointer arithmetic on pointers to it (`Slice.checkPtrComp`). The
-enumerated members are refused more widely, over every structure or
+enumerated members, and members holding a complex or atomic type
+(`Slice.linkFree`), are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
-(`Slice.checkEnumReach`, `reachAll`): the link check compares those
+(`Slice.checkLinkReach`, `reachAll`): the link check compares those
 (`Driver.CLinkCheck.memberPairs`), and compares enumerated types by
 table index, not by definition. An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
@@ -1654,7 +1655,7 @@ constants, so two units whose `struct in` holds different enumerated
 types at one index pass `Linked.WF`, although C makes the link
 undefined. Programs of the slice never meet it: the intake refuses a
 structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice.checkEnumReach`), and the link check refuses
+defines or uses (`Slice.checkLinkReach`), and the link check refuses
 one reached from any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
@@ -1986,10 +1987,10 @@ system headers (under `-std=c17`, `sizeof (void)` in one) that pass may
 stop at an error before an overflow, and then the unit is refused too,
 as depending on that leniency, `Driver/Overflow.lean`, PR #53); a `%` or `%=` that the elaborated
 program does not evaluate at run time: one the frontend folds (in an
-array bound, a static initialiser, an enumerator, a `case` label) could
-hide undefined behaviour, as its fold does not check that the quotient is
-representable (6.5.5p6: `1 + (LLONG_MIN % -1L)` folds to `1` with no
-warning), and one in an operand that is never evaluated (`sizeof (1 %
+array bound, a static initialiser, an enumerator, a `case` label) is
+refused whatever its fold checks (its fold once did not check that the
+quotient is representable, 6.5.5p6: `1 + (LLONG_MIN % -1L)` folded to
+`1` with no warning; the frontend now reports that overflow), and one in an operand that is never evaluated (`sizeof (1 %
 0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc` refuses both, every
 `%` and `%=` token of the preprocessed unit, system headers included,
 that is no remainder node of an elaborated function body

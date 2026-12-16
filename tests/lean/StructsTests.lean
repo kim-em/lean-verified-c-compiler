@@ -218,7 +218,7 @@ def chain (n : Nat) : Array Composite :=
 /-- The deep check visits each entry once (`Slice.deepAllGo`), so a
 table of shared entries, with `2 ^ 39` paths to its first entry, is
 checked in time linear in its size. -/
-theorem comp_shared_linear : Slice.compOk (chain 40) 39 = true ∧ Slice.reachAll (chain 40) Slice.enumFree [39] = true ∧
+theorem comp_shared_linear : Slice.compOk (chain 40) 39 = true ∧ Slice.reachAll (chain 40) Slice.linkFree [39] = true ∧
     Slice.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
   decide +kernel
 
@@ -230,8 +230,8 @@ def enumCs : Array Composite :=
 
 /-- `Slice.reachAll` follows pointer members (2 reaches the enumerated
 member of 1 through a pointer; 3 reaches only `int`s). -/
-theorem enum_reach : Slice.reachAll enumCs Slice.enumFree [2] = false ∧
-    Slice.reachAll enumCs Slice.enumFree [3, 0] = true ∧ Slice.reachAll enumCs Slice.enumFree [0, 2] = false := by
+theorem enum_reach : Slice.reachAll enumCs Slice.linkFree [2] = false ∧
+    Slice.reachAll enumCs Slice.linkFree [3, 0] = true ∧ Slice.reachAll enumCs Slice.linkFree [0, 2] = false := by
   decide +kernel
 
 /-- A `volatile` member, or an array of `volatile` elements, puts its
@@ -401,17 +401,33 @@ def enumG (c : Nat) : GlobalVar where
 
 def enumP (c : Nat) : Program := { P with composites := enumCs, globals := #[enumG c] }
 
-/-- The unit-level check (`Slice.checkEnumReach`) refuses a global the
+/-- The unit-level check (`Slice.checkLinkReach`) refuses a global the
 unit uses whose type reaches an enumerated member (2 through a pointer
 member), accepts one that reaches none (3), and leaves an unused one to
 the link check (`CLinkCheck.enumOK`). -/
 theorem enum_reach_unit :
-    (Slice.checkEnumReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
-      (Slice.checkEnumReach (enumP 3) (· == "g")).rejections.isEmpty = true ∧
-      (Slice.checkEnumReach (enumP 2) (fun _ => false)).rejections.isEmpty = true ∧
-      (Slice.checkEnumReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
+    (Slice.checkLinkReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
+      (Slice.checkLinkReach (enumP 3) (· == "g")).rejections.isEmpty = true ∧
+      (Slice.checkLinkReach (enumP 2) (fun _ => false)).rejections.isEmpty = true ∧
+      (Slice.checkLinkReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
         (fun _ => false)).rejections.isEmpty = false := by
   decide +kernel
+
+/-- `struct Inner { _Atomic int a; }` (0, outside the slice) and
+`struct Outer { int v; struct Inner *p; }` (1, of `compOk`: its pointer
+member is not followed). The unit-level walk (`Slice.checkLinkReach`,
+`Slice.linkFree`) follows the pointer and refuses `Outer`, as the link
+check compares it (Codex review of PR 147, round 2). -/
+def unmodCs : Array Composite :=
+  #[comp #[memOf atomicInt 4] 4 4,
+    comp #[mem 0, { name := some "p", type := .mk (.pointer (compTy 0)) {} none, offset := 8, align := 8 }] 16 8]
+
+theorem unmodelled_reach :
+    Slice.compOk unmodCs 1 = true ∧ Slice.reachAll unmodCs Slice.linkFree [1] = false ∧
+      (Slice.checkLinkReach { P with composites := unmodCs, globals := #[enumG 1] } (· == "g")).rejections.isEmpty
+        = false := by
+  decide +kernel
+
 
 /-- `Typed`'s fact of a member: it exists, at an offset below `2 ^ 62`. -/
 theorem typed_member_ok :

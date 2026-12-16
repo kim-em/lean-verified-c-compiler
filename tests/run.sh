@@ -1418,18 +1418,35 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
-# The frontend's profile (Driver.Frontend.frontendProfile) has no Annex F,
-# VLAs, atomics or complex types, and says so (C17 6.10.8.3): a program
-# selects its fallbacks; the host preprocessing pass that writes the
-# dependency file and the .i sees the same macros (profileCppArgs), so the
-# dependency file names the header that is compiled.
+# The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
+# has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
+# 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
+# that writes the dependency file and the .i sees the same macros
+# (profileCppArgs), so the dependency file names the header that is
+# compiled. A missing or wrong macro is a preprocessing error in either
+# pass. A user's -D or -U of one of them is refused (profileMacroNames).
 mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
-printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n#ifdef __STDC_NO_VLA__\nint f(int n) { return n; }\n#else\nint f(int n) { int a[n]; a[0] = n; return a[0]; }\n#endif\n#if defined(__STDC_NO_ATOMICS__) && defined(__STDC_NO_COMPLEX__)\nint main(void) { return f(noiec); }\n#endif\n' > "$out/prof/m.c"
+{ printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n'
+  printf '#if __GCC_IEC_559 != 0 || __GCC_IEC_559_COMPLEX != 0\n#error __GCC_IEC_559\n#endif\n'
+  for x in __STDC_NO_VLA__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__; do
+    printf '#ifndef %s\n#error missing %s\n#endif\n' "$x" "$x"; done
+  printf 'int main(void) { return noiec; }\n'; } > "$out/prof/m.c"
 if (cd "$out/prof" && "$cc" -MMD -save-temps -c m.c -o m.o 2>"$out/s1.err") \
    && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "noiec" "$out/prof/m.i"; then
   pass "intake: the profile's feature macros select the fallbacks, and the dependency file and .i follow them"
 else fail "intake: profile macros: $(head -3 "$out/s1.err") $(cat "$out/prof/m.d" 2>/dev/null)"; fi
+for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_VLA__=0"; do
+  # shellcheck disable=SC2086
+  if "$cc" -fsyntax-only $d "$out/prof/m.c" 2>"$out/s1.err"; then fail "intake: $d must be refused"
+  else grep -q "says what the verified subset leaves out" "$out/s1.err" \
+    && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
+done
+# Complex types are not in the profile's rejected features, so <tgmath.h>
+# works for real arguments; a use of a complex type is the slice's.
+printf '#include <tgmath.h>\nint main(void) { return sizeof(sin(1)) == sizeof(double) ? 0 : 1; }\n' > "$out/prof/tg.c"
+if "$cc" -std=c17 -fsyntax-only "$out/prof/tg.c" 2>"$out/s1.err"; then pass "intake: <tgmath.h> with a real argument is accepted"
+else fail "intake: tgmath: $(head -3 "$out/s1.err")"; fi
 s1="$root/tests/intake"
 # The frontend's own rejections are reported as such.
 printf 'int f(void) { return 1 +; }\n' > "$out/bad.c"

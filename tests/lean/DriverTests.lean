@@ -468,7 +468,7 @@ def frontendArgCases : List Bool :=
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
-  | .ok o => (frontendOptions o).toOption.map (·.macros.size)
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size)
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
@@ -1044,9 +1044,31 @@ theorem start_calls_main : True := by
 preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
 before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
-is not the option. -/
+is not the option. (The driver's own `frontendMacros` are left out.) -/
 def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros.filter (!frontendMacros.contains ·))
+
+/-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
+(`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
+of a profile macro (`profileMacroNames`), joined or separate, is refused
+(Codex review of PR 147, round 2: the host's `stdc-predef.h` would
+derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
+def allMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+
+def macroRefused (args : List String) : Option Bool :=
+  (ok args).map fun o => (frontendOptions o).toOption.isNone
+
+def refusedCases : List String :=
+  ["-D__GCC_IEC_559=2", "-U__GCC_IEC_559", "-U__STDC_NO_THREADS__", "-D__STDC_IEC_559__", "-D__STDC_NO_COMPLEX__=0"]
+
+theorem profile_macros : True := by
+  run_tac expectEq frontendMacros #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+  run_tac expectEq (allMacros ["-DA", "x.c"]) (some (frontendMacros.push (.define "A")))
+  run_tac expectEq (refusedCases.map fun a => macroRefused [a, "x.c"]) (refusedCases.map fun _ => some true)
+  run_tac expectEq (macroRefused ["-D", "__STDC_NO_VLA__=0", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
+  trivial
 
 theorem pthread_reentrant : True := by
   run_tac expectEq (feMacros ["-pthread", "x.c"]) (some #[.define "_REENTRANT"])
@@ -1057,9 +1079,8 @@ theorem pthread_reentrant : True := by
   run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
   trivial
 
-/-! Issue #48: a `%` the frontend folds may hide an unrepresentable
-quotient (C17 6.5.5p6), which its fold does not check
-(`Driver.FoldedRem`). -/
+/-! Issue #48: a `%` the frontend folds is refused, whatever its fold
+checks of the quotient (C17 6.5.5p6; `Driver.FoldedRem`). -/
 
 /-- The lines of the `%` tokens of `src` that the elaborated unit does not
 keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
@@ -1587,7 +1608,7 @@ theorem core_problem_target : True := by
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
-intake leaves to the link check (`Slice.checkEnumReach`), is refused
+intake leaves to the link check (`Slice.checkLinkReach`), is refused
 when another unit contributes its symbol (`CLinkCheck.enumOK`), and
 accepted when none does. -/
 def enumDecl : String :=
@@ -1692,7 +1713,7 @@ theorem problem_core_once (progs : List CFrontend.Ast.Program)
       else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
-/-- The intake's side of it (`Slice.checkEnumReach`): a function the unit
+/-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
 defined, it is the unit's to refuse. -/
 def enumIds? (src : String) : Option (List String) :=

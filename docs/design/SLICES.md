@@ -196,7 +196,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   first (`Step.initAgg`, `C.initPre`), so its padding is never
   indeterminate; no structure or union reachable from the type of a
   global or function the unit defines or uses, through pointer members
-  too, has an enumerated member (`checkEnumReach`; of an unused
+  too, has an enumerated member or a member holding a complex or
+  atomic type (`checkLinkReach`, `linkFree`; of an unused
   declaration of a symbol another unit contributes, the driver's link
   check refuses it, `CLinkCheck.enumOK`);
 * pointers to structures and unions (`Slice.Ty.comp`, a pointer's
@@ -417,8 +418,14 @@ evaluated (`0 && __builtin_popcount(7 % 3)`) is accepted.
 ### The overflow-checking builtins (B-3)
 
 `__builtin_add_overflow(a, b, p)`, `__builtin_sub_overflow` and
-`__builtin_mul_overflow` are in the slice; the typed and `_p` forms wait
-for the frontend (lean-c-frontend#110).
+`__builtin_mul_overflow` are in the slice, and so are the typed forms
+(`__builtin_sadd_overflow`, `__builtin_umull_overflow`, ...), which the
+frontend elaborates to these at the operand types GCC gives them. An
+overflow predicate (`__builtin_add_overflow_p` and the others) in a
+constant expression is folded by the frontend and never reaches the
+slice; one that survives elaboration, evaluated at run time, is refused
+(`slice.builtin`, `Slice.ExprNode.forbidden?`). Fixtures:
+tests/intake/accept/overflow-forms.c, tests/intake/reject/overflow-p.c.
 Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 
 * `Typed.node'`: two integer operands, a pointer whose pointee is an
