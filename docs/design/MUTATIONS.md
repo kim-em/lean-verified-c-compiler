@@ -2847,8 +2847,13 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
 | `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
 | `va-arg-enum` | C/Varargs | VaArgOK: pointers naming an enumerated type compared by table index | C/SemTestsVarargs `ok_enum_ptr` | not measured |
-| `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block | C/SemTestsVarargs `call_va_enters` | not measured |
-| `va-get-reg-prov` | C/Varargs | VaListGet: a va_list with a null reg_save_area is read | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
+| `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-arg-reg-prov` | C/Expr | Red.vaArgReg: a null `reg_save_area` is read through | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-copy-started` | C/Expr | Red.vaCopy: a never-started list (two null pointers) may be copied | C/SemTestsVarargs `va_copy_null_no_step` | not measured |
+| `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
+| `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
@@ -2866,7 +2871,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
 | `va-init-slots` | C/Program | InitMem: variadic slots may exist at startup | C/SemTestsVarargs `init_no_va` | not measured |
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
-| `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_enters` | not measured |
+| `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target

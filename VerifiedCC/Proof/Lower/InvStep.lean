@@ -89,10 +89,16 @@ theorem objPos_setAt {m : Mem} (hp : ObjPos m) (b : BlockId) (off : Nat) (bs : L
   · next blk hb => exact objPos_setBytes hp hb _ _
   · exact hp
 
+theorem objPos_vaPtrField {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField m bs m' q) (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | dec h => exact objPos_decode h hp
+  | none _ => exact hp
+
 theorem objPos_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
     (h : VaListGet m p b off m' gp ovf reg) (hp : ObjPos m) : ObjPos m' := by
   cases h with
-  | mk _ _ h₁ h₂ h₃ => exact objPos_decode h₃ (objPos_decode h₂ (objPos_decode h₁ (objPos_commit hp _ _)))
+  | mk _ _ h₁ h₂ h₃ => exact objPos_vaPtrField h₃ (objPos_vaPtrField h₂ (objPos_decode h₁ (objPos_commit hp _ _)))
 
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
@@ -115,7 +121,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
-  | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
+  | vaArgReg _ _ hg _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))

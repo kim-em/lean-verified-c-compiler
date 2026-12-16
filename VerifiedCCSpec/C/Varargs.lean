@@ -229,21 +229,41 @@ def vaOvfOff (blk : Block) (w o : Nat) : Nat :=
     | none => roundUp16 o
   else o
 
+/-- A pointer member of a `va_list` (`overflow_arg_area`,
+`reg_save_area`), read: its bytes decoded as a pointer (`Decode`), or,
+when they decode as none (never written), the null address. A `va_list`
+that an external variadic function started may leave a member its
+arguments do not need unwritten: the psABI lets a function whose named
+parameters take all the registers omit the register save area. No
+`va_arg` reads through the null address: `Red.vaArgReg` asks a
+`reg_save_area` with provenance (`VaRegOK`), `Red.vaArgOvf` an
+`overflow_arg_area` that names a block (`VaCursor`). -/
+inductive VaPtrField (m : Mem) (bs : List AByte) : Mem → Ptr → Prop
+  | dec {m' q} : Mem.Decode m .ptr bs m' (.ptr q) → VaPtrField m bs m' q
+  | none : (∀ m' q, ¬ Mem.Decode m .ptr bs m' (.ptr q)) → VaPtrField m bs m (.addr 0)
+
+/-- The pointers of a `va_list` that `va_start` or `va_copy` may have
+left: at least one has provenance. `va_start` leaves both pointing at
+the areas, and one an external variadic function started may leave one
+unwritten (`VaPtrField`); a `static va_list` never started holds two
+null pointers. -/
+def VaStarted (ovf reg : Ptr) : Prop := VaRegOK reg ∨ VaRegOK ovf
+
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
 aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
-`overflow_arg_area` and `reg_save_area`, read as an `unsigned int` and
-two pointers are (`Decode`). A member that is indeterminate, as
-before `va_start` and after `va_end`, has no value, so there is no
-reading; nor is there for a `reg_save_area` with no provenance (null,
-as in a `static va_list` never started: `va_start` and `va_copy` always
-leave it pointing at a register save area). `fp_offset` is not read: no argument of the SSE class has a
-layout yet. -/
+read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
+`reg_save_area`, read as pointers (`VaPtrField`). A `gp_offset` that is
+indeterminate, as before `va_start` and after `va_end`, has no value, so
+there is no reading. The pointers are checked where they are used:
+`va_arg` asks the one it reads through to name an area, and `va_end`
+and `va_copy` that one of them has provenance (`VaStarted`).
+`fp_offset` is not read: no argument of the SSE class has a layout yet. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
       Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →
-      Mem.Decode m₁ .ptr (Mem.getBytes blk (off + 8) 8) m₂ (.ptr ovf) →
-      Mem.Decode m₂ .ptr (Mem.getBytes blk (off + 16) 8) m₃ (.ptr reg) → VaRegOK reg →
+      VaPtrField m₁ (Mem.getBytes blk (off + 8) 8) m₂ ovf →
+      VaPtrField m₂ (Mem.getBytes blk (off + 16) 8) m₃ reg →
       VaListGet m p b off m₃ gp.toNat ovf reg
 
 /-- Block `b` is the environment's (not a unit's): the register save area
@@ -287,8 +307,8 @@ complex or an atomic type (which `tyCompatIn` relates to nothing, not
 even itself), or
 a variable length array (whose length `tyCompatIn` compares as written,
 though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
-prototype with `int (*)[2]`), or a pointed-to or element type with an
-alignment from an aligned typedef (which `qtCompatIn` compares with the
+prototype with `int (*)[2]`), or a pointed-to, element or member type
+with an alignment from an aligned typedef (which `qtCompatIn` compares with the
 qualifiers, though it is not one: `AI *` and `int *` for `typedef int AI
 __attribute__((aligned(8)))`). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
@@ -303,6 +323,8 @@ inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | ret {f} : VaInexact L u f.ret.ty → VaInexact L u (.function f)
   | param {f q} : q ∈ f.params → VaInexact L u q.ty → VaInexact L u (.function f)
   | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → VaInexact L u mem.type.ty →
+      VaInexact L u (.composite c)
+  | memberAligned {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.type.quals.align ≠ 0 →
       VaInexact L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that

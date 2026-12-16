@@ -342,10 +342,16 @@ theorem setAt_pres (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Pres 
 theorem setLive_pres (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Pres m (m.setLive b off x) :=
   pres_of_blocks rfl rfl rfl
 
+theorem vaPtrField_pres {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField m bs m' q) : Pres m m' := by
+  cases h with
+  | dec h => exact decode_pres h
+  | none _ => exact Pres.refl m
+
 theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
     (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
   cases h with
-  | mk _ _ h₁ h₂ h₃ => exact (commit_pres m p true).trans ((decode_pres h₁).trans ((decode_pres h₂).trans (decode_pres h₃)))
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
 
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
     (h : m.ptrAddr p = some a) : locOf pl p = a := by

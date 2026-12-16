@@ -623,29 +623,31 @@ format has no rule). -/
   must be one that `va_start` or `va_copy` initialised and no `va_end`
   ended since (`Mem.vaLive`), whatever its bytes now hold (after `ap` is
   passed to a function that applies `va_arg` to it, it is to be passed to
-  `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`:
-  a copy of one's bytes, a refinement); otherwise, as for one never
+  `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
+  and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
   initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
   indeterminate, so a later `va_arg` or `va_end`
   on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
   `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
-  7.16.1.3p2) is defined here, as with GCC: a refinement. -/
+  7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
+  `va_end` in another function than its `va_start`'s (7.16.1.3p2 asks the
+  same one), as `Mem.vaLive` is by location, not by activation. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → blk.isWritable →
-      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg) →
+      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold a `va_list`
-  (`VaListGet`); its bytes are copied into the structure `dest` points
+  (`VaListGet`, `VaStarted`); its bytes are copied into the structure `dest` points
   to, a live writable object, so that `dest` reads the same arguments
   from the same one on (the psABI's `va_list` holds no pointer to
   itself, so a copy of its bytes is a copy of its state). Reinitialising
   a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
   GCC. -/
   | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
-      VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
+      VaListGet m s bs os m₁ gp ovf reg → VaStarted ovf reg → m₁.blocks bs = some sblk →
       m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
         (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
@@ -669,10 +671,13 @@ format has no rule). -/
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
-  `va_start` or `va_copy`, 7.16.1.3p2). -/
+  `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
+  `reg_save_area` has no provenance (`VaRegOK`: null, as in a `static
+  va_list` never started; `va_start` and `va_copy` leave it pointing at
+  a register save area). -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → VaRegOK reg →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →

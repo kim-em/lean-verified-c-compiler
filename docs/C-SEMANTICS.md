@@ -1620,9 +1620,17 @@ activation has none.
   `va_arg(ap, const int)` and `va_arg(ap, _Atomic int)`, and such a read
   of an `int` argument, which C17 makes undefined (a qualified type is
   not compatible with the unqualified one, 6.7.3p10), is defined: a
-  deviation the frontend induces)
+  deviation the frontend induces; and it accepts any type name, such as
+  the inline declarator `va_arg(ap, int (*)(void))`, though 7.16.1.1p2
+  asks one to which appending `*` gives the pointer type, as a typedef
+  name does: an extension the frontend induces, read as the typedef
+  spelling would be)
   reads the
-  structure (`VaListGet`) and does what GCC's expansion does (§3.5.7,
+  structure (`VaListGet`: `gp_offset`, and the two pointers, either of
+  which may be left unwritten by a `va_list` that an external variadic
+  function started, the psABI letting one whose named parameters take
+  the registers omit the register save area; an unwritten one reads as
+  the null address, `VaPtrField`, `va_arg_env_no_reg`) and does what GCC's expansion does (§3.5.7,
   *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
   `w` eightbytes, it reads at `reg_save_area + gp_offset` and adds `8 w`
   to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
@@ -1661,8 +1669,10 @@ activation has none.
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
     va_list` is, zero, whose `reg_save_area` is null, which `va_start`
-    and `va_copy` never leave: `VaListGet` asks a pointer with
-    provenance there, `va_end_null_no_step`), or ended by `va_end`.
+    and `va_copy` never leave: `Red.vaArgReg` asks a pointer with
+    provenance there, `VaRegOK`, and `Red.vaArgOvf` an
+    `overflow_arg_area` that names a block, `VaCursor`;
+    `va_end_null_no_step`), or ended by `va_end`.
   `va_arg` at a type of the INTEGER class (the integer types and
   pointers) is of the slice, so one with no step is undefined; at
   another type it is stuck (`va_inSlice`).
@@ -1672,8 +1682,9 @@ activation has none.
   its bytes now hold: after `ap` is passed to a function that applies
   `va_arg` to it, C makes it indeterminate and has the caller pass it to
   `va_end` (7.16p3), and an external one may have written anything there
-  (`va_end_live`). A structure whose bytes read as a `va_list` (a copy of
-  one's bytes, the refinement below) will do too. Otherwise, as for one
+  (`va_end_live`). A structure whose bytes read as a `va_list` with a
+  pointer that has provenance (`VaStarted`: a copy of one's bytes, the
+  refinement below) will do too. Otherwise, as for one
   never initialised, indeterminate or zero, there is no step
   (7.16.1.3p2, `va_end_null_no_step`). It makes the
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
@@ -1681,7 +1692,8 @@ activation has none.
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
   (`va_arg_after_end_no_step`). GCC's `va_end` does nothing.
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs a `va_list` in
-  `src` and copies its 24 bytes into `dest`: the structure holds no
+  `src` (`VaListGet`, with a pointer that has provenance, `VaStarted`:
+  not a zero one, `va_copy_null_no_step`) and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`).
@@ -1694,6 +1706,11 @@ of them undefined).
 undefined or indeterminate, as GCC does on x86-64):
 
 * returning without `va_end` (undefined, 7.16.1.3p2) is defined;
+* a `va_end` in another function than the `va_start` or `va_copy` it
+  matches (7.16.1.3p2 asks the same function; undefined otherwise) is
+  defined: the record of initialised lists (`Mem.vaLive`) is by the
+  structure's location, not by activation, so a helper given `ap` may
+  end it, as with GCC, whose `va_end` does nothing;
 * a second `va_start` on `ap` without a `va_end` in between (undefined,
   7.16.1.4p3), and reinitialising `dest` with `va_copy` without one
   (7.16.1.2p2), are defined: the structure is set again;
@@ -1730,7 +1747,8 @@ undefined or indeterminate, as GCC does on x86-64):
   (`va_arg_env_no_cursor`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a complex type, a union, an atomic type, a
-  variable length array or an aligned typedef's type at any depth,
+  variable length array or an aligned typedef's type at any depth
+  (also a member's own type, `ok_struct_aligned_member_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
@@ -1774,7 +1792,11 @@ undefined or indeterminate, as GCC does on x86-64):
     __attribute__((aligned(8)))`), compared as part of the qualifiers
     (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:207`, `q == q'` on
     `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
-    are not compatible though the frontend treats them as such.
+    are not compatible though the frontend treats them as such; also
+    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:245`,
+    `qtCompatIn R mm.1.type mm.2.type`), so two `struct S` whose member
+    is spelled `AI` in one and `_Alignas(8) int` in the other are not
+    compatible.
 
 **Refused or limited** for now:
 
