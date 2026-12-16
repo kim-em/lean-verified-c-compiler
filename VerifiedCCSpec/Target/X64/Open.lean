@@ -155,12 +155,15 @@ structure Iface where
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`). -/
   objs : List (Label × Nat × Nat) := []
-  /-- The alignments of the declarations of those objects that have no
-  size (an array of unknown length, C17 6.7.6.2p4), by label: the
-  environment's block is aligned to every declaration's alignment
-  (`C.InitBlock.objEnv`), the incomplete ones included
-  (`LinkLoaded.declsFit`). -/
-  objAligns : List (Label × Nat) := []
+  /-- The declarations of those objects that have no size (an array of
+  unknown length, C17 6.7.6.2p4), by label, with their alignment and
+  their element size: the environment's block is aligned to every
+  declaration's alignment (`C.InitBlock.objEnv`), the incomplete ones
+  included (`LinkLoaded.declsFit`), and is a positive whole number of
+  elements of each (`objEnv`, for an element of scalar size; `1`
+  otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
+  the symbol's size before using it as the extent. -/
+  objAligns : List (Label × Nat × Nat) := []
   /-- The objects with static storage duration whose type has a volatile
   part (`C.hasVolatile`) that our units define, or declare and use, by
   label, with their extent (`VolExtent`: the size their type gives them,
@@ -656,7 +659,7 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L g with
     | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
     | none => true) &&
-  (F.objAligns.all fun (l, al) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
     match addrNat L l with
     | some a => decide (a % al = 0)
     | none => false)
@@ -681,9 +684,11 @@ trust the symbol table, the loader assumption asks of each such object
   at its declared size, and of `F.objAligns` that `F.objs` does not list
   (an array of unknown length that no declaration completes, volatile
   or not; Codex's fifth review) at its symbol's size, and of every other
-  such object. An object of `F.objAligns` with a symbol of size zero
-  fails this: the symbol table does not give its extent, which
-  `C.InitBlock.objEnv` makes positive (Codex's sixth review).
+  such object. An object of `F.objAligns` whose symbol's size is zero,
+  or not a whole number of the declaration's elements, fails this: the
+  symbol table does not give its extent, which `C.InitBlock.objEnv`
+  makes a positive whole number of elements (Codex's sixth and seventh
+  reviews).
 
 An object of the interface with a C size (`VolExtent.size n`, ours or
 foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
@@ -699,8 +704,8 @@ define is rejected, which is sound). Codex's second, third and fourth
 reviews of PR #142. Decidable, so a link check can establish it; it
 holds when the units have no volatile object. -/
 def volsFit (L : Link.Linked) (F : Iface) : Bool :=
-  let sizeless : List (Label × Nat) := F.objAligns.filterMap fun (l, _) =>
-    if F.objs.any (·.1 == l) then none else some (l, symSize L l)
+  let sizeless : List (Label × Nat × Nat) := F.objAligns.filterMap fun (l, _, k) =>
+    if F.objs.any (·.1 == l) then none else some (l, k, symSize L l)
   let elemExts : List (Label × Nat) := F.vols.filterMap fun (l, x) => match x with
     | .elems _ => some (l, symSize L l)
     | .size _ => none
@@ -709,9 +714,9 @@ def volsFit (L : Link.Linked) (F : Iface) : Bool :=
       match addrNat L l' with
       | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
       | none => true) &&
-    sizeless.all fun ((l', n') : Label × Nat) => l == l' ||
+    sizeless.all fun ((l', k', n') : Label × Nat × Nat) => l == l' ||
       match addrNat L l' with
-      | some a' => decide (0 < n') && (decide (a + n ≤ a') || decide (a' + n' ≤ a))
+      | some a' => decide (0 < n') && decide (n' % k' = 0) && (decide (a + n ≤ a') || decide (a' + n' ≤ a))
       | none => true
   F.vols.all fun (l, x) => match x with
     | .size n => match addrNat L l with
@@ -825,17 +830,20 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
       (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
-/-- The alignments of the declarations without a size (an array of
-unknown length) of the objects of `objsOf`: of every such declaration,
+/-- The alignments and element sizes (`Iface.objAligns`) of the
+declarations without a size (an array of unknown length) of the objects
+of `objsOf`: of every such declaration,
 under the same filter (external linkage, no definition, a symbol some
 unit uses). An unused `_Alignas(32)` declaration `int a[];` beside a
 used `int a[4];` still asks the environment's `a` to be 32-aligned
 (`C.InitBlock.objEnv`). -/
-def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
+def objAlignsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
         (C.objSize S.target P.composites g.type.ty).isNone then
-      some (g.symbol, g.align)
+      some (g.symbol, g.align, match g.type.ty with
+        | .array e .incomplete => (C.scalarSize S.target e.ty).getD 1
+        | _ => 1)
     else none
 
 /-- The size of the object of external linkage `sym` that a declaration

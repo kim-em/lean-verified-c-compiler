@@ -1122,8 +1122,10 @@ inside one foreign piece that is not `.text` (so neither our units'
 storage nor the stack) disjoint from every other object our units declare
 and no unit defines (`Iface.objs` at its declared size; a declaration of
 no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
-not list, at its symbol's size, which must be positive: a symbol of size
-zero does not give that declaration's extent) and every other `elems`
+not list, at its symbol's size, which must be a positive whole number
+of the declaration's elements, `objEnv`'s requirement: a symbol of size
+zero, or of a size no number of elements has, does not give that
+declaration's extent; Codex's seventh review) and every other `elems`
 object. A `size n` object, ours or foreign, at an address `a` has
 `[a, a + n)` disjoint in the same way from those other objects, the
 declarations of no size included (`LinkLoaded.declsFit` compares only

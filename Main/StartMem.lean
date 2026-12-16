@@ -740,7 +740,9 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     cases hn'
     exact ⟨p, hp, hk, hb, hh⟩
   | none =>
-    have hm : (d.2.symbol, d.2.align) ∈ (ifaceOf units).objAligns := by
+    have hm : (d.2.symbol, d.2.align, match d.2.type.ty with
+        | .array e .incomplete => (C.scalarSize (srcOf units).target e.ty).getD 1
+        | _ => 1) ∈ (ifaceOf units).objAligns := by
       show _ ∈ Open.objAlignsOf (srcOf units)
       unfold Open.objAlignsOf
       refine List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg, ?_⟩⟩
@@ -749,6 +751,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
           (C.objSize (srcOf units).target P.composites d.2.type.ty).isNone) = true := by
         rw [hcond]; simp [srcOf, hn]
       rw [ite_eq_left_iff.mpr (fun h => absurd hc h)]
+      rfl
     have h := hD _ hm
     simp only [ha', decide_eq_true_eq] at h
     exact ⟨h.2, fun n' hn' => by cases hn'⟩

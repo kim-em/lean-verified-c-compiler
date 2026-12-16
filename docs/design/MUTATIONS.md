@@ -2564,6 +2564,7 @@ sixth review of PR #142).
 | `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsfit-sizeless` | Target/X64/Open | volsFit: an extent overlapping a declared object of no size allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsfit-complete` | Target/X64/Open | volsFit: a volatile object with a C size not checked | OpenVolTests `vols_fit_complete` | not measured |
+| `m4vb-volsfit-sizeless-elems` | Target/X64/Open | volsFit: a declaration of no size with a symbol not a whole number of its elements | OpenVolTests `vols_fit_complete` | not measured |
 | `m4vb-volsfit-zero` | Target/X64/Open | volsFit: a declaration of no size with a zero-size symbol counts as empty | OpenVolTests `vols_fit_complete` | not measured |
 | `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
