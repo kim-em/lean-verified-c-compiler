@@ -3223,12 +3223,13 @@ checked for compatibility (*Type compatibility*).
   The same for subtraction and relational comparison of pointers into
   different rows. More defined than C; the compiler must not use row
   bounds.
-* An automatic structure or union, or an array (of arrays) of them,
-  declared without an initialiser is zeroed when its declaration is
-  reached (`Step.initAgg` takes no account of the absence of steps),
-  where C17 6.7.9p10 leaves it indeterminate. The intake refuses such
-  declarations (`Slice.checkCompInit`). The fix is for `initAgg` to ask
-  for at least one step, and `initS` to take the others.
+* `Step.initAgg` zeroes an automatic structure or union declared
+  without an initialiser (`struct S s;`, for which the frontend emits
+  `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
+  so its members read 0 rather than indeterminate (6.7.9p10). The intake
+  refuses such objects (`Slice.checkCompInit`). The fix is for `initAgg`
+  to apply only to an initialisation with steps, the object's bytes
+  otherwise left as allocated (indeterminate).
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
