@@ -17,6 +17,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
+import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Lift
 import VerifiedCCSpec.Target.X64.Machine

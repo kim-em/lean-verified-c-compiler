@@ -37,8 +37,10 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
+| `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -4422,13 +4424,415 @@ that each have a tentative (or any) definition of the same symbol do not
 link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
 too), so they have no semantics.
 
-**Visibility and interposition.** For the slice, all symbols have default
-visibility and no attributes (weak, alias, section, visibility are
-rejected by `Linked.WF`), and the link is a non-PIC executable, in which a
+**Visibility and interposition.** `Linked.WF` rejects symbol attributes
+(weak, alias, section, visibility, used) and inline-only definitions:
+units with them have their semantics through symbol resolution
+(*Linkage attributes and inline definitions*), whose result has none.
+`Linked.WF` does not look at `GlobalVar.common`; a common symbol is
+refused by resolution (`ResolveOK.noCommon`) and by the intake
+(`Slice.checkGlobal`). The link is a non-PIC executable, in which a
 definition in the executable binds every reference from the executable:
 no other component can interpose it. TODO (code-model slices): shared
 libraries, where a default-visibility definition can be interposed, so a
 call to it is not known to be internal.
+
+## Linkage attributes and inline definitions (`LinkAttrs.lean`)
+
+The frontend's units record GCC's symbol attributes (`SymbolAttrs`:
+`weak`, `alias`, `section`, `visibility`, `used`), the `common` attribute
+(`GlobalVar.common`) and whether a function definition is only an
+inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
+of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
+the attributes and inline-only definitions (`Linked.WF`). It ignores
+`GlobalVar.common`: a lone common tentative definition is an ordinary
+object there (`InitBlock.objUnit`). `ResolveOK.noCommon` or the intake
+rejects it. Units that have them get their meaning from **symbol
+resolution** (`Linked.Resolves LE L L'`), which does what the static
+linker does and maps them to units without attributes. Those units then
+run in the existing semantics. This is a model choice: resolution is a
+rewriting of the units' declarations and references, not new rules of
+`Red` or `Step`.
+
+**The semantics** of units `L` is the union of the semantics of their
+resolutions. `openLTSA E` and `closedLTSA E` are the open and closed
+semantics of the resolution that the state carries, and `openInitA LE L`
+and `closedInitA LE L` start from the initial states of any resolution
+of `L`. `closedInitA` also requires that the environment does not
+override `main`. A foreign strong `main` prevailing over the units' weak
+one would be the program's entry, and the closed semantics boots a
+unit's `main` (`main_overridden_no_closed_start`). Every resolution is included, so the behaviours are those of all
+the choices resolution leaves open (below). Take units with no common symbol, no
+inline-only definition, and no attribute other than (non-alias)
+attributes on declarations of no symbol of the link: nothing defines
+the symbol, and nothing in the unit refers to it (`Linked.plain`;
+`Linked.inertObj`, `Linked.inertFun`; `inert_attrs_plain`). An unused
+weak declaration of a symbol that another unit defines is not of this
+kind: `Linked.WF` looks at every declaration of a symbol of the link,
+so resolution drops the attribute (`live_decl_attrs_stripped`). and the link environment
+that overrides nothing and leaves nothing undefined (`LinkEnv.plain`).
+Their only resolution is `L` itself (`resolves_plain`). The two
+semantics then coincide (`openInitA_plain`, `closedInitA_plain`; the
+steps are `openLTS L`'s and `closedLTS L`'s). The intake (`Slice.check`)
+refuses attributes on definitions and on declarations that something
+refers to, and does not look at the others. It does so unit by unit,
+while `Linked.plain` is a property of the link. Units it accepts are
+not `Linked.plain` when one has an unused attributed declaration of a
+symbol that another defines (`live_decl_attrs_stripped`). The intake's
+references (those of the definitions it checks) may also differ from
+the ones `inertObj` counts (`usedSyms`, `typedRefs`). Intake acceptance
+alone therefore does not give the premise of `resolves_plain`, and the
+switch must state `Linked.plain` as its premise. The main
+theorems (`VerifiedCCSpec/Correctness.lean`) are still stated with
+`openLTS`. They can switch to `openLTSA` without changing what they say
+of the units they cover today. That switch changes the statement's text and waits for
+the human.
+
+**The link environment** (`LinkEnv`) says what the rest of the link does
+with the units' external symbols, as far as resolution sees it.
+
+* `undefined s`: no component that the link selects (the foreign objects,
+  the static and shared libraries) defines `s`. Only a weak reference
+  may stay undefined (`ResolveOK.weakRefs`: an undefined strong
+  reference does not link).
+* `overrides s`: a foreign object file linked into the executable has a
+  strong definition of `s`, which prevails over a weak definition in
+  the units. A shared library's definition never prevails over the
+  executable's (the dynamic linker searches the executable first). Such
+  a definition must not meet a strong definition of the units
+  (`ResolveOK.envStrong`: two strong definitions do not link), and the
+  environment does not both define a symbol and leave it undefined
+  (`ResolveOK.env`).
+
+`LinkEnv` is a fact about the foreign components, as the contracts
+(`EnvSpec`) are. A symbol that is neither undefined nor overriding, and
+that no unit defines after resolution, is defined by the environment as
+before (`InitBlock.objEnv`, `fnEnv`), and its contract applies. A unit's
+definition that resolution keeps (a strong one, or a weak one nothing
+overrides: `weak_alone_kept`) is the unit's, not the environment's. A statement for attributed units would derive
+`LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
+refused, not modelled. A *weak* definition in a foreign object meeting a
+weak definition of the units is chosen by link order, which `LinkEnv`
+cannot say. Such a link is outside the semantics: a statement using
+`LinkEnv` must exclude it in its link check.
+
+**`weak`** (GCC manual, *Common Function Attributes*, `weak`; the ELF
+symbol binding `STB_WEAK`).
+
+A dropped weak function definition must have a prototype and no K&R
+body (`ResolveOK.weakProto`, `weak_knr_dropped_refused`). Otherwise its
+parameters would need checking against the prevailing definition's
+prototype (6.7.6.3p15), which the declaration it becomes no longer
+meets.
+
+* A weak definition is **dropped**, and becomes a declaration
+  (`Linked.overridden`, `Linked.dropped`), when a unit defines the
+  symbol strongly, when the environment's definition prevails, or when
+  an earlier unit defines it weakly too. The ELF linker keeps the first
+  weak definition in link order, and the order of `L.units` is the link
+  order. References to the symbol from the unit of a dropped definition
+  resolve to the kept one, as GCC never binds a reference to a weak
+  definition locally: the definition can be overridden. An alias of a
+  definition that is dropped (`aliasable`) is refused. The ELF linker
+  would keep the dropped definition's code under the alias, which is
+  obscure.
+* A weak **reference** that nothing defines (`Linked.nullSym`: no unit
+  defines it, and the environment leaves it undefined) has the null
+  address, the value the ELF linker gives an undefined weak symbol.
+  Resolution replaces every reference to it by `*(T *)0` (`nullDesig`,
+  with `T` the reference's type), the decay of a weak array `xs` (or of `*&xs`, or of
+  `*(T (*)[])&xs`: a pointer conversion keeps the address, 6.3.2.3p7;
+  `nullArr`, `nullAddr`) by a null pointer constant (`weak_array_null`,
+  `weak_array_deref_addr_null`, `weak_array_cast_null`), and the address in a static initialiser by eight
+  zero bytes (`mapItem`). So `&w` is a null pointer
+  (C17 6.5.3.2p3: `&*E` is `E`), and `if (&w)` takes the false branch
+  (`weak_null_addr_false`). Reading `w`, or calling it, is undefined
+  (6.5.3.2p4; `weak_null_call_ub`: a call through a null pointer is
+  `Step.callUB`; `weak_call_resolved_ub`: the call `w()` of a resolved
+  unit goes wrong). `&w + 1` in a static initialiser is undefined from
+  startup (pointer arithmetic on a null pointer, 6.5.6p8), through the
+  typed initialiser (`InitExprsOK`). The symbol is then no symbol of the
+  program, and has no block. An undefined weak *thread-local* reference
+  is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
+  make it null, and the semantics has no thread-local storage.
+
+  **Restriction on the program**: only `&w` itself and the decay of `xs`
+  are null. Any address arithmetic on them is pointer arithmetic on a
+  null pointer, which is undefined (6.5.6p8), even with a zero offset:
+  `&xs[0]` (`&*(xs + 0)`), `&w.m`, or `xs + 0`, in code or in a static
+  initialiser. The ELF linker gives these the value null plus the
+  offset, so `int *p = &xs[0];` holds a null pointer with GCC, but it is
+  undefined here. A program that relies on it is outside the semantics.
+
+**`alias("t")`** (GCC: the alias denotes the same definition as its
+target, which must be defined in the same unit). The alias `a` and its
+target `t` are **one entity** with one block. Resolution renames every
+reference to `a`, and every declaration of it, in every unit, to `t`
+(`Linked.refMap`, `ren`; `Linked.aliasOf?`). The alias becomes a
+declaration of `t` with the alias's own type and alignment. `Linked.WF`
+then checks these against the target's: compatible types (6.2.7p2, as
+all declarations of one entity; `alias_type_mismatch_unlinkable`), and
+an alignment that divides the definition's. GCC accepts mismatched types
+with a warning (`-Wattribute-alias`); the semantics does not link them.
+The renamed entries come after the unit's own entries, so that a lookup
+by symbol (`declLinkage`, `Linked.funDefIn`) finds the target's
+definition (`alias_fun_order`). A weak alias (glibc's `weak_alias`) is a
+weak definition and may be dropped. References to it then resolve to
+the definition that prevails, not to its target
+(`alias_weak_overridden`). Only this case is modelled (`Linked.AliasOK`):
+
+* an alias with external linkage;
+* a target with external linkage, other than the alias;
+* a target defined in the alias's unit, not by an alias, and not
+  dropped (`Linked.aliasable`);
+* a target that is not itself an alias kept elsewhere;
+* no section of the alias's own (GCC: an alias has its target's
+  placement, and refuses a different one);
+* no other strong definition of the alias's symbol (two would not link,
+  and resolution, which makes the alias a declaration, would hide it);
+* an alias other than `main` (the startup code calls `main` by name);
+* in every unit that declares the alias with external linkage, a target
+  that is external there too or not declared there. Otherwise the
+  renamed reference would bind to that unit's own `static t`.
+
+The rest is refused (*Refusals*, below).
+
+**Model choice**: an object alias and its target are one object, so a
+program may access it through both names. GCC documents that accessing
+an object through both is not supported, since its optimisers may treat
+the two names as distinct objects. The semantics is more defined than
+GCC here: a compiler checked against it must treat them as one.
+
+**`section`, `visibility`, `used`** do not change the C semantics, and
+resolution drops them.
+
+* `used` makes GCC emit an unreferenced definition, which C does not
+  observe.
+* `visibility` is dropped. **Model choice**: the environment may then
+  reach a hidden definition by name (`ExportReach`), as an object file
+  linked into the executable can, while a shared library cannot. That
+  gives the environment more behaviours than a real shared library has.
+  A compiler is held to them and a program must allow for them, so the
+  semantics over-approximates rather than missing a behaviour.
+  Otherwise `visibility` has no effect within one executable: no definition in it
+  can be interposed (*Visibility and interposition*). That holds for a
+  symbol that a unit defines. A hidden or protected reference to a
+  symbol no unit defines binds only to a definition in an object file
+  of the link, never to a shared library's; a weak one is null
+  otherwise, even when a shared library defines the symbol. `LinkEnv`
+  does not say which component defines a symbol, so this is refused
+  (`ResolveOK.visDef`: an external symbol with a visibility other than
+  the default is defined by a unit; `hidden_undefined_refused`). GCC
+  ignores the visibility of an internal symbol, and so does resolution
+  (`hidden_static_ok`).
+* A section is a placement. A name that the linker or the C runtime
+  interprets would change what the program does, so only allowed names
+  are modelled (`sectionOK`):
+  * for a function, `.text` or `.text.*`;
+  * for an object, `.data` or `.data.*` (not `.data.rel.ro` or
+    `.data.rel.ro.*`), and for a `const` object also `.rodata`,
+    `.rodata.*`, `.data.rel.ro` or `.data.rel.ro.*`;
+  * for either, a name of letters, digits and underscores (a user
+    section).
+
+  `.data.rel.ro` is made read-only after relocation (RELRO), so a
+  modifiable object there would fault on a write that C allows. The
+  rest is refused (`.init_array` and `.ctors`, whose function
+  pointers the runtime calls; `.bss`, `.tdata` and `.tbss`; a function
+  in a data section, and so on). A user section `S` also gets the
+  linker's `__start_S` and `__stop_S`, the bounds of its contents, which
+  the semantics does not place. A reference from the units to the
+  bounds of a section of the units is refused (`ResolveOK.noBounds`,
+  `section_bounds_refused`), in code or in a typed static initialiser
+  (`typed_bounds_refused`). One section of a unit holds one kind of
+  entity: code, modifiable data, or read-only data (`sectionUses`: of the
+  definitions only, since a declaration puts nothing in the section; a
+  `const volatile` object is modifiable data; `section_uses_defs`).
+  GCC refuses a unit
+  that mixes them (a section type conflict), and so does resolution
+  (`ResolveOK.sectionKinds`, `section_conflict_refused`).
+
+A component of the environment must not refer to the bounds of a
+section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
+`env_bounds_refused`). It could reach the section's contents through
+them, which the semantics does not model.
+
+**`common`** (GCC's `common` attribute, or `-fcommon`): refused
+(`ResolveOK.noCommon`). GCC 10 and later default to `-fno-common`, under
+which a tentative definition is an ordinary zero-initialised definition
+(6.9.2p2), and two of them in two units do not link (*Tentative
+definitions*). The semantics is that of `-fno-common`.
+
+**Inline-only definitions** (6.7.4p7). By 6.7.4p7, a definition of a
+function with external linkage is an inline definition when every
+file-scope declaration of the function in its unit has the `inline`
+specifier and none has `extern`. A `static inline` definition is an
+ordinary internal definition. It is either
+such a C99 definition, or a
+GNU `extern inline` definition with `gnu_inline`, which the frontend
+gives the same `inlineOnly`. It "does not provide an external
+definition for the function", and "it is unspecified whether a call to
+the function uses the inline definition or the external definition".
+
+* Resolution makes the inline definition a declaration, plus an internal
+  copy under a fresh name (`inlineCopy`, `LinkChoice.copy`; fresh with
+  respect to every symbol of the units, string literals' included, and
+  one per definition:
+  `ResolveOK.fresh`, `copyInj`).
+* Each direct call `f(...)` of the function in its unit calls the copy
+  or the external definition, as the choice `LinkChoice.inlineAt` says,
+  per call position (`Linked.refMap`, `callee`).
+* An inline-only function whose external definition is the
+  environment's must not be declared in another unit
+  (`ResolveOK.inlineEnvDecl`; **model restriction**). If every call
+  chose the copy, the function would be no symbol of the link, and
+  `Linked.WF` would not compare the other units' declarations with its
+  type (6.2.7p2). The link's validity would then depend on the choice.
+* Every choice is a resolution, so the semantics has the behaviours of
+  all of them, and a compiler may choose either for each call. The
+  external definition is the one the program has anywhere: another
+  unit's, or the environment's (6.7.4p7, 6.9p5).
+* Only direct calls may use the copy (**model restriction**: 6.7.4p7
+  does not say a call through a pointer cannot use it, but GCC inlines
+  only calls it can see as calls of `f`). The address `&f`, or a call
+  through a pointer, is the external definition's: the inline
+  definition provides no function of its own.
+
+**Model choice**: the choice is made per call position, not per
+evaluation. 6.7.4p7 allows a different choice at each evaluation of a
+call; the semantics fixes one per call position for the whole execution.
+A compiler that inlines one evaluation of a call and not another (by
+loop peeling, say) is covered only where the two definitions behave
+alike. This restricts the compiler, never the program.
+
+A **variadic** inline-only definition is never used: every call of it
+calls the external definition (`inlineUsable`). This keeps
+`__builtin_va_arg_pack()` and `__builtin_va_arg_pack_len()` outside the
+semantics. The frontend accepts them only in such definitions
+(`frontend_va_arg_pack_variadic`), and they stand for the variadic
+arguments of the call being inlined, which a call of the copy does not
+have. GCC's own fallback, when it does not inline, is the external
+definition. This restricts the compiler (it must not inline them when
+the definitions differ), never the program.
+
+An inline definition must keep the constraints of 6.7.4p3: no reference
+to an identifier with internal linkage, and no definition of a
+modifiable object with static or thread storage duration (a block-scope
+`static`, which the frontend lifts to an object with no linkage). The
+pinned frontend does not diagnose them
+(`frontend_inline_constraints_unchecked`). A constraint violation leaves
+the program without a meaning, so resolution refuses it
+(`InlineRefsOK`, `ResolveOK.inlineRefs`):
+
+* the body refers to no internal identifier, and to no modifiable object
+  of no linkage;
+* every block-scope `static` of the definition is `const`, used or not,
+  and its initialiser (typed or flat) refers to no internal identifier.
+  The frontend lifts these statics out of the body; `ownedBy` finds one
+  by its position, as a block-scope object of no linkage whose position
+  lies in the body. When a GNU `extern inline` body is followed by an
+  out-of-line definition, the frontend may keep statics of the discarded
+  body. If they lie after an inline-only definition and before the next
+  definition the frontend keeps, they are attributed to the inline-only
+  definition, which is then refused when it need not be. This refuses
+  too much, never too little.
+
+**Limitation (model choice)**: the frontend erases references that are
+not evaluated before resolution sees the unit:
+
+* the operand of `sizeof` and `_Alignof`;
+* the branches of `_Generic` that are not selected;
+* the arm of a conditional that constant folding discards, as in
+  `1 ? (int *)0 : &s`.
+
+A reference to a `static` identifier there is not seen, and the
+definition is not refused. Likewise a use of an inline-only function
+there (`_Generic(0, int: 0, default: f())`) is not seen by the
+external-definition check below, although C17 6.9p5 exempts only the
+operands of `sizeof` and `_Alignof` whose result is a constant. The semantics gives it the meaning it has
+without that reference, which is what GCC does: it diagnoses 6.7.4p3
+only by a warning. This is more defined than C17, which gives a
+constraint violation no meaning.
+
+A called inline-only function needs an external definition (C17 6.9p5:
+it is used in an expression). If no unit and no environment component
+defines it, the units are refused (`ResolveOK.weakRefs`,
+`inline_no_external_refused`). The use may also be a reference that
+only a typed static initialiser keeps (`_Bool b = f;`, whose flat form
+is the byte 1). `weakRefs` and `noBounds` look at typed initialisers
+too (`typedRefs`, `typed_ref_undef_refused`). A symbol that a unit defines weakly and the environment
+overrides must not be referred to by a typed initialiser of a unit
+where it has external linkage (`ResolveOK.typedDropped`; a unit's own
+`static` of that name is another entity). Every definition of it in the units is
+dropped, and a typed-only reference does not make it a symbol of the
+link (`unitSyms` counts `usedSyms`). This holds even for a GNU `gnu_inline`,
+`always_inline` function whose every call GCC inlines, which links with
+GCC without an external definition (**model restriction**).
+
+A unit declaring `main` `inline` has no closed start (C17 6.7.4p4: "no
+function specifier(s) shall appear in a declaration of `main`";
+`Linked.noInlineMain` in `closedInitA`; `inline_main_refused`). This
+covers an inline-only `main`, which would leave startup to another
+unit's `main`, and `extern inline int main(void)`. The open semantics,
+whose units need not include the program's `main`, does not check it.
+`closedInitA_plain` states the difference: the semantics without
+attributes does not check that constraint.
+
+An inline-only definition with a symbol attribute is refused
+(`ResolveOK.inlineAttrs`), and so is one without a prototype, or with a
+K&R body (`ResolveOK.inlineProto`): a call of the copy would then not
+convert its arguments as a call of the external definition with its
+prototype does.
+
+**Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
+and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
+
+| Refused | Field | Test |
+|---|---|---|
+| a common symbol | `noCommon` | `common_refused` |
+| a section outside `sectionOK` | `objSection`, `funSection` | `obj_section_refused`, `fun_section_refused` |
+| an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
+| an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
+| an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused` |
+| an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
+| an alias with a section of its own | `AliasOK` | `alias_section_refused` |
+| an alias named `main` | `AliasOK` | `alias_main_refused` |
+| an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
+| a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
+| a reference to `__start_S` or `__stop_S` for a section `S` of the units | `noBounds` | `section_bounds_refused`, `typed_bounds_refused` |
+| two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused` |
+| a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
+| the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
+| an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
+| an undefined strong reference | `weakRefs` | `strong_undef_refused` |
+| an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
+| an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |
+| an inline-only definition without a prototype, or with a K&R body | `inlineProto` | `inline_knr_refused` |
+| a called inline-only function with no external definition | `weakRefs` | `inline_no_external_refused` |
+| an undefined strong reference kept only by a typed initialiser | `weakRefs` (`typedRefs`) | `typed_ref_undef_refused` |
+| an `inline` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused` |
+| a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
+| a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
+| an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
+| an inline-only function defined only by the environment and declared in another unit | `inlineEnvDecl` | `inline_env_decl_refused` |
+| a typed initialiser referring to a symbol that a unit defines weakly and the environment overrides | `typedDropped` | `typed_dropped_refused` |
+| an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
+| a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
+
+Also outside the semantics: GCC's other symbol-related attributes, which
+the frontend keeps as hints and the semantics ignores (`always_inline`,
+`noinline`: no effect on C's meaning); `noreturn` and `_Noreturn`, whose
+6.7.4p8 rule (a `_Noreturn` function shall not return to its caller) is
+not modelled here (**limitation**: returning from one is undefined, and
+the semantics does not say so; the intake refuses `_Noreturn`); `weakref`, `ifunc`,
+`symver` and `.symver`, which the frontend does not accept; and the
+`__start_`/`__stop_` symbols of the units' sections (refused above).
+
+The compiler's intake still refuses every common symbol and inline-only
+definition, and every attribute on a definition or on a declaration that
+a definition refers to (`Slice.check`, `Slice.checkAttrs`). It does not
+look at the attributes of other declarations, which have no effect
+(`Linked.inertObj`). So the compiler, the totality theorem and the
+proofs are unchanged.
 
 ## The startup state (`InitMem`)
 
@@ -5206,8 +5610,11 @@ complete `enum e` with the same tag), an enumerated type never with an integer t
 different units only with their members in the same order (*Type
 compatibility*); objects of an enumerated type (*Small constructs*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
-than an unused declaration); no attributes, TLS or inline-only
-definitions, and no GNU `aligned(N)` on a defined function (the slice does
+than an unused declaration); no TLS (and, in the compiler's slice, no
+attributes or inline-only definitions, which the semantics gives a
+meaning through symbol resolution, *Linkage attributes and inline
+definitions*, with the refusals listed there), and no GNU `aligned(N)` on
+a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
 `++`/`--` whose target is a `_Bool` (`slice.expr`; TODO: lower the
 conversion back as `toBool`), and a function definition with a `_Bool`

@@ -1,0 +1,968 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.LinkAttrs
+import VerifiedCC.C.SemTestsR1
+
+/-!
+# Regression tests of the C semantics: linkage attributes and inline-only definitions
+
+Definitions-only tests of symbol resolution (`Linked.Resolves`,
+`VerifiedCCSpec/C/LinkAttrs.lean`; docs/C-SEMANTICS.md, *Linkage
+attributes and inline definitions*), on small units written as the
+frontend elaborates them; `scripts/mutation_check.py` checks that they
+reject their mutations. The frontend-parsed tests are in
+`SemTestsLinkAttrsFrontend.lean`.
+
+* units without attributes: `plain_resolves_self` (the only resolution
+  is the units themselves, so the semantics is the existing one);
+* `weak` definitions: `weak_overridden` (a strong definition in another
+  unit prevails), `weak_first_kept` (of two weak ones the first in link
+  order), `weak_env_overrides` (the environment's prevails),
+  `weak_alone_kept`, `env_strong_refused` (the environment's definition
+  and a strong one of the units do not link);
+* undefined weak references: `weak_undef_null` (every reference becomes
+  `*(int *)0`, and the symbol is no longer one of the program),
+  `weak_null_addr_false` (so `if (&w)` takes the false branch),
+  `weak_null_call_ub` and `weak_call_resolved_ub` (calling an
+  undefined weak function is undefined, also as resolution rewrites the
+  call), `weak_array_null` (an undefined weak array decays to a null
+  pointer), `weak_flat_null` (`int *p = &w;` holds a null pointer),
+  `weak_env_defines` (when the environment defines it, it is an ordinary
+  external symbol), `weak_unit_defines` (when a unit defines it, it is
+  not null), `strong_undef_refused` (an undefined strong reference does
+  not link), `env_conflict_refused`;
+* aliases: `alias_shared` (an alias and its target are one block, from
+  every unit), `alias_fun_order` (a function alias declared before its
+  target), `alias_weak_overridden` (a weak alias overridden by a strong
+  definition elsewhere), `alias_type_mismatch_unlinkable`,
+  `alias_internal_refused`, `alias_fun_internal_refused`,
+  `alias_dup_refused`, `alias_undefined_target_refused`,
+  `alias_static_clash_refused`, `alias_main_refused`;
+* inline-only definitions: `inline_copy_called` (a call that chooses the
+  inline definition calls an internal copy), `inline_external_called`
+  (one that does not calls the external definition, which the unit no
+  longer has), `inline_variadic_never`, `inline_static_ref_refused`,
+  `inline_static_modifiable_refused` (C17 6.7.4p3),
+  `inline_unused_static_refused`, `inline_owned_init_refused`,
+  `inline_owned_typed_refused`, `inline_knr_refused`, `inline_no_external_refused`,
+  `inline_main_refused`, `inline_fresh_string_refused`, `inline_mixed_resolves` (two choices, two
+  resolutions, two results),
+  `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
+* the other attributes: `common_refused`, `section_names`,
+  `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `section_conflict_refused`,
+  `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
+  `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
+  `typed_dropped_refused`, `main_overridden_no_closed_start`, `weak_tls_refused`,
+  `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
+  `weak_knr_dropped_refused`, `weak_array_deref_addr_null`, and `noop_attrs_dropped`
+  (`section`, `visibility`, `used` have no effect).
+-/
+
+namespace VerifiedCC.C.SemTestsLinkAttrs
+
+open CFrontend CFrontend.Ast
+open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
+
+/-! ### Fixtures -/
+
+def weakA : SymbolAttrs := { weak := true }
+
+def unitOf (gs : Array GlobalVar) (fs : Array FunctionDecl) : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := gs, functions := fs }
+
+def LOf (us : List Program) : Linked := { target := T, units := us }
+
+/-- `int f(void) { return n; }`, weak or not. -/
+def fDef (n : Int) (weak : Bool) : FunctionDecl :=
+  { fd "f" .external .external (some { mainRet0 with body := .ret (some (ex (.intConst n))) }) with
+    type := mainTy, attrs := { weak := weak } }
+
+/-- A choice that never uses an inline definition. -/
+def noInl : LinkChoice := ⟨fun _ f => f ++ "@inline", fun _ _ => false⟩
+
+/-- A choice that always does. -/
+def allInl : LinkChoice := ⟨fun _ f => f ++ "@inline", fun _ _ => true⟩
+
+/-- The units of the definitions of the function `f` after resolution. -/
+def defUnits (LE : LinkEnv) (ch : LinkChoice) (L : Linked) (s : Sym) : List Nat :=
+  ((L.resolveWith LE ch).funDefs s).map (·.1)
+
+def overEnv (s : String) : LinkEnv := ⟨fun _ => false, fun x => x == s, fun _ => false⟩
+def undefEnv (s : String) : LinkEnv := ⟨fun x => x == s, fun _ => false, fun _ => false⟩
+
+/-! ### Units without attributes -/
+
+/-- **Units without attributes resolve to themselves**: the two units of
+`SemTests` (`L2`) have no other resolution, so their semantics is the
+existing one (`openInitA_plain`). -/
+theorem plain_resolves_self : L2.plain = true ∧ ∀ L', L2.Resolves LinkEnv.plain L' ↔ L' = L2 :=
+  ⟨by decide, fun _ => resolves_plain (by decide)⟩
+
+/-! ### Weak definitions -/
+
+def LWS : Linked := LOf [unitOf #[] #[fDef 1 true], unitOf #[] #[fDef 2 false]]
+def LWW : Linked := LOf [unitOf #[] #[fDef 1 true], unitOf #[] #[fDef 2 true]]
+def LW1 : Linked := LOf [unitOf #[] #[fDef 1 true]]
+
+/-- A strong definition in another unit prevails over a weak one: only
+unit 1's definition of `f` remains. -/
+theorem weak_overridden : defUnits LinkEnv.plain noInl LWS ⟨none, "f"⟩ = [1] := by decide
+
+/-- Of two weak definitions, the first in link order is kept. -/
+theorem weak_first_kept : defUnits LinkEnv.plain noInl LWW ⟨none, "f"⟩ = [0] := by decide
+
+/-- A definition of the environment that prevails drops every weak one:
+the function is the environment's. -/
+theorem weak_env_overrides : defUnits (overEnv "f") noInl LWW ⟨none, "f"⟩ = [] := by decide
+
+/-- A weak definition alone is the definition. -/
+theorem weak_alone_kept : defUnits LinkEnv.plain noInl LW1 ⟨none, "f"⟩ = [0] := by decide
+
+/-- The environment's prevailing definition and a strong one of the
+units do not link. -/
+theorem env_strong_refused : ¬ ∃ ch, LWS.ResolveOK (overEnv "f") ch := by
+  rintro ⟨ch, h⟩; exact absurd (h.envStrong "f" (by decide)) (by decide)
+
+/-! ### Undefined weak references -/
+
+def wDecl : GlobalVar := { gv "w" .external .declaration with attrs := weakA }
+
+/-- `&w` -/
+def addrW : Ast.Expr := .mk (.addrOf (.mk (.var (.global "w")) intTy .lvalue default)) ptrTy .rvalue default
+
+def useW : FunctionDecl := mainFd { mainRet0 with body := .expr addrW }
+
+def LNull : Linked := LOf [unitOf #[wDecl] #[useW]]
+
+/-- The body of `main` after resolution. -/
+def mainBodyOf (L : Linked) : Option Stmt :=
+  ((L.units[0]?).bind fun P => P.functions.toList.find? (·.symbol == "main")).bind fun f => f.body.map (·.body)
+
+/-- The statement is `&*(int *)0;`. -/
+def isNullAddr : Option Stmt → Bool
+  | some (.expr (.mk (.addrOf (.mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _) _)
+      _ _ _)) _ _ _)) => true
+  | _ => false
+
+/-- The globals a statement refers to. -/
+def refsOf : Option Stmt → List String
+  | some s => stmtRefs s
+  | none => []
+
+/-- **An undefined weak reference is null**: `&w` becomes `&*(int *)0`,
+and `w` is no longer a symbol of the program. -/
+theorem weak_undef_null :
+    isNullAddr (mainBodyOf (LNull.resolveWith (undefEnv "w") noInl)) = true ∧
+      (LNull.resolveWith (undefEnv "w") noInl).syms = [⟨none, "main"⟩] := by decide
+
+/-- When the environment defines `w`, it is an ordinary external symbol. -/
+theorem weak_env_defines :
+    (LNull.resolveWith LinkEnv.plain noInl).syms = [⟨none, "w"⟩, ⟨none, "main"⟩] ∧
+      refsOf (mainBodyOf (LNull.resolveWith LinkEnv.plain noInl)) = ["w"] := by decide
+
+def wDef : GlobalVar := gv "w" .external .definition
+
+/-- When another unit defines `w`, it is not null. -/
+theorem weak_unit_defines :
+    let L := LOf [unitOf #[wDecl] #[useW], unitOf #[wDef] #[]]
+    refsOf (mainBodyOf (L.resolveWith (undefEnv "w") noInl)) = ["w"] := by decide
+
+def nullCtx : Ctx := ⟨LNull, actA⟩
+
+/-- **`if (&w)` takes the false branch**: the operations of `&*(int *)0`
+give a null pointer (`Red.conv`, `Red.deref`, `Red.addrOf`), which is
+false (C17 6.5.3.2p3, 6.3.2.3p3). -/
+theorem weak_null_addr_false (m : Mem) :
+    Red nullCtx (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+        (.val (.ptr (.addr 0)) []) m ∧
+      Red nullCtx (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) false)
+        intTy [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
+      Red nullCtx (.op (.addrOf (nullDesig intTy .lvalue default)) ptrTy [.loc (.addr 0) []]) m
+        (.val (.ptr (.addr 0)) []) m ∧
+      truth m (.ptr (.addr 0)) = some false :=
+  ⟨.conv .nullInt, .deref, .addrOf, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
+
+def callNullNode : ExprNode := .call (nullDesig intTy .lvalue default) #[] voidFty
+
+/-- **Calling an undefined weak function is undefined**: the callee is a
+null pointer, so no call is made, internal or external, and the call is
+`Step.callUB`. -/
+theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s' : State) :
+    ¬ CallStep LNull E [] (.op callNullNode intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
+  intro h
+  cases h with
+  | internal hp hv _ hn | internalVol hp hv _ hn | external hp hv _ hn =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, -⟩, -⟩ := hv
+      simp [Mem.norm] at hn
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+
+/-- A null callee: no call is made. -/
+theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (l : Option Event) (s' : State) :
+    ¬ CallStep L E [] (.op (.call fn #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
+  intro h
+  cases h with
+  | internal hp hv _ hn | internalVol hp hv _ hn | external hp hv _ hn =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, -⟩, -⟩ := hv
+      simp [Mem.norm] at hn
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+
+def fnTyW : QualType := .mk (.function voidFty) {} none
+def fnPtrTyW : QualType := .mk (.pointer fnTyW) {} none
+
+/-- `w()` for `int w(void) __attribute__((weak));` -/
+def callW : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+    default) #[] voidFty)
+
+def wFun : FunctionDecl := { fd "w" .external .none none with type := voidFty, attrs := weakA }
+
+def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .expr callW }]]
+
+/-- The callee after resolution: `*(int (*)(void))0`, decayed. -/
+def calleeNull : Ast.Expr :=
+  .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
+
+/-- **Calling an undefined weak function, resolved, is undefined**: the
+resolved call's callee is `*(int (*)(void))0` decayed, which evaluates
+to a null pointer (`Red.conv`, `Red.deref`, `Red.funDecay`), and the
+call with a null callee is `Step.callUB`. -/
+theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    mainBodyOf (LCallW.resolveWith (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty))) ∧
+      Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) fnPtrTyW .rvalue
+        default) false) fnTyW [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
+      Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW
+        [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
+      Step (LCallW.resolveWith (undefEnv "w") noInl) E []
+        (.expr (.op (.call calleeNull #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
+  refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_ (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h)⟩
+  · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
+    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn
+  · intro k hk; simp at hk; subst hk; rfl
+
+/-- An undefined weak array `xs` (declared `int xs[]` with `weak`, and
+not defined): the decay of `xs` is a null
+pointer (not a decay of `*(int (*)[])0`, which designates no array), so
+`xs != 0` is false and `int *p = xs;` holds a null pointer. -/
+def arrTy : QualType := .mk (.array intTy .incomplete) {} none
+
+def xsDecl : GlobalVar := { gv "xs" .external .declaration with type := arrTy, attrs := weakA }
+
+def decayXs : Ast.Expr := .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTy .lvalue default) false false) ptrTy
+  .rvalue default
+
+def LArr : Linked := LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr decayXs }]]
+
+def isNullConst : Option Stmt → Bool
+  | some (.expr (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _)) => true
+  | _ => false
+
+theorem weak_array_null (m : Mem) :
+    isNullConst (mainBodyOf (LArr.resolveWith (undefEnv "xs") noInl)) = true ∧
+      Red ⟨LArr, actA⟩ (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+        (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
+  ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
+
+/-- `*&xs` designates the same array, and decays to a null pointer too. -/
+def derefAddrXs : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+
+/-- `*(volatile int (*)[])&xs`: a pointer conversion keeps the address. -/
+def castAddrXs : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer
+    (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
+    false false) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy
+    .rvalue default
+
+theorem weak_array_cast_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr castAddrXs }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
+
+theorem weak_array_deref_addr_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr derefAddrXs }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
+
+def pInitW : GlobalInit := { typed := .scalar addrW, flat := #[.addr "w" 0] }
+
+def pW : GlobalVar := { gv "p" .external .definition with type := ptrTy, align := 8, init := some pInitW }
+
+def LP : Linked := LOf [unitOf #[wDecl, pW] #[]]
+
+/-- `int *p = &w;` holds a null pointer: eight zero bytes. -/
+theorem weak_flat_null :
+    (((LP.resolveWith (undefEnv "w") noInl).units[0]?).bind fun P =>
+        (P.globals.toList.find? (·.symbol == "p")).bind fun g => g.init.map (·.flat.toList)) = some [.zeros 8] := by
+  decide
+
+def sDecl : GlobalVar := gv "s" .external .declaration
+
+/-- An undefined strong reference does not link: only a weak one may stay
+undefined. -/
+theorem strong_undef_refused :
+    ¬ ∃ ch, (LOf [unitOf #[sDecl] #[mainFd { mainRet0 with body := .expr (ex (.var (.global "s"))) }]]).ResolveOK
+      (undefEnv "s") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakRefs 0 _ rfl "s" (by decide) (by decide) (by decide)) (by decide)
+
+/-- The environment cannot both define `w` and leave it undefined. -/
+theorem env_conflict_refused : ¬ ∃ ch, LNull.ResolveOK ⟨fun _ => true, fun _ => true, fun _ => false⟩ ch := by
+  rintro ⟨ch, h⟩; exact h.env "w" ⟨rfl, rfl⟩
+
+/-! ### Aliases -/
+
+def tDef : GlobalVar := { gv "t" .external .definition with
+  init := some { typed := .scalar (ex (.intConst 1)), flat := #[.int 4 1] } }
+
+def aAlias : GlobalVar := { gv "a" .external .definition with attrs := { aliasOf := some "t" } }
+
+def aDecl : GlobalVar := gv "a" .external .declaration
+
+def useA : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.var (.global "a"))) }
+
+/-- `int t = 1; int a __attribute__((alias("t")));`, and a unit
+that uses `a`. -/
+def LAl : Linked := LOf [unitOf #[aAlias, tDef] #[], unitOf #[aDecl] #[useA]]
+
+def LAl' : Linked := LAl.resolveWith LinkEnv.plain noInl
+
+/-- **An alias and its target are one entity**: `a` in unit 1 is `t`'s
+block, `t` has one definition, and `a` is no symbol of its own. -/
+theorem alias_shared :
+    LAl'.resolve 1 "t" = LAl'.resolve 0 "t" ∧ (LAl'.resolve 0 "t").isSome ∧
+      (LAl'.objDefs ⟨none, "t"⟩).map (·.1) = [0] ∧ (LAl'.objDecls ⟨none, "t"⟩).map (·.1) = [0, 0, 1] ∧
+      ⟨none, "a"⟩ ∉ LAl'.syms := by
+  decide
+
+/-- `long t = 1; int a __attribute__((alias("t")));`: the alias's
+type is not compatible with its target's. -/
+def LAlLong : Linked :=
+  LOf [unitOf #[aAlias, { tDef with type := .mk (.int .long) {} none, align := 8 }] #[useA]]
+
+/-- An alias of an incompatible type does not link (C17 6.2.7p2: the
+alias is a declaration of its target's entity). -/
+theorem alias_type_mismatch_unlinkable : ¬ (LAlLong.resolveWith LinkEnv.plain noInl).WF := by
+  intro h
+  have hm : ((LAlLong.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩).map
+      (fun d => objSize T ((LAlLong.resolveWith LinkEnv.plain noInl).comps d.1) d.2.type.ty) = [some 8, some 4] := by
+    decide
+  obtain ⟨d, hd, hdt⟩ := List.mem_map.1 (hm ▸ List.mem_cons_self : some 8 ∈ _)
+  obtain ⟨d', hd', hdt'⟩ := List.mem_map.1 (hm ▸ List.mem_cons_of_mem _ List.mem_cons_self : some 4 ∈ _)
+  exact absurd (h.sameSize ⟨none, "t"⟩ (by decide) d hd d' hd' 8 4 hdt hdt') (by decide)
+
+def gFun : FunctionDecl := { fDef 1 false with name := "g", symbol := "g" }
+
+def hAlias : FunctionDecl := { fd "h" .external .external none with type := mainTy, attrs := { aliasOf := some "g" } }
+
+/-- `int h(void) __attribute__((alias("g")));` declared before `g`'s
+definition: after resolution `g` is still defined (the alias's entry,
+now a declaration of `g`, comes after the definition). -/
+theorem alias_fun_order :
+    let L := LOf [unitOf #[] #[hAlias, gFun]]
+    ((L.resolveWith LinkEnv.plain noInl).funDefIn 0 "g").isSome = true ∧
+      ((L.resolveWith LinkEnv.plain noInl).funDecls ⟨none, "g"⟩).length = 2 := by decide
+
+def underF : FunctionDecl := { fDef 1 false with name := "__f", symbol := "__f" }
+
+def fwA : SymbolAttrs := { weak := true, aliasOf := some "__f" }
+
+def fWeakAlias : FunctionDecl := { fd "f" .external .external none with type := mainTy, attrs := fwA }
+
+def callf : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.call (ex (.var (.global "f"))) #[] mainTy)) }
+
+/-- glibc's `weak_alias (__f, f)`, overridden by a strong `f` in another
+unit: `f` is that unit's, from both units, and `__f` stays unit 0's. -/
+theorem alias_weak_overridden :
+    let L := LOf [unitOf #[] #[underF, fWeakAlias, callf], unitOf #[] #[fDef 2 false]]
+    defUnits LinkEnv.plain noInl L ⟨none, "f"⟩ = [1] ∧ defUnits LinkEnv.plain noInl L ⟨none, "__f"⟩ = [0] ∧
+      ((L.resolveWith LinkEnv.plain noInl).funDefIn 0 "main").map (stmtRefs ·.2.body) = some ["f"] := by
+  decide
+
+/-- An alias with its own section is refused (GCC: an alias has its
+target's placement). -/
+theorem alias_section_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ aAlias with attrs := { aAlias.attrs with sectionName := some "b" } }, tDef] #[]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.objAlias 0 _ rfl _ List.mem_cons_self "t" rfl).2.1 (by decide)
+
+/-- An attribute on a declaration nothing refers to has no effect: such
+units are `Linked.plain`, so they resolve to themselves
+(`resolves_plain`). -/
+theorem inert_attrs_plain :
+    (LOf [unitOf #[{ gv "x" .external .declaration with attrs := { visibility := some .hidden, sectionName := some ".init_array" } }]
+      #[mainFd mainRet0]]).plain = true := by
+  decide
+
+/-- An unused weak declaration in one unit of a symbol that another
+unit defines is a declaration of a symbol of the link: the units are
+not plain, and resolution drops the attribute (`Linked.WF` checks the
+attributes of every declaration of a symbol of the link). -/
+theorem live_decl_attrs_stripped :
+    let L := LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }],
+      unitOf #[] #[fDef 1 false]]
+    L.plain = false ∧ ((L.resolveWith LinkEnv.plain noInl).funDecls ⟨none, "f"⟩).all
+      (fun d => decide (d.2.attrs = {})) = true := by
+  decide
+
+def aWeakDef : GlobalVar := { gv "a" .external .definition with attrs := weakA }
+
+def bTypedA : GlobalVar :=
+  { gv "b" .external .definition with init := some { typed := .scalar (ex (.var (.global "a"))), flat := #[.int 1 1] } }
+
+/-- A weak definition that the environment overrides is referred to by
+no typed initialiser: after resolution it could be no symbol of the
+link. -/
+theorem typed_dropped_refused : ¬ ∃ ch, (LOf [unitOf #[aWeakDef, bTypedA] #[]]).ResolveOK (overEnv "a") ch := by
+  rintro ⟨ch, h⟩
+  exact h.typedDropped "a" rfl (by decide) _ List.mem_cons_self (by decide) (by decide)
+
+/-- A foreign `main` overriding the units' weak one: the closed semantics
+has no initial state (the program's entry would be the environment's). -/
+theorem main_overridden_no_closed_start (L : Linked) (c : Linked × CState) : ¬ closedInitA (overEnv "main") L c :=
+  fun h => absurd h.1 (by decide)
+
+/-- A component of the environment that refers to `__start_my_sec`, the
+start of a section of the units, is refused. -/
+theorem env_bounds_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "c" .internal .definition with attrs := { sectionName := some "my_sec" } }] #[]]).ResolveOK
+      ⟨fun _ => false, fun _ => false, fun n => n == "my_sec"⟩ ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.envBounds _ List.mem_cons_self "my_sec" (by decide)) (by decide)
+
+/-- A dropped weak old-style definition (`int f() { return 1; }`, weak,
+against a strong `int f(int x)`) is refused. -/
+theorem weak_knr_dropped_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[{ fDef 1 true with type := .mk intTy [] false false }],
+      unitOf #[] #[{ fDef 2 false with type := .mk intTy [intTy] false true }]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakProto 0 _ rfl _ List.mem_cons_self (by decide) (by decide)).1 (by decide)
+
+/-- An undefined weak thread-local reference is refused (GCC does not
+make it null). -/
+theorem weak_tls_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ xsDecl with type := intTy, symbol := "w", name := "w", threadLocal := true }]
+      #[useW]]).ResolveOK (undefEnv "w") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.nullTls _ List.mem_cons_self _ List.mem_cons_self rfl) (by decide)
+
+/-- An alias of a target with internal linkage is refused. -/
+theorem alias_internal_refused :
+    ¬ ∃ ch, (LOf [unitOf #[aAlias, { tDef with linkage := .internal }] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := ((h.objAlias 0 _ rfl aAlias List.mem_cons_self "t" rfl).2.2 (by decide)).2.1
+  exact absurd this (by decide)
+
+/-- An alias with internal linkage is refused. -/
+theorem alias_fun_internal_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[{ hAlias with linkage := .internal }, gFun]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.funAlias 0 _ rfl { hAlias with linkage := .internal } List.mem_cons_self "g" rfl).1 (by decide)
+
+/-- An alias and another strong definition of the same symbol do not
+link (resolution would otherwise make the alias a declaration). -/
+theorem alias_dup_refused :
+    ¬ ∃ ch, (LOf [unitOf #[aAlias, tDef] #[], unitOf #[gv "a" .external .definition] #[]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.objAlias 0 _ rfl aAlias List.mem_cons_self "t" rfl).2.2 (by decide)).2.2.2.2 (by decide)
+
+/-- An alias whose target the unit only declares is refused (the
+frontend rejects it too, `decl.alias-undefined`). -/
+theorem alias_undefined_target_refused :
+    ¬ ∃ ch, (LOf [unitOf #[aAlias, gv "t" .external .declaration] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  rcases ((h.objAlias 0 _ rfl aAlias List.mem_cons_self "t" rfl).2.2 (by decide)).2.2.1 with
+    ⟨g, hg, -, hs, hst, -⟩ | ⟨f, hf, -⟩
+  · simp only [unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · exact absurd hs (by decide)
+    · exact hst rfl
+  · simp [unitOf] at hf
+
+/-- An alias whose target's name is, in a unit that refers to the alias,
+an identifier with internal linkage of that unit (`static int t = 2;`)
+is refused: the renamed references would denote that unit's `t`. -/
+theorem alias_static_clash_refused :
+    ¬ ∃ ch, (LOf [unitOf #[aAlias, tDef] #[], unitOf #[aDecl, { tDef with linkage := .internal }] #[useA]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := ((h.objAlias 0 _ rfl aAlias List.mem_cons_self "t" rfl).2.2 (by decide)).2.2.2.2.2.2 _
+    (List.mem_cons_of_mem _ List.mem_cons_self) (by decide)
+  exact absurd this (by decide)
+
+/-- `int main(void) __attribute__((alias("entry")));` is refused: startup
+finds `main` by name (`MainDef`). -/
+theorem alias_main_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[{ hAlias with name := "main", symbol := "main" }, gFun]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.funAlias 0 _ rfl _ List.mem_cons_self "g" rfl).2.2 (by decide)).2.2.2.2.2.1 (by decide)
+
+/-! ### Inline-only definitions -/
+
+def fnTy : QualType := .mk (.function mainTy) {} none
+def fnPtrTy : QualType := .mk (.pointer fnTy) {} none
+
+/-- `sq()`, a direct call. -/
+def callSq : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+    default) #[] mainTy)
+
+/-- `inline int sq(void) { return 3; }` -/
+def sqInl (body : Stmt := .ret (some (ex (.intConst 3)))) : FunctionDecl :=
+  { fd "sq" .external .inlineOnly (some { mainRet0 with body }) with type := mainTy, isInline := true }
+
+def LInl (sq : FunctionDecl := sqInl) (gs : Array GlobalVar := #[]) : Linked :=
+  LOf [unitOf gs #[sq, mainFd { mainRet0 with body := .expr callSq }]]
+
+/-- **A call that chooses the inline definition calls its internal copy**:
+`sq()` calls `sq@inline`, a definition with internal linkage, and the
+unit no longer defines `sq`. -/
+theorem inline_copy_called :
+    let L' := (LInl).resolveWith LinkEnv.plain allInl
+    refsOf ((L'.funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] ∧ (L'.funDefIn 0 "sq@inline").isSome = true ∧
+      L'.resolve 0 "sq@inline" = L'.blockOf ⟨some 0, "sq@inline"⟩ ∧ L'.funDefs ⟨none, "sq"⟩ = [] := by
+  decide
+
+/-- **A call that does not calls the external definition**, which no
+unit has here (the environment's). -/
+theorem inline_external_called :
+    let L' := (LInl).resolveWith LinkEnv.plain noInl
+    refsOf ((L'.funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧ L'.funDefs ⟨none, "sq"⟩ = [] ∧
+      ⟨none, "sq"⟩ ∈ L'.syms := by
+  decide
+
+/-- A variadic inline-only definition (where `__builtin_va_arg_pack` may
+occur) is never called: every call is the external definition's. -/
+theorem inline_variadic_never :
+    let L' := (LInl { sqInl with type := .mk intTy [] true true }).resolveWith LinkEnv.plain allInl
+    refsOf ((L'.funDefIn 0 "main").map (·.2.body)) = ["sq"] := by
+  decide
+
+/-- C17 6.7.4p3: an inline definition referring to an identifier with
+internal linkage is refused. -/
+theorem inline_static_ref_refused :
+    ¬ ∃ ch, (LInl (sqInl (.expr (ex (.var (.global "s"))))) #[gv "s" .internal .tentative]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := h.inlineRefs _ List.mem_cons_self (sqInl (.expr (ex (.var (.global "s"))))) List.mem_cons_self rfl
+  exact absurd ((this _ rfl).1 "s" (by decide)).1 (by decide)
+
+/-- C17 6.7.4p3: an inline definition defining a modifiable static
+object (`static int k;` in its body, lifted as `k.0` with no linkage) is
+refused; a `const` one is not. -/
+theorem inline_static_modifiable_refused :
+    (¬ ∃ ch, (LInl (sqInl (.expr (ex (.var (.global "k.0"))))) #[gv "k.0" .none .definition]).ResolveOK
+      LinkEnv.plain ch) ∧
+    InlineRefsOK (unitOf #[{ gv "k.0" .none .definition with type := constInt }] #[]) "sq"
+      { mainRet0 with body := .expr (ex (.var (.global "k.0"))) } := by
+  refine ⟨?_, fun s hs => ?_, fun g hg ho => ?_⟩
+  · rintro ⟨ch, h⟩
+    obtain ⟨g, hg, hgs, hc⟩ :=
+      ((h.inlineRefs _ List.mem_cons_self (sqInl (.expr (ex (.var (.global "k.0"))))) List.mem_cons_self rfl _
+        rfl).1 "k.0" (by decide)).2 (by decide)
+    have hg' : g = gv "k.0" .none .definition := by simpa [LInl, LOf, unitOf] using hg
+    subst hg'; exact absurd hc (by decide)
+  · have : s = "k.0" := by simpa [stmtRefs, exprRefs, nodeRefs, ex] using hs
+    subst this
+    exact ⟨by decide, fun _ => ⟨_, List.mem_cons_self, rfl, rfl⟩⟩
+  · have hg' : g = { gv "k.0" .none .definition with type := constInt } := by simpa [unitOf] using hg
+    subst hg'; exact absurd ho (by decide)
+
+def kLoc : DeclLoc := { loc := default, scope := .block, status := .tentative, storage := .static }
+def posAt (o : Nat) : SrcPos := { file := "t.c", line := 1, col := o + 1, offset := o }
+def sqAt : FunctionDecl := { sqInl with loc := posAt 11 }
+def kStatic : GlobalVar := { gv "k.0" .none .tentative with loc := posAt 35, declLocs := #[kLoc] }
+
+/-- C17 6.7.4p3 also forbids an unused modifiable static: `inline int
+sq(void) { static int k; return 3; }` (the lifted `k.0` is inside `sq`'s
+body by position) is refused, though the body never refers to it. -/
+theorem inline_unused_static_refused :
+    ¬ ∃ ch, (LInl sqAt #[kStatic]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.inlineRefs _ List.mem_cons_self _ List.mem_cons_self rfl _ rfl).2 _ List.mem_cons_self (by decide)
+  exact absurd this.1 (by decide)
+
+/-- C17 6.7.4p3: a `const` block-scope static of an inline definition
+whose initialiser refers to an internal identifier (`static int s;
+inline int *const *sq(void) { static int *const k = &s; ... }`) is
+refused, used or not. -/
+theorem inline_owned_init_refused :
+    ¬ ∃ ch, (LInl sqAt #[gv "s" .internal .tentative,
+      { kStatic with type := constInt, init := some { typed := .scalar addrW, flat := #[.addr "s" 0] } }]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.inlineRefs _ List.mem_cons_self _ List.mem_cons_self rfl _ rfl).2 _
+    (List.mem_cons_of_mem _ List.mem_cons_self) (by decide)
+  exact absurd ((this.2 _ rfl).1 "s" 0 List.mem_cons_self) (by decide)
+
+/-- The same when only the typed initialiser refers to `s` (`static const
+_Bool k = (_Bool)&s;`, whose flat form is a constant). -/
+theorem inline_owned_typed_refused :
+    ¬ ∃ ch, (LInl sqAt #[gv "s" .internal .tentative,
+      { kStatic with type := constInt, init := some { typed := .scalar (ex (.var (.global "s"))), flat := #[.int 4 1] } }]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.inlineRefs _ List.mem_cons_self _ List.mem_cons_self rfl _ rfl).2 _
+    (List.mem_cons_of_mem _ List.mem_cons_self) (by decide)
+  exact absurd ((this.2 _ rfl).2 _ List.mem_cons_self "s" List.mem_cons_self) (by decide)
+
+/-- An old-style inline-only definition is refused: without a prototype,
+and with a K&R body under a prototype (`inline int sq(int); inline int
+sq(x) int x; { ... }`). -/
+theorem inline_knr_refused :
+    (¬ ∃ ch, (LInl { sqInl with type := .mk intTy [] false false }).ResolveOK LinkEnv.plain ch) ∧
+    ¬ ∃ ch, (LInl { sqInl with body := some { mainRet0 with body := .ret (some (ex (.intConst 3))), knr := true } }).ResolveOK
+      LinkEnv.plain ch := by
+  refine ⟨fun ⟨ch, h⟩ => ?_, fun ⟨ch, h⟩ => ?_⟩
+  · exact absurd (h.inlineProto _ List.mem_cons_self _ List.mem_cons_self rfl).1 (by decide)
+  · exact absurd ((h.inlineProto _ List.mem_cons_self _ List.mem_cons_self rfl).2 _ rfl) (by decide)
+
+/-- An inline-only function that is called needs an external definition
+(C17 6.9p5), even if every call could use the copy: with none in the
+units or the environment, the units are refused. -/
+theorem inline_no_external_refused : ¬ ∃ ch, (LInl).ResolveOK (undefEnv "sq") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakRefs 0 _ rfl "sq" (by decide) (by decide) (by decide)) (by decide)
+
+/-- An `inline` `main` (C17 6.7.4p4) has no closed start, inline-only
+(`inline int main(void)`) or an external definition (`extern inline int
+main(void)`). -/
+theorem inline_main_refused (c : Linked × CState) :
+    (¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ sqInl with name := "main", symbol := "main" }]]) c) ∧
+    ¬ closedInitA LinkEnv.plain
+      (LOf [unitOf #[] #[{ sqInl with name := "main", symbol := "main", definition := .external }]]) c :=
+  ⟨fun h => absurd h.2.1 (by decide), fun h => absurd h.2.1 (by decide)⟩
+
+/-- `int sq(void) { return 4; }`, the external definition, in another unit. -/
+def sqExt : FunctionDecl :=
+  { fd "sq" .external .external (some { mainRet0 with body := .ret (some (ex (.intConst 4))) }) with type := mainTy }
+
+def mainSq : FunctionDecl := mainFd { mainRet0 with body := .ret (some callSq) }
+
+def U0 : Program := unitOf #[] #[sqInl, mainSq]
+def U1 : Program := unitOf #[] #[sqExt]
+def LMix : Linked := LOf [U0, U1]
+
+theorem mix_unit {P : Program} (h : P ∈ LMix.units) : P = U0 ∨ P = U1 := by
+  rcases List.mem_cons.1 h with h | h
+  · exact .inl h
+  · exact .inr (List.mem_singleton.1 h)
+
+theorem mix_unit' {u : Nat} {P : Program} (h : LMix.units[u]? = some P) : P = U0 ∨ P = U1 :=
+  mix_unit (List.mem_of_getElem? h)
+
+theorem mix_glob {P : Program} {g : GlobalVar} (hP : P = U0 ∨ P = U1) (h : g ∈ P.globals.toList) : False := by
+  rcases hP with rfl | rfl <;> exact List.not_mem_nil h
+
+theorem mix_fun {P : Program} {f : FunctionDecl} (hP : P = U0 ∨ P = U1) (h : f ∈ P.functions.toList) :
+    f = sqInl ∨ f = mainSq ∨ f = sqExt := by
+  rcases hP with rfl | rfl
+  · rcases List.mem_cons.1 h with h | h
+    · exact .inl h
+    · exact .inr (.inl (List.mem_singleton.1 h))
+  · exact .inr (.inr (List.mem_singleton.1 h))
+
+/-- The two units meet the requirements for every choice with these
+copies. -/
+theorem mix_ok (ch : LinkChoice) (hc : ch.copy = fun _ f => f ++ "@inline") : LMix.ResolveOK LinkEnv.plain ch := by
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
+    fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
+  · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
+  · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
+  · intro s hs; cases hs
+  · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; rcases mix_unit hP with rfl | rfl <;> intro s hs Q hQ <;> rcases mix_unit hQ with rfl | rfl <;>
+      revert s <;> decide
+  · intro u P hP
+    refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
+    rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
+  · intro P hP g hg _; exact (mix_glob (mix_unit hP) hg).elim
+  · intro u P hP f hf hi hd; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl
+    · exact absurd hd (by decide)
+    all_goals cases hi
+  · intro s hs; cases hs
+  · intro Q hQ n hn; rcases mix_unit hQ with rfl | rfl <;> revert n <;> decide
+  · intro u P hP f hf _ hdr
+    rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
+  · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
+  · intro P hP f hf hi b hb
+    rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl
+    · cases hb; rcases mix_unit hP with rfl | rfl
+      · exact ⟨fun s hs => (List.not_mem_nil hs).elim, fun g hg _ => (mix_glob (.inl rfl) hg).elim⟩
+      · exact ⟨fun s hs => (List.not_mem_nil hs).elim, fun g hg _ => (mix_glob (.inr rfl) hg).elim⟩
+    all_goals cases hi
+  · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl
+    · exact ⟨rfl, fun b hb => by cases hb; rfl⟩
+    all_goals cases hi
+  · intro u P hP f hf hi Q hQ; rw [hc]; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl
+    · rcases mix_unit hQ with rfl | rfl <;> dsimp only <;> decide
+    all_goals cases hi
+  · intro u P hP f hf f' hf' hi hi' _
+    rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> (try cases hi) <;>
+      rcases mix_fun (mix_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
+
+/-- An inline-only function whose external definition is the
+environment's, declared in another unit, is refused. -/
+theorem inline_env_decl_refused :
+    ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ fd "sq" .external .none none with type := mainTy }]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) 1 _ rfl (by decide)) (by decide)
+
+/-- **Each call position's choice is a resolution, and the choices
+differ**: with the inline definition `sq` (returning 3) in unit 0 and
+the external one (returning 4) in unit 1, both the resolution calling
+the copy and the one calling the external definition are resolutions of
+the units (so `closedInitA` starts from the `closedInit` states of
+each), and `main` returns 3 in one and 4 in the other. -/
+theorem inline_mixed_resolves :
+    LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain allInl) ∧
+    LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain noInl) ∧
+    refsOf (((LMix.resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] ∧
+    refsOf (((LMix.resolveWith LinkEnv.plain noInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧
+    ((LMix.resolveWith LinkEnv.plain noInl).funDefs ⟨none, "sq"⟩).map (·.1) = [1] ∧
+    ((LMix.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.2.body) =
+      some (.ret (some (ex (.intConst 3)))) := by
+  refine ⟨⟨_, mix_ok _ rfl, rfl⟩, ⟨_, mix_ok _ rfl, rfl⟩, by decide, by decide, by decide, ?_⟩
+  rfl
+
+/-- The copy's name must be fresh. -/
+theorem inline_fresh_refused : ¬ ∃ ch, (LInl).ResolveOK LinkEnv.plain ch ∧ ch.copy 0 "sq" = "main" := by
+  rintro ⟨ch, h, hc⟩
+  exact (h.fresh 0 _ rfl sqInl List.mem_cons_self rfl _ List.mem_cons_self).2.1 _
+    (List.mem_cons_of_mem _ List.mem_cons_self) (show "main" = ch.copy 0 "sq" from hc.symm)
+
+/-- The copy's name is not a string literal's symbol either. -/
+theorem inline_fresh_string_refused :
+    ¬ ∃ ch, (LOf [{ unitOf #[] #[sqInl, mainFd { mainRet0 with body := .expr callSq }] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[120, 0] }] }]).ResolveOK LinkEnv.plain ch ∧
+      ch.copy 0 "sq" = ".str.0" := by
+  rintro ⟨ch, h, hc⟩
+  exact (h.fresh 0 _ rfl sqInl List.mem_cons_self rfl _ List.mem_cons_self).2.2 _ List.mem_cons_self
+    (show ".str.0" = ch.copy 0 "sq" from hc.symm)
+
+/-- Two inline-only definitions of one unit have two copies. -/
+theorem inline_copy_inj_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[sqInl, { sqInl with name := "cu", symbol := "cu" }]]).ResolveOK LinkEnv.plain ch ∧
+      ch.copy 0 "sq" = "x" ∧ ch.copy 0 "cu" = "x" := by
+  rintro ⟨ch, h, h1, h2⟩
+  exact absurd (h.copyInj 0 _ rfl _ List.mem_cons_self _ (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
+    (h1.trans h2.symm)) (by decide)
+
+/-- An inline-only definition with a symbol attribute is refused. -/
+theorem inline_attrs_refused :
+    ¬ ∃ ch, (LInl { sqInl with attrs := weakA }).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.inlineAttrs _ List.mem_cons_self { sqInl with attrs := weakA } List.mem_cons_self rfl) (by decide)
+
+/-! ### Other attributes -/
+
+/-- A common symbol (GCC's `common` attribute) is refused: the semantics
+is that of `-fno-common`. -/
+theorem common_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "c" .external .tentative with common := true }] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.noCommon _ List.mem_cons_self _ List.mem_cons_self) (by decide)
+
+/-- The section names modelled: code sections for functions, data
+sections for objects (read-only ones only for `const` objects), and user
+sections; not the sections the runtime interprets. -/
+theorem section_names :
+    sectionOK true false ".text.hot" = true ∧ sectionOK true false ".data" = false ∧
+      sectionOK false false ".data.rel" = true ∧ sectionOK false false ".rodata" = false ∧
+      sectionOK false true ".rodata.str" = true ∧ sectionOK false false "my_sec1" = true ∧
+      sectionOK false false ".init_array" = false ∧ sectionOK true false ".init" = false ∧
+      sectionOK false false "" = false ∧ sectionOK false false ".data.rel.ro" = false ∧
+      sectionOK false false ".data.rel.ro.local" = false ∧ sectionOK false true ".data.rel.ro" = true ∧
+      sectionOK false false ".data.relx" = true := by
+  decide
+
+/-- An object in `.init_array` is refused. -/
+theorem obj_section_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some ".init_array" } }]
+      #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.objSection _ List.mem_cons_self _ List.mem_cons_self (by decide) _ rfl) (by decide)
+
+/-- A function in a data section is refused. -/
+theorem fun_section_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[{ fDef 1 false with attrs := { sectionName := some ".data" } }]]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.funSection _ List.mem_cons_self _ List.mem_cons_self (by decide) _ rfl) (by decide)
+
+def LBounds : Linked :=
+  LOf [unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+    gv "__start_my_sec" .external .declaration]
+    #[mainFd { mainRet0 with body := .expr (ex (.var (.global "__start_my_sec"))) }]]
+
+/-- `__start_my_sec`, the linker's start of the units' section `my_sec`,
+is refused: the semantics does not place the section's contents. -/
+theorem section_bounds_refused : ¬ ∃ ch, LBounds.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self "my_sec"
+    (by decide)).1 rfl
+
+/-- A hidden reference to a symbol no unit defines is refused: whether it
+binds to the environment's definition depends on which component has it. -/
+theorem hidden_undefined_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "w" .external .declaration with attrs := { weak := true, visibility := some .hidden } }]
+      #[useW]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.visDef 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
+
+/-- GCC ignores the visibility of an internal symbol: a hidden `static`
+definition needs no external definition (the units meet the
+requirements). -/
+def xHidden : GlobalVar := { gv "x" .internal .definition with attrs := { visibility := some .hidden } }
+
+def LHidden : Linked := LOf [unitOf #[xHidden] #[]]
+
+theorem hidden_unit {P : Program} (h : P ∈ LHidden.units) : P = unitOf #[xHidden] #[] := List.mem_singleton.1 h
+
+theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
+  have hg : ∀ {P : Program} {g : GlobalVar}, P ∈ LHidden.units → g ∈ P.globals.toList → g = xHidden :=
+    fun hP h => by obtain rfl := hidden_unit hP; exact List.mem_singleton.1 h
+  have hf : ∀ {P : Program} {f : FunctionDecl}, P ∈ LHidden.units → f ∈ P.functions.toList → False :=
+    fun hP h => by obtain rfl := hidden_unit hP; exact List.not_mem_nil h
+  have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
+    fun h => List.mem_of_getElem? h
+  refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim,
+    fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
+    fun u P hP f h => (hf (hu hP) h).elim⟩
+  · intro P hP g h; obtain rfl := hg hP h; rfl
+  · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
+  · intro P hP; obtain rfl := hidden_unit hP; decide
+  · intro u P hP g h t ht; obtain rfl := hg (hu hP) h; cases ht
+  · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; obtain rfl := hidden_unit hP; intro s hs; revert s; decide
+  · intro u P hP
+    exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
+  · intro P hP g h _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro u P hP f h; exact (hf (hu hP) h).elim
+  · intro s hs; cases hs
+  · intro Q hQ n hn; obtain rfl := hidden_unit hQ; revert n; decide
+
+/-- Only definitions are a section's contents, and a `const volatile`
+object is modifiable data: neither of these is a conflict (GCC accepts
+both). -/
+theorem section_uses_defs :
+    sectionUses (unitOf #[{ gv "x" .external .declaration with type := constInt, attrs := { sectionName := some "S" } },
+      { gv "y" .external .definition with attrs := { sectionName := some "S" } }] #[]) = [("S", 1)] ∧
+    roObj (.mk (.int .int) { const := true, volatile := true } none) = false := by
+  decide
+
+def LConflict : Linked :=
+  LOf [unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "mysec" } }]
+    #[{ fDef 1 false with attrs := { sectionName := some "mysec" } }]]
+
+/-- A modifiable object and a function in one section of a unit (GCC: a
+section type conflict) are refused. -/
+theorem section_conflict_refused : ¬ ∃ ch, LConflict.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.sectionKinds _ List.mem_cons_self _ List.mem_cons_self _
+    (List.mem_cons_of_mem _ List.mem_cons_self) rfl) (by decide)
+
+def bTyped : GlobalVar :=
+  { gv "b" .external .definition with init := some { typed := .scalar (ex (.var (.global "s"))), flat := #[.int 1 1] } }
+
+/-- A reference only in a typed initialiser (`_Bool b = s;`, whose flat
+form is the byte 1) still needs a definition of `s`. -/
+theorem typed_ref_undef_refused :
+    ¬ ∃ ch, (LOf [unitOf #[sDecl, bTyped] #[]]).ResolveOK (undefEnv "s") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakRefs 0 _ rfl "s" (by decide) (by decide) (by decide)) (by decide)
+
+def bBounds : GlobalVar :=
+  { bTyped with init := some { typed := .scalar (ex (.var (.global "__start_my_sec"))), flat := #[.int 1 1] } }
+
+def LTypedBounds : Linked :=
+  LOf [unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+    gv "__start_my_sec" .external .declaration, bBounds] #[]]
+
+/-- The same for a section's bounds (`_Bool b = __start_my_sec;`). -/
+theorem typed_bounds_refused : ¬ ∃ ch, LTypedBounds.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self "my_sec"
+    (by decide)).1 rfl
+
+def noopA : SymbolAttrs := { sectionName := some "my_sec", used := true, visibility := some .hidden }
+
+def dNoop : GlobalVar := { gv "d" .external .tentative with attrs := noopA }
+
+def mainD : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.var (.global "d"))) }
+
+def unitNoop : Program := unitOf #[dNoop] #[mainD]
+
+def LNoop : Linked := LOf [unitNoop]
+
+theorem noop_unit {P : Program} (h : P ∈ LNoop.units) : P = unitNoop := List.mem_singleton.1 h
+
+theorem noop_unit' {u : Nat} {P : Program} (h : LNoop.units[u]? = some P) : P = unitNoop :=
+  noop_unit (List.mem_of_getElem? h)
+
+theorem noop_glob {g : GlobalVar} (h : g ∈ unitNoop.globals.toList) : g = dNoop := List.mem_singleton.1 h
+
+theorem noop_fun {f : FunctionDecl} (h : f ∈ unitNoop.functions.toList) : f = mainD := List.mem_singleton.1 h
+
+/-- `section`, `used` and `visibility` have no effect: the units resolve
+(the requirements hold) to the same definitions, without attributes. -/
+theorem noop_attrs_dropped :
+    LNoop.ResolveOK LinkEnv.plain noInl ∧
+      ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
+      ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
+  refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_⟩,
+    by decide, by decide⟩
+  · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
+  · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
+    cases hn; decide
+  · intro P hP f hf _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hn
+  · intro P hP; obtain rfl := noop_unit hP; decide
+  · intro u P hP g hg t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_glob hg; cases ht
+  · intro u P hP f hf t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases ht
+  · intro s hs; cases hs
+  · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; obtain rfl := noop_unit hP; intro s hs Q hQ; obtain rfl := noop_unit hQ; revert s; decide
+  · intro u P hP; obtain rfl := noop_unit' hP
+    exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
+      fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
+  · intro P hP g hg _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
+  · intro s hs; cases hs
+  · intro Q hQ n hn; obtain rfl := noop_unit hQ; revert n; decide
+  · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
+    simp [Linked.dropped, mainD, mainFd, fd] at hdr
+  · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
+  · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
+  · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
+  · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
+  · intro u P hP f hf _ _ hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
+
+end VerifiedCC.C.SemTestsLinkAttrs

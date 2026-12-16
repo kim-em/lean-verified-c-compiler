@@ -347,6 +347,9 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
+-- Linkage attributes and inline-only definitions (semantics first).
+import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

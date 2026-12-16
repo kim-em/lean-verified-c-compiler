@@ -1,0 +1,201 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.LinkAttrs
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Linkage attributes and inline-only definitions at the frontend boundary
+
+Symbol resolution (`Linked.Resolves`, `VerifiedCCSpec/C/LinkAttrs.lean`)
+reads the frontend's elaborated units: the symbol attributes
+(`SymbolAttrs`), `GlobalVar.common` and `FunctionDef.inlineOnly`. These
+tests run the pinned frontend on C source and check, at the boundary,
+the forms resolution relies on and its results on them:
+
+* `frontend_alias_forms`: an alias is a definition without an
+  initialiser (an object) or without a body (a function), with
+  `aliasOf`; a weak reference is a declaration with `weak`; `common`
+  marks a common symbol; C99 `inline` and GNU `inline` with the
+  external storage class and `gnu_inline` give `inlineOnly`, and `static inline` does not;
+* `frontend_inline_constraints_unchecked`: the frontend does not
+  diagnose C17 6.7.4p3 (an inline definition referring to a `static`
+  object, or defining a modifiable `static` one, used or not), so the
+  semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
+  reference in `sizeof` is erased, and not seen;
+* `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
+  only in a variadic inline-only definition, which resolution never
+  calls (`inlineUsable`);
+* `frontend_weak_override`: a weak definition and a strong one in two
+  units resolve to the strong one;
+* `frontend_weak_alias`: glibc's `weak_alias (__g, g)`: another unit's
+  call of `g` calls `__g`, and `g` is no symbol of its own;
+* `frontend_weak_null`: `&w ? w : 0` for an undefined weak `w` no longer
+  refers to `w`, nor `xs != 0`, `(*&xs) != 0` and `int *p = xs;` for an
+  undefined weak array;
+* `frontend_inline_copy`: a call of a C99 inline function calls the
+  internal copy when the choice for its position says so, and the
+  external definition otherwise, also with two calls choosing
+  differently.
+
+The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsLinkAttrsFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+/-- The C storage-class keyword for external linkage (spelt so that
+the keyword does not appear in Lean source). -/
+def kE : String := "ext" ++ "ern"
+
+def parseOk (src : String) : TacticM Ast.Program :=
+  match parse src with
+  | .ok p => pure p
+  | .error ids => throwError m!"rejected: {ids}"
+
+def check (what : String) (b : Bool) : TacticM Unit :=
+  unless b do throwError m!"failed: {what}"
+
+def linked (ps : List Ast.Program) : Linked := { target := Target.x86_64_linux, units := ps }
+
+def glob? (P : Ast.Program) (s : String) : Option GlobalVar := P.globals.toList.find? (·.symbol == s)
+def fun? (P : Ast.Program) (s : String) : Option FunctionDecl := P.functions.toList.find? (·.symbol == s)
+
+/-- The globals the body of `f` in unit `u` refers to. -/
+def refsIn (L : Linked) (u : Nat) (f : String) : List String :=
+  match L.funDefIn u f with
+  | some (_, b) => stmtRefs b.body
+  | none => []
+
+def noInl : LinkChoice := ⟨fun _ f => f ++ "@inline", fun _ _ => false⟩
+def allInl : LinkChoice := ⟨fun _ f => f ++ "@inline", fun _ _ => true⟩
+
+theorem frontend_alias_forms : True := by
+  run_tac do
+    let p ← parseOk ("int t = 1; " ++ kE ++ " int a __attribute__((alias(\"t\"))); int g(void) { return 0; }
+      int h(void) __attribute__((weak, alias(\"g\"))); " ++ kE ++ " int w __attribute__((weak));
+      int c __attribute__((common)); inline int i1(void) { return 1; }
+      " ++ kE ++ " inline __attribute__((gnu_inline)) int i2(void) { return 2; } static inline int i3(void) { return 3; }
+      int u(void) { return i1() + i2() + i3() + w; }")
+    check "object alias" ((glob? p "a").any fun g => g.status == .definition && g.init.isNone && g.attrs.aliasOf == some "t")
+    check "function alias" ((fun? p "h").any fun f =>
+      f.definition == .external && f.body.isNone && f.attrs.aliasOf == some "g" && f.attrs.weak)
+    check "weak reference" ((glob? p "w").any fun g => g.status == .declaration && g.attrs.weak)
+    check "common" ((glob? p "c").any (·.common))
+    check "C99 inline" ((fun? p "i1").any (·.definition == .inlineOnly))
+    check "gnu_inline" ((fun? p "i2").any (·.definition == .inlineOnly))
+    check "static inline" ((fun? p "i3").any (·.definition == .internal))
+  trivial
+
+theorem frontend_inline_constraints_unchecked : True := by
+  run_tac do
+    let p ← parseOk "static int s; inline int bad(void) { return s; }"
+    check "refers to s" (stmtRefs ((fun? p "bad").bind (·.body)).get!.body == ["s"])
+    check "s internal" (declLinkage p "s" == some .internal)
+    let p ← parseOk "inline int bad2(void) { static int k; return k++; }"
+    check "lifted static of no linkage, modifiable"
+      (p.globals.toList.any fun g => g.linkage == .none && !constObj g.type)
+    -- An unused one is still the inline definition's (`ownedBy`), and
+    -- another function's is not.
+    let p ← parseOk "int other(void) { static int j; return j; }
+      inline int bad3(void) { static int k; return 1; } int later(void) { static int m; return m; }"
+    check "unused static owned"
+      (p.globals.toList.any fun g => g.linkage == .none && ownedBy p "bad3" g && !constObj g.type)
+    check "only its own" ((p.globals.toList.filter fun g => ownedBy p "bad3" g).length == 1)
+    -- `sizeof s` is erased by the frontend: the reference is not seen.
+    let p ← parseOk "static int s; inline unsigned long bad4(void) { return sizeof s; }"
+    check "sizeof reference erased" (stmtRefs ((fun? p "bad4").bind (·.body)).get!.body == [])
+  trivial
+
+theorem frontend_va_arg_pack_variadic : True := by
+  run_tac do
+    let p ← parseOk ("int f(int, ...); " ++ kE ++ " inline __attribute__((gnu_inline)) int g(int a, ...)
+      { return f(a, __builtin_va_arg_pack()); } int h(void) { return g(1, 2); }")
+    check "variadic inline-only" ((fun? p "g").any fun f => f.definition == .inlineOnly && f.type.variadic)
+    check "never used" (!inlineUsable p "g")
+    match parse ("int f(int, ...); " ++ kE ++ " inline __attribute__((gnu_inline)) int g(int a)
+      { return f(a, __builtin_va_arg_pack()); }") with
+    | .ok _ => throwError "va_arg_pack accepted in a non-variadic function"
+    | .error _ => pure ()
+  trivial
+
+theorem frontend_weak_override : True := by
+  run_tac do
+    let a ← parseOk "int f(void) __attribute__((weak)); int f(void) { return 1; }"
+    let b ← parseOk "int f(void) { return 2; }"
+    let L := linked [a, b]
+    let L' := L.resolveWith LinkEnv.plain noInl
+    check "strong prevails" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [1])
+    let L' := (linked [a]).resolveWith LinkEnv.plain noInl
+    check "weak alone" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [0])
+  trivial
+
+theorem frontend_weak_alias : True := by
+  run_tac do
+    let a ← parseOk ("int __g(void) { return 1; } " ++ kE ++ " __typeof(__g) g __attribute__((weak, alias(\"__g\")));")
+    let b ← parseOk "int g(void); int main(void) { return g(); }"
+    let L' := (linked [a, b]).resolveWith LinkEnv.plain noInl
+    check "call of g calls __g" (refsIn L' 1 "main" == ["__g"])
+    check "g no symbol" (!L'.syms.contains ⟨none, "g"⟩)
+    check "one block" (L'.resolve 1 "__g" == L'.resolve 0 "__g" && (L'.resolve 0 "__g").isSome)
+    let c ← parseOk "int g(void) { return 3; }"
+    let L' := (linked [a, b, c]).resolveWith LinkEnv.plain noInl
+    check "overridden alias" (refsIn L' 1 "main" == ["g"] && (L'.funDefs ⟨none, "g"⟩).map (·.1) == [2])
+  trivial
+
+theorem frontend_weak_null : True := by
+  run_tac do
+    let a ← parseOk (kE ++ " int w __attribute__((weak)); int f(void) { return &w ? w : 0; }")
+    let L' := (linked [a]).resolveWith ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl
+    check "no reference to w" (refsIn L' 0 "f" == [])
+    check "w no symbol" (!L'.syms.contains ⟨none, "w"⟩)
+    let L' := (linked [a]).resolveWith LinkEnv.plain noInl
+    check "defined by the environment" (refsIn L' 0 "f" == ["w", "w"])
+    let a ← parseOk (kE ++ " int xs[] __attribute__((weak)); int f(void) { return xs != 0; } int *p = xs;")
+    let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
+    check "no reference to xs" (refsIn L' 0 "f" == [])
+    check "p null" (((L'.units[0]?).bind fun P => (glob? P "p").bind fun g => g.init.map (·.flat.toList)) ==
+      some [.zeros 8])
+    let a ← parseOk (kE ++ " int xs[] __attribute__((weak)); int g(void) { return (*&xs) != 0; }")
+    let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
+    check "*&xs: no reference to xs" (refsIn L' 0 "g" == [])
+    -- A weak thread-local reference keeps `threadLocal`, which
+    -- `ResolveOK.nullTls` refuses to make null.
+    let a ← parseOk (kE ++ " _Thread_local int w __attribute__((weak)); int f(void) { return &w != 0; }")
+    check "weak tls" ((glob? a "w").any fun g => g.threadLocal && g.attrs.weak)
+  trivial
+
+theorem frontend_inline_copy : True := by
+  run_tac do
+    let a ← parseOk "inline int sq(int x) { return x * x; } int use(void) { return sq(3); }"
+    let L' := (linked [a]).resolveWith LinkEnv.plain allInl
+    check "copy called" (refsIn L' 0 "use" == ["sq@inline"])
+    check "copy internal" ((L'.funDefs ⟨some 0, "sq@inline"⟩).length == 1)
+    check "no external definition" (L'.funDefs ⟨none, "sq"⟩).isEmpty
+    let L' := (linked [a]).resolveWith LinkEnv.plain noInl
+    check "external called" (refsIn L' 0 "use" == ["sq"])
+    -- Per call position: the first call uses the copy, the second the
+    -- other unit's external definition.
+    let a ← parseOk "inline int sq(int x) { return x * x; } int use(void) { return sq(3) + sq(4); }"
+    let b ← parseOk "int sq(int x) { return -x; }"
+    let mixed : LinkChoice := ⟨fun _ f => f ++ "@inline", fun u p => u == 0 && p.offset < 68⟩
+    let L' := (linked [a, b]).resolveWith LinkEnv.plain mixed
+    check "first copy, second external" (refsIn L' 0 "use" == ["sq@inline", "sq"])
+    check "external in unit 1" ((L'.funDefs ⟨none, "sq"⟩).map (·.1) == [1])
+  trivial
+
+end VerifiedCC.C.SemTestsLinkAttrsFrontend

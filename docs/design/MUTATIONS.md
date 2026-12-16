@@ -2778,6 +2778,78 @@ sixth review of PR #142).
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
 
+## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
+
+`Linked.Resolves` and what it requires (`Linked.ResolveOK`), in
+`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. The compiler's
+slice still refuses every inline-only definition, and every attribute on
+a definition or on a declaration that a definition refers to (it does
+not look at other declarations).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `la-weak-strong` | C/LinkAttrs | Linked.overridden: a strong definition in another unit does not override a weak one | C/SemTestsLinkAttrs `weak_overridden` | not measured |
+| `la-weak-env` | C/LinkAttrs | Linked.overridden: the environment's definition does not override a weak one | C/SemTestsLinkAttrs `weak_env_overrides` | not measured |
+| `la-weak-first` | C/LinkAttrs | Linked.overridden: every weak definition is kept, not only the first | C/SemTestsLinkAttrs `weak_first_kept` | not measured |
+| `la-weak-dropped` | C/LinkAttrs | Linked.dropped: a strong definition may be dropped too | C/SemTestsLinkAttrs `weak_overridden` | not measured |
+| `la-null-unitdef` | C/LinkAttrs | Linked.nullSym: a weak reference is null even when a unit defines the symbol | C/SemTestsLinkAttrs `weak_unit_defines` | not measured |
+| `la-null-ref` | C/LinkAttrs | mapExpr: a reference to an undefined weak symbol is kept | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
+| `la-null-desig` | C/LinkAttrs | nullDesig: the replacement is *(T *)1, not a null pointer | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
+| `la-null-item` | C/LinkAttrs | mapItem: the address of an undefined weak symbol stays a relocation | C/SemTestsLinkAttrs `weak_flat_null` | not measured |
+| `la-weak-refs` | C/LinkAttrs | ResolveOK.weakRefs: an undefined strong reference may stay undefined | C/SemTestsLinkAttrs `strong_undef_refused` | not measured |
+| `la-env` | C/LinkAttrs | ResolveOK.env: the environment may both define and leave undefined a symbol | C/SemTestsLinkAttrs `env_conflict_refused` | not measured |
+| `la-env-strong` | C/LinkAttrs | ResolveOK.envStrong: the environment's definition may meet a strong one of the units | C/SemTestsLinkAttrs `env_strong_refused` | not measured |
+| `la-alias-ren` | C/LinkAttrs | Linked.refMap: references to an alias are not renamed to its target | C/SemTestsLinkAttrs `alias_shared` | not measured |
+| `la-alias-decl` | C/LinkAttrs | Linked.resolveGlobal: an object alias stays a definition | C/SemTestsLinkAttrs `alias_shared` | not measured |
+| `la-alias-order` | C/LinkAttrs | Linked.resolveUnit: the renamed entries come before the target's own | C/SemTestsLinkAttrs `alias_fun_order` | not measured |
+| `la-alias-ext` | C/LinkAttrs | Linked.AliasOK: an alias may have internal linkage | C/SemTestsLinkAttrs `alias_fun_internal_refused` | not measured |
+| `la-alias-target-ext` | C/LinkAttrs | Linked.AliasOK: an alias's target may have internal linkage | C/SemTestsLinkAttrs `alias_internal_refused` | not measured |
+| `la-alias-target-def` | C/LinkAttrs | Linked.AliasOK: an alias's target need not be defined in its unit | C/SemTestsLinkAttrs `alias_undefined_target_refused` | not measured |
+| `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
+| `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
+| `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |
+| `la-inline-variadic` | C/LinkAttrs | inlineUsable: a variadic inline-only definition may be called | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-inline-internal` | C/LinkAttrs | inlineCopy: the copy has external linkage | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
+| `la-inline-static-ref` | C/LinkAttrs | InlineRefsOK: an inline definition may refer to an identifier with internal linkage | C/SemTestsLinkAttrs `inline_static_ref_refused` | not measured |
+| `la-inline-static-mod` | C/LinkAttrs | InlineRefsOK: an inline definition may define a modifiable static object | C/SemTestsLinkAttrs `inline_static_modifiable_refused` | not measured |
+| `la-inline-attrs` | C/LinkAttrs | ResolveOK.inlineAttrs: an inline-only definition may have symbol attributes | C/SemTestsLinkAttrs `inline_attrs_refused` | not measured |
+| `la-inline-fresh` | C/LinkAttrs | ResolveOK.fresh: a copy may take the name of a function | C/SemTestsLinkAttrs `inline_fresh_refused` | not measured |
+| `la-inline-inj` | C/LinkAttrs | ResolveOK.copyInj: two inline-only definitions may share a copy | C/SemTestsLinkAttrs `inline_copy_inj_refused` | not measured |
+| `la-common` | C/LinkAttrs | ResolveOK.noCommon: a common symbol is accepted | C/SemTestsLinkAttrs `common_refused` | not measured |
+| `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |
+| `la-fun-section` | C/LinkAttrs | ResolveOK.funSection: a function may be in any section | C/SemTestsLinkAttrs `fun_section_refused` | not measured |
+| `la-section-text` | C/LinkAttrs | sectionOK: a function may be in any section | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-section-rodata` | C/LinkAttrs | sectionOK: a modifiable object may be in .rodata | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-section-relro` | C/LinkAttrs | sectionOK: a modifiable object may be in .data.rel.ro | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-null-decay` | C/LinkAttrs | mapNode: an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_null` | not measured |
+| `la-alias-main` | C/LinkAttrs | Linked.AliasOK: main may be an alias | C/SemTestsLinkAttrs `alias_main_refused` | not measured |
+| `la-alias-clash` | C/LinkAttrs | Linked.AliasOK: the target may be internal in another unit declaring the alias | C/SemTestsLinkAttrs `alias_static_clash_refused` | not measured |
+| `la-inline-owned` | C/LinkAttrs | InlineRefsOK: an inline definition may define an unused modifiable static | C/SemTestsLinkAttrs `inline_unused_static_refused` | not measured |
+| `la-inline-owned-init` | C/LinkAttrs | InlineRefsOK: an inline definition's static may be initialised with an internal address | C/SemTestsLinkAttrs `inline_owned_init_refused` | not measured |
+| `la-inline-proto` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have no prototype | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
+| `la-inline-owned-typed` | C/LinkAttrs | InlineRefsOK: an inline definition's static may refer to an internal identifier in its typed initialiser | C/SemTestsLinkAttrs `inline_owned_typed_refused` | not measured |
+| `la-no-bounds` | C/LinkAttrs | ResolveOK.noBounds: the units may refer to their sections' __start_/__stop_ bounds | C/SemTestsLinkAttrs `section_bounds_refused` | not measured |
+| `la-vis-def` | C/LinkAttrs | ResolveOK.visDef: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
+| `la-inline-knr` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have a K&R body | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
+| `la-typed-refs` | C/LinkAttrs | ResolveOK.weakRefs: a strong reference kept only by a typed initialiser may stay undefined | C/SemTestsLinkAttrs `typed_ref_undef_refused` | not measured |
+| `la-typed-bounds` | C/LinkAttrs | ResolveOK.noBounds: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
+| `la-vis-ext` | C/LinkAttrs | ResolveOK.visDef: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_ok` | not measured |
+| `la-section-kinds` | C/LinkAttrs | ResolveOK.sectionKinds: one section of a unit may hold code and data | C/SemTestsLinkAttrs `section_conflict_refused` | not measured |
+| `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
+| `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
+| `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
+| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
+| `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
+| `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
+| `la-typed-dropped` | C/LinkAttrs | ResolveOK.typedDropped: a typed initialiser may refer to a weak definition the environment overrides | C/SemTestsLinkAttrs `typed_dropped_refused` | not measured |
+| `la-main-override` | C/LinkAttrs | closedInitA: the environment may override main | C/SemTestsLinkAttrs `main_overridden_no_closed_start` | not measured |
+| `la-null-tls` | C/LinkAttrs | ResolveOK.nullTls: an undefined weak thread-local reference may be null | C/SemTestsLinkAttrs `weak_tls_refused` | not measured |
+| `la-inline-env-decl` | C/LinkAttrs | ResolveOK.inlineEnvDecl: another unit may declare an inline-only function the environment defines | C/SemTestsLinkAttrs `inline_env_decl_refused` | not measured |
+| `la-null-cast` | C/LinkAttrs | nullAddr: a pointer conversion of &xs is not the address of xs | C/SemTestsLinkAttrs `weak_array_cast_null` | not measured |
+| `la-env-bounds` | C/LinkAttrs | ResolveOK.envBounds: the environment may refer to the bounds of the units' sections | C/SemTestsLinkAttrs `env_bounds_refused` | not measured |
+| `la-weak-proto` | C/LinkAttrs | ResolveOK.weakProto: a dropped weak definition may be old-style | C/SemTestsLinkAttrs `weak_knr_dropped_refused` | not measured |
+| `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
+
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 
 `vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a

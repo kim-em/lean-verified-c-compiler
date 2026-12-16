@@ -1,0 +1,810 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Closed
+
+/-!
+# GNU linkage attributes and inline-only definitions: symbol resolution
+
+The semantics of linked units (`Linked.WF`, `InitMem`, `openLTS`,
+`closedLTS`) is defined for units without symbol attributes and without
+inline-only definitions. This file gives a meaning to units that have
+them, as the static linker does: by *symbol resolution*
+(`Linked.Resolves`), which maps them to attribute-free units, whose
+semantics is then the existing one. The semantics of `L` is the union,
+over its resolutions `L'`, of the semantics of `L'` (`openLTSA`,
+`closedLTSA`: a state carries the resolution it runs).
+
+Resolution is a function of the rest of the link (`LinkEnv`: which
+symbols the environment leaves undefined, and which it defines with a
+definition that prevails over a weak one) and of a choice for the
+inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
+6.7.4p7). For units without attributes and inline-only definitions, and
+the environment that overrides and leaves undefined nothing
+(`LinkEnv.plain`), the only resolution is the units themselves
+(`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
+`closedInitA_plain`).
+
+* `weak` (GCC manual, *Common Function Attributes*): a weak definition
+  is dropped (becomes a declaration) when another unit has a strong one,
+  when the environment's prevails (`LinkEnv.overrides`), or when an
+  earlier unit has a weak one (the first in link order is kept, as the
+  ELF linker keeps it). A weak reference to a symbol that nothing
+  defines (`LinkEnv.undefined`) has the null address: every reference
+  to it becomes `*(T *)0` (`nullDesig`), so `&w` is a null pointer and
+  any access to `w`, or call of it, is undefined.
+* `alias("t")`: the alias `a` and its target `t` are one entity (one
+  block): every reference to `a`, and every declaration of it, in every
+  unit, becomes one to `t`, and the alias itself a declaration of `t`
+  with the alias's type, which `Linked.WF` checks for compatibility
+  (6.2.7p2). Only an external alias (not `main`) of an external target
+  defined (not as an alias, and not dropped) in the alias's unit, and
+  not internal in any unit that declares the alias, is modelled.
+* `section`, `visibility`, `used`: no effect on the C semantics; dropped.
+  Only sections of an allowed name (`sectionOK`) are modelled, with no
+  reference to their linker-made bounds (`__start_S`, `__stop_S`), and
+  a visibility other than the default only on a symbol a unit defines.
+* GCC's `common` attribute (`GlobalVar.common`): refused. The semantics
+  is that of GCC's default `-fno-common`, where a tentative definition is
+  an ordinary definition.
+* An inline-only definition (C99: every file-scope declaration of the
+  function in its unit is `inline` and none has the storage class for
+  external linkage; or GNU's `inline` with that storage class and
+  `gnu_inline`; `FunctionDef.inlineOnly`) provides
+  no external definition (6.7.4p7): it becomes a declaration, plus an
+  internal copy under a fresh name (`LinkChoice.copy`), and each direct
+  call of the function in its unit calls the copy or the external
+  definition, as the choice says, per call position
+  (`LinkChoice.inlineAt`). A variadic inline-only definition is never
+  called (so `__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`,
+  which only occur in such definitions, are never evaluated). An inline
+  definition that breaks 6.7.4p3 (it refers to an identifier with
+  internal linkage or defines a modifiable static object, used or not)
+  is refused, and so is one without a prototype. Only direct calls may
+  use the copy (a model restriction).
+
+docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast VerifiedCC.Sem
+
+/-! ### The rest of the link -/
+
+/-- What the rest of the link (the foreign components and the libraries,
+the environment) does with the units' external symbols, as far as
+symbol resolution sees it:
+
+* `undefined s`: no component the link selects defines `s` (an archive
+  member is selected only for a strong reference, so a weak reference
+  alone leaves `s` undefined). Only a weak reference may stay undefined;
+  it is then null.
+* `overrides s`: an object file of the environment linked into the
+  executable has a strong definition of `s`, which prevails over a weak
+  definition in the units (a shared library's never does).
+* `bounds n`: a component of the environment refers to `__start_n` or
+  `__stop_n`, the linker's bounds of section `n`. -/
+structure LinkEnv where
+  undefined : String → Bool
+  overrides : String → Bool
+  bounds : String → Bool
+
+/-- The environment that defines every symbol the units do not, and
+overrides none of theirs: the one the semantics without attributes
+assumes. -/
+def LinkEnv.plain : LinkEnv := ⟨fun _ => false, fun _ => false, fun _ => false⟩
+
+/-- The unspecified choices of resolution (C17 6.7.4p7): the fresh name
+of unit `u`'s internal copy of its inline-only definition of `f`, and
+whether the call at a position of unit `u` calls that copy (true) or the
+external definition. -/
+structure LinkChoice where
+  copy : Nat → String → String
+  inlineAt : Nat → SrcPos → Bool
+
+/-! ### Rewriting references -/
+
+/-- How resolution rewrites the references of one unit: a global symbol
+is renamed (`ren`, aliases) or null (`null`, undefined weak references);
+the direct call at a position of the function named `f` calls the
+function `callee pos f` instead, if any (an inline copy). -/
+structure RefMap where
+  ren : String → String
+  null : String → Bool
+  callee : SrcPos → String → Option String
+
+/-- The designator `*(T *)0` of type `T` that replaces a reference to an
+undefined weak symbol: its address is a null pointer (`&*e` is `e`, C17
+6.5.3.2p3), and accessing or calling it is undefined (6.5.3.2p4). The
+decay of an undefined weak array is a null pointer itself (`mapNode`),
+as the array designator `*(T *)0` designates no array object
+(`Red.arrayDecay`). -/
+def nullDesig (ty : QualType) (cat : ValueCat) (loc : SrcPos) : Ast.Expr :=
+  .mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) false false)
+    (.mk (.pointer ty) {} none) .rvalue loc) false) ty cat loc
+
+/-- The function a callee expression names directly: `f` in `f(...)`,
+the function designator decayed to a pointer. -/
+def directCallee : Ast.Expr → Option String
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
+  | _ => none
+
+/-- The direct callee expression with the function `g` instead. -/
+def setCallee (g : String) : Ast.Expr → Ast.Expr
+  | .mk (.conv .functionDecay (.mk (.var (.global _)) t₁ c₁ l₁) x y) t₂ c₂ l₂ =>
+      .mk (.conv .functionDecay (.mk (.var (.global g)) t₁ c₁ l₁) x y) t₂ c₂ l₂
+  | e => e
+
+mutual
+/-- `e` designates an undefined weak array: `xs`, or `*p` for a `p`
+that is its address (`nullAddr`), as in `*&xs` or
+`*(volatile int (*)[])&xs`. -/
+def nullArr (r : RefMap) : Ast.Expr → Bool
+  | .mk (.var (.global s)) _ _ _ => r.null s
+  | .mk (.deref p _) _ _ _ => nullAddr r p
+  | _ => false
+
+/-- `p` is the address of an undefined weak array: `&e` for such an
+`e`, possibly converted to another pointer type (6.3.2.3p7: the
+conversion keeps the address). -/
+def nullAddr (r : RefMap) : Ast.Expr → Bool
+  | .mk (.addrOf e) _ _ _ => nullArr r e
+  | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullAddr r p
+  | _ => false
+end
+
+mutual
+/-- Rewrite the references of an expression (`RefMap`). -/
+def mapExpr (r : RefMap) : Ast.Expr → Ast.Expr
+  | .mk (.var (.global s)) ty cat loc =>
+      if r.null s then nullDesig ty cat loc else .mk (.var (.global (r.ren s))) ty cat loc
+  | .mk n ty cat loc => .mk (mapNode r loc n) ty cat loc
+
+/-- Rewrite the references of a node at position `loc`. -/
+def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
+  | .var v => .var v
+  | .intConst v => .intConst v
+  | .floatConst v => .floatConst v
+  | .complexConst a b => .complexConst a b
+  | .stringLit s => .stringLit s
+  | .sizeofType t v => .sizeofType t v
+  | .alignofType t v => .alignofType t v
+  | .vlaSizeof t e => .vlaSizeof t (mapExpr r e)
+  | .conv .arrayDecay e a b =>
+      -- An undefined weak array decays to a null pointer (the ELF linker's
+      -- value for the undefined symbol): `xs != 0` is false.
+      if nullArr r e then .conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) a b
+      else .conv .arrayDecay (mapExpr r e) a b
+  | .conv k e a b => .conv k (mapExpr r e) a b
+  | .unary o k e => .unary o k (mapExpr r e)
+  | .logNot e => .logNot (mapExpr r e)
+  | .arith o k a b f => .arith o k (mapExpr r a) (mapExpr r b) f
+  | .cmp o k a b f => .cmp o k (mapExpr r a) (mapExpr r b) f
+  | .ptrAdd a b n s => .ptrAdd (mapExpr r a) (mapExpr r b) n s
+  | .ptrDiff a b n => .ptrDiff (mapExpr r a) (mapExpr r b) n
+  | .vmPtrAdd a b c s => .vmPtrAdd (mapExpr r a) (mapExpr r b) (mapExpr r c) s
+  | .vmPtrDiff a b c => .vmPtrDiff (mapExpr r a) (mapExpr r b) (mapExpr r c)
+  | .logAnd a b => .logAnd (mapExpr r a) (mapExpr r b)
+  | .logOr a b => .logOr (mapExpr r a) (mapExpr r b)
+  | .cond a b c => .cond (mapExpr r a) (mapExpr r b) (mapExpr r c)
+  | .comma a b => .comma (mapExpr r a) (mapExpr r b)
+  | .deref e s => .deref (mapExpr r e) s
+  | .addrOf e => .addrOf (mapExpr r e)
+  | .member e c i => .member (mapExpr r e) c i
+  | .bitField e c i => .bitField (mapExpr r e) c i
+  | .complexPart i e => .complexPart i (mapExpr r e)
+  | .assign a b => .assign (mapExpr r a) (mapExpr r b)
+  | .compoundAssign o k a b t c₁ c₂ f => .compoundAssign o k (mapExpr r a) (mapExpr r b) t c₁ c₂ f
+  | .ptrCompoundAssign a b n s => .ptrCompoundAssign (mapExpr r a) (mapExpr r b) n s
+  | .intPtrAddAssign a b n k => .intPtrAddAssign (mapExpr r a) (mapExpr r b) n k
+  | .incDec p i e k t f => .incDec p i (mapExpr r e) k t f
+  | .ptrIncDec p i e n => .ptrIncDec p i (mapExpr r e) n
+  | .call fn args fty =>
+      .call (match (directCallee fn).bind (r.callee loc) with
+        | some g => setCallee g fn
+        | none => mapExpr r fn) (mapExprs r args) fty
+  | .builtin b args n f => .builtin b (mapExprs r args) n f
+  | .vaArg e => .vaArg (mapExpr r e)
+  | .compoundLit n st => .compoundLit n (mapSteps r st)
+  | .stmtExpr ls body v => .stmtExpr ls (mapStmts r body) (mapOpt r v)
+  | .atomicLoad e o => .atomicLoad (mapExpr r e) o
+  | .atomicStore a b o => .atomicStore (mapExpr r a) (mapExpr r b) o
+  | .atomicExchange a b o => .atomicExchange (mapExpr r a) (mapExpr r b) o
+  | .atomicRMW op a b f o => .atomicRMW op (mapExpr r a) (mapExpr r b) f o
+  | .atomicCompareExchange a b c w s f => .atomicCompareExchange (mapExpr r a) (mapExpr r b) (mapExpr r c) w s f
+  | .atomicFence o => .atomicFence o
+  | .atomicSignalFence o => .atomicSignalFence o
+
+def mapExprs (r : RefMap) : Array Ast.Expr → Array Ast.Expr
+  | ⟨es⟩ => ⟨mapExprList r es⟩
+
+def mapExprList (r : RefMap) : List Ast.Expr → List Ast.Expr
+  | [] => []
+  | e :: es => mapExpr r e :: mapExprList r es
+
+def mapOpt (r : RefMap) : Option Ast.Expr → Option Ast.Expr
+  | none => none
+  | some e => some (mapExpr r e)
+
+def mapSteps (r : RefMap) : Array InitStep → Array InitStep
+  | ⟨st⟩ => ⟨mapStepList r st⟩
+
+def mapStepList (r : RefMap) : List InitStep → List InitStep
+  | [] => []
+  | .store p e :: st => .store p (mapExpr r e) :: mapStepList r st
+  | .zero p :: st => .zero p :: mapStepList r st
+  | .string p u n :: st => .string p u n :: mapStepList r st
+
+/-- Rewrite the references of a statement. -/
+def mapStmt (r : RefMap) : Stmt → Stmt
+  | .expr e => .expr (mapExpr r e)
+  | .init n st => .init n (mapSteps r st)
+  | .block ls body => .block ls (mapStmts r body)
+  | .ite c t e => .ite (mapExpr r c) (mapStmt r t) (mapStmt r e)
+  | .while c b => .while (mapExpr r c) (mapStmt r b)
+  | .doWhile b c => .doWhile (mapStmt r b) (mapExpr r c)
+  | .for c st b i => .for (mapOpt r c) (mapOpt r st) (mapStmt r b) i
+  | .switch e b => .switch (mapExpr r e) (mapStmt r b)
+  | .case lo hi s => .case lo hi (mapStmt r s)
+  | .default s => .default (mapStmt r s)
+  | .label n s => .label n (mapStmt r s)
+  | .goto n => .goto n
+  | .break => .break
+  | .continue => .continue
+  | .ret e => .ret (mapOpt r e)
+  | .null => .null
+  | .vlaBound b e => .vlaBound b (mapExpr r e)
+  | .vlaAlloc n e a => .vlaAlloc n (mapExpr r e) a
+  | .vlaFree ns => .vlaFree ns
+  | .vlaExit ns j => .vlaExit ns (mapStmt r j)
+  | .vmDecl n => .vmDecl n
+  | .vmStatic s t => .vmStatic s t
+  | .asm i outs ins => .asm i (mapExprs r outs) (mapExprs r ins)
+  | .pragma p => .pragma p
+
+def mapStmts (r : RefMap) : Array Stmt → Array Stmt
+  | ⟨ss⟩ => ⟨mapStmtList r ss⟩
+
+def mapStmtList (r : RefMap) : List Stmt → List Stmt
+  | [] => []
+  | s :: ss => mapStmt r s :: mapStmtList r ss
+end
+
+mutual
+/-- Rewrite the references of a typed static initialiser. -/
+def mapStatic (r : RefMap) : StaticInit → StaticInit
+  | .scalar e => .scalar (mapExpr r e)
+  | .array es => .array (mapStatics r es)
+  | .struct es => .struct (mapStatics r es)
+  | .union i x => .union i (mapStatic r x)
+  | .string u => .string u
+  | .zero => .zero
+
+def mapStatics (r : RefMap) : Array StaticInit → Array StaticInit
+  | ⟨is⟩ => ⟨mapStaticList r is⟩
+
+def mapStaticList (r : RefMap) : List StaticInit → List StaticInit
+  | [] => []
+  | i :: is => mapStatic r i :: mapStaticList r is
+end
+
+/-- Rewrite an item of a flattened static initialiser: the address of an
+undefined weak symbol is a null pointer, eight zero bytes (an offset from
+it is undefined, which the typed initialiser's `ptrAdd` shows,
+`InitExprsOK`). -/
+def mapItem (r : RefMap) : DataItem → DataItem
+  | .addr s off => if r.null s then .zeros 8 else .addr (r.ren s) off
+  | i => i
+
+/-- Rewrite the references of an object's initialiser, in both forms. -/
+def mapInit (r : RefMap) (i : GlobalInit) : GlobalInit :=
+  { i with typed := mapStatic r i.typed, flat := ⟨i.flat.toList.map (mapItem r)⟩ }
+
+/-! ### Definitions and their resolution -/
+
+/-- Unit `P` defines the external symbol `s`, weakly (`w`) or not. An
+alias is a definition. -/
+def defsExt (P : Program) (s : String) (w : Bool) : Bool :=
+  P.globals.toList.any (fun g => g.linkage == .external && g.symbol == s && g.status != .declaration && g.attrs.weak == w) ||
+  P.functions.toList.any (fun f => f.linkage == .external && f.symbol == s && f.definition == .external && f.attrs.weak == w)
+
+/-- Some unit defines the external symbol `s` strongly. -/
+def Linked.strongDef (L : Linked) (s : String) : Bool := L.units.any (defsExt · s false)
+
+/-- Some unit defines the external symbol `s`, weakly or strongly. -/
+def Linked.anyDef (L : Linked) (s : String) : Bool := L.units.any fun P => defsExt P s true || defsExt P s false
+
+/-- A weak definition of `s` in unit `u` is dropped: a unit defines `s`
+strongly, the environment's definition prevails, or an earlier unit
+defines it weakly too (the ELF linker keeps the first weak definition in
+link order). -/
+def Linked.overridden (LE : LinkEnv) (L : Linked) (u : Nat) (s : String) : Bool :=
+  L.strongDef s || LE.overrides s || (L.units.take u).any (defsExt · s true)
+
+/-- A definition of the symbol `s`, with linkage `l` and attributes `a`,
+in unit `u` is dropped: weak and overridden. -/
+def Linked.dropped (LE : LinkEnv) (L : Linked) (u : Nat) (s : String) (l : Linkage) (a : SymbolAttrs) : Bool :=
+  l == .external && a.weak && L.overridden LE u s
+
+/-- The target of the alias definition of the external symbol `s` that
+resolution keeps, if any. -/
+def Linked.aliasOf? (LE : LinkEnv) (L : Linked) (s : String) : Option String :=
+  L.units.zipIdx.findSome? fun (P, u) =>
+    (P.globals.toList.findSome? fun g =>
+      if g.linkage == .external && g.symbol == s && !L.dropped LE u s g.linkage g.attrs then g.attrs.aliasOf
+      else none) <|>
+    (P.functions.toList.findSome? fun f =>
+      if f.linkage == .external && f.symbol == s && !L.dropped LE u s f.linkage f.attrs then f.attrs.aliasOf
+      else none)
+
+/-- An undefined weak reference: no unit defines the external symbol
+`s`, and the environment does not either. -/
+def Linked.nullSym (LE : LinkEnv) (L : Linked) (s : String) : Bool :=
+  LE.undefined s && !LE.overrides s && !L.anyDef s
+
+/-- Unit `P` has an inline-only definition of `f` that a call may use:
+one that is not variadic (a variadic one, where `__builtin_va_arg_pack`
+may occur, is never used: every call uses the external definition). -/
+def inlineUsable (P : Program) (f : String) : Bool :=
+  P.functions.toList.any fun g => g.symbol == f && g.definition == .inlineOnly && !g.type.variadic
+
+/-- The references' rewriting of unit `u`. -/
+def Linked.refMap (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : RefMap where
+  ren s := if declLinkage P s == some .external then (L.aliasOf? LE s).getD s else s
+  null s := declLinkage P s == some .external && L.nullSym LE s
+  callee pos f := if ch.inlineAt u pos && inlineUsable P f then some (ch.copy u f) else none
+
+/-- An object of unit `u`, resolved: without attributes; a declaration if
+it is a dropped weak definition or an alias (whose entity is its
+target's); its symbol and initialiser rewritten. -/
+def Linked.resolveGlobal (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (g : GlobalVar) : GlobalVar :=
+  let drop := g.status != .declaration &&
+    (L.dropped LE u g.symbol g.linkage g.attrs || g.attrs.aliasOf.isSome)
+  { g with symbol := r.ren g.symbol, attrs := {}, status := if drop then .declaration else g.status,
+           init := if drop then none else g.init.map (mapInit r) }
+
+/-- A function of unit `u`, resolved: without attributes; a declaration
+if it is a dropped weak definition, an alias, or an inline-only
+definition; its symbol and body rewritten. -/
+def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
+  let drop := (f.definition == .external &&
+    (L.dropped LE u f.symbol f.linkage f.attrs || f.attrs.aliasOf.isSome)) || f.definition == .inlineOnly
+  { f with symbol := r.ren f.symbol, attrs := {}, definition := if drop then .none else f.definition,
+           body := if drop then none else f.body.map fun b => { b with body := mapStmt r b.body } }
+
+/-- The internal copy of an inline-only definition of unit `u`, under its
+fresh name. -/
+def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
+  { f with symbol := ch.copy u f.symbol, linkage := .internal, definition := .internal, attrs := {},
+           body := f.body.map fun b => { b with body := mapStmt r b.body } }
+
+/-- Unit `u`, resolved. The entries renamed to an alias's target come
+after the others, so that the target's own entry is the one found by
+symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last. -/
+def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
+  let r := L.refMap LE ch u P
+  { P with
+    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol)).map (L.resolveGlobal LE u r) ++
+      (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
+    functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
+      (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
+      (P.functions.toList.filter (·.definition == .inlineOnly)).map (inlineCopy ch u r)⟩ }
+
+/-- The symbols that the typed static initialisers of `P`'s definitions
+refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
+may also refer to a symbol whose address its value does not need, as
+`_Bool b = f;` does. -/
+def typedRefs (P : Program) : List String :=
+  P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
+    | some i => (staticScalars i.typed).flatMap exprRefs
+    | none => []
+
+/-- An entry of unit `u` (`P`) that is a declaration of no symbol of the
+link (`Linked.syms`: nothing defines it, and nothing in `P` uses it) and
+that no typed initialiser of `P` refers to. Its attributes have no
+effect, and the intake does not look at them (`Slice.check` looks at the
+declarations its definitions refer to). -/
+def Linked.inertObj (L : Linked) (u : Nat) (P : Program) (g : GlobalVar) : Bool :=
+  decide (g.status = .declaration) && (!(typedRefs P).contains g.symbol &&
+    !L.syms.contains (symOf u g.symbol g.linkage))
+
+def Linked.inertFun (L : Linked) (u : Nat) (P : Program) (f : FunctionDecl) : Bool :=
+  decide (f.definition = .none) && (!(typedRefs P).contains f.symbol &&
+    !L.syms.contains (symOf u f.symbol f.linkage))
+
+/-- No unit has a symbol attribute (other than on a declaration of no
+symbol of the link, `Linked.inertObj`, `Linked.inertFun`, and not an
+alias), a common symbol or an inline-only definition: there is nothing
+to resolve. -/
+def Linked.plain (L : Linked) : Bool :=
+  L.units.zipIdx.all fun (P, u) =>
+    P.globals.toList.all (fun g =>
+      (decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) && !g.common) &&
+    P.functions.toList.all (fun f =>
+      (decide (f.attrs = {}) || (L.inertFun u P f && f.attrs.aliasOf.isNone)) && decide (f.definition ≠ .inlineOnly))
+
+/-- The units resolved with the choice `ch`: those without anything to
+resolve unchanged. -/
+def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
+  if L.plain then L else { L with units := L.units.zipIdx.map fun (P, u) => L.resolveUnit LE ch u P }
+
+/-! ### What resolution requires -/
+
+/-- A section name that has no effect on the C semantics (an allowlist):
+for a function, `.text` or `.text.*`; for an object, `.data` or
+`.data.*` but not `.data.rel.ro` or `.data.rel.ro.*` (which the linker may
+make read-only after relocation, `PT_GNU_RELRO`), and for a `const`
+object also those and `.rodata` or `.rodata.*`; for
+either, a name made of letters, digits and underscores (a user section).
+Others (`.init_array`, `.ctors`, `.bss` with nonzero data, `.tdata`, ...)
+are interpreted by the linker or the runtime, and refused. -/
+def sectionOK (fn isConst : Bool) (n : String) : Bool :=
+  let pre (p : String) : Bool := n.toList == p.toList || (p ++ ".").toList.isPrefixOf n.toList
+  (!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
+  (if fn then pre ".text"
+   else (pre ".data" && !pre ".data.rel.ro") || (isConst && (pre ".rodata" || pre ".data.rel.ro")))
+
+/-- An object of type `t` that GCC places in read-only data: `const`
+and not `volatile`. -/
+def roObj : QualType → Bool
+  | .mk (.array (.mk _ q' _) _) q _ => (q.const || q'.const) && !(q.volatile || q'.volatile)
+  | .mk _ q _ => q.const && !q.volatile
+
+/-- The sections of unit `P`'s definitions (a declaration puts nothing
+in a section), with what each holds: code (0), modifiable data (1) or
+read-only data (2). -/
+def sectionUses (P : Program) : List (String × Nat) :=
+  P.globals.toList.filterMap (fun g => if g.status = .declaration then none else
+    g.attrs.sectionName.map fun n => (n, if roObj g.type then 2 else 1)) ++
+  P.functions.toList.filterMap (fun f => if f.definition = .none then none else
+    f.attrs.sectionName.map fun n => (n, 0))
+
+/-- The section names that unit `Q` gives its definitions. -/
+def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
+
+/-- A visibility other than the default. -/
+def nonDefaultVis (a : SymbolAttrs) : Bool :=
+  match a.visibility with
+  | none | some .default => false
+  | some _ => true
+
+/-- The attributes of the entity of symbol `s` in `P` (the one
+`declLinkage` finds). -/
+def declAttrs (P : Program) (s : String) : Option SymbolAttrs :=
+  match P.globals.toList.find? (·.symbol == s) with
+  | some g => some g.attrs
+  | none => (P.functions.toList.find? (·.symbol == s)).map (·.attrs)
+
+/-- Unit `P` (index `u`) defines the external symbol `t`, other than by
+an alias and not as a dropped weak definition: an alias may target it. -/
+def Linked.aliasable (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (t : String) : Prop :=
+  (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.symbol = t ∧ g.status ≠ .declaration ∧
+    g.attrs.aliasOf = none ∧ L.dropped LE u t g.linkage g.attrs = false) ∨
+  (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.symbol = t ∧ f.definition = .external ∧
+    f.attrs.aliasOf = none ∧ L.dropped LE u t f.linkage f.attrs = false)
+
+/-- The number of strong definitions of the external symbol `s`. -/
+def Linked.strongCount (L : Linked) (s : String) : Nat :=
+  (L.units.map fun P =>
+    (P.globals.toList.filter fun g => g.linkage == .external && g.symbol == s && g.status != .declaration &&
+      !g.attrs.weak).length +
+    (P.functions.toList.filter fun f => f.linkage == .external && f.symbol == s && f.definition == .external &&
+      !f.attrs.weak).length).sum
+
+/-- An alias `s` → `t` of unit `u` that resolution keeps is modelled: it
+and its target have external linkage, the target is another symbol,
+defined in the unit other than by an alias and kept (`aliasable`), and
+not itself an alias; the alias is the only strong definition of `s`
+(two would not link, and resolution would hide it); it is not `main`
+(which startup finds by name, `MainDef`); and no unit that refers to the
+alias has an identifier `t` of its own (internal or no linkage), which
+the renamed references would otherwise denote. -/
+def Linked.AliasOK (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (s : String) (l : Linkage)
+    (a : SymbolAttrs) : Prop :=
+  ∀ t, a.aliasOf = some t → l = .external ∧ a.sectionName = none ∧
+    (L.dropped LE u s l a = false →
+      t ≠ s ∧ declLinkage P t = some .external ∧ L.aliasable LE u P t ∧ L.aliasOf? LE t = none ∧
+        L.strongCount s ≤ 1 ∧ s ≠ "main" ∧
+        ∀ Q ∈ L.units, declLinkage Q s = some .external →
+          declLinkage Q t = some .external ∨ declLinkage Q t = none)
+
+/-- The function definition of `P` that a block-scope declaration at
+byte offset `o` of the translation unit is in: the last one whose
+declarator is before it (function definitions do not nest). -/
+def bodyAt (P : Program) (o : Nat) : Option String :=
+  ((P.functions.toList.filter fun f => f.body.isSome && f.loc.offset ≤ o).foldl
+    (fun acc f => match acc with
+      | some (o', _) => if o' ≤ f.loc.offset then some (f.loc.offset, f.symbol) else acc
+      | none => some (f.loc.offset, f.symbol)) none).map (·.2)
+
+/-- `g` is a block-scope `static` object of the definition of `f`, which
+the frontend lifts to an object of no linkage (`declLocs` at block
+scope, inside `f`'s body by position). -/
+def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
+  g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
+
+/-- C17 6.7.4p3: an inline definition `f` (body `b`) of a function with
+external linkage refers to no identifier with internal linkage, and
+defines no modifiable object with static storage duration: every
+block-scope `static` of it (`ownedBy`, used or not) is `const`, and its
+initialiser's addresses name no identifier with internal linkage. A
+reference that the frontend erases (an operand of `sizeof`) is not seen
+(docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*). -/
+def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
+  (∀ s ∈ stmtRefs b.body, declLinkage P s ≠ some .internal ∧
+    (declLinkage P s = some .none → ∃ g ∈ P.globals.toList, g.symbol = s ∧ constObj g.type = true)) ∧
+  ∀ g ∈ P.globals.toList, ownedBy P f g = true → constObj g.type = true ∧
+    ∀ i, g.init = some i → (∀ s off, DataItem.addr s off ∈ i.flat.toList → declLinkage P s ≠ some .internal) ∧
+      ∀ e ∈ staticScalars i.typed, ∀ s ∈ exprRefs e, declLinkage P s ≠ some .internal
+
+/-- What resolution requires of the units, the environment and the
+choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
+*Refusals*). Units that fail it have no semantics. -/
+structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop where
+  /-- The environment does not both define and leave undefined a symbol. -/
+  env : ∀ s, ¬ (LE.undefined s = true ∧ LE.overrides s = true)
+  /-- No common symbols (GCC's `common` attribute; the semantics is that
+  of `-fno-common`). -/
+  noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = false
+  /-- Sections only of the allowed names (`sectionOK`). -/
+  objSection : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.status ≠ .declaration → ∀ n, g.attrs.sectionName = some n →
+    sectionOK false (constObj g.type) n = true
+  funSection : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → ∀ n, f.attrs.sectionName = some n →
+    sectionOK true false n = true
+  /-- One section of a unit holds one kind of entity (`sectionUses`):
+  GCC refuses a section type conflict. -/
+  sectionKinds : ∀ P ∈ L.units, ∀ x ∈ sectionUses P, ∀ y ∈ sectionUses P, x.1 = y.1 → x.2 = y.2
+  /-- Aliases only as modelled (`AliasOK`). -/
+  objAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, L.AliasOK LE u P g.symbol g.linkage g.attrs
+  funAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.AliasOK LE u P f.symbol f.linkage f.attrs
+  /-- The environment's definition does not meet a strong one of the
+  units (two strong definitions do not link). -/
+  envStrong : ∀ s, LE.overrides s = true → L.strongDef s = false
+  /-- A symbol nothing defines that a unit uses is declared weak there
+  (an undefined strong reference does not link). -/
+  weakRefs : ∀ (u : Nat) P, L.units[u]? = some P → ∀ s ∈ usedSyms P ++ typedRefs P, declLinkage P s = some .external →
+    L.nullSym LE s = true → (declAttrs P s).map (·.weak) = some true
+  /-- No reference to the bounds the linker makes for a section of the
+  units (`__start_S`, `__stop_S`), whose addresses the semantics does
+  not place. -/
+  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q,
+    s ≠ "__start_" ++ n ∧ s ≠ "__stop_" ++ n
+  /-- An external symbol with a visibility other than the default is
+  defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
+  component defines the symbol (an object file or a shared library),
+  which `LinkEnv` does not say. -/
+  visDef : ∀ (u : Nat) P, L.units[u]? = some P →
+    (∀ g ∈ P.globals.toList, L.inertObj u P g = false → nonDefaultVis g.attrs = true → g.linkage = .external →
+      L.anyDef g.symbol = true) ∧
+    (∀ f ∈ P.functions.toList, L.inertFun u P f = false → nonDefaultVis f.attrs = true → f.linkage = .external →
+      L.anyDef f.symbol = true)
+  /-- A thread-local symbol is not null (`Linked.nullSym`): the
+  semantics has no thread-local storage (`Linked.WF.noTls`), and an
+  undefined weak one is not null with GCC. -/
+  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → L.nullSym LE g.symbol = false
+  /-- An inline-only function whose external definition is the
+  environment's is declared by no other unit. If every call chose the
+  copy, the function would be no symbol of the link, and `Linked.WF`
+  would not compare the other units' declarations of it with its type
+  (6.2.7p2), so whether the link is valid would depend on the choice. -/
+  inlineEnvDecl : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    L.anyDef f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
+      declLinkage Q f.symbol ≠ some .external
+  /-- A symbol that a unit defines (weakly) and the environment
+  overrides is referred to by no typed initialiser. Every definition of
+  it in the units is dropped, so after resolution it is a symbol of the
+  link only if a surviving reference counts in `usedSyms`
+  (`unitSyms`), which a typed-only reference does not, and the typed
+  initialiser could not be evaluated at startup. -/
+  typedDropped : ∀ s, LE.overrides s = true → L.anyDef s = true → ∀ Q ∈ L.units, s ∈ typedRefs Q →
+    declLinkage Q s ≠ some .external
+  /-- No component of the environment refers to the bounds of a section
+  of the units: it could reach the section's contents through them,
+  which the semantics does not model. -/
+  envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
+  /-- A weak function definition that is dropped has a prototype and is
+  not K&R: an old-style one would need its parameters checked against
+  the prevailing definition's prototype (C17 6.7.6.3p15), which the
+  declaration it becomes no longer meets (`Linked.WF.knrProto`). -/
+  weakProto : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition ≠ .none →
+    L.dropped LE u f.symbol f.linkage f.attrs = true → f.type.prototyped = true ∧ ∀ b, f.body = some b → b.knr = false
+  /-- An inline-only definition has no symbol attributes and keeps
+  6.7.4p3 (`InlineRefsOK`). -/
+  inlineAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.attrs = {}
+  inlineRefs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → ∀ b, f.body = some b →
+    InlineRefsOK P f.symbol b
+  /-- An inline-only definition has a prototype and is not K&R: an
+  old-style one would need its parameters checked against the external
+  definition's prototypes (C17 6.7.6.3p15), which its copy no longer
+  meets (`Linked.WF.knrProto`). -/
+  inlineProto : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    f.type.prototyped = true ∧ ∀ b, f.body = some b → b.knr = false
+  /-- The copies' names are fresh (no symbol of any unit), and two
+  inline-only definitions of one unit have two copies. -/
+  fresh : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    ∀ Q ∈ L.units, (∀ g ∈ Q.globals.toList, g.symbol ≠ ch.copy u f.symbol) ∧
+      (∀ g ∈ Q.functions.toList, g.symbol ≠ ch.copy u f.symbol) ∧
+      (∀ d ∈ Q.strings.toList, d.symbol ≠ ch.copy u f.symbol)
+  copyInj : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, ∀ f' ∈ P.functions.toList,
+    f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →
+    f.symbol = f'.symbol
+
+/-- **Symbol resolution**: `L'` is a resolution of `L` in the link
+environment `LE`, for some choice of the inline-only definitions' uses
+(C17 6.7.4p7 leaves it unspecified; every choice is a resolution, so the
+semantics has the behaviours of all of them). -/
+def Linked.Resolves (LE : LinkEnv) (L L' : Linked) : Prop :=
+  ∃ ch, L.ResolveOK LE ch ∧ L' = L.resolveWith LE ch
+
+/-! ### The semantics of units with linkage attributes -/
+
+/-- The open semantics of units with linkage attributes: that of a
+resolution, which the state carries. -/
+def openLTSA (E : EnvSpec) : LTS (Linked × (State × List Event)) Event where
+  step c l c' := c'.1 = c.1 ∧ (openLTS c.1 E).step c.2 l c'.2
+  final c := (openLTS c.1 E).final c.2
+  ub c := (openLTS c.1 E).ub c.2
+  envBad c := (openLTS c.1 E).envBad c.2
+  trap c := (openLTS c.1 E).trap c.2
+
+/-- The initial states: those of the open semantics of a resolution. -/
+def openInitA (LE : LinkEnv) (L : Linked) (c : Linked × (State × List Event)) : Prop :=
+  L.Resolves LE c.1 ∧ openInit c.1 c.2
+
+/-- The whole-program semantics of units with linkage attributes: that of
+a resolution, which the state carries. -/
+def closedLTSA (E : EnvSpec) : LTS (Linked × CState) Event where
+  step c l c' := c'.1 = c.1 ∧ (closedLTS c.1 E).step c.2 l c'.2
+  final c := (closedLTS c.1 E).final c.2
+  ub c := (closedLTS c.1 E).ub c.2
+  trap c := (closedLTS c.1 E).trap c.2
+
+/-- No unit declares `main` `inline`: C17 6.7.4p4 forbids a function
+specifier on `main` in a hosted environment. An inline-only `main` would
+also leave startup to another unit's `main`. -/
+def Linked.noInlineMain (L : Linked) : Bool :=
+  L.units.all fun P => P.functions.toList.all fun f => !(f.symbol == "main" && f.isInline)
+
+/-- The initial states of the whole program: those of a resolution,
+when the environment does not override `main` (a foreign `main`
+prevailing over the units' weak one would be the program's entry, which
+the closed semantics, booting a unit's `main`, does not model). -/
+def closedInitA (LE : LinkEnv) (L : Linked) (c : Linked × CState) : Prop :=
+  LE.overrides "main" = false ∧ L.noInlineMain = true ∧ L.Resolves LE c.1 ∧ closedInit c.1 c.2
+
+/-! ### Units without attributes -/
+
+/-- A choice for units with no inline-only definitions. -/
+def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
+
+theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
+  simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    decide_eq_true_eq] at h
+  have h' : ∀ (u : Nat) P, L.units[u]? = some P →
+      (∀ g ∈ P.globals.toList, (g.attrs = {} ∨ (L.inertObj u P g = true ∧ g.attrs.aliasOf.isNone = true)) ∧
+        g.common = false) ∧
+      (∀ f ∈ P.functions.toList, (f.attrs = {} ∨ (L.inertFun u P f = true ∧ f.attrs.aliasOf.isNone = true)) ∧
+        f.definition ≠ .inlineOnly) :=
+    fun u P hP => h (P, u) (List.mem_zipIdx_iff_getElem?.2 hP)
+  have hidx : ∀ P ∈ L.units, ∃ u, L.units[u]? = some P := fun P hP => List.mem_iff_getElem?.1 hP
+  have hg : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, (g.attrs = {} ∨ (g.status = .declaration ∧
+      g.attrs.aliasOf.isNone = true)) ∧ g.common = false := by
+    intro P hP g hg'
+    obtain ⟨u, hu⟩ := hidx P hP
+    obtain ⟨h1, h2⟩ := (h' u P hu).1 g hg'
+    refine ⟨?_, h2⟩
+    rcases h1 with h1 | ⟨hi, ha⟩
+    · exact .inl h1
+    · simp only [Linked.inertObj, Bool.and_eq_true, decide_eq_true_eq] at hi; exact .inr ⟨hi.1, ha⟩
+  have hf : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, (f.attrs = {} ∨ (f.definition = .none ∧
+      f.attrs.aliasOf.isNone = true)) ∧ f.definition ≠ .inlineOnly := by
+    intro P hP f hf'
+    obtain ⟨u, hu⟩ := hidx P hP
+    obtain ⟨h1, h2⟩ := (h' u P hu).2 f hf'
+    refine ⟨?_, h2⟩
+    rcases h1 with h1 | ⟨hi, ha⟩
+    · exact .inl h1
+    · simp only [Linked.inertFun, Bool.and_eq_true, decide_eq_true_eq] at hi; exact .inr ⟨hi.1, ha⟩
+  have hgd : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.status ≠ .declaration → g.attrs = {} := by
+    intro P hP g hg' hd
+    rcases (hg P hP g hg').1 with h | ⟨hi, -⟩
+    · exact h
+    · exact absurd hi hd
+  have hfd : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → f.attrs = {} := by
+    intro P hP f hf' hd
+    rcases (hf P hP f hf').1 with h | ⟨hi, -⟩
+    · exact h
+    · exact absurd hi hd
+  have hgi : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, L.inertObj u P g = false →
+      g.attrs = {} := by
+    intro u P hP g hg' hd
+    rcases ((h' u P hP).1 g hg').1 with h | ⟨hi, -⟩
+    · exact h
+    · rw [hd] at hi; cases hi
+  have hfi : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.inertFun u P f = false →
+      f.attrs = {} := by
+    intro u P hP f hf' hd
+    rcases ((h' u P hP).2 f hf').1 with h | ⟨hi, -⟩
+    · exact h
+    · rw [hd] at hi; cases hi
+  have hga : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.aliasOf = none := by
+    intro P hP g hg'
+    rcases (hg P hP g hg').1 with h | ⟨-, h⟩
+    · rw [h]
+    · simpa using h
+  have hfa : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.aliasOf = none := by
+    intro P hP f hf'
+    rcases (hf P hP f hf').1 with h | ⟨-, h⟩
+    · rw [h]
+    · simpa using h
+  have hu : ∀ (u : Nat) P, L.units[u]? = some P → P ∈ L.units := fun _ _ hP => List.mem_of_getElem? hP
+  have hsu : ∀ P ∈ L.units, sectionUses P = [] := by
+    intro P hP
+    simp only [sectionUses, List.append_eq_nil_iff, List.filterMap_eq_nil_iff]
+    refine ⟨fun g hg' => ?_, fun f hf' => ?_⟩
+    · by_cases hd : g.status = .declaration
+      · simp [hd]
+      · simp [hd, hgd P hP g hg' hd]
+    · by_cases hd : f.definition = .none
+      · simp [hd]
+      · simp [hd, hfd P hP f hf' hd]
+  constructor
+  · intro s hs; exact Bool.false_ne_true hs.1
+  · intro P hP g hg'; exact (hg P hP g hg').2
+  · intro P hP g hg' hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
+  · intro P hP f hf' hd n hn; rw [hfd P hP f hf' hd] at hn; cases hn
+  · intro P hP x hx; rw [hsu P hP] at hx; cases hx
+  · intro u P hP g hg' t ht; rw [hga P (hu u P hP) g hg'] at ht; cases ht
+  · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
+  · intro s hs; exact absurd hs Bool.false_ne_true
+  · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P _ s _ Q hQ n hn
+    simp only [sectionNames, hsu Q hQ] at hn; cases hn
+  · intro u P hP
+    refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
+    · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
+    · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
+  · intro P _ g _ _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
+  · intro s hs; exact absurd hs Bool.false_ne_true
+  · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
+  · intro u P hP f hf' hd hdr
+    simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
+  · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
+  · intro u P hP f hf' _ _ hi; exact absurd hi (hf P (hu u P hP) f hf').2
+
+/-- **Units without attributes resolve to themselves**, and only to
+themselves, in the environment that overrides and leaves undefined
+nothing: the semantics of this file is the existing one for them. -/
+theorem resolves_plain {L L' : Linked} (h : L.plain = true) : L.Resolves LinkEnv.plain L' ↔ L' = L := by
+  constructor
+  · rintro ⟨ch, -, rfl⟩; simp [Linked.resolveWith, h]
+  · rintro rfl; exact ⟨.none, resolveOK_plain h, by simp [Linked.resolveWith, h]⟩
+
+/-- The open semantics coincides with the existing one for units without
+attributes: the initial states are those of `openInit L`, and the steps
+from them those of `openLTS L` (`openLTSA` keeps the units). -/
+theorem openInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × (State × List Event)) :
+    openInitA LinkEnv.plain L c ↔ c.1 = L ∧ openInit L c.2 := by
+  unfold openInitA; rw [resolves_plain h]
+  constructor
+  · rintro ⟨h1, h2⟩; exact ⟨h1, h1 ▸ h2⟩
+  · rintro ⟨h1, h2⟩; exact ⟨h1, h1 ▸ h2⟩
+
+/-- The same for the whole-program semantics (`closedInit`, `closedLTS`),
+except that a unit declaring `main` `inline` has no closed start here
+(C17 6.7.4p4, `Linked.noInlineMain`); the semantics without attributes
+does not check that constraint. -/
+theorem closedInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × CState) :
+    closedInitA LinkEnv.plain L c ↔ L.noInlineMain = true ∧ c.1 = L ∧ closedInit L c.2 := by
+  unfold closedInitA; rw [resolves_plain h]
+  constructor
+  · rintro ⟨-, hm, h1, h2⟩; exact ⟨hm, h1, h1 ▸ h2⟩
+  · rintro ⟨hm, h1, h2⟩; exact ⟨by first | rfl | trivial, hm, h1, h1 ▸ h2⟩
+
+end VerifiedCC.C
