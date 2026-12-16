@@ -1032,11 +1032,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `select_ok`): `Cfg.Ok` alone does not give it.
   - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
     a theorem (lane E7, `Proof.Emit.emitCorrect`, `Proof/Emit/Gaps.lean`),
-    no longer a chain field; the selected units' semantics is
+    no longer a chain field. It is applied to the allocated units
+    (`Regalloc.unit` of the selected ones), whose semantics is
     `Mx.lts`/`Mx.init`, the flat memories `Mx.FMem` and the loaded
     image's flat memory `Proof.Emit.flatOf`. Its premise `Mx.Ok` of the
-    selected units is `Select.ok_of_cfgOk` (`Cfg.Ok ∧ ShapeExtra`), and
-    `IfaceMx` from `iface_lower`. `LinkGaps.symsCovered` is
+    allocated units is `Proof.Alloc.unit_ok` of the selected units'
+    `Mx.Ok`, which is `Select.ok_of_cfgOk` (`Cfg.Ok ∧ ShapeExtra`), and
+    `IfaceMx` (of the allocated units) from `iface_lower`.
+    `Proof.Alloc.correct` then refines the allocated units' `Mx.lts` to
+    the selected units'. `LinkGaps.symsCovered` is
     `symsCovered_of` (the symbols' classification `symClass_of`), and
     `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
     `extDecl_of_iface`). Lane E's
