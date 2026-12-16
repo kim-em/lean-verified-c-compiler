@@ -966,7 +966,13 @@ work in other repositories, so they take priority within its plan.
 ## Milestones
 
 Each milestone after the first is a vertical slice. It extends the source
-semantics, the compiler and the theorems together. It passes a review gate
+semantics, the compiler and the theorems together. A slice's source
+semantics may land first, in its own PR, while the intake still refuses
+the feature, so the compiler, totality and the theorems are unaffected.
+The compiler and proof PRs follow and open the intake last. The C
+semantics of every feature in *Language scope*, including the
+concurrency memory model of milestone 10, is a priority ahead of compiler
+support. A slice passes a review gate
 on its additions to `docs/C-SEMANTICS.md`, `docs/TARGET-SEMANTICS.md` and
 `docs/SOURCES.md`. Each milestone has measurable exit criteria, together
 with the test items above that apply to it: for example, a number of
