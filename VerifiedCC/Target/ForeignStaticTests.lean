@@ -121,12 +121,12 @@ address designates it. -/
 theorem announce_source :
     ∃ m₁, Mem.EnvOps getSpec.imageArea Mem.empty announceOps m₁ ∧
       m₁.blocks 0 = some (xAfter [.int 7, .int 0, .int 0, .int 0]) ∧
-      Mem.IntToPtr m₁ 4096 (.blk 0 0) ∧ OfAbi T m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0)) := by
+      Mem.IntToPtr m₁ 4096 (.blk 0 0) ∧ ∀ cs, OfAbi T cs m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0)) := by
   have hcons : Mem.Consistent (mem1 xBlk) (fun _ => 4096) :=
     consistent_one xBlk 4096 (by decide) (by decide) (by decide) (fun _ h => by cases h)
   have h0 : mA = (mem1 xBlk).update 0 (xAfter []) := by
     simp only [mA, xAfter]; congr 1
-  refine ⟨_, ?_, by simp [Mem.update], cand_x, .ptr (fun f h => by cases h) cand_x⟩
+  refine ⟨_, ?_, by simp [Mem.update], cand_x, fun _ => .ptr (fun f h => by cases h) cand_x⟩
   refine .alloc (by decide) (fun _ _ h => h) (by rw [alloc_x]; rfl)
     ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact hcons, rfl⟩⟩ ?_
   · intro b' blk' a' hne hb' _
@@ -167,7 +167,7 @@ call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" []] (.wait [getFrame] Mem.empty)
     (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
-  exact ⟨_, _, .extRet announce_allowed hops (.val hofs) .here⟩
+  exact ⟨_, _, .extRet announce_allowed hops (.val (hofs _)) .here⟩
 
 /-- **Under `getSpec`, the unannounced return is the environment's
 violation**: the step exists, and every step on that response goes to

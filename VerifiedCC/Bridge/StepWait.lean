@@ -371,6 +371,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
   cases t with
   | int bw s =>
     cases a with
+    | agg => simp [ofAbi] at h
     | sse => cases h
     | mk w v =>
       simp only [ofAbi] at h
@@ -383,6 +384,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
       · cases h
   | ptr =>
     cases a with
+    | agg => simp [ofAbi] at h
     | sse => cases h
     | mk w v =>
       simp only [ofAbi] at h
@@ -398,6 +400,7 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
       · cases h
   | flt fm =>
     cases a with
+    | agg => simp [ofAbi] at h
     | mk => cases h
     | sse w v =>
       simp only [ofAbi] at h

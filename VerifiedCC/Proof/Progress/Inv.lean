@@ -50,7 +50,7 @@ no floating argument or result (whose rules are `CallStep` and
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
     (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      isFltTy fty.ret.ty = false) ∨
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
 /-- The operands a sequenced operator evaluates after its first. -/
@@ -198,7 +198,7 @@ def SInv (L : Linked) : State → Prop
   | .expr e c k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodC L P a B c ∧ GoodK P a B k
-  | .ret _ k a stk m => MemOK L m k.scopes stk ∧ isFltTy a.fn.type.ret.ty = false
+  | .ret _ k a stk m => MemOK L m k.scopes stk ∧ isFltTy a.fn.type.ret.ty = false ∧ ∀ c, a.fn.type.ret.ty ≠ .composite c
   | .wait stk m => MemOK L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
   | .emit _ s => SInv L s

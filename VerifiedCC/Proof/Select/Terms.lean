@@ -205,6 +205,7 @@ theorem resultIn_exists (ρ0 : Regs) : ∀ (ret : Option (Bits × VReg)) (v : Op
       · subst h
         exact ⟨ρ0.set r (x.setWidth 64), _, rfl, fun x' h' => by cases h'; exact low_setWidth w x⟩
       · exact ⟨ρ0.set r 0, 0, rfl, fun x' h' => by cases h'; exact absurd rfl h⟩
+  | some (_, r), some (.agg _) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
 
 /-- A return value in registers. -/
 def RetHold (ρ : Regs) : Option (Bits × VReg) → Option FVal → Prop

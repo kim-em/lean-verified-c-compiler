@@ -1039,6 +1039,33 @@ theorem va_shape_vla :
       rw [h1] at hx; cases hx; cases hy; rfl, trivial⟩,
     ⟨fun _ _ _ hy => (by cases hy), trivial⟩, ⟨fun _ _ _ hy => (by cases hy), trivial⟩⟩
 
+/-- Both `va_arg` rules ask `VaShape` of the slot's recorded type: a
+`va_arg` step reads a slot whose recorded type agrees with the `va_arg`
+type in its known lengths, so with `va_shape_vla` a `va_arg(ap, P)`,
+`typedef int (*P)[n]` with `n = 2`, of an `int (*)[3]` argument has no
+step, from the registers or the overflow area. -/
+theorem va_arg_needs_shape {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Spike.Ptr} {fp : Footprint}
+    {m m' : Mem} {r : RExpr} (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m') :
+    ∃ (m₂ : Mem) (bq : BlockId) (oq : Nat),
+      ∀ u t g bo oo, m₂.vaSlots bq oq = some (u, t, g, bo, oo) → VaShape X.act m ty.ty t := by
+  cases h with
+  | vaArgReg _ _ _ _ _ _ _ _ _ _ hsh => exact ⟨_, _, _, hsh⟩
+  | vaArgOvf _ _ _ _ _ _ _ _ _ _ _ _ _ hsh => exact ⟨_, _, _, hsh⟩
+
+/-- `sizeof(int[i++]) + i` (C17 6.5p2: the increment, in the size
+expression, and the read of `i` are unsequenced, undefined): the
+frontend puts the size expression in a synthesised statement
+expression, whose end resumes the enclosing expression with an empty
+footprint (`Step.stmtExprVoid`, after `Step.vlaBoundV` drops the size's),
+so the increment's write is not in the conflict check and the program
+is defined here: a deviation, more defined than C (docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*, Known imprecisions). -/
+theorem vla_typename_footprint_dropped (E : EnvSpec) (n : ExprNode) (ty : QualType) (v : Val) (fpI : Footprint)
+    (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step LV E log (.stmt .null (.stmtExpr [] none [] (.op n ty [.hole [], .val v fpI]) c k) actV stk m) none
+      (.expr (.op n ty [.val .void [], .val v fpI]) c k actV stk (m.freeAll [])) :=
+  .stmtExprVoid (.kid (i := 0) rfl .here)
+
 /-- The subtraction of a VLA pointer starts by evaluating its two
 pointer operands and its run-time stride, in that order of kids
 (`Red.vmUnfold`, `vmKids`). -/

@@ -186,18 +186,18 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
               | _ => rfl
             · rw [hpi]; rfl
 
-theorem toAbiList_lc {T : Target} :
+theorem toAbiList_lc {T : Target} {tb : Array Composite} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
-      Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T m (cs.zip vs) m' as
+      Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb m (cs.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
     cases h with
     | cons h1 h2 => exact .cons (toAbi_lc ht h1) (toAbiList_lc hts h2)
 
-theorem toAbiList_c {T : Target} :
+theorem toAbiList_c {T : Target} {tb : Array Composite} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
-      C.ToAbiList T m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
+      C.ToAbiList T tb m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by

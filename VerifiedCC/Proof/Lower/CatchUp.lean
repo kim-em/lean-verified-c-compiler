@@ -253,11 +253,17 @@ theorem CUL.node1 {n ty k r₁ p} (hn : C.NodeInSlice L.target n ty) (hk : CU L 
     CUL L a G ρ (.op n ty [k]) m p :=
   CUL.op1 hk fun v fp hv => CUL.of_red (inSlice1 rfl hn) (fun r' m' hr => h v fp r' m' hv hr) (hb _)
 
+/-- What a non-lvalue adds to its value's footprint (`C.TmpFp`) exists. -/
+theorem tmpFp_exists (cs : Array Composite) (t : CType) : ∃ g, C.TmpFp cs t g :=
+  (Classical.em (C.ArrIn cs t)).elim (fun h => ⟨_, .inl ⟨h, rfl⟩⟩) (fun h => ⟨_, .inr ⟨h, rfl⟩⟩)
+
 /-- The value of a sequenced operator's last operand is its value. -/
 theorem CU.seqd {nd ty fp k r₁ r} (hnd : (∃ c t e, nd = .cond c t e) ∨ ∃ a b, nd = .comma a b)
     (hk : CU L a G ρ k m r₁) (hv : ∀ v, ValR G ρ v r₁ → ValR G ρ v r) : CU L a G ρ (.seqd nd ty fp k) m r := by
   rcases hk with ⟨v, fp', hs, hv'⟩ | hw
-  · exact .inl ⟨v, fp ++ fp', (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd))), hv v hv'⟩
+  · obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+    exact .inl ⟨v, fp ++ fp' ++ g, (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd hg))),
+      hv v hv'⟩
   · exact .inr (hw.ctx (IsCtx.seqd nd ty fp))
 
 /-! ### The nodes -/
@@ -354,8 +360,8 @@ theorem cu_castPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv
     | conv hc =>
       cases hc with
       | castPtr => exact ⟨rfl, _, _, rfl, hv⟩
-      | castComp => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
+    | castAgg _ hty => rw [hq] at hty; cases hty
 
 /-! ### Inversions -/
 
@@ -574,7 +580,7 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
               exact Int.emod_eq_of_lt h0 (by omega)
             rw [this]; exact hvr
           · cases hk₂
-        | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst | wideToFlt _ _ _ hdst | castComp _ hdst =>
+        | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst | wideToFlt _ _ _ hdst =>
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf | fltToWide _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
         | _ => rcases hkk with h | h <;> cases h
