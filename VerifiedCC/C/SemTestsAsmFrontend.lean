@@ -69,8 +69,8 @@ theorem frontend_rw_reg : True := by
       check (!info.volatile && !info.basic && !asmMemory info) "flags"
   trivial
 
-/-- **`"=m"(g)` and an aggregate `"=r"`** are memory outputs, not register
-outputs: the block writes the object itself. -/
+/-- **`"=m"(g)`** is a memory output, not a register output: the block
+writes the object itself. -/
 theorem frontend_mem_out : True := by
   run_tac do
     match asmOf "int g; void f(void) { asm volatile(\"movl $1, %0\" : \"=m\"(g)); }" with
@@ -78,6 +78,24 @@ theorem frontend_mem_out : True := by
     | .ok (info, outs, ins) =>
       check (itemsOf info outs ins == [(true, false, false)]) "items"
       check info.volatile "volatile"
+  trivial
+
+/-- **`"rm"` on an aggregate too large for a register** is the object
+itself: as an input, the lvalue (a memory operand); as an output, a
+memory output. On an `int`, `"rm"` is the value, and a register output. -/
+theorem frontend_rm_aggregate : True := by
+  run_tac do
+    match asmOf "struct S { long a, b, c; } s; void f(void) { asm(\"\" :: \"rm\"(s)); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (_, _, ins) => check (ins.size == 1 && ins[0]!.cat == .lvalue) "rm aggregate input"
+    match asmOf "struct S { long a, b, c; } s; void f(void) { asm(\"\" : \"=rm\"(s)); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, outs, ins) => check (itemsOf info outs ins == [(true, false, false)]) "rm aggregate output"
+    match asmOf "int x, y; void f(void) { asm(\"\" : \"=rm\"(x) : \"rm\"(y)); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, outs, ins) =>
+      check (ins[0]!.cat == .rvalue && itemsOf info outs ins == [(true, false, true), (false, false, false)])
+        "rm int"
   trivial
 
 /-- **`"m"(x)` as an input is the lvalue `x`** (a memory operand the block
@@ -105,14 +123,16 @@ theorem frontend_memory_clobber : True := by
     | .ok (info, _, _) => check (!asmMemory info && info.clobbers.size == 2) "cc, rax"
   trivial
 
-/-- **A basic `asm`** is volatile and has no operands and no clobbers,
-so the semantics runs it by `Step.asmS0` without the memory clobber. -/
+/-- **A basic `asm`** is volatile and has no operands and no clobbers;
+the semantics runs it by `Step.asmS0`, with the permissions of a
+`"memory"` block (`asmMemory`: GCC manual, *Basic Asm*). -/
 theorem frontend_basic : True := by
   run_tac do
     match asmOf "void f(void) { asm(\"nop\"); }" with
     | .error e => throwError m!"{e}"
     | .ok (info, outs, ins) =>
-      check (info.basic && info.volatile && outs.size == 0 && ins.size == 0 && !asmMemory info) "basic"
+      check (info.basic && info.volatile && outs.size == 0 && ins.size == 0 && info.clobbers.isEmpty &&
+        asmMemory info) "basic"
   trivial
 
 /-- **`asm goto` is refused** by the frontend (`unsupported.asm-goto`):

@@ -30,10 +30,33 @@ namespace VerifiedCC.C
 
 open CFrontend CFrontend.Ast
 
-/-- The block has a `"memory"` clobber (GCC manual, *Clobbers and Scratch
-Registers*: the block reads or writes memory other than that of its
-operands). -/
-def asmMemory (info : AsmInfo) : Bool := info.clobbers.contains "memory"
+/-- The block may access memory beyond its operands': it has a
+`"memory"` clobber (GCC manual, *Clobbers and Scratch Registers*: the
+block reads or writes memory other than that of its operands), or it is
+a basic `asm`, which has no clobbers and may read and write globally
+accessible objects (GCC manual, *Basic Asm*). -/
+def asmMemory (info : AsmInfo) : Bool := info.basic || info.clobbers.contains "memory"
+
+/-- An operation of the environment that touches no memory of the units:
+observable input or output. -/
+def EnvOp.isIO : EnvOp → Bool
+  | .output .. | .input .. => true
+  | _ => false
+
+/-- The responses during a block other than its own (`asmRet`,
+`asmStep`) that its permissions allow, whatever its contract says
+(`ContractOK`): a callback (`callIn`) only from a block that may access
+memory beyond its operands (`mem`: the function called may read and
+write any memory the units share), and a callback, `exit` or `abort`
+with operations of input and output only. A block makes its memory
+operations in its own responses (`asmStep`), where they are checked
+against its permissions (`Mem.AsmOps`); the operations of the other
+responses are checked as the environment's (`EnvOps`), which would let
+a block without `"memory"` write shared memory. -/
+def asmRespOK (mem : Bool) : Event → Prop
+  | .callIn _ _ ops => mem = true ∧ ∀ o ∈ ops, o.isIO = true
+  | .exit _ ops | .abort ops => ∀ o ∈ ops, o.isIO = true
+  | _ => True
 
 /-- An object a block may access through a memory operand: `size` bytes
 at offset `off` of block `blk`, writable for an output operand. -/
@@ -150,16 +173,26 @@ place GCC chooses for `"=rm"` is the compiler's business: the C meaning
 is that the object holds the output after the block. -/
 def AsmItem.regOut (T : Target) (it : AsmItem) : Bool := it.output && it.reg && (scalarSize T it.ty.ty).isSome
 
+/-- A type whose values cross to and from a block in a register as ABI
+values (`ToAbi`, `OfAbi`): an integer or a pointer. -/
+def asmAbiType : CType → Bool
+  | .int _ | .pointer _ => true
+  | _ => false
+
 /-- The operands can be given a meaning: a register output is of a
-non-volatile type with an access, and a memory operand (a memory output,
-or an input that is an lvalue) is of a type with a size and alignment.
-A block with another operand is outside the semantics (it is stuck, a
-documented refusal): a register output of a volatile object would be a
-volatile store made by the block's end, and a memory operand of an
-incomplete type has no extent the block may access. -/
+non-volatile integer or pointer type with an access, a register or
+immediate input (an rvalue) is of an integer or pointer type, and a
+memory operand (a memory output, or an input that is an lvalue) is of a
+type with a size and alignment. A block with another operand is outside
+the semantics (it is stuck, a documented refusal): a register output of
+a volatile object would be a volatile store made by the block's end; a
+floating, complex, enumerated or atomic register operand has no ABI
+value in the semantics yet; and a memory operand of an incomplete type
+has no extent the block may access. -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
-    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome) ∧
+    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmAbiType it.ty.ty = true) ∧
+    ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType it.ty.ty = true) ∧
     ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
       (objSize T cs it.ty.ty).isSome ∧ (objAlign T cs it.ty.ty).isSome)
 
@@ -185,12 +218,15 @@ values that cross to the environment (`roots`, shared with it by a
   environment receives it);
 * `outMem`: a memory output designates a live writable object of its
   type's size and alignment, which the block may write (and read); it
-  receives the object's address, revealed but not exposed;
+  receives the object's address, which exposes the object (TS 6010: the
+  address has escaped to foreign code, which may give it back as an
+  output, `lea`), but does not share it: without `"memory"` the block may
+  access no more than the object;
 * `inVal`: a register or immediate input is a value, received as an ABI
   value (`ToAbi`);
 * `inMem`: a memory input designates a live object of its type's size
   and alignment, which the block may read; it receives its address,
-  revealed. -/
+  which exposes the object, as for `outMem`. -/
 inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem → Mem → List (Option AbiVal) →
     List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
   | nil {m} : AsmArgs T cs m [] m [] [] [] [] [] [] []
@@ -208,7 +244,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
         ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true → m.Reveal b m₁ base →
+      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true → m.Expose b m₁ base →
       AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true⟩ :: rs) ds ([] :: xs) ws roots
@@ -217,9 +253,17 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
   | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
       it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.Reveal b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      m.Resolve (m.norm p) n al b off → m.Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, false⟩ :: rs) ds ([] :: xs) ws roots
+
+/-- The objects the register outputs are stored to after the block
+(`AsmArgs`'s `writes`) do not overlap: no byte of one is a byte of
+another, whatever their widths (an `int` and a `short` member of one
+union overlap). -/
+def AsmDisjoint (ws : List Touch) : Prop :=
+  ∀ (i j : Nat) (t u : Touch), i ≠ j → ws[i]? = some t → ws[j]? = some u →
+    t.blk ≠ u.blk ∨ t.off + t.size ≤ u.off ∨ u.off + u.size ≤ t.off
 
 /-- The footprints of the operands' evaluations, each with the accesses
 the block's entry makes for it (`AsmArgs`'s `extra`). The operands are
@@ -239,8 +283,8 @@ inductive AsmShare : Bool → List Val → Mem → Mem → Prop
 /-- The stores of a block's register outputs after it, in order: each
 value, of the output's type, stored to the object its lvalue designates
 (`Mem.Store`, as a simple assignment stores, C11 6.5.16.1p2). The
-objects are distinct (the entry asks it, `Step.asmEnter`), so the order
-does not matter. -/
+objects do not overlap (the entry asks it, `AsmDisjoint`,
+`Step.asmEnter`), so the order does not matter. -/
 inductive AsmStores (T : Target) : Mem → List (Ptr × QualType) → List Val → Mem → Prop
   | nil {m} : AsmStores T m [] [] m
   | cons {m p ty ds v vs c al b off m₁ m'} : accessOf T ty = some (c, al) → m.Store c al p v b off m₁ →

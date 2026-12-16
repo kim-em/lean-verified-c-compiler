@@ -304,11 +304,12 @@ def recordEv : List Frame → Event → List Frame
   | [], _ => []
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
-of the innermost pending external call or `asm` block (`EnvSpec.asm`), or, when nothing is pending, by
-the top-level caller's contract (`EnvSpec.topLevel`). -/
+of the innermost pending external call or `asm` block (`EnvSpec.asm`;
+for a block, also by its permissions, `asmRespOK`), or, when nothing is
+pending, by the top-level caller's contract (`EnvSpec.topLevel`). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
-  | .asm info ins hist _ _ _ _ :: _, ev => (E.asm info).allowed log ins hist ev
+  | .asm info ins hist _ _ _ _ :: _, ev => (E.asm info).allowed log ins hist ev ∧ asmRespOK (asmMemory info) ev
   | [], ev => E.topLevel log ev
   | _, _ => True
 
@@ -718,9 +719,8 @@ continues at a label (no block has labels: `asm goto` is rejected by the
 frontend), or whose output values are not values of the outputs' types
 (`OfAbiList`: the wrong number or width, a `_Bool` other than 0 or 1).
 A callback, `exit` or `abort` during a block is checked as an
-environment response (`EnvViolation`), and its operations also against
-the block's permissions: the block makes them, so without a `"memory"`
-clobber it may not touch memory beyond its operands' there either.
+environment response (`EnvViolation`), with the block's contract and
+permissions (`ContractOK`, `asmRespOK`).
 As for `EnvViolation`, a response whose operations are neither
 permitted nor a violation (a read that disagrees with memory) is
 impossible. -/
@@ -735,9 +735,6 @@ def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
     | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
         ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed log ins hist (.asmStep ops)
     | _ => True
-  | .callIn _ _ ops | .exit _ ops | .abort ops => match stk with
-    | .asm info _ _ rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops
-    | _ => False
   | _ => False
 
 /-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is
@@ -1190,25 +1187,30 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.asm info outs ins) k a stk m) none
         (.expr (.src e) (.asmOp info outs ins (List.replicate (outs.size + ins.size) none) j) k a stk m)
   /-- An operand is evaluated; another one, any of those left, is next. No
-  sequence point separates them: the footprints are kept. -/
+  sequence point separates them: the footprints are kept, and an operand
+  whose accesses conflict with an earlier one's goes no further
+  (`Step.asmConflictUB`). -/
   | asmNext {r fp info outs ins res i k a stk m j e} : r.done = some fp →
+      (∀ (j' : Nat) (r' : RExpr), res[j']? = some (some r') → ¬ Conflict r.touched r'.touched) →
       (res.set i (some r))[j]? = some none → (outs.toList ++ ins.toList)[j]? = some e →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none
         (.expr (.src e) (.asmOp info outs ins (res.set i (some r)) j) k a stk m)
   /-- Every operand evaluated, the block starts (GCC manual, *Extended
   Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
   sequenced after the operands' evaluation): what it receives is
-  `AsmArgs`'s, the operands' accesses (and the read of a read-write
-  register output) do not conflict (C11 6.5p2), the register outputs
-  designate distinct objects (two that do not are outside the semantics,
-  a refusal), a `"memory"` clobber shares what the values reach
+  `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`; a block whose
+  operands have none is outside the semantics, a refusal), their accesses
+  (and the read of a read-write register output) do not conflict (C11
+  6.5p2), the register outputs designate objects with no byte in common
+  (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
   (`AsmShare`), and the contract's precondition holds. The event is
   recorded for a pending external call (the block runs during it, in a
   callback), and the environment has control. -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
       AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
-      NoConflict (asmFootprints (asmItems info outs ins rs) xs) → NoConflict (ws.map ([·])) →
+      NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals m₂.envView →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
         (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)
@@ -1227,11 +1229,14 @@ inductive Step : State → Option Event → State → Prop
   6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6), an input has no ABI value
   (restriction 2), the operands' accesses conflict (6.5p2), or the
   contract's precondition fails. Only for operands with a meaning
-  (`AsmItemsOK`). -/
-  | asmUB {r fp info outs ins res i k a stk m rs} : r.done = some fp → res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
+  (`AsmItemsOK`). As for `volUB`, the addresses of more blocks may be
+  fixed first (`Mem.RevealMore`), so that a precondition on a memory
+  operand's address that one placement meets and another does not is
+  undefined in the executions with the other. -/
+  | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →
       (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
-        AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
+        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
         NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots m₁ m₂ ∧
         (E.asm info).pre log vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong

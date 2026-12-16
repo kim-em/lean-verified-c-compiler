@@ -101,10 +101,49 @@ theorem nc_reads {fs : List Footprint} (h : ∀ f ∈ fs, ∀ t ∈ f, t.write =
   have hg := h g (List.mem_of_getElem? hj) y hy
   rcases hw with hw | hw <;> simp_all
 
+theorem disj_nil : AsmDisjoint [] := fun _ _ _ _ _ h => by simp at h
+
+theorem disj_single (t : Touch) : AsmDisjoint [t] := by
+  intro i j _ _ hij hi hj
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact absurd rfl hij
+
+/-- Nothing evaluated before: no conflict to check. -/
+theorem nc_none (n : Nat) (r : RExpr) :
+    ∀ (j : Nat) (r' : RExpr), (List.replicate n (none : Option RExpr))[j]? = some (some r') →
+      ¬ Conflict r.touched r'.touched := by
+  intro j r' h; have := List.mem_of_getElem? h; simp at this
+
+/-- Revealing more addresses keeps every block already placed. -/
+theorem revealMore_keep {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
+    ∀ {b blk}, m.blocks b = some blk → blk.addr.isSome = true → m₀.blocks b = some blk := by
+  induction h with
+  | refl => exact fun hb _ => hb
+  | step hr _ ih =>
+    intro b blk hb ha
+    apply ih _ ha
+    cases hr with
+    | known => exact hb
+    | fresh hb' _ hn _ =>
+      simp only [Mem.update]
+      split
+      · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
+      · exact hb
+
 theorem nc_single (f : Footprint) : NoConflict [f] := by
   intro i j _ _ hij hi hj
   match i, j, hi, hj with
   | 0, 0, _, _ => exact absurd rfl hij
+
+/-- The operands of `addInfo` have a meaning. -/
+theorem addInfo_ok (p : Ptr) (fp : Footprint) (v : Val) (fp' : Footprint) :
+    AsmItemsOK T #[] (asmItems addInfo #[lv intTy] #[rv intTy] [.loc p fp, .val v fp']) := by
+  intro it hit
+  simp [asmItems, addInfo, mkInfo, oR] at hit
+  rcases hit with rfl | rfl
+  · exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => by simp at h,
+      fun ⟨h, _⟩ => by simp only [AsmItem.regOut] at h; exact absurd h (by decide)⟩
+  · exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩
 
 /-! ### Starting a block: its operands, in any order -/
 
@@ -123,7 +162,7 @@ theorem asm_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : Li
     Step L E log (.expr (.loc (.blk 0 0) []) (.asmOp addInfo #[lv intTy] #[rv intTy] [none, none] 0) k a stk mem) none
       (.expr (.src (rv intTy))
         (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) :=
-  .asmNext rfl rfl rfl
+  .asmNext rfl (nc_none 2 _) rfl rfl
 
 /-- **The block starts**, every operand evaluated: it receives `x`'s
 current value 7 (a read-write register output) and `y`'s value 5, as
@@ -138,10 +177,10 @@ theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args 
       (some (.asm addInfo [some (.mk 32 7), some (.mk 32 5)]))
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
         .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] mem) :=
-  .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl
+  .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl (addInfo_ok _ _ _ _)
     (.outRW rfl rfl rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (nc_reads (by simp [asmFootprints, asmItems, addInfo, mkInfo, RExpr.touched]))
-    (nc_single _) (share_none (by simp [asmMemory, addInfo, mkInfo])) trivial
+    (disj_single _) (share_none (by simp [asmMemory, addInfo, mkInfo])) trivial
 
 /-! ### The end of a block: register outputs are stored -/
 
@@ -286,6 +325,28 @@ theorem asm_conflict_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (s
   .asmConflictUB (j := 0) (r' := .loc (.blk 0 0) [⟨false, 0, 0, 4, false⟩]) rfl
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
 
+/-- `asm ("" : "+r"(x) : "r"(...), "r"(...))`. -/
+def add3Info : AsmInfo := mkInfo #[oR .readWrite] #[iR, iR]
+
+/-- **No operand starts after a conflict**: once the input that writes
+`x` conflicts with the output read before it, the third operand is not
+evaluated (`asmNext` asks for no conflict); the state is undefined
+(`asmConflictUB`). -/
+theorem asm_conflict_no_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
+    (j : Nat) (e : Ast.Expr) :
+    ¬ Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false⟩])
+      (.asmOp add3Info #[lv intTy] #[rv intTy, rv intTy]
+        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false⟩]), none, none] 1) k a stk mem) none
+      (.expr (.src e) (.asmOp add3Info #[lv intTy] #[rv intTy, rv intTy]
+        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false⟩]), some (.val (.int 1) [⟨true, 0, 0, 4, false⟩]), none]
+        j) k a stk mem) := by
+  intro h
+  cases h with
+  | asmNext _ hn =>
+    exact hn 0 _ rfl (by
+      exact ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩)
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+
 /-- `asm ("" : "=r"(x))`. -/
 def outInfo : AsmInfo := mkInfo #[oR .write] #[]
 
@@ -293,14 +354,14 @@ theorem outInfo_ok : AsmItemsOK T #[] (asmItems outInfo #[lv intTy] #[] [.loc (.
   intro it hit
   simp [asmItems, outInfo, mkInfo, oR] at hit
   subst hit
-  exact ⟨fun _ => ⟨rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide)⟩
+  exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩
 
 /-- **An output whose object is dead** (C11 6.2.4p2, 6.3.2.1p1) is
 undefined when the block would start. -/
 theorem asm_dead_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a stk (mem false))
       none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW _ _ hres _ _ hr =>
@@ -319,13 +380,13 @@ theorem inInfo_ok (v : Val) : AsmItemsOK T #[] (asmItems inInfo #[] #[rv intTy] 
   intro it hit
   simp [asmItems, inInfo, mkInfo] at hit
   subst hit
-  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h⟩
+  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩
 
 /-- **An indeterminate input** has no ABI value: undefined
 (restriction 2, as for an argument). -/
 theorem asm_indet_input_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.val .undef []) (.asmOp inInfo #[] #[rv intTy] [none] 0) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.val .undef []]) rfl rfl (inInfo_ok _) ?_
+  refine .asmUB (rs := [.val .undef []]) rfl rfl (inInfo_ok _) .refl ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW h => exact absurd h (by decide)
@@ -344,7 +405,7 @@ def neverSpec : EnvSpec := { asm := fun _ => { pre := fun _ _ _ => False } }
 behaviour of the units, also with operands that could be passed. -/
 theorem asm_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L neverSpec log (.expr (.val (.int 5) []) (.asmOp inInfo #[] #[rv intTy] [none] 0) k a stk mem) none .wrong :=
-  .asmUB (rs := [.val (.int 5) []]) rfl rfl (inInfo_ok _) fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, h⟩ => h
+  .asmUB (rs := [.val (.int 5) []]) rfl rfl (inInfo_ok _) .refl fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, h⟩ => h
 
 /-- **The same block without operands**: undefined at once. -/
 theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
@@ -359,11 +420,11 @@ def memOutInfo : AsmInfo := mkInfo #[oM] #[]
 theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memOutInfo #[lv intTy] #[] [none] 0) k a stk
       (mem true (.object false))) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl ?_ ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl ?_ .refl ?_
   · intro it hit
     simp [asmItems, memOutInfo, mkInfo, oM] at hit
     subst hit
-    exact ⟨fun h => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩
+    exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
     cases ha with
     | outW h => exact absurd h (by decide)
@@ -379,7 +440,7 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
 theorem asm_readonly_reg_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a stk
       (mem true (.object false))) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl ?_
   rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
   cases ha with
   | outW _ _ hres _ _ hr hb hw =>
@@ -397,12 +458,7 @@ writing `x` unsequenced with the block's read of it. -/
 theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false⟩])
       (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false⟩]]) rfl rfl ?_ ?_
-  · intro it hit
-    simp [asmItems, addInfo, mkInfo, oR] at hit
-    rcases hit with rfl | rfl
-    · exact ⟨fun _ => ⟨rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide)⟩
-    · exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h⟩
+  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl ?_
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
     cases ha with
     | outW _ h => exact absurd h (by decide)
@@ -429,15 +485,22 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
 
 /-- **A memory input's object is the block's to read**: `asm ("" ::
 "m"(y))` starts with the address of `y` (32) and a read-only region of
-its 4 bytes. -/
+its 4 bytes. The address has escaped, so `y` is exposed (a block that
+gives it back as a pointer output gives a pointer to `y`), but not
+shared. -/
 theorem asm_mem_in_enter (log : List Event) (k : Cont) (a : Act) :
-    Step L .any log (.expr (.loc (.blk 1 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv intTy] [none] 0) k a [] mem)
+    ∃ m', Step L .any log (.expr (.loc (.blk 1 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv intTy] [none] 0) k a [] mem)
       (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 32)]))
-      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 32)] [] [⟨1, 0, 4, false⟩] [] k a] mem) :=
-  .asmEnter (rs := [.loc (.blk 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
-    (.inMem (p := .blk 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl rfl rfl resolveY (.known rfl rfl rfl) .nil)
-    (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) (nc_reads (by simp))
-    (share_none (by simp [asmMemory, mkInfo])) trivial
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 32)] [] [⟨1, 0, 4, false⟩] [] k a] m') ∧
+      (m'.blocks 1).map (fun b => (b.exposed, b.shared)) = some (true, false) :=
+  ⟨_, .asmEnter (rs := [.loc (.blk 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
+    (fun it hit => by
+      simp [asmItems, mkInfo] at hit; subst hit
+      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨rfl, rfl⟩⟩)
+    (.inMem (p := .blk 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl rfl rfl resolveY
+      (.mk (.known rfl rfl rfl) rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, mkInfo])) trivial, by decide⟩
 
 /-! ### Blocks without operands -/
 
@@ -501,37 +564,76 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
     Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) .envWrong ∧
     ∀ s', Step L noExitSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.exit 0 [])) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK noExitSpec log [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h 0 [] rfl
+  have hc : ¬ ContractOK noExitSpec log [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
   refine ⟨.envBad (.inr ⟨mem, .nil, hc⟩), fun s' h => ?_⟩
   cases h with
   | exit h => exact absurd h hc
   | envBad => rfl
   | asmBad => rfl
 
-/-- **A callback made by a block is held to the block's permissions**:
-during a block without `"memory"`, a call into the units whose
-operations write the shared `g` is a violation (`AsmViolation`), as the
-same write in the block's own `asmStep` would be. -/
+/-- **A callback needs `"memory"`**: during a block without it, a call
+into the units is a violation, even with no operations (the function
+called may access any shared memory), and it is no step but that one:
+no callback starts. -/
 theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
-    Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
-      .envWrong := by
-  refine .asmBad ?_
-  simp only [AsmViolation]
-  have : asmMemory addInfo = false := by simp [asmMemory, addInfo, mkInfo]
-  rw [this]
-  exact asm_nomem_write_shared_bad
-
-/-- **With `"memory"` it is not**: the same callback's write is within
-the block's permissions. -/
-theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
-    ¬ AsmViolation L EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] mem (.callIn f [] [.write 48 1]) := by
-  simp only [AsmViolation]
-  have : asmMemory addMemInfo = true := by simp [asmMemory, addMemInfo, mkInfo]
-  rw [this]
-  intro h
+    Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) .envWrong ∧
+    ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) s' →
+      s' = .envWrong := by
+  have hc : ¬ ContractOK EnvSpec.any log [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
+    absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
+  refine ⟨.envBad (.inr ⟨mem, .nil, .inl hc⟩), fun s' h => ?_⟩
   cases h with
-  | writeBad h => exact h 2 _ 48 (.inr ⟨rfl, sharedG, fun _ => rfl⟩)
-  | write _ h => cases h
+  | callIn h => exact absurd h hc
+  | callInVol h => exact absurd h hc
+  | callInUB h => exact absurd h hc
+  | callInFltUB h => exact absurd h hc
+  | envBad => rfl
+  | asmBad => rfl
+
+/-- **A callback carries no memory operations**: during a `"memory"`
+block, a callback whose operations write the shared `g` is a violation
+and does not start; the block makes the write in an `asmStep` first. -/
+theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+    ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
+    Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
+      .envWrong := by
+  have hc : ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
+    fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
+  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, .inl hc⟩)⟩
+
+/-- **With `"memory"`, a callback with input and output only is
+allowed**. -/
+theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+    ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65]) :=
+  ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], by simp [EnvOp.isIO]⟩
+
+/-- **A basic `asm` may access shared memory** (GCC manual, *Basic Asm*):
+it has the permissions of a `"memory"` block. -/
+theorem asm_basic_memory :
+    ∃ m', Mem.AsmOps (fun _ => False) (asmMemory { template := "nop", basic := true, volatile := true }) [] mem
+      [.write 48 1] m' :=
+  ⟨_, .write (.inr ⟨rfl, sharedG, fun _ => rfl⟩) .nil⟩
+
+/-- After `ExposeClosure`, everything reachable is shared. -/
+theorem exposeClosure_shared {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') :
+    ∀ b blk, Mem.Reachable m' roots b → m'.blocks b = some blk → blk.shared = true := by
+  induction h with
+  | done h => exact h
+  | step _ _ ih => exact ih
+
+/-- **`"memory"` shares what a register input reaches**: a block with the
+clobber given `&x` (private) makes `x` shared before it runs; without the
+clobber nothing is shared, and `x` stays private. -/
+theorem asm_memory_shares_input :
+    (∀ m', AsmShare (asmMemory addMemInfo) [.ptr (.blk 0 0)] mem m' →
+      ∀ blk, m'.blocks 0 = some blk → Mem.Reachable m' [.ptr (.blk 0 0)] 0 → blk.shared = true) ∧
+    (∀ m', AsmShare (asmMemory addInfo) [.ptr (.blk 0 0)] mem m' → (m'.blocks 0).map (·.shared) = some false) := by
+  have h1 : asmMemory addMemInfo = true := by simp [asmMemory, addMemInfo, mkInfo]
+  have h0 : asmMemory addInfo = false := by simp [asmMemory, addInfo, mkInfo]
+  refine ⟨fun m' h blk hb hr => ?_, fun m' h => ?_⟩
+  · rw [h1] at h; cases h with
+    | memory hc => exact exposeClosure_shared hc 0 blk hr hb
+  · rw [h0] at h; cases h; rfl
 
 /-! ### Refusals -/
 
@@ -560,9 +662,9 @@ theorem asm_overlap_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Fr
   | vol _ hp hr => cases hp; cases hr
   | volUB hp hr => cases hp; cases hr
   | callUB hp => cases hp
-  | asmNext _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
+  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
-  | asmEnter _ hrs ha _ hw =>
+  | asmEnter _ hrs _ ha _ hw =>
     obtain rfl := hrs2 hrs
     cases ha with
     | outW _ _ hres _ hacc hr _ _ ha =>
@@ -573,8 +675,10 @@ theorem asm_overlap_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Fr
         simp only [RExpr.loc.injEq] at hres'; obtain ⟨rfl, rfl⟩ := hres'
         cases hr'
         rw [hacc] at hacc'; cases hacc'
-        exact hw 0 1 _ _ (by decide) rfl rfl
-          ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
+        change accessOf T intTy = _ at hacc
+        rw [show accessOf T intTy = some (.int 4 true, 4) from rfl] at hacc; cases hacc
+        have := hw 0 1 _ _ (by decide) rfl rfl
+        simp [Chunk.size] at this
       | outRW _ h => exact absurd h (by decide)
       | outMem _ h => exact absurd h (by decide)
       | inVal h => exact absurd h (by decide)
@@ -583,11 +687,56 @@ theorem asm_overlap_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Fr
     | outMem _ h => exact absurd h (by decide)
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
-  | asmUB _ hrs _ hn =>
+  | asmUB _ hrs _ hrm hn =>
     obtain rfl := hrs2 hrs
+    have hb0 := revealMore_keep hrm (b := 0) rfl rfl
+    have hr0 : Mem.Resolve _ (.blk 0 0) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (aligned hb0 rfl (by decide))
     exact hn ⟨_, _, _, _, _, _, _, _, _,
-      .outW rfl rfl rfl rfl rfl resolveX rfl rfl (.outW rfl rfl rfl rfl rfl resolveX rfl rfl .nil),
+      .outW rfl rfl rfl rfl rfl hr0 hb0 rfl (.outW rfl rfl rfl rfl rfl hr0 hb0 rfl .nil),
       (nc_reads (by simp [asmFootprints, asmItems, ovInfo, mkInfo, oR, RExpr.touched])),
       (share_none (by simp [asmMemory, ovInfo, mkInfo])), trivial⟩
+
+/-- **Overlap is by bytes, whatever the widths**: an `int` and a `short`
+in its upper half (two members of a union) overlap; two `short`s side
+by side do not. -/
+theorem asm_disjoint_widths :
+    ¬ AsmDisjoint [⟨true, 0, 0, 4, false⟩, ⟨true, 0, 2, 2, false⟩] ∧
+    AsmDisjoint [⟨true, 0, 0, 2, false⟩, ⟨true, 0, 2, 2, false⟩] := by
+  refine ⟨fun h => by have := h 0 1 _ _ (by decide) rfl rfl; simp at this, ?_⟩
+  intro i j t u hij hi hj
+  rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;> simp
+
+/-- `asm ("" : "=x"(f))` for a `float f`. -/
+def fltInfo : AsmInfo := mkInfo #[{ mode := .write, constraint := { places := [.reg .x] } }] #[]
+def fltTy : QualType := .mk (.float .float) {} none
+
+/-- **A floating register operand is refused**: `"=x"` on a `float`,
+which the frontend accepts, has no ABI value in the semantics yet, so
+the block neither starts nor is undefined. -/
+theorem asm_float_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
+    (s' : State) :
+    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp fltInfo #[lv fltTy] #[] [none] 0) k a stk mem) l s' := by
+  intro h
+  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
+      ¬ AsmItemsOK T #[] (asmItems fltInfo #[lv fltTy] #[] rs) := by
+    intro rs hh hok
+    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
+    subst hh
+    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
+    exact absurd this.2.2 (by decide)
+  cases h with
+  | exprStep _ hp hr => cases hp; cases hr
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprConflictUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | trap _ hp => cases hp
+  | vol _ hp hr => cases hp; cases hr
+  | volUB hp hr => cases hp; cases hr
+  | callUB hp => cases hp
+  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | asmEnter _ hrs hok => exact hbad hrs hok
+  | asmUB _ hrs hok => exact hbad hrs hok
 
 end VerifiedCC.C.SemTestsAsm

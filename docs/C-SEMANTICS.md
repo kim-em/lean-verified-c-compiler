@@ -1796,9 +1796,11 @@ it), so two blocks with the same text may have different contracts.
 block's permissions.
 
 The pinned frontend gives `Stmt.asm info outputs inputs`. An output's
-expression is its lvalue. An input's is an lvalue when its constraint
-allows only memory (`"m"`: the object itself is the operand), and an
-rvalue otherwise (`"r"`, `"i"`, `"rm"`: its value). Operands are
+expression is its lvalue. An input's is an lvalue when the operand is
+the object itself: its constraint allows only memory (`"m"`), or it
+allows memory and the operand is an aggregate too large for a register
+(`"rm"` on a 24-byte structure). It is an rvalue otherwise (`"r"`,
+`"i"`, `"rm"` on an `int`: its value; `frontend_rm_aggregate`). Operands are
 numbered outputs first, then inputs (`SemTestsAsmFrontend`:
 `frontend_rw_reg`, `frontend_mem_out`, `frontend_mem_in`). The frontend
 refuses `asm goto` (`unsupported.asm-goto`,
@@ -1817,7 +1819,12 @@ other (lean-c-frontend `docs/AST.md`, *Sequencing*). The semantics
 evaluates them one at a time, each one whole, in any order it chooses
 (`asm_start_any`, `asm_next`). No sequence point separates them, so
 their footprints are kept, and an access that conflicts with an earlier
-operand's is undefined, as under 6.5p2 (`asm_conflict_ub`). *Model
+operand's is undefined, as under 6.5p2 (`asm_conflict_ub`): no later
+operand starts after it (`asmNext` asks for no conflict). The operand
+being evaluated may still take steps after the conflict, inside its own
+expression; they extend a trace prefix that is already undefined, so
+they add no behaviour that refinement or safety sees (`Beh.Improves`
+permits every continuation of an undefined prefix). *Model
 choice:* operands are not interleaved with one another. Operands
 interleaved without a conflict can differ only in the order of calls,
 which are indeterminately sequenced anyway (6.5.2.2p10), and of
@@ -1838,16 +1845,22 @@ evaluation. The block receives, per operand, in GCC's numbering
     designate a live, writable object, aligned for its type;
   * a read-write (`+`) one receives its current value: the object is
     read as by an lvalue conversion (6.3.2.1p2, `Mem.Load`), and the
-    read is part of the operand's footprint;
-* for a register or immediate *input*, its value, as an ABI value
+    read is part of the operand's footprint. The read is made when the
+    block starts, after every operand is evaluated, as GCC makes it: in
+    `asm("" : "+r"(*pick()) : "r"(set()))` with `pick` returning `&x`
+    and `set` storing to `x`, GCC calls `pick`, then `set`, and passes
+    the value `set` stored, at `-O0` and `-O2` (GCC 13, observed);
+* for a register or immediate *input* (an rvalue), its value, as an ABI value
   (`ToAbi`: an integer's bits, or a pointer's address, which exposes
   its block as at an external call, TS 6010);
 * for a *memory operand* (a memory output, which includes an output of
   aggregate type, or a memory input), the address of its object. The
-  object must be live and aligned, and writable for an output. Its
-  address is revealed but not exposed, as at a volatile access: the
-  address is in the trace, but nothing else can reach the object
-  through it.
+  object must be live and aligned, and writable for an output. The
+  address escapes to foreign code, so it exposes the object (TS 6010,
+  `Mem.Expose`, `asm_mem_in_enter`): a block that returns it as a
+  pointer output (`lea`) gives back a pointer to the object, as an
+  integer-to-pointer conversion finds it. The object is not shared:
+  without `"memory"` the block may access no other memory.
 
 An output whose constraint allows a register or memory (`"=rm"`) is a
 register output when its type is scalar. Which place GCC chooses is the
@@ -1872,14 +1885,30 @@ Undefined behaviour at the start, `Step.asmUB`:
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
 
-Three kinds of block are refused, that is, stuck rather than undefined:
+Four kinds of block are refused, that is, stuck rather than undefined
+(`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
 
 * a register output of a volatile type: its store after the block would
   be a volatile access that the block's events do not describe;
-* a memory operand of an incomplete type (`AsmItemsOK`): it has no
-  extent the block may access;
-* two register outputs that designate overlapping objects: their stores
-  after the block would conflict, and GCC leaves their order open.
+* a register operand (a register output, or an rvalue input) of a type
+  other than an integer or pointer type: floating (`"x"` on a `float`,
+  which the frontend accepts), complex, enumerated or atomic. Such a
+  value has no ABI value in the semantics yet (`ToAbi`, `OfAbi`), and a
+  floating operand would need its bit pattern (TODO with the floating
+  ABI; `asm_float_out_stuck`);
+* a memory operand of an incomplete type: it has no extent the block
+  may access;
+* two register outputs whose objects share a byte, whatever their widths
+  (an `int` and a `short` member of one union, `asm_disjoint_widths`):
+  their stores after the block would conflict, and GCC leaves their
+  order open (`asm_overlap_stuck`).
+
+As for a volatile access (`volUB`), the undefined cases are checked
+after the addresses of more blocks may have been fixed
+(`Mem.RevealMore`): a contract whose precondition asks a memory operand's
+address to be 16-byte aligned is undefined in the executions where the
+object, aligned to 4, is placed at another address, even if some
+placement would meet it.
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -1900,13 +1929,25 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   `asm_idle`). As with `Contract.diverge`, `AsmContract.diverge` is not
   checked;
 * call into the units (a callback), or terminate the process (`exit`,
-  `abort`), as at the top level. Volatile accesses and the units' returns
+  `abort`), as at the top level, within the block's permissions
+  (`asmRespOK`, part of `ContractOK`). A callback is allowed only from a
+  block that may access memory beyond its operands (`"memory"`, or a
+  basic `asm`): the function called may read and write any shared
+  memory, which a block without `"memory"` says it does not touch. A
+  callback, `exit` or `abort` from a block carries no memory operations,
+  only input and output: the block makes its memory operations in its
+  own responses (`asmStep`), where they are checked against its
+  permissions. *Model choice:* this costs nothing, as a block may make
+  its operations in an `asmStep` and then call or exit; and it keeps a
+  forbidden operation from being both a violation and a permitted
+  response (`asm_nomem_callIn_bad`, `asm_callIn_mem_ops_bad`,
+  `asm_memory_callIn_ok`). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
   (in a callback) is recorded in that call's history.
 
 **Memory permissions** (`Mem.AsmAccess`, `Mem.AsmOps`,
-`Mem.AsmBadOps`). Without a `"memory"` clobber, a block may access only
+`Mem.AsmBadOps`, `asmMemory`). Without a `"memory"` clobber, a block may access only
 the objects of its memory operands. It may read inputs and outputs and
 write outputs (`asm_mem_out_write_ok`, `asm_mem_in_read_ok`;
 `asm_mem_in_write_bad`). GCC requires a block that accesses other memory
@@ -1917,13 +1958,14 @@ With `"memory"` the block may in addition do what an external call may:
 access every live shared object (writing only writable ones), and
 allocate and free as the environment does (`EnvOps`). What its values
 reach is shared first, as an external call's arguments are (`AsmShare`,
-`asm_memory_write_shared_ok`, `asm_s0_memory`). Observable input and
+`asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
+a pointer to a private object passed in a register makes the object
+shared only with `"memory"`). A basic `asm` (no operands, no clobbers)
+has the permissions of a `"memory"` block: GCC's manual (*Basic Asm*)
+lets it read and write globally accessible objects
+(`asm_basic_memory`). Observable input and
 output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
-are always permitted (`asm_output_io_ok`). A callback, `exit` or `abort`
-during the block is checked as an environment response (`EnvViolation`),
-and its operations are checked against the block's permissions as well:
-the block makes them (`AsmViolation`, `asm_nomem_callIn_bad`,
-`asm_memory_callIn_ok`). *Model choice:* the memory a `"memory"` block
+are always permitted (`asm_output_io_ok`). *Model choice:* the memory a `"memory"` block
 may reach is the memory the environment may reach, not every object. A
 block cannot name a local object whose address never escaped. As for the
 environment, a read that disagrees with memory makes the response
@@ -2471,9 +2513,10 @@ conversion back as `toBool`), and a function definition with a `_Bool`
 parameter (`slice.type`; a declaration of one, its calls and `_Bool`
 results are in; TODO: the proof's parameter binding must know that an
 incoming `_Bool` is 0 or 1, or the entry must normalise it);
-an `asm` block with a register output of a volatile type, a memory
-operand of an incomplete type, or two register outputs that designate
-overlapping objects (*Inline assembly*: stuck, not undefined), and
+an `asm` block with a register output of a volatile type, a register
+operand of a type other than an integer or pointer type, a memory
+operand of an incomplete type, or two register outputs whose objects
+overlap (*Inline assembly*: stuck, not undefined), and
 `asm goto` (refused by the frontend);
 constructs outside the slice.
 

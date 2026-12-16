@@ -88,7 +88,7 @@ inductive Event where
   GCC's numbering (`AsmArgs`): the current value of a read-write (`+`)
   register output and the value of a register or immediate input, as ABI
   values (`ToAbi`: a pointer is its address, and exposes its block); the
-  address of a memory operand (revealed, not exposed); `none` for a
+  address of a memory operand (which exposes its object); `none` for a
   write-only (`=`) register output. The environment then has control,
   until the block ends (`asmRet`), terminates the process, or diverges. -/
   | asm (info : CFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))

@@ -2702,8 +2702,12 @@ One mutation per new trusted rule of *Inline assembly* in
 docs/C-SEMANTICS.md: the steps of an `asm` block (`Step.asmS` to
 `Step.asmIdle`), its violations (`AsmViolation`), its history and
 contract (`recordEv`, `ContractOK`), its memory permissions
-(`Mem.AsmAccess`, `Mem.AsmOps`), what it receives (`AsmArgs`) and its
-operands' footprints (`asmFootprints`). Each was run once with
+(`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
+receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
+(`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
+`Step.asmUB`'s `Mem.RevealMore` has no mutation: a test would need a
+precondition that one consistent placement meets and another does not.
+Each was run once with
 `scripts/mutation_check.py`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2723,7 +2727,16 @@ operands' footprints (`asmFootprints`). Each was run once with
 | `asm-idle-bad` | C/Step | Step.asmIdle: a block's silent step is a violation | VerifiedCC/C/SemTestsAsm `asm_idle` | not measured |
 | `asm-bad-ofabi` | C/Step | AsmViolation: output values not of their types are no violation | VerifiedCC/C/SemTestsAsm `asm_bool_out_bad` | not measured |
 | `asm-bad-label` | C/Step | AsmViolation: an end at a label is no violation | VerifiedCC/C/SemTestsAsm `asm_label_bad` | not measured |
-| `asm-bad-callin` | C/Step | AsmViolation: a callback's operations are not held to the block's permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-respok-callin` | C/Asm | asmRespOK: a block without "memory" may make a callback | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-respok-ops` | C/Asm | asmRespOK: a callback during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_callIn_mem_ops_bad` | not measured |
+| `asm-contract-respok` | C/Step | ContractOK: the responses during a block are not checked against its permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
+| `asm-items-abi` | C/Asm | AsmItemsOK: a floating register output has a meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
+| `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
+| `asm-disjoint-bytes` | C/Asm | AsmDisjoint: outputs at different offsets never overlap, whatever their widths | VerifiedCC/C/SemTestsAsm `asm_disjoint_widths` | not measured |
+| `asm-next-conflict` | C/Step | Step.asmNext: the next operand starts after a conflict | VerifiedCC/C/SemTestsAsm `asm_conflict_no_next` | not measured |
+| `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
+| `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |
