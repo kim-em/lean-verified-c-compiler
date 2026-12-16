@@ -1147,9 +1147,19 @@ inductive Step : State → Option Event → State → Prop
   /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
   evaluable position: its read's and write's events, pending
   (`State.emit`), recorded in that order for the contract of a pending
-  external call (`recordEv`, as `Step.vol`). -/
-  | volRMW {e r r' e' c k a stk m m' evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMW L.target r m evs r' m' →
+  external call (`recordEv`, as `Step.vol`). Its read conflicts with no
+  unsequenced access (`rmwAfterRead`: the expression after the read
+  alone has no conflict). -/
+  | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug e r r' e' → VolRMW L.target r m evs r' m' →
+      Plug e r (rmwAfterRead r') eR → ¬ ExprConflict eR →
       Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
+  /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
+  `(v = 4) + v++`, once the assignment is made) is undefined once the
+  read is made, as an access is once it conflicts (`exprConflictUB`):
+  after the read's event, without the write. -/
+  | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug e r r' e' →
+      VolRMW L.target r m evs r' m' → Plug e r (rmwAfterRead r') eR → ExprConflict eR →
+      Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
   /-- One with no step, also once more addresses are revealed
   (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
   event if the read can be made (`VolRMWReadEvs`: the undefined part

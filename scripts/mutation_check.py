@@ -6264,6 +6264,18 @@ MUTATIONS += [
          hunks=[("  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _]",
                  "  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val (.int _) _]")],
          test=(C_TESTS_RMW, "vol_add_indet_ub")),
+    dict(id="me-volrmw-readconflict",
+         what="Step.volRMW: the write is made although the read conflicts",
+         file=C_STEP,
+         hunks=[("      Plug e r (rmwAfterRead r') eR → ¬ ExprConflict eR →\n",
+                 "      Plug e r (rmwAfterRead r') eR → True →\n")],
+         test=(C_TESTS_RMW, "vol_rmw_read_conflict_no_write")),
+    dict(id="me-readconflict-write",
+         what="Step.volRMWReadConflictUB: the write's event is made too",
+         file=C_STEP,
+         hunks=[("      Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)",
+                 "      Step (.expr e c k a stk m) none (.emit evs .wrong)")],
+         test=(C_TESTS_RMW, "vol_rmw_read_conflict_ub")),
 ]
 
 if __name__ == "__main__":

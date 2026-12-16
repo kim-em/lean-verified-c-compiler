@@ -302,6 +302,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug _ _ _ _›; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug _ _ _ _›; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-- The memory after `y`'s allocation in `switch_enters_scope`. -/
@@ -347,6 +348,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug _ _ _ _›; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug _ _ _ _›; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-! ### `switch` from its statement -/

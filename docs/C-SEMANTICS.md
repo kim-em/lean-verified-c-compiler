@@ -149,8 +149,10 @@ this implementation, not of C:
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), varargs, volatile compound assignment and `++`/`--`
-(volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
+point*; the intake refuses it), varargs, volatile objects in the intake
+(volatile reads, stores, and integer and pointer compound assignment and
+`++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
+those with a floating computation type have none yet), string literals, compound literals,
 statement expressions, the builtins other than those of *Builtins*,
 TLS, atomics.
 
@@ -1612,9 +1614,13 @@ accesses of its full width, each an event (5.1.2.3p6; docs/PROFILE.md,
 `Red.ptrIncDec` with the read made as `VolStep.load` makes it (the load,
 the block's address revealed, the value as an ABI value, `VolAbi`) and
 the write as `VolStep.store` makes it (the store, its value as an ABI
-value), both at the object's address; the events are the read's, then
-the write's (`vol_add_events`, `vol_add_only`, `vol_postinc_events`,
-`vol_predec_events`, `vol_ptr_postinc_events`, `vol_ptr_add_events`).
+value), both at the object's address and of its width; the events are
+the read's, then the write's (`vol_add_events`, `vol_add_only`,
+`vol_postinc_events`, `vol_predec_events`, `vol_ptr_postinc_events`,
+`vol_ptr_add_events`; `c += 200` on a `volatile unsigned char` holding
+100 is an 8-bit read of 100 and an 8-bit write of 44, its value 44,
+`vol_uchar_add_events`). A pointer's events reveal the pointee's address
+but do not expose or share it (`vol_ptr_rmw_private`).
 `Step.volRMW` takes it at any evaluable position, as `Step.vol` does, and
 reaches the pending events (*Multi-event steps*). No `Red` rule has a
 step for it (the ordinary rules ask a non-volatile lvalue), so it is
@@ -1642,7 +1648,11 @@ never silent (`vol_add_not_silent`).
   and `-O2` (`movl w, %edx; movl v, %eax; addl; movl %eax, v`), and one
   of those C17 allows; a semantics allowing the other would need the
   read's value kept in the expression until `r` is evaluated, which the
-  runtime expressions have no form for.
+  runtime expressions have no form for. A call in `r` is not a choice:
+  the compound assignment is a single evaluation with respect to an
+  indeterminately sequenced call (6.5.16.2p3), and its value is needed,
+  so in `v += f()` the call is made before the read, and a write of `v`
+  by `f` is seen by it, as the rule's order gives.
 * **The frontend** gives these expressions the nodes `VolRMW` covers,
   with the left operand not converted, so the rule's read is the only
   one (`SemTestsVolRMWFrontend.frontend_rmw_forms`,
@@ -1654,8 +1664,22 @@ never silent (`vol_add_not_silent`).
   undefined: an access that is dead, out of bounds or misaligned, a read
   of an indeterminate value or a dangling pointer (restriction 2), an
   overflow (6.5p5), pointer arithmetic outside the object (6.5.6p8), a
-  conflict, an indeterminate right operand (`vol_add_indet_ub`, as
-  `Step.exprUB` makes the ordinary form). It is undefined after the
+  conflict among its operands, an indeterminate right operand
+  (`vol_add_indet_ub`, as `Step.exprUB` makes the ordinary form). Its
+  undefined executions all have the read's event when the read can be
+  made: there is none with the empty trace for `v += INT_MAX`
+  (`vol_add_overflow_not_ub_before_read`).
+* **A read that conflicts** with an unsequenced access of another
+  operand (6.5p2: `(v = 4) + v++`, once the assignment is made) is
+  undefined as soon as it is made, as any access is once it conflicts
+  (*Unsequenced accesses*: nothing else happens once a conflict is
+  there): `Step.volRMWReadConflictUB` makes the read's event and then
+  undefined behaviour, without the write, and `Step.volRMW` asks the
+  expression after the read alone (`rmwAfterRead`) to have no conflict
+  (`vol_rmw_read_conflict_ub`, `vol_rmw_read_conflict_no_write`). A
+  write that conflicts, with a read that does not, is made with both
+  events, then `exprConflictUB` takes the conflict, as for a volatile
+  store (`Step.vol`). It is undefined after the
   read's event if the read can be made (`VolRMWReadEvs`:
   `vol_add_overflow_step`), and with no event if it cannot
   (`vol_add_misaligned_ub`). As for the other redexes, not once

@@ -62,6 +62,13 @@ cannot. -/
 def VolRMWReadEvs (T : Target) (r : RExpr) (m : Mem) (evs : List Event) : Prop :=
   (∃ ev, VolRMWRead T r m ev ∧ evs = [ev]) ∨ ((¬ ∃ ev, VolRMWRead T r m ev) ∧ evs = [])
 
+/-- A read-modify-write's result after its read only: the footprint
+without the write, its last access (`Step.volRMW`,
+`Step.volRMWReadConflictUB`). -/
+def rmwAfterRead : RExpr → RExpr
+  | .val v fp => .val v fp.dropLast
+  | r => r
+
 /-- The step of a volatile read-modify-write: the read, as
 `VolStep.load` makes it, the computation and the store, as `Red.compound`,
 `Red.ptrCompound`, `Red.incDec` and `Red.ptrIncDec` make them, then the

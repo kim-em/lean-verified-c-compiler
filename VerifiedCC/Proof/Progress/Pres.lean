@@ -348,7 +348,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volRMW hv).elim
-  | volRMWUB => trivial
+  | volRMWUB | volRMWReadConflictUB => trivial
   | exprUB => trivial
   | exprUBSome => trivial
   | exprConflictUB => trivial

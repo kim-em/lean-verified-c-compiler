@@ -400,7 +400,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp he).1.not_volRMW hv).elim
-  | volRMWUB => trivial
+  | volRMWUB | volRMWReadConflictUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
