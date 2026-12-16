@@ -563,9 +563,17 @@ call into the units at `start` with argument `arg`. So:
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `pthread_create`);
-- the start routine's return is `Event.retOut v` on `t`. The environment
-  may then end the thread (`Event.threadEnd ops`, from `wait` with
-  nothing pending on `t`), or call in again. `pthread_exit` is an
+- the start routine's return is `Event.retOut v` on `t`. **The start
+  invocation is marked**, as the hosted `main` is (2.1): the contract
+  records which `callIn` on `t` is the start routine's, and that one's
+  `retOut v` is `thrd_exit(v)` (7.26.5.1p3), so it begins phase 1
+  below at once, with `v` as the join result; no other `callIn` on `t`
+  may come first, and `threadEnd` comes only after the destructors. A
+  return from any other call-in on `t` (a callback) is an ordinary
+  return, after which the environment may call in again. A test has a
+  start routine set a TSS value with a destructor and return 42, and
+  checks that the destructor runs before `threadEnd` and that
+  `thrd_join` gives 42. `pthread_exit` is an
   external call that never returns. **Both pthread termination paths
   are `thrd_exit`'s phase 1** (below) before `threadEnd`: the pinned
   `thrd_exit` is a call of `pthread_exit` (at `0x9404d`), so the
@@ -1481,8 +1489,13 @@ checks that the exit's housekeeping is allowed and that the new owner
 reads its own bytes. **The reuse check is target bookkeeping, not a
 source acquire**: an allocation of the byte by any
 thread requires, on the target, that **no other thread's** buffer
-holds a store to it when the allocation returns, and otherwise is the
-environment's violation. The allocating thread's own buffer is not
+holds a store to it **at the hand-off**, the allocation's first
+environment step that takes the byte, before any of its own writes to
+it (`calloc`'s zeroing among them), and that no other thread's step
+writes it between the hand-off and the return; otherwise it is the
+environment's violation. Checking only at the return would be too
+late: a foreign buffered write could drain after the zeros and before
+the return, and pass. The allocating thread's own buffer is not
 constrained: its stores drain in order, so writes left from the old
 lifetime drain before the new initialisation (the same-thread reuse
 of 5.2), and the allocation's own stores, such as `calloc`'s zeroing,
@@ -1497,7 +1510,9 @@ a new allocation after its initialisation. A fixed-schedule
 regression has an unrelated thread buffer a silent write to an
 unallocated byte that `calloc` on another thread then returns, and
 checks that the model rejects that environment unless the write has
-drained; another returns from `calloc` with its zeroing stores still
+drained; another lets such a write drain after `calloc`'s zeroing
+step and before its return, and checks that the hand-off check
+already rejected the environment; another returns from `calloc` with its zeroing stores still
 buffered and checks that the return is allowed and the bytes read 0;
 another has one thread prepare fresh heap after a payload
 write and a relaxed flag store, and a reader that sees the flag
@@ -1718,10 +1733,12 @@ acquire takes effect at that failed attempt instead. Tests cover both
 cases. On a match the call continues,
 other threads may step, and the second `envStep` reads `*pd` and
 performs the `acas` against the history as it then is: a success, or
-a failure that reads an entry differing from `*pe` and
-coherence-after the snapshot (3.4), after a second ordinary read of
-`*pe` (the helper's comparison of the word its failed attempt
-returned), **or a retry**. The pinned helper
+a failure, **or a retry**. A failure's accesses are, in this order,
+the failed locked read, which reads an entry differing from `*pe` and
+coherence-after the snapshot (3.4) and is the acquiring read; then the
+second ordinary read of `*pe` (the helper's comparison of the word
+that failed attempt returned), checked with the joined clock; then the
+write-back to `*pe` on the mismatch. The pinned helper
 loops when its locked attempt on the containing word fails: it
 compares the word it got back with `*pe` again and, if the object's
 bytes still match, reads `*pd` again and attempts again. Another
@@ -1985,7 +2002,16 @@ The theorem is therefore stated for executions whose every channel
 acquire carries a witness: the release and the acquire are performed
 by contracts of C4c for C17 library functions, and the pair is one of
 the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
-7.26.2.1p2, 7.22.3p2). **The stream channel is not among them**:
+7.26.2.1p2, 7.22.3p2). **The witness may be transitive**: a channel
+acquire takes every release on its key so far (2.2), and only the
+latest of them need be a direct C17 edge; each earlier release it takes
+must happen before that one (in C17's happens-before, through
+sequencing or synchronisation), so taking it adds nothing C17 does
+not already order. If A frees a byte, allocates it again, and frees it
+again, B's allocation of it has a direct edge from the second free
+only (7.22.3p2), and the first is ordered before it on A. A
+regression reuses one address three times across two threads and
+checks that the execution is in the corollary's scope. **The stream channel is not among them**:
 7.21.2p7–8 requires the stream lock to prevent races on the stream
 and to restrict the interleaving of stream operations, but does not
 say that releasing it synchronises with its next acquisition, as
@@ -2634,10 +2660,13 @@ choices:
   orders are checked by the helpers' preconditions (2.6).
 - **R8** (`volatile _Atomic`): a `volatile` atomic load or store is one
   step with both effects, the atomic access and the `Event.vol`. A
-  `volatile` RMW, exchange or compare-exchange is still refused. It needs
-  one `Step` to carry an ordered list of events, which a shared PR will
-  provide. The concurrent machine inherits the refusal and needs nothing
-  more: the step is tagged with its thread as any event step is.
+  `volatile` RMW, exchange or compare-exchange is still refused. The
+  source side is no longer the blocker: `origin/main` has ordered
+  multi-event steps (`State.emit`, `Step.emitCons`, 3.3). What remains
+  is the target: one locked instruction would have to emit several
+  events (3.3, 5.2). The concurrent machine inherits the refusal and
+  needs nothing more: the step is tagged with its thread as any event
+  step is.
 
 One requirement is new:
 - **R12. Undefined behaviour of an atomic operation is checked against
@@ -3033,7 +3062,12 @@ Steps:
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
-    forbidden. The bytes of the
+    forbidden. On the hardware side the test calls the sized entry point
+    `__atomic_store_4` directly, since GCC 11.5 emits an inline `xchg`
+    for a naturally aligned 4-byte store with a runtime order even
+    through the generic builtin, and the harness checks the binary's
+    disassembly for the call; the frontend's lowering to the helper is
+    checked separately. The bytes of the
     word outside the object are read and written back unchanged by a
     locked instruction, so, as for a failed `lock cmpxchg` (7.1), they
     are not accesses for race detection. **A naturally aligned 16-byte object takes a
@@ -3099,9 +3133,11 @@ Steps:
     operation: the helper takes a lock with a locked instruction, so
     the operation needs an empty buffer. **The lock path takes several
     hashed locks, and can block.** The pinned routine at `0x2fc0` takes,
-    from a table of 64 mutexes, one per 64-byte line of the object
-    (`min(n, 4096)` bytes, so at most 64), in circular order starting at
-    index `(addr >> 6) & 63`, and releases them after the copy. Two
+    from a table of 64 mutexes, `ceil(min(n, 4096) / 64)` locks, so at
+    most 64, counted **from the size, not from the lines the object
+    touches** (a 24-byte object 56 bytes into a line straddles two lines
+    and takes one lock), in circular order starting at index
+    `(addr >> 6) & 63`, and releases them after the copy. Two
     objects whose lock arcs overlap at both ends (two disjoint 4096-byte
     objects with different starting indices, say) can therefore
     deadlock, each helper holding part of the other's arc. So the
@@ -3118,7 +3154,9 @@ Steps:
     helpers on 4096-byte objects at lock indices 0 and 32, interleaves
     their acquisitions until each holds 32 locks, and checks that
     neither can step; another runs two 24-byte operations on objects in
-    one line and checks that they serialise. While the process has a single
+    one line and checks that they serialise; another holds the lock of
+    the line after a line-straddling 24-byte object (at offset 56) and
+    checks that an operation on that object does not wait for it. While the process has a single
     thread, glibc may take that lock with plain stores; the model still
     drains, which is unobservable then, since no other thread reads
     `mem`. **It also unlocks with one**,
@@ -3197,7 +3235,15 @@ Steps:
     ordinary stores of the acting thread through its buffer**, queued
     behind those pending stores (glibc zeroes a reused chunk with
     `memset`), not part of the allocation's bookkeeping, so the old
-    stores drain first and the zeros win (7.22.3.2p2). A test frees a
+    stores drain first and the zeros win (7.22.3.2p2). **On the source
+    the zeroing is journalled with origin `prog`**: it is the
+    initialisation of the program's new object that 7.22.3.2p2 makes
+    part of the allocation, not memory the environment reaches on its
+    own, so a read of the zeros by another thread that is not ordered
+    after the `calloc` is the program's race (`wrong`), not `envWrong`.
+    Tests publish the result pointer with a relaxed store and read a
+    byte through it on another thread (`wrong`), and the same with a
+    release store and an acquire load (defined, reading 0). A test frees a
     region with a nonzero store still buffered and reuses it at once
     with `calloc` on the same thread, and checks that every byte reads
     zero after the buffer drains. A reuse by another
