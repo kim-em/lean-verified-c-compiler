@@ -47,8 +47,18 @@ inductive Instr where
   automatic object (C11 6.7.9): also into a `const` object, which only a
   later modification may not change (6.7.3p6). -/
   | init {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
-  /-- `x := p + k * scale` (C11 6.5.6p8; `scale` is the element size). -/
-  | ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (scale : Nat)
+  /-- `x := p + k * scale` (C11 6.5.6p8; `scale` is the element size).
+  `whole` is `some sz` for a member's address, `sz` the positive size of
+  the structure or union `p` designates (`Compile.Lower.memberWhole`; a structure of
+  size 0, a GNU extension outside the slice, has `none`, and commits
+  nothing, as `Red.member` commits by 0): an ambiguous `p` is then committed
+  by `sz`, as C's `Red.member` commits it, rather than by `k * scale`
+  (which is 0 for a member at offset 0; `ptrAddCommit`). When the
+  instruction has a step its result is the same; but `some sz` also
+  requires an object of `sz` bytes to fit from `p`, and the offset to lie
+  within it, as `Red.member` does, so it may take a step away (a
+  one-past pointer plus 0 steps with `none`, not with `some sz`). -/
+  | ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (scale : Nat) (whole : Option Nat)
   /-- `x := (p op q)` on pointers (equality 6.5.9, relational 6.5.8). -/
   | ptrCmp (x : Temp .cint) (op : Cmp) (p q : Expr .ptr)
   /-- `x := (p - q) / scale` (6.5.6p9). Outside the first slice. -/
@@ -66,5 +76,12 @@ inductive Instr where
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
   deriving Repr
+
+/-- The offset by which `ptrAdd` commits an ambiguous pointer
+(`Mem.commitAdd`): the object's size `sz` for a member's address
+(`whole = some sz`, `Red.member`), else the offset `k` added. -/
+def ptrAddCommit : Option Nat → Int → Int
+  | some sz, _ => sz
+  | none, k => k
 
 end VerifiedCC.IR

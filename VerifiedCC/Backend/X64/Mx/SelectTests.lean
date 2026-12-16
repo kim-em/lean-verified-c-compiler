@@ -156,7 +156,7 @@ theorem rem_tile : (selExpr (.bin .rem u32 u32) 0).1 =
 def pt : Temp .ptr := ⟨5⟩
 def ot : Temp .offset := ⟨6⟩
 
-theorem ptrAdd_scales : selInstr (.ptrAdd pt (.temp pt) (.temp ot) 4) =
+theorem ptrAdd_scales : selInstr (.ptrAdd pt (.temp pt) (.temp ot) 4 none) =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
   decide
 
@@ -178,7 +178,7 @@ def allB : Cfg.Block :=
       .op (.set (ti 1) (.cmp .ge (.shift .shl (.temp (ti 0)) (.conv (w' := .b32) (s' := true) (.temp x8))) (.lnot (.un .not (.temp (ti 0)))))),
       .op (.load (ti 2) (.slot 1) 4), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
       .op (.store (.temp pt) (.const (w := .b8) (s := false) 3) 1),
-      .op (.ptrAdd pt (.slot 1) (.const 1) 4), .op (.ptrCmp (ti 3) .eq (.temp pt) (.sym { name := "g" })),
+      .op (.ptrAdd pt (.slot 1) (.const 1) 4 none), .op (.ptrCmp (ti 3) .eq (.temp pt) (.sym { name := "g" })),
       .op (.ptrDiff ot (.slot 1) (.temp pt) 4), .op (.ptrToInt (ti 4) (.temp pt)),
       .op (.intToPtr pt (.temp (ti 4))), .op (.intToPtr pt (.temp ot)), .op (.ptrTruth (ti 5) .null),
       .op (.call (some ⟨.cint, ti 6⟩) (.direct { name := "ext" }) { params := [.cint, .ptr], ret := some .cint }

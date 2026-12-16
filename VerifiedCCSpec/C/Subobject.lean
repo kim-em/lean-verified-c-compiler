@@ -98,6 +98,19 @@ inductive MisalignedPart (T : Target) (cs : Array Composite) : QualType → Prop
   | member {c q w i mb} : memberOf cs c i = some mb → MisalignedPart T cs mb.type →
       MisalignedPart T cs (.mk (.composite c) q w)
 
+/-- Two of an initialiser's stores have the same value expression, as the
+frontend gives each element of a GNU range designator whose value has
+no side effects (`[0 ... 1] = i`: a store per element, each reading `i`
+again). GCC evaluates a range's value once. With the stores taken in
+any order, a sibling's side effect (`[2] = ++i`) could fall between the
+reads and give the elements different values, so a compound literal with
+such stores is outside the domain (`Red.litStart`, `Red.litStartAgg`).
+Two equal expressions written separately differ in their source
+positions (`Expr.loc`). -/
+def SharedValue (steps : List InitStep) : Prop :=
+  ∃ (i j : Nat) (p q : Array SubobjectStep) (e : Ast.Expr),
+    i ≠ j ∧ steps[i]? = some (InitStep.store p e) ∧ steps[j]? = some (InitStep.store q e)
+
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
 of the initialisation steps `steps` (a store, a zero step, or a string
 step, which writes its whole array). The other bytes are padding, or

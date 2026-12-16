@@ -174,7 +174,7 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall
       [.store (Mx.width _) (selAddr p 0).2.1 (selExpr v (selAddr p 0).2.2).2.1])
     refine (hp.1.append hv.1).append (MxSyms.one fun g hg => hp.2 g ?_)
     rwa [instrSyms, opndSyms_noMem hv.2, List.append_nil] at hg
-  | ptrAdd x p n _ =>
+  | ptrAdd x p n _ _ =>
     have hp := selExpr_syms p 0 h.1
     have hn := selExpr_syms n (toReg (selExpr p 0)).2.2 h.2
     exact ((toReg_syms hp.1 hp.2).append (toReg_syms hn.1 hn.2)).append

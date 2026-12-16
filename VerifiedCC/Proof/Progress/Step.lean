@@ -56,7 +56,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
         obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
-        obtain ⟨e', hpe⟩ := hpl (.val v fp.settle)
+        obtain ⟨e', hpe⟩ := hpl (.val v fp.settleCall)
         exact ⟨_, _, .retInternal hp hpe⟩
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>

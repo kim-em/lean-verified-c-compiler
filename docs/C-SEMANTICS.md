@@ -33,7 +33,7 @@ summarised here, not re-argued.
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -520,7 +520,7 @@ two types the operand has.
 
 A byte swap or bit count is evaluated like a call (GCC documents them
 as functions). Its operand's accesses are settled when it returns its
-value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
+value (`Red.builtin`, `Footprint.settleCall`; C17 6.5.2.2p10, as for
 `Step.retInternal`). So `x = __builtin_popcount(x++)` is defined and
 stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
 `assign_builtin_ok` in `SemTestsR1.lean`; `tests/intake/accept/builtins.c`).
@@ -651,7 +651,7 @@ mathematical integers (`ovfOp`). Its result, converted to the type of
 `*p` modulo `2^N` (`convInt`), is stored to `*p`. The value is 1 if the
 result is not representable in that type (`InRange`), else 0. The
 operands are unsequenced with each other, like a call's arguments, and
-are settled when the builtin returns (`Footprint.settle`, as for the bit
+are settled when the builtin returns (`Footprint.settleCall`, as for the bit
 counts). Storing is undefined as any store is (`Mem.Store`: a null,
 dead, misaligned or out-of-bounds pointer, or a read-only object;
 `ovf_null_ub`, `ovf_readonly_ub`). A pointer to a `volatile` object is
@@ -700,6 +700,7 @@ old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 | members of a structure at increasing offsets, of a union at offset 0; size and alignment with padding (System V) | 6.7.2.1p15–p17, 6.2.8 | the frontend's table (`compSize`, `memberOf`) |
 | `e.f` and `p->f` (the frontend's `(*p).f`): the member's designator, at the entry's offset within the object designated by `e` | 6.5.2.3p3, p4 | `Red.member` |
 | the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
+| an ambiguous `e` (TS 6010: an integer converted to a pointer that is both one past the end of one object and the start of the next) is committed to the object after it: the access is defined only if a whole structure fits there from its address (one past the end of the object before holds none), and commits by the structure's size (`Mem.commitAdd`), so also for a member at offset 0 (the member's offset is at most that size, 6.7.2.1p15, p16), and `&p->f - 1` cannot reach back into the object before it (`member_amb_ok`, `member_amb_sub_ub`). Without the member access, `p - 1` may pick the object before, when one `struct` fits in it (`Mem.PtrAdd.ambDown`, `amb_sub_ok`) | 6.5.2.3p4, 6.5.6p8 | `Red.member` |
 | the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
 | arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
 | a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
@@ -1097,8 +1098,9 @@ the node has the floating rules, separate from the integer ones
 
   The read of `l` takes part in the conflict check with the right
   operand's footprint, and the store in the write check with both
-  operands', exactly as for integers (*Unsequenced accesses*;
-  `fcompound_read_conflict_ub`, `fcompound_clash_ub`).
+  operands', exactly as for integers (*Unsequenced accesses*:
+  `CompoundNoConflict`; `fcompound_read_conflict_ub`, `fcompound_clash_ub`,
+  and `fcompound_after_call_ok` for `d += f(d = 0.0)`).
 * **`++`/`--`** (`Red.fincDec`): on a floating `l`, `ct` is `l`'s own
   type (the usual arithmetic conversions of a floating type and `int`,
   6.3.1.8p1), so there is no conversion: the value read, plus or minus
@@ -1211,8 +1213,11 @@ operand is skipped, so `x = (x++ && 1)` is defined,
 `and_short_circuit_settles`), and a call's designator and arguments
 (6.5.2.2p10: the sequence point before the call; settled when the call's
 value fills its `hole`, `Step.retInternal`, `Step.extRet`), and likewise
-the operands of a byte swap, a bit count or an overflow-checking builtin
-when it returns (`Red.builtin`, `Red.overflow`, *Builtins*).
+the operands of a byte swap, a bit count, an overflow-checking builtin or
+`__builtin_memcpy` when it returns (`Red.builtin`, `Red.overflow`,
+`Red.memcpy`, `Red.memcpyZero`, *Builtins*). Those settled by a call are
+marked so (`byCall`, `Footprint.settleCall`), which only the read of a
+compound assignment looks at (below).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -1233,7 +1238,29 @@ the right operand's side effects, so it is added to the left operand's
 footprint for the conflict check (`Red.compound`, `Red.ptrCompound`,
 `Red.fcompound`):
 `x += (x = 3, 4)` is undefined (the comma orders the write only within
-the right operand; `compound_read_conflict_ub`). The footprints of a callee are not included: they are
+the right operand; `compound_read_conflict_ub`). The exception is an
+access settled by a call: a touch records whether a call's return
+settled it (`Touch.byCall`, set by `Footprint.settleCall` in
+`Step.retInternal`, `Step.extRet`, and the builtins' rules; a later
+sequence point keeps it), and the read is not checked against such
+accesses (`CompoundNoConflict`). With respect to an indeterminately
+sequenced call a compound assignment is a single evaluation
+(6.5.16.2p3), and its store needs the value of the right operand, so
+its operation, the implicit read of the designated object and the
+store, comes after every call evaluated in the right operand, and so
+after that call's designator and arguments (6.5.2.2p10). The evaluation
+of the left operand itself (the address of `a[i]` in `a[i] += f()`) is
+not ordered by this and may come before or after the call, so its own
+accesses are checked as any operand's are. So `i += id(i++)`, `x += f(x = 4)`,
+`x += (f(x = 3), 4)` and `x += __builtin_popcount(x = 7)` are defined and
+read the new value (`incr_call_compound_ok`, `assign_call_compound_ok`,
+`comma_after_call_compound_ok`, `builtin_call_compound_ok`;
+`tests/intake/accept/compound-call.c`). The operands' own accesses are
+still checked as for any unsequenced operands: in `a[i] += f(i++)` the
+read of `i` in the left operand is unsequenced with the increment
+(`lhs_read_call_write_ub`), and a write after the call is not exempt
+(`x += (id(y = 1), x = 3, 4)`, `write_after_call_ub`); see also *Known
+imprecisions*. The footprints of a callee are not included: they are
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
@@ -1577,11 +1604,17 @@ the intake and the semantics. Strict C17 rejects it at file scope
   store read the temporary before it is assigned, so the intake refuses
   that temporary, as for a declared object (`slice.range`;
   `frontend_lit_range_temp`). A range whose value has no side effects is
-  a separate read per element. A sibling initialiser with a side effect
-  can then fall between two of those reads (`(int[3]){[0 ... 1] = i, [2]
-  = ++i}`), which GCC's single evaluation excludes. That is an extra
-  result, not undefined behaviour, and it is the same imprecision as for
-  declared objects (*Known imprecisions*).
+  a store per element, each with the same value expression, read again
+  by each (`frontend_lit_range_shared`). A sibling initialiser with a
+  side effect could then fall between two of those reads (`(int[3]){[0
+  ... 1] = i, [2] = ++i}`). GCC's single evaluation excludes that result,
+  and a later `1 / (p[0] == p[1])` would make it undefined. So a literal
+  with two stores of the same value expression has no start
+  (`SharedValue`; `lit_range_shared_stuck`): stuck, outside the domain.
+  Two equal expressions written separately differ in their source
+  positions, so only a range, or a macro expanded twice at one place,
+  is refused. Declared objects have no such refusal yet (*Known
+  imprecisions*).
 * **String steps** (6.5.2.5p6, 6.7.9p14). A character or wide array
   initialised by a string literal, `((char[4]){"ab"})[1]`, is the
   frontend's `.string` step. As `Step.initString` does for a declared
@@ -1685,6 +1718,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
     a bit-field write is outside the slice.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
+  * A literal with two stores of the same value expression, a GNU range
+    designator's (`SharedValue`; *Order*, above).
   * A literal of a structure or union type, not `const` itself, with a
     `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
     Writability is tracked per block (`localKind`), so a store to that
@@ -2132,8 +2167,11 @@ never silent (`vol_add_not_silent`).
   write C does not otherwise pin down. A postfix operator's value is the
   value read (6.5.2.4p2).
 * **The footprint** has the read and the write, as for the ordinary
-  forms, so the unsequenced-access checks are theirs (`NoConflict` with
-  the read, `WriteClash`).
+  forms, so the unsequenced-access checks are theirs: `WriteClash` for
+  every form, and for compound assignment also `CompoundNoConflict` with
+  the read, so `v += f(v = 7)` is defined, as its ordinary form is
+  (`vol_add_after_call_ok`, `vol_ptr_add_after_call_ok`; *Unsequenced
+  accesses*).
 * **The order of the read and the right operand** (a model choice). The
   read of `l` and the evaluation of `r` in `l op= r` are unsequenced
   (6.5p2; 6.5.16.2p3: it is `l = l op (r)` with `l` evaluated once), so
@@ -3415,23 +3453,27 @@ checked for compatibility (*Type compatibility*).
   entry, undefined behaviour of the evaluation included, and check its
   value.
 
-* A compound assignment whose right operand is a call that writes the
-  left operand's object in its arguments (`x += f(x = 4)`) is undefined
-  in the semantics. C17 defines it: the compound assignment is a single
-  evaluation with respect to the call (6.5.16.2p3), and its store needs
-  the call's value, so the read of `x` also comes after the call's body,
-  and so after the arguments (6.5.2.2p10). The conflict check
-  (`NoConflict [f₁ ++ [read], f₂]`) counts every touch in the right
-  operand, whether it is settled or not, and `Step.retInternal` settles
-  the argument store exactly as a comma does, so the check cannot tell
-  the two cases apart (`x += (x = 3, 4)` must stay undefined). These
-  rules share the premise: `Red.compound`, `Red.ptrCompound`,
-  `Red.fcompound`, `VolRMW.compound` and `VolRMW.ptrCompound`
-  (`VolRMW.lean` copies it); the intake accepts `i += id(i++)` for
-  integers. The fix, queued as one trusted
-  follow-up, is a call-settled marker on `Touch`, set by
-  `Step.retInternal` and by the builtins that settle, which the read's
-  check skips.
+* A compound assignment whose right operand writes the left operand's
+  object before a sequence point that precedes a call or builtin in the
+  right operand (`x += (x = 3, f())`, `x += (x = 3) && f()`,
+  `x += (x = 3) ? f() : 0`, `x += (x = 3, __builtin_popcount(15u))`) is
+  undefined in the semantics. C17 defines it: the sequence point orders
+  the write before the call (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4),
+  and the compound assignment comes after the call (6.5.16.2p3), so its
+  read sees the write. A call's return marks as its own
+  (`Footprint.settleCall`) only the accesses of its designator and
+  arguments, not those of the enclosing `seqd` prefixes on the path to
+  it, so `CompoundNoConflict` does not exempt the write, in any of the
+  rules that use it (`Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
+  `VolRMW.compound`, `VolRMW.ptrCompound`;
+  `comma_before_call_compound_ub_pinned`). The intake accepts these
+  programs, and lean-cc compiles them as GCC does (each stores 7, or 4
+  for `&&`), so this is a spurious undefined behaviour. The theorems
+  still constrain the trace up to it (the events of `f`, for one), but
+  not the compound assignment's result or anything after it. The fix, queued as its own trusted PR, is for a
+  call's or builtin's return to mark the `seqd` footprints on the path
+  to its hole too. That is sound: a compound assignment whose right
+  operand contains such a touch also contains the call.
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
   indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
@@ -3446,6 +3488,24 @@ checked for compatibility (*Type compatibility*).
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
 
+* The decay of an array designated through an ambiguous pointer does not
+  commit it (`Red.arrayDecay` checks the array with `Mem.Resolve`, which
+  takes the object after the pointer, but leaves the memory unchanged).
+  Given `int (*p)[2]` both one past one object and the start of an
+  `int[2]` after it, `*p - 1` may still pick the end of the first
+  object, although `*p` designates the second (6.5.3.2p4, 6.5.6p8). This
+  is outside the compiler's slice (pointers to arrays are not slice
+  types; the operand of a decay there is a variable or a member, which
+  `Red.member` has committed). The fix is for `Red.arrayDecay` to commit
+  an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
+  resolves it to (`Resolve.amb`: the object after it), and to leave a
+  pointer `Mem.norm` has already resolved (a candidate dead) as it is;
+  not to commit by the extent it checks, which can be 0 (an array of
+  fixed length of arrays: `arrayExtent` has no element size for an array
+  element; for an outer bound that is not fixed, it asks one byte), and
+  committing by 0 commits nothing. It needs the compiler's proof to know
+  that the operand of a decay in the slice is never an unresolved
+  ambiguous pointer.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another
@@ -3505,11 +3565,14 @@ checked for compatibility (*Type compatibility*).
   rejects any `__range.N` temporary, `slice.range`); a later slice can
   sequence the assigning store before the stores that read it. A range
   whose value has no side effects is a store per element, in the slice.
-  Each store reads the value again, so a sibling initialiser with a side
-  effect can come between two of them (`{[0 ... 1] = i, [2] = ++i}` may
-  give `{0, 1, 1}`, which GCC's single evaluation excludes). That is an
-  extra permitted result, not undefined behaviour. The same later slice can keep a
-  range's stores together.
+  Each store reads the value again, so for a declared array a sibling
+  initialiser with a side effect can come between two of them (`int
+  a[3] = {[0 ... 1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's
+  single evaluation excludes). That result can then lead to undefined
+  behaviour that the program does not have under GCC (`1 / (a[0] ==
+  a[1])`). Compound literals refuse such stores (`SharedValue`,
+  `Red.litStart`). Declarations do not yet: the same later slice is to
+  keep a range's stores together, or refuse them, for both.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -3543,7 +3606,13 @@ and against prototypes, external calls against the definition's type,
 callbacks into K&R definitions, out-of-range placements at
 pointer-to-integer conversions, the size of external incomplete arrays,
 unresolved internal-linkage references, impossible reads, contracts and
-divergence, and contracts and observable I/O. `VerifiedCC/C/SemTestsR3.lean`
+divergence, and contracts and observable I/O.
+`VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
+after a call (*Compound assignment after a call*): the read of the left
+operand comes after the calls of the right operand, internal, external
+and builtin, and after a comma that follows them, on integers and on
+pointers, while the left operand's own reads still conflict.
+`VerifiedCC/C/SemTestsR3.lean`
 covers the third review (*PR 10 review 3, C semantics*): the
 environment's state across calls, placements in the target's address
 space, unsequenced conflicts before later calls, operations before a

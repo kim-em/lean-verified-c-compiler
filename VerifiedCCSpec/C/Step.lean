@@ -733,13 +733,13 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
-        (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m₃
+        (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ l.ty.ty v m₃ av →
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false⟩])) m₃
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false⟩])) m₃
 
 variable (log : List Event)
 
@@ -1071,8 +1071,9 @@ inductive Step : State → Option Event → State → Prop
   pointer to one of them is now dangling, C11 6.2.4p2), and the value
   fills the caller's hole. The call's operands were evaluated before the
   sequence point before the call (6.5.2.2p10), so their accesses are
-  settled. -/
-  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → Plug e (.hole fp) (.val v fp.settle) e' →
+  settled, by the call (`Footprint.settleCall`: a compound assignment
+  using the value comes after the call, `CompoundNoConflict`). -/
+  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e' →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
   /-- Returning an indeterminate value, or a pointer to an object whose
   lifetime had already ended, into the units is undefined (explicit
@@ -1094,10 +1095,11 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
-  operations, as its contract allows. -/
+  operations, as its contract allows. The call's operands are settled,
+  by the call, as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
-      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settle) e' →
+      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/

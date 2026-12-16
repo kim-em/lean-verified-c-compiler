@@ -34,7 +34,9 @@ representation:
   (`frontend_lit_file_scope`, 6.5.2.5p5), and whose symbol the intake
   refuses (`names.symbol`: it has a dot);
 * a GNU range designator with side effects in a literal uses the
-  temporary the intake refuses (`frontend_lit_range_temp`);
+  temporary the intake refuses (`frontend_lit_range_temp`), and one with
+  none repeats the value expression in each store
+  (`frontend_lit_range_shared`);
 * in GNU C a literal of the declared object's own type as its
   initialiser is the braced list itself, with no literal object
   (`frontend_lit_same_type_init`);
@@ -380,6 +382,25 @@ theorem frontend_stmt_expr_jump_into : True := by
       match parse src with
       | .error ids => unless ids.contains "stmt.jump-into-stmt-expr" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: the jump into is accepted"
+  trivial
+
+/-- A GNU range designator whose value has no side effects,
+`(int[3]){[0 ... 1] = i, [2] = ++i}`, is a store per element of the
+range, each with the same value expression (here `i`, read again by
+each): the shape the semantics refuses (`SharedValue`;
+`SemTestsCompLit.lit_range_shared_stuck`), since a sibling's `++i` could
+fall between the reads, which GCC's single evaluation excludes. -/
+theorem frontend_lit_range_shared : True := by
+  run_tac do
+    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
+    | .error e => throwError m!"{e}"
+    | .ok b => match stmtLitSteps b with
+      | [steps] => match steps.toList with
+        | [.store _ e₀, .store _ e₁, .store _ e₂] =>
+          unless e₀ == e₁ && !(e₁ == e₂) do
+            throwError m!"the range's stores do not share their value: {repr e₀} / {repr e₁}"
+        | _ => throwError m!"{steps.size} steps, not three stores"
+      | ls => throwError m!"{ls.length} literals"
   trivial
 
 /-- A GNU range designator with side effects in a compound literal,

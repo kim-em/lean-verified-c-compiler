@@ -274,10 +274,10 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j))) (hn : n₀ ≤ n₃)
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr))) :
     HeadOK L a X G ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-      (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
+      (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
   refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (.some hxr) (by omega) (fun h => ?_)
   · cases hi with
-    | @ptrAdd _ _ _ _ q₁ k q' _ hp hk hpa =>
+    | @ptrAdd _ _ _ _ q₁ k q' _ _ hp hk _ hpa =>
       rw [hv] at hp; cases hp
       rw [ho] at hk; cases hk
       by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m r' m''
@@ -291,7 +291,7 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
-    | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho hpa⟩
+    | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
     | _ => simp_all
 
 /-! ### A head matches its own code -/

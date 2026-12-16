@@ -410,8 +410,8 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 @[simp] theorem iOk_init {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOk N (.init p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
-@[simp] theorem iOk_ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (sc : Nat) :
-    IOk N (.ptrAdd x p k sc) ↔ SlotsLt N p ∧ SlotsLt N k := by
+@[simp] theorem iOk_ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (sc : Nat) (w : Option Nat) :
+    IOk N (.ptrAdd x p k sc w) ↔ SlotsLt N p ∧ SlotsLt N k := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
 @[simp] theorem iOk_ptrCmp (x : Temp .cint) (o : Cmp) (p q : Expr .ptr) :
     IOk N (.ptrCmp x o p q) ↔ SlotsLt N p ∧ SlotsLt N q := by
