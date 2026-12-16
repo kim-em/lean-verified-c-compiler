@@ -334,6 +334,8 @@ import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
+import VerifiedCC.C.SemTestsSmallGaps
+import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

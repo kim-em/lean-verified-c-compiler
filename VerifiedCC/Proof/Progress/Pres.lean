@@ -447,6 +447,21 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     rw [hc.2] at hv; cases hv
   | initUB => trivial
   | initVolUB => trivial
+  | initNullptr _ _ _ hst =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
+  | @initIndet x k a stk m b lv n blk hb hlv _ hblk _ _ =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk 0 (List.replicate n .undef)) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
+  | pragmaS =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
+  | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   -- Returns.
   | retInternal _ hp =>
     obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs

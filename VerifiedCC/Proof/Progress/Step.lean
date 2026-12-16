@@ -200,7 +200,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h)⟩
+              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h) (fun _ h => by simp at h)⟩
             · cases h₁
           | zero path =>
             simp only [Typed.initStep] at h₁

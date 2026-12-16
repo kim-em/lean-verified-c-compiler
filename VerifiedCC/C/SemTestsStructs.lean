@@ -351,14 +351,17 @@ def uMem : Mem := mem1 (blk0 4 4 (.object true) .unit none false .undef)
 all four bytes of `v` to zero, the bytes of `i` that `c` does not cover
 included (C17 6.2.6.1p7 leaves them unspecified; this semantics chooses
 zero, `Step.initAgg`), so that reading `v.i` afterwards reads no
-indeterminate byte; it is the only step. -/
+indeterminate byte; it is the only step (with an initialiser: without
+one, `Step.initIndet` may also reset the bytes). -/
 theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitStep) (k : Cont) (stk : List Frame)
-    (ev : Option Event) (s' : State) (h : Step X.L E log (.stmt (.init "u" steps) k uAct stk uMem) ev s') :
+    (ev : Option Event) (s' : State) (hs : steps ≠ #[])
+    (h : Step X.L E log (.stmt (.init "u" steps) k uAct stk uMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 uTy steps.toList k) uAct stk
       (uMem.update 0 (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0 (List.replicate 4 (.int 0)))) := by
   have hlv : uAct.localVar "u" = some uLv := rfl
   cases h with
   | initS _ hl hco => rw [hlv] at hl; cases hl; cases hco
+  | initIndet => exact absurd rfl hs
   | initAgg hb hl _ hn hblk _ _ =>
     rw [hlv] at hl; cases hl
     have e : objSize X.L.target (X.L.comps uAct.unit) uLv.type.ty = some 4 := rfl

@@ -6,6 +6,7 @@ import VerifiedCCSpec.Sem.Behaviour
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env

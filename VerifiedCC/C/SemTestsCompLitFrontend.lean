@@ -410,8 +410,9 @@ theorem frontend_lit_range_shared : True := by
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
 the second. The semantics takes a literal's stores in any order
-(`Red.litPick`), as a declared object's (`Step.initStore`), so a store
-could read the temporary before it is assigned: the intake refuses the
+(`Red.litPick`; a declared object's stores that share a temporary are
+taken in list order, `Step.initStore`), so a store could read the
+temporary before it is assigned: the intake refuses the
 temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
 declarations, and the semantics refuses a literal whose store assigns it
 (`RangeTemp`, `SemTestsCompLit.lit_range_temp_stuck`), the shape checked

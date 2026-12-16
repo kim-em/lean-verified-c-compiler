@@ -230,6 +230,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
           cases hr with
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
+          | cmpNullptr => simp [C.cmpIsInt] at hck
       | _ => simp [IR.asInt] at he
     | _ => simp [IR.asInt] at he
 
@@ -261,6 +262,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
   | ptrRel hop' =>
     exfalso
     rcases hop with rfl | rfl <;> simp [cmpOf] at hop'
@@ -293,6 +295,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
 
 /-! ### Integer to pointer -/
 
@@ -337,6 +340,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
         exact hc ⟨hnc', hwc'⟩
+      | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
@@ -460,7 +464,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | localVar | globalVar | stringLit | deref | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
-  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec =>
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec
+  | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
   | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit

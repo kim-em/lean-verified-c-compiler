@@ -101,6 +101,8 @@ theorem conv_int_int {m m' : Mem} {k : ConvKind} {x : Int} {v : Val} (hk : k = .
     | intToFlt _ _ _ h => cases h
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
+    | wideToFlt _ _ _ h => cases h
+    | fltToWide _ h => cases h
 
 /-- Likewise from any integer type to `int`. -/
 theorem conv_to_int {m m' : Mem} {k₁ : IntKind} {x : Int} {v : Val}
@@ -110,6 +112,8 @@ theorem conv_to_int {m m' : Mem} {k₁ : IntKind} {x : Int} {v : Val}
   | intToFlt _ _ _ h => cases h
   | fltToInt _ h => cases h
   | fltToFlt _ h => cases h
+  | wideToFlt _ _ _ h => cases h
+  | fltToWide _ h => cases h
 
 /-- A memory whose blocks all have addresses has no more to reveal. -/
 theorem revealMore_fixed {m m₁ : Mem} (hm : ∀ b blk, m.blocks b = some blk → blk.addr.isSome)
@@ -446,6 +450,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | exprUBSome hp hub =>
     cases hub with
     | ptrToIntRange => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | nullptrAccess hn =>
+      rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [NullptrRedex, vadd, addN] at hn
     | placed _ hin _ =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · exact absurd hin.2.1 (by decide)

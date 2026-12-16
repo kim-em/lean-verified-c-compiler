@@ -2646,7 +2646,7 @@ mutations cover them).
 | `flt-toint-bool` | C/Value | Conv.fltToInt: to `_Bool` by truncation | C/SemTestsFloat `conv_toBool_not_trunc` | not measured |
 | `flt-toint-kind` | C/Value | Conv.fltToInt: the usual arithmetic conversions may convert to an integer | C/SemTestsFloat `usualArith_not_toInt` | not measured |
 | `flt-slice-tobool` | C/Value | ConvInSlice: a truncating conversion to `_Bool` is in the slice | C/SemTestsFloat `slice_toBool_not_trunc` | not measured |
-| `flt-fromint-width` | C/Value | Conv.intToFlt: a `__int128` converts through its low 64 bits | C/SemTestsFloat `int128_toFlt_none` | not measured |
+| `flt-fromint-width` | C/Value | Conv.intToFlt: a `__int128` converts through its low 64 bits | C/SemTestsFloat `int128_toFlt_not_low64` | not measured |
 | `flt-fromint-signed` | C/Float | intToFlt: an unsigned operand converts as signed | C/SemTestsFloat `fromInt` | not measured |
 | `flt-cmp-nan` | C/Float | fltCmp: `a < b` is `!(a >= b)` | C/SemTestsFloat `compare` | not measured |
 | `flt-truth-bits` | C/Float | fltTruth: the bits' truth (`-0.0` true) | C/SemTestsFloat `truth_float` | not measured |
@@ -2661,7 +2661,6 @@ mutations cover them).
 | `flt-arith-conflict` | C/Expr | Red.farith: conflicting unsequenced operands defined | C/SemTestsFloat `farith_conflict_ub` | not measured |
 | `flt-cmp-conflict` | C/Expr | Red.cmpFlt: conflicting unsequenced operands defined | C/SemTestsFloat `cmpFlt_conflict_ub` | not measured |
 | `flt-slice-rem` | C/Expr | NodeInSlice: a floating `%` is in the slice | C/SemTestsFloat `slice_no_fmod` | not measured |
-| `flt-toint-width` | C/Value | Conv.fltToInt: to `__int128` | C/SemTestsFloat `toInt128_none` | not measured |
 | `flt-decode-canon` | C/Mem | Decode.flt: a NaN read back canonical | C/SemTestsFloat `decode_nan` | not measured |
 | `flt-vol-bits` | C/Value | VolAbi.f64: the event value is not the bits | C/SemTestsFloat `vol_double_bits` | not measured |
 | `flt-isflt-double` | C/Float | noAbiTy: a `double` has no ABI value | C/SemTestsFloat `noAbiTy_cases` | not measured |
@@ -3177,3 +3176,80 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-ptralign-depth` | C/Value | ptrAlign: a pointer to an array of arrays asks no alignment | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
+
+## Small constructs, C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Small constructs*,
+each killed by a definitions-only test of
+`VerifiedCC/C/SemTestsSmallGaps.lean` (`sg-noreturn-cross` to
+`sg-pragma-fenv` after Codex round 1 on PR #176, `sg-noreturn-ext` to
+`sg-slice-null-nullptr` after round 2, `sg-nullptr-placed` and
+`sg-noreturn-ext-abi` after round 3, `sg-pragma-word` and
+`sg-intptradd-read` after round 4, `sg-slice-intptradd-fun` after round
+5, `sg-enum-names`, `sg-intptradd-funptr` and `sg-cast-ptr-same` after
+round 6 (with `sg-cast-ptr` and `sg-intptradd-noconv` retargeted and run
+again, killed), `sg-nullptr-zero-vol` after round 7 (first written as
+`True`, which other tests' proofs of the premise reject; it now weakens
+the premise and is killed), when `sg-pragma-fenv` and `sg-pragma-word` moved to `pragmaWords`;
+round 2 also moved `sg-nullptr-load-dead` and `sg-nullptr-rep`
+to the load that `Red.loadNullptr` now takes). With `Conv.fltToWide`, the
+floats slice's `flt-toint-width` (`Conv.fltToInt` admitting `__int128`)
+became equivalent (the same result on the same domain) and is removed;
+`flt-fromint-width` is now killed by `int128_toFlt_not_low64`. Run once
+each (`-j 8`): all 37 killed in their named tests (`sg-intptradd-call`
+after round 11, when `Red.intPtrAdd` took #180's `CompoundNoConflict`;
+`sg-intptradd-read` and `sg-intptradd-noconv` were retargeted to it and to six-field touches and run again, killed). `sg-noreturn-ext-abi`
+was first written as dropping the `OfAbiRet` premise, which left the
+constructor's binders unused and failed in `C/Step.lean`; it now weakens
+the premise and is killed. Round 2 also
+retargeted three earlier mutations whose hunks the enumerated types'
+relation or `Conv.fltToWide` had made stale (`c-r2-knr-proto`,
+`m4s-r1-compmatch-type`, `flt-toint-kind`); each was run once again and
+is killed in its named test. Round 4 scoped `c-contract-extret`'s hunk to
+`Step.extRet` (`Step.extRetNoreturnUB` has the same premise) and ran it
+again, and ran the floating compound assignment's `fc-slice`,
+`fc-slice-back` and `fc-slice-to` again, whose tests the wider
+`ConvInSlice` changed: all killed. `sg-range-order` and
+`sg-noreturn` were first written as dropping their premise, which other
+tests' proofs supply (`init_any_order`, `retOut_flt_no_ub`), so they
+failed elsewhere; they now weaken the premise instead and are killed.
+The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sg-enum-index` | C/Program | Linked.enumRel: enumerated types of two units compared by table index | C/SemTestsSmallGaps `enumRel_units` | not measured |
+| `sg-enum-values` | C/SmallGaps | enumMatch: the constants' values not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `sg-cast-ptr` | C/Value | Conv.castPtr: no result | C/SemTestsSmallGaps `cast_ptr_identity` | not measured |
+| `sg-cast-comp-void` | C/Value | Conv.castComp: a `void` operand casts to a structure | C/SemTestsSmallGaps `cast_comp_void_none` | not measured |
+| `sg-slice-cast` | C/Value | ConvInSlice: an identity cast outside the slice | C/SemTestsSmallGaps `cast_identity_inSlice` | not measured |
+| `sg-wide-tof-round` | C/SmallGaps | wideIntToFlt: to `float` rounds toward zero | C/SemTestsSmallGaps `wide_toFlt` | not measured |
+| `sg-flt-towide-range` | C/Value | Conv.fltToWide: `long`'s range | C/SemTestsSmallGaps `flt_toWide` | not measured |
+| `sg-nullptr-load-dead` | C/Expr | Red.loadNullptr: the object may be read without a load | C/SemTestsSmallGaps `nullptr_load_dead_ub` | not measured |
+| `sg-nullptr-redex` | C/Expr | NullptrRedex: a stuck `nullptr_t` read not undefined | C/SemTestsSmallGaps `nullptr_load_dead_ub` | not measured |
+| `sg-nullptr-assign` | C/Expr | Red.assignNullptr: only the constant stored | C/SemTestsSmallGaps `nullptr_assign` | not measured |
+| `sg-nullptr-cmp` | C/Expr | Red.cmpNullptr: `nullptr == nullptr` is 0 | C/SemTestsSmallGaps `nullptr_cmp` | not measured |
+| `sg-nullptr-init` | C/Step | Step.initNullptr: stores the integer 0 | C/SemTestsSmallGaps `nullptr_init` | not measured |
+| `sg-intptradd-noconv` | C/Expr | Red.intPtrAdd: the pointer stored unconverted | C/SemTestsSmallGaps `intPtrAdd_step` | not measured |
+| `sg-slice-intptradd` | C/Expr | NodeInSlice: `i += p` into a `_Bool` outside the slice | C/SemTestsSmallGaps `intPtrAdd_dead_ub` | not measured |
+| `sg-pragma` | C/Step | Step.pragmaS: a pragma is a `break` | C/SemTestsSmallGaps `pragma_noop` | not measured |
+| `sg-init-indet` | C/Step | Step.initIndet: zeroes the object | C/SemTestsSmallGaps `init_indet` | not measured |
+| `sg-range-order` | C/Step | Step.initStore: no range temporary recognised for the order | C/SemTestsSmallGaps `range_temp_order` | not measured |
+| `sg-range-name` | C/SmallGaps | isRangeTempVar: the frontend's `__range.N` not recognised | C/SemTestsSmallGaps `rVar_temp` | not measured |
+| `sg-noreturn` | C/Step | Linked.NoreturnFn: the function's own declarations do not count | C/SemTestsSmallGaps `noreturn_ret_ub` | not measured |
+| `sg-noreturn-cross` | C/Step | Linked.NoreturnFn: another unit's `_Noreturn` declaration does not count | C/SemTestsSmallGaps `noreturn_cross_unit` | not measured |
+| `sg-nullptr-rep` | C/Expr | Red.loadNullptr: any value read represents `nullptr` | C/SemTestsSmallGaps `nullptr_load_bad_rep_ub` | not measured |
+| `sg-nullptr-init-ub` | C/Step | Step.initNullptrUB: a missing value not undefined | C/SemTestsSmallGaps `nullptr_init_void_ub` | not measured |
+| `sg-pragma-fenv` | C/SmallGaps | pragmaNoop: `STDC FENV_ACCESS` not among the directives | C/SemTestsSmallGaps `pragma_fenv_stuck` | not measured |
+| `sg-noreturn-ext` | C/Step | Step.extRetNoreturnUB: an external `_Noreturn` function's return not undefined | C/SemTestsSmallGaps `noreturn_ext_ret_ub` | not measured |
+| `sg-slice-tobool-nullptr` | C/Value | ConvInSlice: `nullptr_t` to `_Bool` outside the slice | C/SemTestsSmallGaps `nullptr_conv` | not measured |
+| `sg-slice-null-nullptr` | C/Value | ConvInSlice: a null pointer constant to `nullptr_t` outside the slice | C/SemTestsSmallGaps `nullptr_conv` | not measured |
+| `sg-nullptr-placed` | C/Expr | RedUB.nullptrAccess: only the current placement (angelic) | C/SemTestsSmallGaps `nullptr_load_placement_ub` | not measured |
+| `sg-noreturn-ext-abi` | C/Step | Step.extRetNoreturnUB: a malformed return undefined, not the environment's violation | C/SemTestsSmallGaps `noreturn_ext_bad_ret` | not measured |
+| `sg-pragma-word` | C/SmallGaps | pragmaWords: only a space separates words (a tab hides `FENV_ACCESS`) | C/SemTestsSmallGaps `pragma_fenv_stuck` | not measured |
+| `sg-enum-names` | C/SmallGaps | enumMatch: the constants' names not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `sg-intptradd-funptr` | C/Expr | Red.intPtrAdd: a function-pointer operand with an object's provenance steps | C/SemTestsSmallGaps `intPtrAdd_funPtr_no_step` | not measured |
+| `sg-cast-ptr-same` | C/Value | Conv.castPtr: only types `tyCompat` relates (not `CType.same`) | C/SemTestsSmallGaps `cast_ptr_identity_atomic` | not measured |
+| `sg-nullptr-zero-vol` | C/Step | Step.initZeroVol: a volatile `nullptr_t` subobject's zero a volatile write | C/SemTestsSmallGaps `nullptr_zero_vol_none` | not measured |
+| `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
+| `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
+| `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |

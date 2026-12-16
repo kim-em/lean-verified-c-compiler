@@ -215,6 +215,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => some [e]
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
+  | .intPtrAddAssign a b _ _ => some [a, b]
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
@@ -829,6 +830,68 @@ format has no rule). -/
   values, for the whole execution: 6.2.4p3). -/
   | stringLit {s ty cat loc b m} : X.L.strBlock X.act.unit s = some b →
       Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0) []) m
+  -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): GNU `i += p`
+  -- and C23 `nullptr_t` objects and comparisons.
+  /-- GNU `l += p` on an integer lvalue `l` and a pointer `p`
+  (`intPtrAddAssign`; C11 6.5.16.2p1 does not allow it, GCC accepts it
+  with `-fpermissive`): `p` plus the value of `l` as the index, scaled
+  (pointer arithmetic, 6.5.6p8: undefined outside the object and one past
+  its end), converted back to the type of `l` with `fc` (`pointerToInt`,
+  6.3.2.3p6: undefined if not representable, and exposing the block,
+  as for the cast `(T)(p + l)` it stands for, where GCC keeps the low
+  bits, a choice, docs/C-SEMANTICS.md; or `toBool` for a `_Bool` `l`)
+  and stored; `p` has a pointer to an object type (GNU's arithmetic on a
+  function pointer has no rule, whatever the value's provenance, as
+  `NodeInSlice` has it). The value is the stored value;
+  `l` is read once, and that read takes part in the conflict check, as
+  for `compound` (`CompoundNoConflict`: a write in `p` that a call
+  settled comes before the read, `i += g(i = 1)`). -/
+  | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →
+      m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
+      Conv X.L.target (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →
+      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
+      Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₃
+  /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
+  6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
+  `.int 0`, as the constant has it, `NullVal`). The object is read as an
+  unsigned integer of a pointer's size and alignment (C23 7.21.2: it has
+  the representation of a null pointer, all zero bits on this target;
+  `Mem.Load`: undefined if it is dead, out of bounds or misaligned, as
+  for any access; the access is in the footprint), and its bytes must be
+  zero: by their value, so a stored null pointer's bytes and zero bytes
+  of a non-null pointer read as integers do (exposing the pointer, as an
+  integer read does), while another representation, as an uninitialised
+  object's or a nonzero byte written through a character type, makes the
+  conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). -/
+  | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
+      m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false⟩])) m'
+  /-- Simple assignment to a non-volatile `nullptr_t` object (C23
+  6.5.16.1p2): the stored representation is that of a null pointer (C23
+  7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
+  of bounds, misaligned and read-only objects are undefined, and so is a
+  store unsequenced with a side effect on the object). The value is
+  `nullptr`. -/
+  | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
+      NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false⟩])) m'
+  /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
+  `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
+  with a pointer is converted to the pointer's type, `nullToPointer`, and
+  compared by `ptrEq`. A `nullptr_t` operand converted from a null
+  pointer constant, `nullToPointer`, holds a null pointer; two of them are
+  compared by `ptrEq`, which also gives equal, so this rule asks that one
+  operand be the constant's `.int 0`.) -/
+  | cmpNullptr {o a b fe ty x y f₁ f₂ m} : (o = .eq ∨ o = .ne) → a.ty.ty = .nullptr → b.ty.ty = .nullptr →
+      NullVal x → NullVal y → (x = .int 0 ∨ y = .int 0) → NoConflict [f₁, f₂] →
+      Red X (.op (.cmp o .pointer a b fe) ty [.val x f₁, .val y f₂]) m
+        (.val (.int (if o == .eq then 1 else 0)) (f₁ ++ f₂)) m
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
@@ -861,6 +924,12 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .incDec _ _ l k ct _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (((arithIntOf k).isSome ∧
         (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
+  -- GNU `i += p` on a non-volatile integer object and a pointer to an
+  -- object (`Red.intPtrAdd`). GNU's arithmetic on a function pointer (as
+  -- if of size 1, `i += &g`) has no rule: outside the slice, stuck.
+  | .intPtrAddAssign l r _ fc, _ =>
+      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
+        (fc = .pointerToInt ∨ fc = .toBool) ∧ ∃ q, r.ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f
   | _, _ => False
 
 /-- A redex of the slice with every operand evaluated. If it has no `Red`
@@ -869,6 +938,16 @@ included: their rules are the state's. -/
 def RedInSlice (T : Target) : RExpr → Prop
   | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T n ty
   | .seqd _ _ _ k => k.done.isSome
+  | _ => False
+
+/-- An access to a non-volatile `nullptr_t` object with its operands
+evaluated (`Red.loadNullptr`, `Red.assignNullptr`): one with no step (a
+dead, out-of-bounds, misaligned or read-only object, conflicting
+operands) is undefined (`RedUB.nullptrAccess`). `NodeInSlice` does not
+cover them: `nullptr_t` has no access chunk (`accessOf`). -/
+def NullptrRedex : RExpr → Prop
+  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = false ∧ e.ty.ty = .nullptr
+  | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = false ∧ l.ty.ty = .nullptr
   | _ => False
 
 /-- A redex that has a step, and is nevertheless undefined in some
@@ -915,6 +994,12 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
       RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
+  /-- An access to a `nullptr_t` object with no step (`NullptrRedex`),
+  also once more addresses are revealed (`Mem.RevealMore`, as for
+  `placed`: a read of a pointer's byte copied into the object may be zero
+  in one placement and not in another, and the placement is not
+  angelic). -/
+  | nullptrAccess {r m m₁} : NullptrRedex r → Mem.RevealMore m m₁ → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
