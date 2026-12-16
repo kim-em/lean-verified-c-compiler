@@ -29,6 +29,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Subobject.lean` | the subobject at an initialiser's path, volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
@@ -37,8 +38,8 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -92,7 +93,10 @@ and `double _Complex` (*Complex types*: `+ - * /`, unary `-`, `==` and
 also with a floating computation type: *Floating compound assignment and
 `++`/`--`*), `member` (of an lvalue),
 `stringLit` (*String literals*), `intPtrAddAssign` (GNU `i += p`), the
-`nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external).
+`nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external);
+also `compoundLit` and `stmtExpr`, with the refusals of *Compound
+literals and statement expressions* (the intake still rejects both
+nodes).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, zero steps, and arrays initialised from a string
 literal), `block`, `ite`,
@@ -175,8 +179,9 @@ semantics has their rules: *Variadic functions*), volatile objects in the intake
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals in
 the intake (the semantics has their rules: *String literals*; the intake
-refuses them), compound literals,
-statement expressions, the builtins other than those of *Builtins*,
+refuses them), compound literals and
+statement expressions in the intake (the semantics has their rules: *Compound literals and statement
+expressions*), the builtins other than those of *Builtins*,
 TLS, atomics.
 
 ## Values
@@ -2126,7 +2131,9 @@ permits, or `_Bool`) to one of the bytes of a scalar reads or modifies
 the representation of that scalar, so `(x = 1) + (*(unsigned char *)&x
 = 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review). Each
 access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
-load or store of a whole complex object (`cplx_load_touch`) and `part`
+load or store of a whole complex object (`cplx_load_touch`; also a
+compound literal's initialisation of a complex subobject, `Red.litStore`,
+`lit_cplx_store_whole`) and `part`
 for an access through `__real__` or `__imag__` (`cplx_part_touch`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
 is `plain`. A `whole` access and a `part` access at one of its parts'
@@ -2376,6 +2383,372 @@ integers.
   A scalar's initialiser is one store of a value computed first, so it
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
+
+## Compound literals and statement expressions (`Expr.lean`, `Step.lean`)
+
+The semantics gives rules to compound literals (C17 6.5.2.5) and to GNU
+statement expressions (GCC's manual, *Statement Exprs*) ahead of the
+compiler. The intake still refuses every `compoundLit` and `stmtExpr`
+node (`Slice`, `slice.expr`), so no proof uses these rules yet, and no
+program the intake accepts reaches the states they leave stuck. A
+file-scope literal has no such node: the frontend lowers it to a static
+object and an address initialiser, which the intake checks as globals
+and the existing startup semantics initialises (*Storage*, below). That
+makes such a literal representable in the semantics, not accepted by the
+compiler: the static object is named `__compound_literal.N`, and
+`Frontend.Names.nameOk` rejects a symbol containing a dot, so the
+intake's `names.symbol` check refuses the unit (`frontend_lit_file_scope`).
+The exception is GNU C's same-type initialiser, `int x = (int){42};`. At
+either scope the frontend takes a literal of the declared object's own
+type as the braced list itself (its `compoundAsList?`). That leaves no
+literal object and no dotted symbol, so it is an ordinary initialiser to
+the intake and the semantics. Strict C17 rejects it at file scope
+(6.7.9p4; `frontend_lit_same_type_init`). The tests are
+`VerifiedCC/C/SemTestsCompLit.lean` (definitions only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
+
+### Compound literals (`Red.litStart` to `Red.litDone`)
+
+* **Storage** (6.5.2.5p5). At block scope the frontend makes the
+  literal's unnamed object a local `__compound_literal.N` of the
+  innermost enclosing block, and a loop body a block of its own. So the
+  object is allocated on entry to that block, like the block's other
+  objects (`AllocLocals`, 6.2.4p6), and freed on leaving it. Each
+  iteration of a loop gets a new instance of a literal in its body
+  (6.5.2.5p16; `frontend_lit_in_loop_block`): the end of the body ends
+  it, and the next entry allocates a new block (`lit_loop_new_object`),
+  where the literal then starts as on a first evaluation
+  (`lit_loop_next_object`).
+  A literal in a loop's controlling expression, or in a `for` loop's
+  increment, belongs to a block around the loop
+  (`frontend_lit_loop_header_block`), so every evaluation in one run of
+  the loop designates the same object, as after a backward `goto`. A backward `goto` that stays in the
+  block keeps the instance, so evaluating the literal again designates
+  the same object (6.5.2.5p15; `frontend_lit_goto_same_block`,
+  `lit_goto_same_object`). The example of p15 as written parses to that
+  shape (`frontend_lit_p15_example`), and `lit_p15_struct` runs its
+  literal twice. The whole program is not run, because the semantics has
+  no executable stepper. That is a known gap, to be closed by a test of
+  the full example, through its final `return`, in the pull request that
+  adds the stepper. At file
+  scope the frontend makes the literal a global with no linkage and a
+  static initialiser (`frontend_lit_file_scope`). The startup memory
+  initialises it like any other object of static storage duration
+  (`InitMem`, *The startup state*), so no rule is needed for it.
+* **Evaluation** (6.5.2.5p5: "the value of the compound literal is that
+  of an unnamed object initialized by the initializer list", with the
+  rules of 6.7.9, p6). Evaluating the literal initialises its object
+  with the frontend's steps, then designates it (`.loc`, an lvalue, p4;
+  `lit_int_runs`). An rvalue use is the lvalue conversion the
+  frontend puts around it, and `&(T){...}` is its address. The runtime
+  form is `.op (.compoundLit x pending) ty [k]`. Here `k` is
+  `.val .void fp` when no step is in progress (`fp` holds the
+  initialisation's accesses so far), or `.seqd (.compoundLit x [st]) ty
+  fp e` while the value of the store `st` is evaluated.
+* **Order.** The initialisation is made in list order (6.7.9p19), and
+  the initialisers' evaluations are indeterminately sequenced (p23).
+  The frontend's steps are not in list order: it emits them in layout
+  order, so `(struct S){.y = a, .x = b}`, with `x` declared first, is the
+  store to `x` and then the store to `y`. The steps are taken one at a
+  time, the stores in any order, as for a declared object
+  (`Step.initStore`), each value evaluated and stored before the next
+  step (`Red.litPick`, `Red.litZero`; `lit_any_order`,
+  `lit_both_picks`). So `int i = 0; ((int[2]){i++, i++})[0]` is 0 or 1,
+  as p23 allows. The effects of the steps taken are settled before the
+  next one (they are sequenced before it), so with `int i = 0, j, a[2];`,
+  `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined in either
+  order. If `i++` comes first, the conditional sees 1 and picks `&i`,
+  and `i++`'s write is already settled. If the conditional comes first,
+  it picks `&j`. The order of
+  the stores can be seen only when the literal is evaluated
+  again in its object's lifetime (a backward `goto`, 6.5.2.5p15, or a
+  loop header, above), through a pointer to the earlier instance. It can
+  be seen by an initialiser, as in `(struct S){.y = p->x, .x = n++}` with
+  `x` declared first, where p19 has `.y` read the old `x` but the layout
+  order stores the new `x` first. It can also be seen by a call in a
+  sibling operand that runs between two steps (6.5.2.2p10). On a first
+  evaluation no pointer to the unnamed object exists before
+  `Red.litDone`, so nothing can see the order. *Refused:* a literal
+  evaluated again starts only if it has a single step that covers the
+  whole object (`oneStep`: one store, one string step
+  (`lit_reeval_string_runs`: `while (((char[2]){"a"})[0] && n < 2)`), or
+  one zero step over a scalar or
+  an array of them), which is taken at once. Otherwise it is stuck, not
+  undefined (`Red.litStart`, `Red.litStartAgg`;
+  `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
+  taken as evaluated before when one of its bytes is no longer
+  indeterminate (`AllocLocals` leaves every byte indeterminate).
+  *Known imprecision* (listed under *Known imprecisions*, which the queued
+  store-order pull request resolves): copying indeterminate bytes over the whole of an
+  earlier instance (`__builtin_memcpy` from an uninitialised object)
+  makes it look fresh, so a multi-step literal evaluated again after
+  that starts, and its store order can be seen. Telling evaluations
+  apart exactly would need a per-block history of evaluations. 6.5.2.5p15's `(struct s){ j++ }` has one covering store, so it
+  runs (`lit_reeval_one_store`, `lit_goto_same_object`). The general fix
+  is the queued initialiser-store-order pull request (evaluate the
+  values, then store them in source list order), which will lift this
+  refusal. That pull request needs the list order, and the AST does not
+  keep it reliably. A store's value carries its source position
+  (`Expr.loc`), which orders stores written in one place. But a zero
+  step carries no position, a GNU range designator's stores share one
+  value, and positions from macro expansions need not follow the list.
+  So the frontend will have to record each step's place in the list. A
+  GNU range designator with side effects (`[0 ... 1] = ++i`), whose first
+  store assigns a temporary that the later ones read, could have a later
+  store read the temporary before it is assigned, so the intake refuses
+  that temporary, as for a declared object (`slice.range`;
+  `frontend_lit_range_temp`), and the semantics refuses a literal with a
+  store that assigns it (`RangeTemp`; `lit_range_temp_stuck`): stuck,
+  not undefined. A declared object's stores that share a temporary are
+  instead taken in list order (`Step.initStore`, `stepsShareTemp`;
+  *Small constructs*). A range whose value has no side effects is
+  a store per element, each with the same value expression, read again
+  by each (`frontend_lit_range_shared`). A sibling initialiser with a
+  side effect could then fall between two of those reads (`(int[3]){[0
+  ... 1] = i, [2] = ++i}`). GCC's single evaluation excludes that result,
+  and a later `1 / (p[0] == p[1])` would make it undefined. So a literal
+  with two stores of the same value expression has no start
+  (`SharedValue`; `lit_range_shared_stuck`): stuck, outside the domain.
+  Two equal expressions written separately differ in their source
+  positions, so only a range, or a macro expanded twice at one place,
+  is refused. Declared objects have no such refusal yet (*Known
+  imprecisions*).
+* **String steps** (6.5.2.5p6, 6.7.9p14). A character or wide array
+  initialised by a string literal, `((char[4]){"ab"})[1]`, is the
+  frontend's `.string` step. As `Step.initString` does for a declared
+  array, it writes the units copied and then zeros in one step
+  (`Red.litString`, `strInitBytes`), with its writes in the footprint,
+  byte by byte (`lit_string_runs`, `frontend_lit_single_steps`).
+* **Stores and zeroing.** A store converts nothing, because the frontend
+  has already converted the value. It writes the value into its
+  subobject as an initialisation (`Mem.Initialise`). A value that cannot
+  be stored (`.void`, for instance) is undefined, as `Step.initUB` is:
+  the redex is in the slice and has no step (`lit_void_store_ub`). A zero
+  step over a scalar, or an array of them, zeroes its subobject
+  (6.7.9p10, p21; `Red.litZero`, `lit_zero_step`). Its writes are
+  recorded byte by byte (`byteWrites`), so that they meet an access to
+  any scalar they cover. `lit_zero_conflicts_alias` and
+  `lit_zero_array_alias` start from the footprint after a zero step and
+  check that it conflicts with an unsequenced read of a covered member or
+  element. The second is reachable in GNU C (and C23; strict C17
+  requires a non-empty initializer list, 6.5.2.5p1, 6.7.9p1):
+  `(int[2]){}` is the single covering
+  zero step `.zero #[]`, which `oneStep` lets start again, so a backward
+  `goto` to `p = (int[2]){} + (p ? p[1] : 0)`, with `p` still pointing to
+  the first instance, starts and zeroes it with those writes
+  (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts.
+  `lit_zero_conflicts_alias`'s shape, a multi-step literal, is refused on
+  re-evaluation (*Order*). A zero step over a subobject that holds a
+  structure or union first sets all its bytes to zero. Its padding is no
+  scalar, so these writes are not in the footprint. The step is then
+  replaced by the zero steps of its parts (`Red.litZeroSplit`,
+  `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
+  a structure's members except its unnamed bit-fields (6.7.9p9) and a
+  flexible array member (no elements, 6.7.2.1p18; a literal holding one
+  is refused, below), and a union's first
+  named member (6.7.9p10). Every scalar it covers is thus
+  written in the footprint. A literal of structure or union type, or
+  an array of them, first zeroes the bytes that no step initialises
+  (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
+  union's other members, which take unspecified values (6.2.6.1p6, p7);
+  zero is the model's choice, as for `Step.initAgg`. These bytes are no
+  scalar's, so they are not in the footprint. The members are not
+  touched before their own steps (`lit_agg_zeroes`,
+  `lit_agg_keeps_members`).
+* **Sequencing with the enclosing expression.** A literal's initialisers
+  are not full expressions (6.8p4 lists the initialisers that are, and a
+  compound literal's are not among them). So their accesses, and the
+  writes of the initialisation, are in the footprint of the literal's
+  node, and that node is unsequenced with its siblings (6.5p2).
+  `(int){i++} + i` is undefined (`lit_init_conflict_ub`). The
+  initialisation's own writes are sequenced before the literal's value
+  computation (the value is that of the initialised object, p5), so they
+  are settled in that footprint: they still conflict with an unsequenced
+  sibling (`Conflict` counts settled accesses), but not with an update
+  of the literal itself, so `++(int){1}` is defined, 2
+  (`lit_incr_defined`). Among
+  themselves, the initialisers are indeterminately sequenced, not
+  unsequenced: the footprint of the steps already taken sits in the
+  `.seqd` node, which `KidsConflict` does not compare with the store in
+  progress. So `(int[2]){i++, i++}` is defined (`lit_inits_no_conflict`).
+* **`const`.** A `const` literal's block is read-only (`localKind`). Its
+  initialisation is no modification. A later store through a pointer to
+  it is undefined (6.7.3p6; `lit_const_init`). *Model choice:* 6.5.2.5p7
+  allows const literals with equal values to share storage. Here every
+  literal is a distinct object, so the addresses of two such literals
+  never compare equal. That is one of the outcomes C allows.
+* **The frontend's literals.** For `++*q`, where `q` points to a pointer
+  to a VLA, the frontend makes the literal `(T **){&*q}`
+  (`frontend_lit_vla_incr`), which these rules run (`lit_ptr_runs`).
+* **Refused (stuck, outside the domain):**
+  * A literal with a volatile part at any depth (`VolPart`, which also
+    looks into members): it has no start (`lit_volatile_member_stuck`),
+    and a volatile subobject's store is never picked
+    (`lit_volatile_stuck`). Its writes would be volatile accesses with
+    events (*Volatile accesses*), which these rules do not make. The
+    refusal is to be lifted once blocks carry a per-byte volatile mask.
+  * A store to a subobject with no access (`accessOf`: a structure
+    value, an `_Atomic` member; `lit_no_access_stuck`), or not aligned
+    for its access in every placement (a member of a packed structure
+    off its alignment; `lit_packed_stuck`): it is never picked, since
+    `Mem.Initialise` could not make it, and these are outside the
+    domain.
+  * A literal of a structure or union type with a member, at any depth,
+    that may be misplaced for its type's alignment (`MisalignedPart`: a
+    packed structure or union, or a member with its own `packed`
+    attribute). It has no start (`Red.litStartAgg`;
+    `lit_packed_union_stuck`). For `union __attribute__((packed)) U {
+    char c; int i; }`, `((union U){.c = 1}).i` is defined in GNU C, but
+    the later `int` load cannot be aligned in every placement. The
+    per-step checks below then hold for any literal that starts; they are
+    kept as a second line.
+  * A zero step or a string step to such a misaligned member
+    (`Red.litZero` and `Red.litString` require the subobject aligned for
+    its type, `objAlign`; `lit_packed_zero_stuck`, and
+    `lit_packed_wstring_stuck` for `(struct P){.y = L"a"}` with `y` an
+    `int[2]` at offset 1). For GNU C's `struct
+    __attribute__((packed)) P { char x; int y; }`, `((struct P){.x =
+    1}).y` is 0 under gcc. Here it is stuck: packed accesses are outside
+    the domain, and refusing the zero step keeps a member left out of the
+    list from turning the refusal into undefined behaviour at the later
+    load.
+  * A store or zero step into a bit-field member (`subobject` has none),
+    including the zero step of a named bit-field that `zeroParts` makes.
+    The frontend gives a step for every named member, so a literal of a
+    structure or union with a named bit-field, at any depth, is stuck
+    (`(struct S){.a = 1}`, and `(struct S){.b = 1}` for its zero step of
+    `a`; `lit_bitfield_stuck`). No accepted program reaches it: the
+    intake refuses every compound literal, this one included
+    (`tests/intake/reject/complit-bitfield.c`, `slice.expr`). A declared
+    object's bit-fields have these steps (`Step.initStoreBF`,
+    `Step.initZeroBF`, *Bit-fields*); a literal's would be `Red` rules,
+    and `bfSubobject` and `BFInit` are defined after `Red`, in
+    `Step.lean`, so they are left to a later slice. A bit-field access
+    inside a statement expression is not affected: the bit-field rules
+    are expression rules, whatever the continuation.
+  * A literal evaluated again in its object's lifetime with more than
+    one step, or with one step that does not cover it (*Order*, above).
+  * A literal of a type holding a structure with a flexible array member
+    (`FlexPart`; `lit_flex_stuck`). C17 6.7.2.1p18 lets
+    `((struct S){1}).a` form a pointer to the member although no element
+    fits, but the semantics' array decay needs room for an element, so
+    the literal is stuck rather than undefined at the decay.
+  * A literal with two stores of the same value expression, a GNU range
+    designator's (`SharedValue`; *Order*, above), or with a store that
+    assigns a range designator's temporary (`RangeTemp`;
+    `lit_range_temp_stuck`), which a later store reads.
+  * A literal of a structure or union type, not `const` itself, with a
+    `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
+    Writability is tracked per block (`localKind`), so a store to that
+    member through a cast pointer would not be undefined, as 6.7.3p6
+    makes it.
+
+### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
+
+* **Entry.** A statement expression `({ ... })` at an evaluable
+  position starts when no conflict is pending (`Step.stmtExprS`). Its
+  objects are allocated as a block's are (`AllocLocals`; objects that
+  cannot be placed are undefined, `Step.stmtExprUB`, restriction 1;
+  `stmt_expr_alloc_ub`). Its statements run in the same activation, and
+  the enclosing full expression waits in the continuation
+  `Cont.stmtExpr bs value body e c k` with a hole for the value, as it
+  waits for a call (`stmt_expr_enters`). An object of the statement
+  expression gets a new block, bound in the activation its body runs in,
+  and that block ends when the value fills the hole (`stmt_expr_local`).
+* **Sequencing.** *Model choice*, from GCC's documentation ("as with a
+  function call, the evaluation of a statement expression is not
+  interleaved with the evaluation of other parts of the containing
+  expression"): a statement expression is indeterminately sequenced with
+  the rest of the enclosing expression. Its statements and its value are
+  full expressions of their own (6.8p4), with sequence points between
+  them. None of its accesses are in the enclosing expression's
+  footprint: the value fills the hole with an empty footprint. So
+  `i++ + ({ +i; })` is defined (`stmt_expr_no_leak`), as `i++ + f()` is
+  when `f` reads `i` (6.5.2.2p10). An lvalue result is different:
+  `({ i; })` designates `i` (below), and the enclosing expression's
+  lvalue conversion reads it, in its own footprint, so `i++ + ({ i; })`
+  is undefined as `i++ + i` is.
+* **The value.** After the statements, the last expression statement
+  is evaluated (`Step.stmtExprEnd`, a full expression, with the objects
+  still alive). Then the objects end, and the value fills the hole
+  (`Step.stmtExprVal`; `stmt_expr_value`). The value stays in the
+  continuation while it is evaluated, so that a `goto` from a statement
+  expression inside it back to a label in the statements runs them and
+  then the value again (`stmt_expr_goto_back_from_value`). An lvalue result, a body
+  that is only an lvalue expression, designates its object
+  (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
+  The object is the pointer's as earlier accesses have resolved it
+  (`Mem.norm`; `stmt_expr_lvalue_resolved`).
+  *Refused:* a volatile lvalue result, `({ v; })` with `v` a `volatile
+  int`. The pinned frontend keeps it an lvalue, but GCC does not
+  (GCC 11 rejects `({ v; }) = 42`), so it is outside the domain
+  (`stmt_expr_volatile_lvalue_stuck`).
+  *Refused:* an lvalue result that designates one of the statement
+  expression's own objects, as in `({ (int){42}; })`, whose literal is
+  one of them (`frontend_stmt_expr_own_literal`). The object ends with
+  the statement expression, before the enclosing lvalue conversion could
+  read it. GCC reads the value inside, which this semantics does not
+  model, so the result is stuck, not undefined
+  (`stmt_expr_own_lvalue_stuck`).
+  The frontend gives a statement expression a value only when its last
+  statement is an expression statement. When there is none (the AST's
+  value is `none`), the semantics gives `.void` (`Step.stmtExprVoid`).
+  *Frontend limitation:* GCC also takes the value of a last expression
+  statement under a label (`({ goto L; L: 42; })` is 42). The pinned
+  frontend gives that statement expression no value and rejects a use of
+  it (`conv.incompatible`), so such programs never reach these rules.
+  The rejection does not cover every use, though. Under `sizeof` the
+  frontend folds `sizeof(({ goto L; L: 42; }))` to 1, GNU's size of
+  `void`, and leaves no `stmtExpr` node for the intake to refuse, while
+  GCC gives 4 (`frontend_stmt_expr_labelled_sizeof`). lean-cc thus
+  compiles that program to a different result. This is a frontend
+  mistyping, outside these rules, reported upstream as
+  [lean-c-frontend#155](https://github.com/kim-em/lean-c-frontend/issues/155).
+  Only a use that takes a `void` operand accepts that value: a cast to
+  `void`, an expression statement, or the left operand of a comma; or a
+  use that passes it on (`Red.valR`): the right operand of a comma,
+  whose value is the comma's (6.5.17p2: `(0, ({ ; }))` is a `void`
+  expression), and the arms of a conditional when both are `void`
+  (6.5.15p3). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
+  frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
+  `stmt_expr_void_comma` runs that comma for any statements. The VLA
+  statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
+  this branch (their semantics is the VLA pull request's, #157), so the
+  `sizeof(int[n])` example itself stays outside the modelled domain
+  here.
+* **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
+  `goto` to a label outside leave the statement expression. Its objects
+  end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,
+  `Cont.continueAt`, `keptPart`), and the enclosing expression is
+  abandoned: its accesses so far have happened, and its later operands
+  are never evaluated (`stmt_expr_goto_out`, `stmt_expr_return_frees`).
+  A `break` or `continue` in a statement expression in a loop's
+  controlling expression or `for` step belongs to the enclosing loop or
+  `switch`, not to that loop (GCC; `stmt_expr_break_outer`,
+  `stmt_expr_continue_outer`). The `cleanup` attribute and VLAs
+  allocated inside a statement expression are outside this semantics.
+* **Jumps inside.** A `goto` to a label in the statements of an
+  enclosing statement expression finds it with `Cont.seekIn` and enters
+  the path to it, as `goto` does in a function body
+  (`Step.gotoInLeave`, `Step.gotoInS`, `Step.gotoInUB`;
+  `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave`; entering a
+  nested block allocates its objects, `stmt_expr_goto_into_block`). The function
+  body's `seek` does not look into expressions, and the frontend gives
+  every label a unique name (6.8.1p3), so a label is found by one of
+  the two only (`frontend_stmt_expr_label_inside`). A backward `goto`
+  inside a statement expression over the initialisation of an object in
+  a block it stays in reruns that initialisation on the same object, as
+  in a function body (*`switch`, labels and `goto`*, issue #78:
+  `slice.goto-reinit`). A structure or union (or an array of them) is
+  zeroed first by `Step.initAgg`. A scalar or an array of scalars takes
+  `Step.initS` and keeps its old bytes until the steps write them, so an
+  initialiser that reads an element not yet written sees the earlier
+  value, not zero. So
+  when the intake accepts statement expressions, `slice.goto-reinit` must
+  cover jumps inside them (`Step.gotoInS`) too.
+* **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
+  `case` or `default` label, is refused by the frontend
+  (`stmt.jump-into-stmt-expr`; `frontend_stmt_expr_jump_into`). So no
+  rule has to enter an expression.
 
 ## Calls (`CallStep`)
 
@@ -4828,7 +5201,8 @@ Each is undefined behaviour in the semantics without a clause of the
 standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
-1. **An object that no placement can hold** (block-scope object or
+1. **An object that no placement can hold** (block-scope object,
+   compound literal or object of a statement expression, or
    parameter): "object too large to place" (the spike's rule). Kept: such
    an object has no address in any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
@@ -5208,6 +5582,16 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* A compound literal counts as evaluated before when one of its bytes
+  is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).
+  An earlier instance whose bytes are all indeterminate again looks
+  fresh. That happens when indeterminate bytes are copied over all of it
+  (`memcpy`), or when the literal itself initialised every byte from
+  indeterminate `unsigned char` values. So a multi-step literal evaluated again after that
+  starts, and the order of its stores, which may differ from 6.7.9p19's
+  list order, can be seen through a pointer to that instance (*Compound
+  literals and statement expressions*, *Order*). The queued
+  initialiser-store-order pull request is the general fix.
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
@@ -5475,6 +5859,16 @@ checked for compatibility (*Type compatibility*).
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
+* **GNU range designators whose value has no side effects**
+  (`[lo ... hi] = x`): a store per element, in the slice.
+  Each store reads the value again, so for a declared array a sibling
+  initialiser with a side effect can come between two of them (`int
+  a[3] = {[0 ... 1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's
+  single evaluation excludes). That result can then lead to undefined
+  behaviour that the program does not have under GCC (`1 / (a[0] ==
+  a[1])`). Compound literals refuse such stores (`SharedValue`,
+  `Red.litStart`). Declarations do not yet: the same later slice is to
+  keep a range's stores together, or refuse them, for both.
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -5622,6 +6016,21 @@ checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
+statement expressions (*Compound literals and statement expressions*):
+the initialisation of a literal with its stores in any order (as a
+declared object's), the refusal of a
+literal evaluated again with more than one step (and the single
+covering step it allows, as in 6.5.2.5p15), its aggregate zeroing and
+the splitting of a zero step into scalars, a new object for each
+iteration of a loop body, a `const` literal, the initialisers' conflicts with the enclosing
+expression and their absence among themselves, refused volatile
+literals, the value, lvalue and `void` results of a statement
+expression, jumps out of it and inside it, and its objects;
+`SemTestsCompLitFrontend.lean` checks the frontend's representation
+of both (the block a literal belongs to, file-scope literals, the
+frontend's own literals and statement expressions, refused jumps into
+a statement expression).
 `VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic
 functions*): the psABI layout (registers, the overflow area, `__int128`
 in two registers or rounded to 16, an argument that does not fit not

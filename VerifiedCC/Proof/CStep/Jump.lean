@@ -88,6 +88,9 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
   | .loopFor _ _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .initRest _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .endSwitch k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
+  | .stmtExpr bs v body e c k, b, h => by
+    have := base_scopes k b (by simpa [Cont.base] using h)
+    simp only [Cont.scopes, List.mem_append]; exact .inr this
   | .endBlock bs (.seq r k), b, h => by
     have := base_scopes (.seq r k) b (by simpa [Cont.base] using h)
     simp [Cont.scopes] at this ⊢; exact .inr this
@@ -109,6 +112,9 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
   | .endBlock bs (.endSwitch k), b, h => by
     have := base_scopes (.endSwitch k) b (by simpa [Cont.base] using h)
     simp [Cont.scopes] at this ⊢; exact .inr this
+  | .endBlock bs (.stmtExpr bs' v body e c k), b, h => by
+    have := base_scopes (.stmtExpr bs' v body e c k) b (by simpa [Cont.base] using h)
+    simp only [Cont.scopes, List.mem_append] at this ⊢; exact .inr this
 
 /-- The scopes a `goto` keeps are among those it starts in. -/
 theorem goto_kept {a : Act} {k : Cont} {fs : List PathFrame} {k₁ : Cont} {rest : List PathFrame}
@@ -118,6 +124,33 @@ theorem goto_kept {a : Act} {k : Cont} {fs : List PathFrame} {k₁ : Cont} {rest
   rcases this with h | h
   · exact h
   · exact base_scopes k b h
+
+/-- The frame of a statement expression that a `goto` inside it finds
+its label in (`Cont.seekIn`) is below the continuation: its scopes are
+among the continuation's. -/
+theorem seekIn_scopes {l : String} : ∀ {k : Cont} {fs : List PathFrame} {t : Stmt} {f : Cont},
+    k.seekIn l = some (fs, t, f) → ∀ b ∈ f.scopes, b ∈ k.scopes
+  | .stop, _, _, _, h => by simp [Cont.seekIn] at h
+  | .seq _ k, _, _, _, h | .loopWhile _ _ k, _, _, _, h | .loopDo _ _ k, _, _, _, h
+  | .loopFor _ _ _ _ k, _, _, _, h | .initRest _ _ _ k, _, _, _, h | .endSwitch k, _, _, _, h =>
+    fun b hb => by simp only [Cont.scopes]; exact seekIn_scopes (k := k) h b hb
+  | .endBlock _ k, _, _, _, h => fun b hb => List.mem_append_right _ (seekIn_scopes (k := k) h b hb)
+  | .stmtExpr bs v body e c k, _, _, _, h => by
+    simp only [Cont.seekIn] at h
+    split at h
+    · cases h; exact fun b hb => hb
+    · exact fun b hb => List.mem_append_right _ (seekIn_scopes (k := k) h b hb)
+
+/-- The scopes a `goto` inside a statement expression keeps are among
+those it starts in. -/
+theorem gotoIn_kept {a : Act} {l : String} {k : Cont} {fs : List PathFrame} {t : Stmt} {f k₁ : Cont}
+    {rest : List PathFrame} (hf : k.seekIn l = some (fs, t, f)) (h : keptPart a k.scopes fs f = (k₁, rest)) :
+    ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
+  intro b hb
+  have := keptPart_scopes a k.scopes fs f b (by rw [h]; exact hb)
+  rcases this with h | h
+  · exact h
+  · exact seekIn_scopes hf b h
 
 /-- `Enter` puts the blocks it allocates on top of the scopes it starts
 from. -/

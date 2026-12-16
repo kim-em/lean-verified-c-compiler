@@ -128,6 +128,11 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | litStartAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litString _ _ _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
@@ -237,6 +242,13 @@ theorem objPos_step (hO : ObjsPos ps)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
       ⟨hinv.acts.1, hp _ rfl⟩).2
   | switchV _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
+      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
+      ⟨hinv.acts.1, hp _ rfl⟩).2
+  | stmtExprS _ _ hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | gotoInS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen

@@ -228,6 +228,7 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | call hn => exact absurd hc hn
   | vol hn => exact absurd hc hn
   | trap hn => exact absurd hc hn
+  | stmtExprS hn => exact absurd hc hn
   | asmNext hd => cases hd
   | asmEnter hd => cases hd
   | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn

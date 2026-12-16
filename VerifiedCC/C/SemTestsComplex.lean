@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsCompLit
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -1240,9 +1241,17 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
-      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_),
+      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      cases hp with | kid hi hp =>
+        have h := List.mem_of_getElem? hi
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+        rcases h with rfl | rfl <;> cases hp),
     SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
-      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_)⟩
+      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      cases hp with | kid hi hp =>
+        have h := List.mem_of_getElem? hi
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+        rcases h with rfl | rfl <;> cases hp)⟩
   · cases hp with
     | here =>
       refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
@@ -1334,6 +1343,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> exact hv
     | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
+    | stmtExprS _ hp _ => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | _ => exact hne ⟨rfl, rfl⟩
   · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).2
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
@@ -1368,6 +1378,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> exact hv
     | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
+    | stmtExprS _ hp _ => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | _ => exact hne ⟨rfl, rfl⟩
 /-- A read of a whole `double _Complex` object records an access of the
 whole object (`TouchKind.whole`), which conflicts with an access of a part
@@ -1873,5 +1884,15 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
       (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil)), rfl⟩
+
+/-- A compound literal's store into a complex subobject is a write of a
+whole complex object (`Red.litStore`, `touchKind`), so it meets an
+unsequenced access of a part of the object (`Touch.Same`). -/
+theorem lit_cplx_store_whole :
+    ∃ m', Red (SemTestsCompLit.XL cdTy)
+      (.seqd (SemTestsCompLit.litN ⟨[.store #[] SemTestsCompLit.seven]⟩) cdTy [] (.val (.c64 three64 z64) []))
+      (SemTestsCompLit.litMem) (.val .void [⟨true, 0, 0, 16, true, false, .whole⟩]) m' :=
+  ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
 end VerifiedCC.C.SemTestsComplex

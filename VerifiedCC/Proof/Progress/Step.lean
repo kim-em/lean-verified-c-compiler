@@ -121,6 +121,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           · obtain ⟨m', hst⟩ := hst
             exact ⟨_, _, .initV hca hc.2 hst⟩
           · exact ⟨_, _, .initUB hca hst⟩
+        | stmtVal => exact hc.elim
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
       | loc p fp =>
@@ -185,6 +186,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
+      | stmtExpr => exact hk.elim
       | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩
