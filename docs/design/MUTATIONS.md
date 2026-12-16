@@ -3458,7 +3458,13 @@ sixth, and `m6-versym-array` with its seventh, which also moved
 with its ninth, which also moved `m6-versym-gap`'s replacement to the
 highest index, and `m6-lookup-abs` with its tenth, which also moved
 `m6-verdef-hash` into the non-base branch, and `m6-nobits-empty` and
-`m6-sweep-fit` with its eleventh. The
+`m6-sweep-fit` with its eleventh, and `m6-walk-cache` with its twelfth,
+which also moved `m6-lookup-sysv-bucket`, `m6-lookup-candidate`,
+`m6-lookup-bloom`, `m6-lookup-gnu-hash`, `m6-lookup-sysv` and
+`m6-self-lookup` to the walk split at its bucket (`lookupStart`,
+`lookupWalk`) and retired `m6-self-value`: the walk passes over an entry
+of `st_value` 0 (`lookupCandidate`), so `selfObjectIn`'s own test of it
+was redundant and is gone. The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
 All 48, and those four, were run once locally: 52 KILLED.
@@ -3479,22 +3485,22 @@ All 48, and those four, were run once locally: 52 KILLED.
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
 | `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
 | `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
-| `m6-lookup-sysv-bucket` | Target/Elf | lookupFinds: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv-bucket` | Target/Elf | lookupStart: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
 | `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
-| `m6-lookup-candidate` | Target/Elf | lookupFinds: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-candidate` | Target/Elf | lookupWalk: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-abs` | Target/Elf | lookupFinds: an absolute entry of value 0 (a match for glibc) is passed over | Target/ElfTests `pie_bias_relocs` | |
 | `m6-nobits-empty` | Target/Elf | dynRelocErrors: an empty @nobits section within a bias relocation's field refuses it | Target/ElfTests `pie_reader` | |
 | `m6-sweep-fit` | Target/Elf | relocsBySection: a bias relocation straddling its section's end is given to the section | Target/ElfTests `relocs_by_section` | |
+| `m6-walk-cache` | Target/Elf | selfObjects: every name is looked up in the walk of bucket 0, whatever its bucket | Target/ElfTests `pie_bias_relocs` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
 | `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-verdef-hash` | Target/Elf | lookupTableErrors: a DT_VERDEF entry may have version hash 0 | Target/ElfTests `dyn_versym_needed` | |
 | `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
-| `m6-lookup-bloom` | Target/Elf | lookupFinds: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
-| `m6-lookup-gnu-hash` | Target/Elf | lookupFinds: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
-| `m6-lookup-sysv` | Target/Elf | lookupFinds: the DT_HASH walk finds a symbol its bucket's chain does not reach | Target/ElfTests `pie_bias_relocs` | |
-| `m6-self-value` | Target/Elf | selfObjectIn: a definition with st_value 0 (which glibc skips) binds | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-bloom` | Target/Elf | lookupStart: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-gnu-hash` | Target/Elf | lookupWalk: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv` | Target/Elf | lookupWalk: the DT_HASH walk follows bucket 0's chain, which reaches a symbol its own bucket's does not | Target/ElfTests `pie_bias_relocs` | |
 | `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
 | `m6-self-global` | Target/Elf | selfObjectIn: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
 | `m6-self-abs` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |

@@ -875,6 +875,71 @@ def lookupCandidate (d : Symbol) : Bool :=
   (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
     [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
 
+/-- Where glibc's lookup of `name` walks (`lookupFinds`): the bucket of
+its hash and the hash bits a chain entry must match (`DT_GNU_HASH`; 0
+for `DT_HASH`), or `none` if the walk finds nothing: no table, no
+bucket, or a Bloom filter bit of the name clear. -/
+def lookupStart (name : String) : Option (Nat × Nat) := Id.run do
+  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+  if (f.tag 0x6ffffef5).isSome then
+    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return none
+    let h := gnuHash name
+    let nb := w s 0 4
+    let bloom := w s 8 4
+    let shift := w s 12 4
+    let chain := 16 + 8 * bloom + 4 * nb
+    if nb == 0 || bloom == 0 || chain > s.size then return none
+    let word := w s (16 + 8 * ((h / 64) % bloom)) 8
+    unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return none
+    return some (h % nb, h >>> 1)
+  else if (f.tag 4).isSome then
+    let some s := f.tagSection 4 SHT_HASH | return none
+    let h := elfHash name
+    let nb := w s 0 4
+    if nb == 0 then return none
+    return some (h % nb, 0)
+  else return none
+
+/-- glibc's walk of bucket `b` (`lookupFinds`), for every name at once:
+for each hash bits and name (`lookupStart`), the first entry of the
+chain, before its end, with those bits and that name that glibc's
+`check_match` does not skip (`lookupCandidate`). -/
+def lookupWalk (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat := Id.run do
+  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+  let note (m : Std.HashMap (Nat × String) Nat) (bits i : Nat) : Std.HashMap (Nat × String) Nat :=
+    match syms[i]? with
+    | some d => if lookupCandidate d then m.insertIfNew (bits, d.name) i else m
+    | none => m
+  let mut m : Std.HashMap (Nat × String) Nat := {}
+  if (f.tag 0x6ffffef5).isSome then
+    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return m
+    let nb := w s 0 4
+    let off := w s 4 4
+    let bloom := w s 8 4
+    let chain := 16 + 8 * bloom + 4 * nb
+    let nc := (s.size - chain) / 4
+    if nb == 0 || bloom == 0 || chain > s.size then return m
+    let mut i := w s (16 + 8 * bloom + 4 * b) 4
+    for _ in [0:nc] do
+      if i < off || off + nc ≤ i || i == 0 then return m
+      let hv := w s (chain + 4 * (i - off)) 4
+      m := note m (hv >>> 1) i
+      if hv % 2 == 1 then return m
+      i := i + 1
+    return m
+  else if (f.tag 4).isSome then
+    let some s := f.tagSection 4 SHT_HASH | return m
+    let nb := w s 0 4
+    let nc := w s 4 4
+    if nb == 0 then return m
+    let mut i := w s (8 + 4 * b) 4
+    for _ in [0:nc] do
+      if i == 0 || nc ≤ i then return m
+      m := note m 0 i
+      i := w s (8 + 4 * (nb + i)) 4
+    return m
+  else return m
+
 /-- **glibc's lookup of `name` in the executable finds dynamic symbol
 `idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
 `DT_GNU_HASH` table if there is one (glibc then ignores `DT_HASH`), else
@@ -894,43 +959,14 @@ with a nonzero hash (`lookupTableErrors`), so that glibc looks it up with
 that version and `check_match` accepts the definition (docs/TRUST.md,
 *The dynamic loader*; #169's fifth review). `syms` is the dynamic symbol
 table as an array, made once per file. Each walk takes at most as many
-steps as the chain has entries; otherwise, or with no table, `false`. -/
-def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool := Id.run do
-  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
-  let named (i : Nat) : Bool := (syms[i]?.map fun d => d.name == name && lookupCandidate d) == some true
-  if (f.tag 0x6ffffef5).isSome then
-    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return false
-    let h := gnuHash name
-    let nb := w s 0 4
-    let off := w s 4 4
-    let bloom := w s 8 4
-    let shift := w s 12 4
-    let chain := 16 + 8 * bloom + 4 * nb
-    let nc := (s.size - chain) / 4
-    if nb == 0 || bloom == 0 || chain > s.size then return false
-    let word := w s (16 + 8 * ((h / 64) % bloom)) 8
-    unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return false
-    let mut i := w s (16 + 8 * bloom + 4 * (h % nb)) 4
-    for _ in [0:nc] do
-      if i < off || off + nc ≤ i || i == 0 then return false
-      let hv := w s (chain + 4 * (i - off)) 4
-      if (hv ^^^ h) >>> 1 == 0 && named i then return i == idx
-      if hv % 2 == 1 then return false
-      i := i + 1
-    return false
-  else if (f.tag 4).isSome then
-    let some s := f.tagSection 4 SHT_HASH | return false
-    let h := elfHash name
-    let nb := w s 0 4
-    let nc := w s 4 4
-    if nb == 0 then return false
-    let mut i := w s (8 + 4 * (h % nb)) 4
-    for _ in [0:nc] do
-      if i == 0 || nc ≤ i then return false
-      if named i then return i == idx
-      i := w s (8 + 4 * (nb + i)) 4
-    return false
-  else return false
+steps as the chain has entries; otherwise, or with no table, `false`.
+The walk is split at its bucket (`lookupStart`, then `lookupWalk`), so
+that names of one bucket share one walk (`selfObjects`; #169's twelfth
+review). -/
+def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool :=
+  match f.lookupStart name with
+  | some (b, bits) => (f.lookupWalk syms b)[(bits, name)]? == some idx
+  | none => false
 
 /-- The object the executable defines that the `R_X86_64_64`
 relocation `r` names, if it names one: a global `STT_OBJECT` of the
@@ -942,28 +978,47 @@ docs/design/CODE-MODELS.md, section 2). A weak one is not: under
 `LD_DYNAMIC_WEAK` glibc passes over it for a strong definition later in
 the scope. glibc finds the definition by name: the executable's lookup
 table must lead to it (`lookupFinds`; #169's second and fourth reviews),
-and glibc skips a definition whose `st_value` is 0. -/
-def selfObjectIn (syms : Array Symbol) (r : Reloc) : Option Symbol :=
+and glibc skips a definition whose `st_value` is 0, which the walk
+passes over (`lookupCandidate`). -/
+def selfObjectIn (syms : Array Symbol) (r : Reloc) (finds : Nat → String → Bool := f.lookupFinds syms) :
+    Option Symbol :=
   if r.type != 1 then none else
   match syms[r.sym]? with
   | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT &&
-      d.value != 0 && f.lookupFinds syms r.sym d.name then some d
+      finds r.sym d.name then some d
     else none
   | none => none
 
 /-- `selfObjectIn` for every symbol an `R_X86_64_64` dynamic relocation
-names, by symbol index: each lookup walk is run once per symbol, not
-once per relocation (#169's eighth review). `selfObjectIn` depends only
-on the relocation's type and symbol, so `selfObjectAt` of this map is
-`selfObjectIn` of the dynamic symbol table. -/
+names, by symbol index, in a PIE (none in an `ET_EXEC` file, whose
+relocations are not bias relocations, `isBiasRelocIn`): each symbol is
+looked up once, not once per relocation (#169's eighth review), and
+each bucket walked once for all its names (`lookupWalk`; #169's twelfth
+review), so the walks take at most as many steps as the chains have
+entries when no two buckets share a chain. `selfObjectIn` depends only
+on the relocation's type and symbol, and `finds` here is
+`lookupFinds syms` (the same `lookupStart`, and `lookupWalk` of the same
+bucket), so `selfObjectAt` of this map is `selfObjectIn` of the dynamic
+symbol table. -/
 def selfObjects : Std.HashMap Nat Symbol := Id.run do
+  if !f.isPie then return {}
   let syms := f.dynsyms.toArray
+  let rels := (f.dynRelocs.flatMap (·.relocs)).filter (·.type == 1)
+  let mut walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := {}
+  for r in rels do
+    if let some d := syms[r.sym]? then
+      if let some (b, _) := f.lookupStart d.name then
+        unless walks.contains b do walks := walks.insert b (f.lookupWalk syms b)
+  let finds (idx : Nat) (name : String) : Bool :=
+    match f.lookupStart name with
+    | some (b, bits) => ((walks[b]?).bind (·[(bits, name)]?)) == some idx
+    | none => false
   let mut seen : Std.HashSet Nat := {}
   let mut m : Std.HashMap Nat Symbol := {}
-  for r in f.dynRelocs.flatMap (·.relocs) do
-    if r.type == 1 && !seen.contains r.sym then
+  for r in rels do
+    if !seen.contains r.sym then
       seen := seen.insert r.sym
-      if let some d := f.selfObjectIn syms r then m := m.insert r.sym d
+      if let some d := f.selfObjectIn syms r finds then m := m.insert r.sym d
   return m
 
 /-- The object the executable defines that the relocation `r` names

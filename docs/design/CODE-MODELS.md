@@ -313,7 +313,11 @@ of these hold:
   of pages, `arch_mmap_rnd`), so every segment then ends below
   `0x755555555000`, under `2 ^ 47` and the stack (`BiasOk`). A segment
   ending at `0x400000000000` passes the link-time bound of `2 ^ 47` but
-  not the run-time one, and the kernel refuses to map it;
+  not the model's run-time one, and the check refuses it. That is the
+  model's bound, not a Linux limit: with four-level paging the kernel
+  cannot map such a segment at a randomised base near `ELF_ET_DYN_BASE`
+  (it would cross the `2 ^ 47` user space), but with five-level paging
+  it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
   no symbol. Its field is 8 bytes, under the same rules as the others:
   inside one writable non-executable section, not in the loader's

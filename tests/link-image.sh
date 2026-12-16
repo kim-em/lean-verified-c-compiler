@@ -480,7 +480,7 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && pie -Wl,-z,max-page-size=0x200000 "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-2m" \
   && gcc -pie -Wl,-z,now "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-norel" \
   && pie "$out/dynMain.o" -o "$out/dynm-pie" \
-  && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie "$out/opt.o" -o "$out/optpie" \
+  && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie -Wl,--hash-style=gnu "$out/opt.o" -o "$out/optpie" \
   && pie -Wl,--hash-style=sysv "$out/opt.o" -o "$out/optpie-sysv" \
   && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
   && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
@@ -515,7 +515,7 @@ opt_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
 # randomisation off (setarch -R: a container's seccomp profile may refuse
 # the personality call), it also runs once at the fixed base.
 pie_runs() {
-  local name=$1 prog=$2 ok=$3 e1 e2 e3
+  local name=$1 prog=$2 ok=$3 e1 e2 e3 e4
   biasrun "$prog" && $ok || { fail "$name: the first run"; return; }
   e1=$(cat "$out/run.entry")
   biasrun "$prog" && $ok || { fail "$name: the second run"; return; }
@@ -531,12 +531,20 @@ pie_runs() {
      && [ "$e1" == "$e2" ]; then
     fail "$name: two random runs at one bias (AT_ENTRY $e1)"; return
   fi
+  # Two random biases are claimed only when the entries differ (#169's
+  # twelfth review).
+  local runs="at two random biases (AT_ENTRY $e1, $e2)"
+  [ "$e1" == "$e2" ] && runs="twice with randomisation off here (AT_ENTRY $e1 both times)"
   if setarch "$(uname -m)" -R true 2>/dev/null; then
-    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the run at the fixed base"; return; }
+    # Twice at the fixed base: both runs at one bias.
+    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the first run at the fixed base"; return; }
     e3=$(cat "$out/run.entry")
     case "$e3" in 0x[0-9a-f]*) ;; *) fail "$name: the run at the fixed base recorded no AT_ENTRY ('$e3')"; return ;; esac
-    pass "$name runs at two random biases (AT_ENTRY $e1, $e2) and at the fixed base ($e3)"
-  else pass "$name runs at two random biases (AT_ENTRY $e1, $e2; setarch -R is not allowed here)"; fi
+    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the second run at the fixed base"; return; }
+    e4=$(cat "$out/run.entry")
+    [ "$e3" == "$e4" ] || { fail "$name: two runs at the fixed base at different biases ($e3, $e4)"; return; }
+    pass "$name runs $runs and twice at the fixed base ($e3)"
+  else pass "$name runs $runs (setarch -R is not allowed here)"; fi
 }
 if checka "$out/adpie" 2>"$out/err"; then pass "addr-data's units as a PIE pass"
 else fail "addr-data's PIE must pass: $(head -5 "$out/err")"; fi
@@ -605,8 +613,12 @@ for v in optpie optpie-sysv; do
   optrels "$out/$v" && pass "$v's .rela.dyn has optind's R_X86_64_64 and R_X86_64_COPY" \
     || fail "$v's .rela.dyn must have optind's R_X86_64_64 and R_X86_64_COPY"
 done
-if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
-  pass "the address of a copied object (optind) in a PIE passes"
+# Linked with --hash-style=gnu (#169's twelfth review), so that the
+# reader's walk is the DT_GNU_HASH one whatever ld's default style.
+if ! LC_ALL=C readelf -d "$out/optpie" 2>&1 | grep -q '(GNU_HASH)'; then
+  fail "opt.c's --hash-style=gnu PIE must have DT_GNU_HASH"
+elif "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
+  pass "the address of a copied object (optind) in a PIE with DT_GNU_HASH passes"
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
 # The same with only DT_HASH (#169's fifth review): the reader's lookup

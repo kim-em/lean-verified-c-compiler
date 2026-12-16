@@ -1405,6 +1405,14 @@ def pieSysv3 (words : List Nat) : Elf.File :=
     dynamic := (pieG).dynamic.filterMap fun (t, v) =>
       if t == 0x6ffffef5 then none else if t == 4 then some (t, 0x400300) else some (t, v) }
 
+/-- `selfObjects`, which walks each bucket once for all its names
+(#169's twelfth review), agrees with `selfObjectIn` of each relocation
+alone, which walks for its own name (`lookupFinds`). -/
+def selvesAgree (f : Elf.File) : Bool :=
+  let syms := f.dynsyms.toArray
+  (f.dynRelocs.flatMap (·.relocs)).all fun r =>
+    (Elf.File.selfObjectAt f.selfObjects r).map (·.index) == (f.selfObjectIn syms r).map (·.index)
+
 theorem pie_bias_relocs : True := by
   run_tac expectEq (dynErr (pieG)) none
   run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
@@ -1445,6 +1453,14 @@ theorem pie_bias_relocs : True := by
   run_tac expectEq ((dynF (dynRel := rel8)).biasRelocs) []
   run_tac expectEq ((dynF (dynRel := abs64Self)).biasRelocs) []
   run_tac expectEq ((dynF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  -- One walk per bucket gives each name its first entry (#169's twelfth
+  -- review); an ET_EXEC file is not walked.
+  run_tac expectEq ([pieG, pieG (bytes := lkFind (glast := 3)), pieG (bytes := lkFind (bloomw := 0xff)),
+      pieTwin 0 1 true, pieTwin 0 1 false, pieTwin 0x400100 1 true, pieTwin 0x400100 1 false,
+      pieTwin 0x400100 1 false (gfirst := 2), pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0], pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0],
+      pieTwin 0 1 true (shndx := 0xfff1)].map selvesAgree) (List.replicate 11 true)
+  run_tac expectEq ((pieG).selfObjects.size) 1
+  run_tac expectEq ((dynF (dynRel := abs64Self)).selfObjects.size) 0
   trivial
 
 /-- The loader's demands of a PIE (docs/design/CODE-MODELS.md, section

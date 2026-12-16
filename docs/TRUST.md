@@ -1042,6 +1042,14 @@ executables*) passes the linked-image check when the reader
   - maps the shared libraries outside the executable's pages (their code
     and data are the environment's private memory, `Open.Private`, and
     their code is where its return addresses lie, `Open.EnvCode`);
+  - runs with loader profiling off: `LD_PROFILE` unset, as with it
+    glibc (2.34) relocates lazily whatever `DT_BIND_NOW` says
+    (`dl_main` asks `_dl_relocate_object` for lazy relocation), and no
+    `LD_AUDIT` module, whose binding hooks the loader may route PLT
+    calls through. These are premises on the run's environment, not
+    properties of the file: an image the reader accepts with eager
+    binding flags is still bound lazily under them (#169's twelfth
+    review). The PIE case below inherits them;
   - before transferring control to `e_entry`, applies every relocation
     (the reader refuses two whose fields overlap, so each byte is written
     at most once, in any order; PR 21's fifth review)
