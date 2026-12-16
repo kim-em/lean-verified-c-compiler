@@ -137,6 +137,20 @@ def IRNotCall : IR.Instr → Prop
   | .call .. => False
   | _ => True
 
+/-- A copy's pieces name no symbol (their memory operands are registers). -/
+theorem selPieces_syms (w : Bits) (rd rs t : Mx.VReg) : ∀ o q, MxSyms G (selPieces w rd rs t o q)
+  | _, 0 => MxSyms.nil
+  | o, q + 1 => by
+    simp only [selPieces]
+    refine MxSyms.append (a := [_]) (MxSyms.one (by simp [instrSyms, opndSyms, addrSyms]))
+      (MxSyms.append (a := [_]) (MxSyms.one (by simp [instrSyms, opndSyms, addrSyms])) (selPieces_syms w rd rs t _ q))
+
+theorem selCopy_syms (rd rs t : Mx.VReg) (n : Nat) : MxSyms G (selCopy rd rs t n) := by
+  unfold selCopy
+  split
+  · exact MxSyms.one (by simp [instrSyms, opndSyms])
+  · exact (selPieces_syms _ _ _ _ _ _).append (selPieces_syms _ _ _ _ _ _)
+
 theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) : MxSyms G (selInstr i) := by
   cases i with
   | set x e =>
@@ -190,6 +204,10 @@ theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall
   | ptrTruth x p =>
     have hp := selExpr_syms p 0 h
     exact (toReg_syms hp.1 hp.2).append (MxSyms.one (by simp [instrSyms, opndSyms]))
+  | copy d s n =>
+    have hd := selExpr_syms d 0 h.1
+    have hs := selExpr_syms s (toReg (selExpr d 0)).2.2 h.2
+    exact ((toReg_syms hd.1 hd.2).append (toReg_syms hs.1 hs.2)).append (selCopy_syms _ _ _ n)
   | call _ _ _ _ => exact hc.elim
 
 end

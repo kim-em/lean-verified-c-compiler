@@ -275,6 +275,23 @@ def ptrCmpB (op : Cmp) (p q : BitVec 64) : Bool :=
   match op with
   | .eq => p == q | .ne => p != q | .lt => p.ult q | .le => p.ule q | .gt => q.ult p | .ge => q.ule p
 
+/-- Copy `q` pieces of `k` bytes from `s + o` to `d + o` and up, in
+order; each piece is a program load and a program store. -/
+def copyPieces (R W : Nat → Bool) (d s : BitVec 64) (k : Nat) : Nat → Nat → FMem → Option FMem
+  | _, 0, m => some m
+  | o, q + 1, m => do
+      let bs ← loadBytes R m (s + BitVec.ofNat 64 o).toNat k
+      let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat bs
+      copyPieces R W d s k (o + k) q m'
+
+/-- Copy `n` bytes from `s` to `d`: eight bytes at a time while at least
+eight remain, then one at a time (the order selection's tile copies them
+in). The source's ranges never overlap, so the order does not change the
+result there (`Bridge.copyPieces_spec`). -/
+def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Option FMem := do
+  let m' ← copyPieces R W d s 8 0 (n / 8) m
+  copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'
+
 /-- One instruction other than a call, with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
 undefined. -/
@@ -328,6 +345,11 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .ptrTruth x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (boolBits (v != 0)), m)
+  | .copy d s n => do
+      let dv ← a.eval FL d
+      let sv ← a.eval FL s
+      let m' ← copyBytes R W dv sv n m
+      pure (a.temps, m')
   | .call .. => none
 
 /-! ### States and steps -/

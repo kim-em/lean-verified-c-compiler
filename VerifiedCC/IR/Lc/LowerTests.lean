@@ -74,6 +74,7 @@ def Instr.tag : Instr → String
   | .ptrToInt .. => "ptrToInt"
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
+  | .copy _ _ n => s!"copy {n}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
 
@@ -588,10 +589,13 @@ of a tree of `unsigned long` operations (`Compile.BitOps`); so is
 undefined); `__builtin_trap`, lowered to `trap`; and the overflow-checking
 builtins, lowered to `set`s of two-word `unsigned long` arithmetic (eleven
 for `__builtin_add_overflow` and `__builtin_sub_overflow`, fifteen for
-`__builtin_mul_overflow`) and the store (`Compile.Overflow`).
+`__builtin_mul_overflow`) and the store (`Compile.Overflow`); and
+`__builtin_memcpy` of a constant size from 0 to 4096 (`Slice.memcpyLen?`:
+an integer literal, possibly converted, or `sizeof`), whose value is
+discarded, lowered to one `copy`.
 `__builtin_expect`, `__builtin_constant_p` and offsetof are elaborated
-away by the frontend. The other builtins (`__builtin_memcpy`, the
-varargs and floating ones) are rejected. -/
+away by the frontend. The other builtins (the varargs and floating ones)
+are rejected. -/
 
 #guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "set conv", "ret value", "end"]
@@ -604,7 +608,45 @@ varargs and floating ones) are rejected. -/
 #guard rejections "void f(void) { __builtin_trap(); }" = []
 #guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
-#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice.expr"]
+-- `__builtin_memcpy`: a literal size (`int`, converted to `size_t`), an
+-- `unsigned long` literal and `sizeof` are accepted, each lowered to one
+-- `copy`; a size that is not a constant, or above 4096, is rejected, as is
+-- a destination that is not converted from a pointer of the slice.
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = []
+#guard bodyTags "void f(char *p, char *q) { __builtin_memcpy(p, q, 13); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "copy 13", "end"]
+#guard (bodyTags "void f(int *p, long *q) { __builtin_memcpy(p, q, 0); __builtin_memcpy(p, q, 4096UL);
+  __builtin_memcpy(q, p, sizeof *q); }" "f").filter (·.startsWith "copy") = ["copy 0", "copy 4096", "copy 8"]
+#guard rejections "void f(char *p, char *q, unsigned long n) { __builtin_memcpy(p, q, n); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4097); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4096 + 1); }" = ["slice.expr"]
+-- The pattern is on the operand as the frontend gives it: an in-range
+-- constant expression is refused too, while an enumeration constant, which
+-- the frontend gives as an integer constant, is accepted.
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1 + 1); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, _Alignof(int)); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, (unsigned)4); }" = ["slice.expr"]
+#guard (bodyTags "enum { N = 4 }; void f(char *p, char *q) { __builtin_memcpy(p, q, N); }" "f").filter
+  (·.startsWith "copy") = ["copy 4"]
+#guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
+  (·.startsWith "copy") = ["copy 5"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
+#guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- Its value (of type `void *`) is admitted only where it is discarded: as
+-- a statement, the third clause of a `for`, the operand of a cast to
+-- `void`, or the left operand of a comma. A use of it is rejected.
+#guard (bodyTags "void f(char *p, char *q, int n) { (void)__builtin_memcpy(p, q, 2);
+  (__builtin_memcpy(p, q, 3), n); for (; n; __builtin_memcpy(p, q, 4)) n--; }" "f").filter
+  (·.startsWith "copy") = ["copy 2", "copy 3", "copy 4"]
+#guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
+  ["slice.expr"]
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
+  ["slice.conv", "slice.expr"]
+-- A comma of type `void *` (its right operand is the copy) is outside the
+-- slice's types.
+#guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
+  ["slice.type", "slice.type"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",

@@ -120,6 +120,20 @@ theorem storeBytes_dom {R W : Nat → Bool} {m m' : FMem} {a : Nat} {bs : List (
   · cases h
   · exact writeBytes_dom h
 
+theorem copyPieces_dom {R W : Nat → Bool} {d s : BitVec 64} {k : Nat} :
+    ∀ (o q : Nat) {m m' : FMem}, Cfg.copyPieces R W d s k o q m = some m' → SameDom m m'
+  | _, 0, _, _, h => by simp only [Cfg.copyPieces, Option.some.injEq] at h; subst h; exact .refl _
+  | o, q + 1, _, _, h => by
+    simp only [Cfg.copyPieces, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, -, _, hst, h⟩ := h
+    exact (storeBytes_dom hst).trans (copyPieces_dom (o + k) q h)
+
+theorem copyBytes_dom {R W : Nat → Bool} {d s : BitVec 64} {n : Nat} {m m' : FMem}
+    (h : Cfg.copyBytes R W d s n m = some m') : SameDom m m' := by
+  simp only [Cfg.copyBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨_, h₁, h₂⟩ := h
+  exact (copyPieces_dom _ _ h₁).trans (copyPieces_dom _ _ h₂)
+
 theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' : FMem} {i : IR.Instr}
     {temps : FTemps} (h : fa.instr FL R W m i = some (temps, m')) : SameDom m m' := by
   cases i <;> simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -136,6 +150,9 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     · cases h
     · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact .refl _
   case call => cases h
+  case copy =>
+    obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h
+    exact copyBytes_dom hm
   all_goals
     first
     | (obtain ⟨_, _, _, _, -, rfl⟩ := h; exact .refl _)

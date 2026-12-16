@@ -544,6 +544,17 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
           emitList (Overflow.code n es wk sk (Overflow.rkOff o) ep al)
           pure (some ⟨.int .b8 false, .temp ⟨n + es.length - 1⟩⟩)
       | _, _ => fail "an overflow builtin with operands of unexpected types"
+  | .builtin .memcpy ⟨[d, s, k]⟩ _ _ => do
+    -- `__builtin_memcpy(d, s, n)` (`Red.memcpy`, `Red.memcpyZero`): the
+    -- pointers, then a `copy` of the constant size (`Slice.memcpyLen?`,
+    -- taken from the literal: the size emits no code); the value is `d`.
+    match Frontend.Slice.memcpyLen? k with
+    | none => fail "a __builtin_memcpy size that is not a constant"
+    | some v =>
+      let pd ← asTy .ptr (← needVal (← rvalue X d))
+      let ps ← asTy .ptr (← needVal (← rvalue X s))
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      pure (some ⟨.ptr, pd⟩)
   | .var _ => fail "a designator used as a value"
   | .deref .. => fail "a dereference used as a value"
   | .floatConst _ | .complexConst .. | .stringLit _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff ..
