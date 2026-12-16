@@ -631,8 +631,7 @@ C17 specifies synchronisation at several library calls:
 - earlier unlocks of a mutex synchronize with a lock (7.26.4.3p2), and
   with a **successful** `mtx_timedlock` or `mtx_trylock` (7.26.4.4p2,
   7.26.4.5p2). Their busy, timed-out and error results perform no
-  `syncAcq`, whatever their instructions do to the buffer (a failed
-  attempt can still be a locked instruction, which is a `drain`);
+  `syncAcq`;
 - each deallocation synchronizes with the next allocation of the same
   region, in a total order of the calls that allocate or deallocate it
   (7.22.3p2).
@@ -655,56 +654,34 @@ releases out is how a library's acquire that has not yet seen a release
 is modelled, as `call_once`'s fast path below.
 
 **Channels are not barriers.** Neither operation drains a store buffer
-on the target (5.2). A library operation that executes a locked
-instruction or `mfence` says so in its contract, with an explicit
-**`EnvOp.drain`** in its operation list. `drain` has no effect in the
+on the target (5.2). A library operation whose barrier the proof
+needs (a `libatomic` path, 5.2) says so in its contract, with an
+explicit **`EnvOp.drain`** in its operation list; the
+synchronisation-object calls have none (below). `drain` has no effect in the
 source, where it is not a fence: an unrelated mutex lock is not a
 release or acquire fence, and C17 gives it no edge (7.17.4p2–3). On the
 target it drains the acting thread's buffer. Using `afence seq_cst`
 instead would invent happens-before: a thread that writes a plain
 payload, locks a private mutex and relaxed-stores a flag would
 publish the payload to a thread that acquire-loads the flag, which
-C17 does not do. A litmus row keeps that payload read a race (3.7). **The barrier belongs to
-the path the call takes, not to the function's name**, so a contract
-can give one function several operation lists. glibc's (the build pinned in `docs/SOURCES.md`) mutex lock and
-unlock take a locked compare-exchange or an exchange on first
-acquisition and final release, and their lists have the barrier,
-**once the calling thread's multiple-threads flag is set**, and with **lock elision
-disabled**: on RTM-capable hardware with the tunable
-`glibc.elision.enable` set, this binary's `pthread_mutex_lock` can take
-`__lll_lock_elision` and return inside a transaction without writing
-the lock word, a path the contracts do not describe. Elision is off by
-default; the premise that it is off is recorded in `docs/TRUST.md`
-with the pinned glibc, and the hardware harness checks that the
-tunable is unset at startup. Before the first thread
-creation, an uncontended process-private default mutex is locked and
-unlocked with plain stores (`pthread_mutex_lock` at `0x8e5f8`,
-`__pthread_mutex_unlock_usercnt` at `0x90084`, on glibc's
-single-threaded flag, which the first `pthread_create` clears for
-good). **The flag the fast path tests is per thread**: the pinned
-mutex lock and unlock test `%fs:0x18` (at `0x8e5ad` and `0x90078`),
-the thread descriptor's multiple-threads field, not the global
-`__libc_single_threaded`. `pthread_create` sets the caller's field on
-success (at `0x8ba07`); a thread created after that starts with it set;
-a clone failure bypasses the store, although the global flag was
-already cleared (at `0x8ba88`). So the contract keeps one flag per
-thread, unset only for the initial thread until its first successful
-creation, and a thread's mutex lists have no `drain` while its flag is
-unset. A test makes the first creation fail and checks that a
-following uncontended lock on the initial thread still takes the
-plain-store path, and that after a successful creation it takes the
-locked one. That holds for
-`libatomic`'s internal locks too (5.2). Nothing is lost: there is no
-other thread to observe the buffer, and `spawn` drains the creator.
-Tests run a lock and an unlock before and after the first thread
-creation and check the buffer at the return. A
-recursive mutex already owned by the caller is locked again by
-incrementing its count with a plain store, and that list has no
-barrier and no acquire (the thread's own releases add nothing). `call_once` on a
-flag that is already set does not: its fast path is a plain load. Two
-threads that each make a relaxed store, call `call_once` on a completed
-flag, and then load the other's variable can both read zero on x86-TSO,
-and the model allows it. The TSO tests include this case (8).
+C17 does not do. A litmus row keeps that payload read a race (3.7). **Synchronisation-object calls carry no `drain`** (D14). On the
+target a missing barrier only adds behaviours: the buffer may drain
+at any time anyway, so a model without a drain allows everything the
+hardware does on any glibc path, with or without a locked instruction.
+A drain on a path the hardware takes without one would forbid real
+executions: `call_once` on a completed flag is a plain load, and two
+threads that each make a relaxed store, call `call_once` on a
+completed flag, and then load the other's variable can both read zero
+on x86-TSO. The source needs no barrier from these calls either: they
+give release/acquire edges through the channels, and C17 gives them
+no `seq_cst` effect (7.17.4p2–3). So the model allows that outcome,
+and the TSO tests include this case (8). The drains the proof needs
+are the `libatomic` paths' (5.2, kept path-exact), `spawn`'s and the
+thread end's. One premise stays: **lock elision is disabled** (the
+glibc tunable `glibc.elision.enable` unset, the default), since a
+transactional critical section is outside the TSO model; it is
+recorded in `docs/TRUST.md` with the pinned glibc, and the hardware
+harness checks it at startup.
 
 **Keys.** A `Key` is one of:
 - `thread t`, for a thread's start and its end;
@@ -719,92 +696,61 @@ and the model allows it. The TSO tests include this case (8).
   initialisation's releases. The same holds for a new mutex at the
   address of a dead one. A test destroys and re-initialises a mutex in
   place and checks that a lock after it orders nothing the old mutex
-  protected. **The channels are not accesses to the `mtx_t` object**,
-  so the contracts give the synchronisation objects a race-checked
-  footprint of their own: `mtx_init` and `cnd_init` write the object
-  (non-atomic writes, origin `prog`), `mtx_destroy` makes non-atomic
-  accesses on **its actual spans** (the pinned `pthread_mutex_destroy`
-  reads the kind and, on the default path, the user count, and writes
-  only the kind word at offset `0x10`; a test checks that an unordered
-  read of the untouched lock word does not race with it, while one of
-  a kind byte does), `cnd_destroy` is not non-atomic (below), and `mtx_lock`, `mtx_trylock`,
-  `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
-  are atomic accesses of the object, on the spans below, for race detection (7.26.4p1:
-  "For purposes of determining the existence of a data race, lock and
-  unlock operations behave as atomic operations"). **They change the
-  object's bytes**, which the program can inspect through `unsigned
-  char` (on the pinned glibc a read after `mtx_lock` sees the changed
-  lock word). So each such access is a **synchronisation-object
-  access**, `EnvOp.objAcc a rs ws`, atomic for race detection, with
-  **the byte spans the runtime's path actually reads (`rs`) and writes
-  (`ws`)** inside the object, not the whole object: the contract
-  records them per path from the pinned glibc's code. A read-only
-  access (`call_once` on a completed flag, which only loads it) has no
-  write span. A write span's new bytes are left to the environment, as
-  the library's representation (a lock, an unlock, an effective
-  `call_once`'s updates), and make a history like any atomic object's.
-  For example, a contending `mtx_lock` reads the mutex kind at offset
-  `0x10` and writes the lock word at offset 0, so an owner reading a
-  kind byte through `unsigned char *` does not conflict with it
-  (5.1.2.4p4), while one reading the lock word does. Tests cover both
-  cases. **An acquisition is a locked update followed by plain
-  bookkeeping**: the pinned `pthread_mutex_lock` takes the lock word
-  with `lock cmpxchg` (at `0x8e5c0`) and then writes the owner and the
-  user count with plain stores (at `0x8e5dd` and `0x8e5e0`). So its list
-  is: `drain`, the lock word's `objAcc` update, `syncAcq`, then the
-  owner and count spans' `objAcc` update through the buffer, with no
-  drain; those stores can still be buffered when the call returns, as
-  on the hardware. A test locks an uncontended mutex in a
-  multi-threaded process and checks that only the owner and count
-  spans can remain buffered at the return. **`cnd_destroy`** delegates
-  to `pthread_cond_destroy`, which updates the waiter-reference word at
-  offset `0x24` with `lock cmpxchg` and can wait for waiters that are
-  already unblocked to drop their references. Its list is a `drain`,
-  that span's `objAcc` update, and a wait until the contract's history
-  shows no reference left; its precondition is 7.26.3.2p2's (no thread
-  is still blocked on it), not that every wait call has returned. A
-  test destroys a condition variable after a broadcast while the
-  broadcasting thread still holds the mutex, and checks that it is
-  defined and race-free and that `cnd_destroy` **returns while the
-  mutex is still held**. **It implies no barrier and no ordering**: the ordering is
-  the channels', and the barrier is the path's `drain` (2.2, 5.2), so
-  `objAcc` is not an environment RMW in the TSO sense. On the target
-  it is performed through the thread's buffer, and a path with a
-  locked instruction has `drain` around it. The target's environment
-  performs the same operation with the bytes glibc writes. A completed
-  flag's read then conflicts with no read of the flag's representation,
-  and the store-buffering test with `call_once` on a completed flag
-  keeps its `0,0` outcome (8). A program's own non-atomic read of the bytes is then
-  an ordinary access, racing with an unordered lock or unlock and
-  seeing the bytes of the last one ordered before it. A test reads a
-  mutex's bytes after `mtx_lock` on one thread and checks that the
-  source allows the bytes the target shows. **The contended path writes
-  before it acquires**: glibc's `__lll_lock_wait` exchanges 2 into the
-  lock word (at `0x884d3` in the pinned build) while another thread
-  still holds the mutex. So a lock that finds the mutex held has a
-  separate `objAcc` update with a `drain`, and no `syncAcq`, before it
-  waits; the acquiring update and the `syncAcq` come after the wake-up.
-  That write is unordered with the owner's accesses before its unlock,
-  so an ordinary read of the lock word by the owner before unlocking
-  races with it; a test has a waiter reach that path while the owner
-  reads the lock word, and expects the race. So a mutex initialised by `mtx_init` and published with a
-  relaxed store races with another thread's first lock, and does not
-  with a release/acquire hand-off. A test checks both. **Once flags
-  likewise**: initialising a `once_flag` with `ONCE_FLAG_INIT` is an
-  ordinary write, and `call_once`'s accesses to the flag are atomic
-  accesses of the flag, on the spans the path touches, for race detection (C17 does not say so
-  in words, but concurrent `call_once` calls on one flag must not race,
-  7.26.2.1p2), `objAcc` accesses as for the mutexes: a read on the
-  completed path; on the effective path, **an update to "in progress"
-  before the initialiser is called** (`__pthread_once_slow` sets it
-  with a locked `cmpxchg` at `0x90419` in the pinned glibc, so with a
-  `drain` on the target), then an update at completion, which carries
-  the release. A single-threaded initialiser that reads its own flag
-  through `unsigned char` then sees the in-progress bytes on both
-  sides; a test checks that. An automatic `once_flag`
-  published with a relaxed store races with another thread's
-  `call_once` through the pointer, and with a release/acquire hand-off
-  does not; a test checks both;
+  protected. **Synchronisation objects are opaque and readable** (D14, a
+coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
+  1. **every library call on the object** (`mtx_init`, `mtx_lock`,
+     `mtx_trylock`, `mtx_timedlock`, `mtx_unlock`, `mtx_destroy`,
+     `cnd_init`, `cnd_wait`, `cnd_timedwait`, `cnd_signal`,
+     `cnd_broadcast`, `cnd_destroy`, `call_once`) makes one
+     **synchronisation-object access** `EnvOp.objAcc a n k` over the
+     object's whole size `n`, on each object it acts on, in each of its
+     steps (`cnd_wait` acts on the condition variable and the mutex, in
+     two steps, below). Its kind `k` is a read where the call
+     changes nothing (`call_once` on a completed flag), and otherwise
+     an update that writes bytes the environment chooses (the library's
+     representation). It is atomic for race detection, 7.26.4p1 ("For
+     purposes of determining the existence of a data race, lock and
+     unlock operations behave as atomic operations"), and for
+     `call_once`, whose concurrent calls on one flag must not race
+     (7.26.2.1p2). Updates make a history like any atomic object's. It
+     implies no ordering, which is the channels', and no barrier
+     (above); on the target it goes through the thread's buffer;
+  2. **a program read of the object's bytes** (through `unsigned
+     char`) is defined and returns whatever the environment last
+     wrote, an unspecified value, not undefined behaviour. A plain
+     read concurrent with a library call races, since the call
+     accesses the whole object. That is 7.1.4's reading: the library
+     accesses the object through its argument, and its representation
+     is unspecified;
+  3. **a program write to the bytes of a live object** is allowed,
+     but a later library call on it, before it is initialised again,
+     is the program's undefined behaviour (`wrong`): the call's
+     precondition is that the bytes are those the environment last
+     wrote (contracts see `Mem` through `envView`). That is 7.1.4p1 (an
+     argument with an invalid value), since C17 gives a mutex no
+     meaning other than the one `mtx_init` gives it, and not a
+     departure;
+  4. **initialisation by the program**: a `once_flag` set by
+     `ONCE_FLAG_INIT` is an ordinary write, and its first `call_once`
+     starts its generation.
+  So a mutex initialised by `mtx_init` and published with a relaxed
+  store races with another thread's first lock, and does not with a
+  release/acquire hand-off; an automatic `once_flag` published with a
+  relaxed store races with another thread's `call_once` through the
+  pointer. Tests: both publications, each relaxed and with a
+  release/acquire hand-off; a read of a mutex's bytes after `mtx_lock`
+  on one thread, which the source allows to see any bytes; an
+  unordered read of the bytes during another thread's lock, which
+  races; and a program write to a live mutex's bytes followed by
+  `mtx_lock`, which goes `wrong`. `cnd_destroy`'s precondition is
+  7.26.3.2p2's (no thread is still blocked on the condition variable),
+  not that every wait call has returned: a woken waiter's access to it
+  comes before its relock (below), so a destroy after a broadcast by a
+  thread that still holds the mutex is defined and returns; a test
+  checks that. A glibc path's own spans, contended
+  writes and bookkeeping are not modelled: the whole-object access
+  covers them, and the coordinator's ruling D14 settles findings about
+  them;
 - `byte a`, for the allocator, by address (below). Ordering across
   lifetimes is the allocator's purpose (7.22.3p2), so these keys
   survive the objects.
@@ -873,24 +819,16 @@ The contracts use them like this:
   `ts->tv_nsec` without synchronisation races with the call
   (5.1.2.4p35); a test checks that for each. A call that
   arrives **while the effective call is still running** waits, and
-  acquires the completion before it returns, as the pinned library
-  does: its contract is a **locked update of the flag first**
-  (`__pthread_once_slow`'s `cmpxchg` at `0x90419` succeeds for a waiter
-  too, writing the same in-progress value), an `objAcc` update with a
-  `drain` and no acquire, then a wait, then `syncAcq` on the flag's key,
-  including the completion's release. A scheduled test has an
-  effective initialiser read its flag's representation while a second
-  caller makes that update, and expects the race; it is separate from
-  the payload test below. **An initialiser that ends its thread** (by
-  `thrd_exit`) does not complete the flag: the pinned
-  `__pthread_once_slow` registers `clear_once_control`, which resets the
-  flag to its initial state and wakes the waiters. So the contract's
-  thread-end path for such a thread has an `objAcc` update resetting
-  the flag, with a `drain`, and no `syncRel` on the flag's key; a waiter
-  then retries from the start, and may become the effective caller,
-  with no completion acquire. A test has the first thread exit inside
-  its initialiser, joins it, and checks that a second `call_once` runs
-  the initialiser. A scheduled test has the second
+  acquires the completion before it returns: its contract is its
+  `objAcc` update, a wait, then `syncAcq` on the flag's key, including
+  the completion's release. **An initialiser that ends its thread** (by
+  `thrd_exit`) does not complete the flag: glibc resets it and wakes
+  the waiters, so that thread's end makes an `objAcc` update of the
+  flag and no `syncRel` on its key, and a waiter retries from the
+  start, possibly as the effective caller, with no completion acquire.
+  A test has the first thread exit inside its initialiser, joins it,
+  and checks that a second `call_once` runs the initialiser. A
+  scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
 - **`cnd_broadcast` wakes every waiter registered before it**
@@ -915,24 +853,12 @@ The contracts use them like this:
   blocks"). So the contract of `cnd_wait` has two steps. The first is
   one `envStep` that performs the mutex's `syncRel` (the unlock) and
   registers the thread as a waiter in the contract's history, with no
-  step of another thread between them. **After a wake-up the waiter
-  first drops its reference**: both pinned wait paths call
-  `__condvar_confirm_wakeup`, a `lock xadd` on the reference word, so
-  that step is a `drain` and an `objAcc` update of that word, on its
-  own, before any relock. Then `cnd_destroy` can complete while the
-  mutex is still held. The second, after a wake-up, is
-  the `syncAcq` on the mutex (the lock) before the return. **Both steps
-  access the mutex object**: the first is the unlock's atomic RMW of
-  the `mtx_t` (above), the second the relock's, and the timed wait's
-  timeout branch has the relock too. **A relock that finds the mutex
-  held takes the contended path** of `mtx_lock` (above): the pinned
-  `__pthread_mutex_cond_lock` exchanges 2 into the lock word (at
-  `0x8d801`) before acquiring, so the relock has the pre-acquire
-  `objAcc` update with a `drain` and no `syncAcq`, then the acquiring
-  update and the `syncAcq`, in `cnd_wait` and `cnd_timedwait` alike. A
-  test delivers a signal while the signaler still holds the mutex and
-  reads the lock word before unlocking, and expects the race with the
-  waiter's pre-acquire write. A regression has a waiter lock the
+  step of another thread between them. After a wake-up, the waiter's access to the condition
+  variable (its `objAcc` update) comes first, before any relock, so a
+  `cnd_destroy` by a thread that still holds the mutex can complete. The second, after a wake-up, is
+  the `syncAcq` on the mutex (the lock) before the return. Both steps access the mutex too
+  (the unlock's and the relock's `objAcc` updates), and the timed
+  wait's timeout branch has the relock. A regression has a waiter lock the
   mutex, publish a release flag, and enter `cnd_wait`; a second thread
   acquires the flag and reads the mutex's bytes, which races with the
   wait's unlock (it is ordered after the original lock only). A
@@ -1286,8 +1212,8 @@ its whole location:
 - `EnvOp.armw a n old new o`, for exchange, fetch-and-op and a
   successful compare-exchange;
 - `EnvOp.afence o`;
-- `EnvOp.objAcc a rs ws`, the synchronisation-object access of 2.2,
-  with its read and write spans;
+- `EnvOp.objAcc a n k`, the synchronisation-object access of 2.2, over
+  the whole object, a read or an update;
 - **copy-register forms for the `libatomic` helpers**:
   `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
   `EnvOp.armwR a n rOld rNew o`, whose labels carry the address, the
@@ -2604,22 +2530,20 @@ Steps:
     16-byte atomic. Any larger object, or one that no aligned
     16-byte word contains, takes the **lock path** for every
     operation: the helper takes a lock with a locked instruction, so
-    the operation needs an empty buffer, **once the calling thread's
-    multiple-threads flag is set** (2.2); before that the lock is
-    glibc's plain-store path, and the entry has no `drain` either. A test makes an unrelated store, calls a lock-path
-    helper before any thread creation, and checks that the store can
-    still be pending at the helper's return. **It also unlocks with one**,
+    the operation needs an empty buffer. While the process has a single
+    thread, glibc may take that lock with plain stores; the model still
+    drains, which is unobservable then, since no other thread reads
+    `mem`. **It also unlocks with one**,
     after the result copy: a failed 24-byte `__atomic_compare_exchange`
     copies the observed value into `*pe` and then calls
     `pthread_mutex_unlock`, which for the default mutex type is an
     `xchg` on the lock word in the pinned glibc (`libc.so.6` of
-    `glibc-2.34-231.amzn2023.0.8.x86_64`) once the process has more
-    than one thread; before the first thread creation it is a plain
-    store (2.2). So the lock path's list ends with a `drain` after its
-    last write when the calling thread's flag is set, and then the helper
-    never returns with its result copy buffered. Tests check the
-    thread's buffer at the helper's return before and after the first
-    thread creation.
+    `glibc-2.34-231.amzn2023.0.8.x86_64`) in a multi-threaded process.
+    So the lock path's list ends with a `drain` after its last write,
+    unconditionally (in a single-threaded process the drain is again
+    unobservable), and the helper never returns with its result copy
+    buffered. A test checks the thread's buffer at the helper's return
+    in a multi-threaded process.
     **The supported placements are decided by containment, not by
     size** (restriction 1.2.13). An object is supported when every
     operation on it takes one indivisible family of paths: (i) it lies
@@ -3535,7 +3459,9 @@ each one costs, the recommendation, and where the document argues it.
   (a) Abstract environment channels, `syncRel`/`syncAcq` on keys:
   `thread t`, one key per initialisation of a synchronisation object,
   and per-byte keys for the allocator. Machine barriers are separate
-  (`EnvOp.drain`), attached to the library paths that execute them.
+  (`EnvOp.drain`), on the `libatomic` paths that need them;
+  synchronisation-object calls are whole-object `objAcc` accesses with
+  no barrier (D14).
   The library's internal objects are not program objects (7.1.4p5).
   (b) Atomic operations of the environment on blocks it allocates for
   the purpose. That needs the library's private memory to be blocks of
@@ -3582,6 +3508,25 @@ each one costs, the recommendation, and where the document argues it.
   frontend has to own `<stdatomic.h>`'s `atomic_init` macro, which is
   the conditional second item of the frontend request in section 11.
   *Recommended: (a).* Sections 1.2 (item 12), 3.2, 4.5.
+- **D14 (resolved by coordinator ruling). How closely must the library
+  contracts follow the pinned glibc's internal paths?**
+  (a) Path-exact everywhere: every glibc path's byte spans and locked
+  instructions, from disassembly.
+  (b) Opaque synchronisation objects whose bytes the program may not
+  access at all.
+  (c) Opaque synchronisation objects, path-exact `libatomic`.
+  *Ruling: the opaque-readable variant of (c).* Each library call on a
+  live `mtx_t`, `cnd_t` or `once_flag` is one whole-object `objAcc` per
+  object and step (a read where it changes nothing, otherwise an update
+  with bytes the environment chooses), atomic for race detection; a
+  program read of the bytes is defined and unspecified (not undefined,
+  since C17 defines reading any object's bytes through `unsigned
+  char`), and races with a concurrent call; a program write is allowed,
+  and a later library call before reinitialisation is undefined
+  (7.1.4p1). Path-specific spans, contended writes and bookkeeping are
+  not modelled. The calls carry no `drain` (a barrier the hardware
+  might not execute would forbid real executions; a missing one only
+  adds target behaviours). `libatomic` stays path-exact. Section 2.2.
 
 ## 11. Cross-repository requests (drafts, not filed)
 
