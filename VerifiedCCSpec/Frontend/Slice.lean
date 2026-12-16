@@ -1250,9 +1250,9 @@ def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
 
 /-- The alignment a member of type `t` needs: its element type's,
-through arrays of arrays at any depth (`C.objAlign` sees through one
-level, and has none for `int a[1][1]`, which would leave such a member's
-alignment unchecked). -/
+through arrays of arrays at any depth, of any length (`C.objAlign` sees
+through arrays of fixed length only, and has none for a flexible array
+member, which would leave its alignment unchecked). -/
 def memberAlign (cs : Array Composite) : CType → Option Nat
   | .array (.mk t _ _) _ => memberAlign cs t
   | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t
@@ -1390,18 +1390,39 @@ def initFits (cs : Array Composite) (ty : QualType) (off : Nat) (sty : QualType)
   | some n, some N => decide (off + n ≤ N)
   | _, _ => false
 
+/-- The path `path` into an object of type `ty` meets an array of arrays
+(the object, or a subobject on the way or at its end): the semantics has
+them (`C.subobject`, `C.objSize` at any depth), the compiler does not
+yet, so the intake refuses every initialisation step that reaches one
+(a member `int m[2][3]` of a structure, say: docs/C-SEMANTICS.md, *Arrays
+of arrays*). -/
+def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
+  | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true
+  | _, [] => false
+  | .mk (.array q _) _ _, .element _ :: rest => rowsOnPath cs q rest
+  | .mk (.composite c) _ _, .member _ i :: rest => match VerifiedCC.C.memberOf cs c i with
+    | some mb => rowsOnPath cs mb.type rest
+    | none => false
+  | _, _ => false
+
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a zero
 initialisation's is an object of the slice. These are `Typed.initStep`'s
 facts of the subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. An object whose type is outside
+is refused here, never an internal error. Its path also meets no array
+of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
+over a member `int m[2][3]` would type and lower), but a restriction of
+the intake, which keeps the slice as it was before `C.subobject` had
+paths through arrays of arrays. An object whose type is outside
 the slice is refused for its type (`checkObjTy`), not for its
 initialisers. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → Result
   | .store path v =>
-    (match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    (if rowsOnPath cs ty path.toList then
+      reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
      | some (off, sty) =>
        if (QualType.slice? sty).isSome && initFits cs ty off sty ||
          (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
@@ -1409,6 +1430,8 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
     compExpr cs v
   | .zero path =>
+    if rowsOnPath cs ty path.toList then
+      reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
     | some (off, sty) => if initFits cs ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"

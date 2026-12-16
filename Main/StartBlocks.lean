@@ -30,9 +30,35 @@ open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global g
 
 /-! ### The C side -/
 
-/-- Compatible types with the same qualifiers are `const` together (C11
-6.7.3p9: an array's qualifiers are its elements'; `C.qtCompatIn` compares
-them). -/
+/-- Qualifiers equal by `==` are `const` together. -/
+theorem const_of_quals_beq {qa qb : Quals} (h : (qa == qb) = true) : qa.const = qb.const := by
+  obtain ⟨c1, v1, r1, a1⟩ := qa
+  obtain ⟨c2, v2, r2, a2⟩ := qb
+  revert h
+  cases c1 <;> cases c2 <;> simp [BEq.beq, CFrontend.Ast.instBEqQuals.beq]
+
+/-- Compatible types under qualifiers that are `const` together are
+`const` together, through arrays of arrays at any depth (C11 6.7.3p9: an
+array's qualifiers are its elements'; `C.qtCompatIn` compares them). -/
+theorem constObj_compat_ty {R : Nat → Nat → Bool} :
+    ∀ (t t' : CType) (q q' : Quals) (w w' : Option String), q.const = q'.const →
+      C.tyCompatIn R t t' = true → C.constObj (.mk t q w) = C.constObj (.mk t' q' w')
+  | .array (.mk ta qa wa) n, t', q, q', w, w', hq, hc => by
+    cases t' with
+    | array e' n' =>
+      obtain ⟨tb, qb, wb⟩ := e'
+      simp only [C.tyCompatIn, C.qtCompatIn, Bool.and_eq_true] at hc
+      simp only [C.constObj, hq,
+        constObj_compat_ty ta tb qa qb wa wb (const_of_quals_beq hc.1.1) hc.1.2]
+    | _ => simp [C.tyCompatIn] at hc
+  | .void, t', q, q', w, w', hq, hc | .int _, t', q, q', w, w', hq, hc
+  | .enum _, t', q, q', w, w', hq, hc | .float _, t', q, q', w, w', hq, hc
+  | .complex _, t', q, q', w, w', hq, hc | .pointer _, t', q, q', w, w', hq, hc
+  | .function _, t', q, q', w, w', hq, hc | .composite _, t', q, q', w, w', hq, hc
+  | .nullptr, t', q, q', w, w', hq, hc | .atomic .., t', q, q', w, w', hq, hc => by
+    cases t' <;> simp_all [C.tyCompatIn, C.constObj]
+
+/-- Compatible types with the same qualifiers are `const` together. -/
 theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.quals = b.quals)
     (hc : C.tyCompatIn R a.ty b.ty = true) :
     C.constObj a = C.constObj b := by
@@ -40,19 +66,7 @@ theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.qual
   obtain ⟨t', q', w'⟩ := b
   simp only [QualType.quals] at hq
   subst hq
-  simp only [QualType.ty] at hc
-  cases t <;> cases t' <;> simp [C.tyCompatIn] at hc <;> try rfl
-  rename_i e n e' n'
-  obtain ⟨ta, qa, wa⟩ := e
-  obtain ⟨tb, qb, wb⟩ := e'
-  simp only [C.qtCompatIn, Bool.and_eq_true] at hc
-  have hqc : qa.const = qb.const := by
-    have h := hc.1.1
-    obtain ⟨c1, v1, r1, a1⟩ := qa
-    obtain ⟨c2, v2, r2, a2⟩ := qb
-    revert h
-    cases c1 <;> cases c2 <;> simp [BEq.beq, CFrontend.Ast.instBEqQuals.beq]
-  simp only [C.constObj, hqc]
+  exact constObj_compat_ty t t' q q w w' rfl hc
 
 theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.readOnly = (C.constObj g.type && (g.readOnly || g.status == .declaration)) := by
