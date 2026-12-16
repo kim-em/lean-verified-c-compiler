@@ -55,7 +55,8 @@ pinned frontend):
   its start (`allocTls_fresh`, `allocTls_twice`, `threadStart_LV`), of
   thread-local objects only (`allocTls_not_tls`), when some placement
   can hold them (`threadStart_placed`, `threadStart_no_room`) and the
-  tick is unused (`threadStart_tick_used`), unshared even for an
+  tick is unused (`threadStart_tick_used`) and no block is at the
+  allocation cursor or after (`threadStart_cursor_used`), unshared even for an
   exported object (`threadStart_exported_unshared`), holding
   the initialiser whatever the main thread's instance now holds
   (`threadStart_after_change`);
@@ -65,7 +66,8 @@ pinned frontend):
   of the units' own thread-local objects (`threadStart_foreign`),
   never a static object (`tls_exit_keeps_static`), and not for the main
   thread (`tls_exit_not_main`), whose instances outlive the return from
-  `main` (`main_return_keeps_tls`), so that an `atexit` handler reads
+  `main` (`main_return_keeps_tls`, also when the return frees an
+  automatic object, `main_return_frees_local_keeps_tls`), so that an `atexit` handler reads
   what `main` left there (`atexit_reads_main_tls`, closed); they must be alive
   (`tls_exit_needs_alive`);
 * the environment: a thread start is a contract violation
@@ -1064,6 +1066,63 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
       · cases hb
 
 
+/-- An automatic object of `main`, block 1, born at its block's entry. -/
+def locBlk : Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
+    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit }
+
+/-- `mX` with `main`'s automatic object alive. -/
+def mXL : Mem :=
+  { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some locBlk else none, next := 2, clock := 2,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **`main`'s return ends its automatic objects, not its thread's
+instances** (6.2.4p4, p5): returning from inside a block of `main` that
+holds an automatic object (block 1, `Cont.endBlock`) frees that object
+(`Mem.freeAll`), and the main thread's instance of `x` (block 0) is
+unchanged, so a read of `x` after the return, as by an `atexit` handler,
+still gives `3`. -/
+theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option AbiVal) (m : Mem)
+    (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r)) (.wait [] m)) :
+    m.blocks 0 = some xBlk ∧ (∃ blk, m.blocks 1 = some blk ∧ blk.alive = false) ∧
+      Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) m
+        (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) m := by
+  have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
+  have hm : m = mXL.free 1 locBlk := by
+    cases h with
+    | retOut _ hr hc =>
+      have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mXL t (.int 0) m₁ r' → m₁ = mXL := by
+        intro cs t m₁ r' h'
+        cases h' with
+        | void => rfl
+        | val ha => cases ha with
+          | int _ => rfl
+      simp only [Cont.scopes, List.append_nil] at hr hc
+      rw [hm₁ _ _ _ _ hr, hfree] at hc
+      cases hc with
+      | done _ => rfl
+      | step hs _ =>
+        cases hs with
+        | @mk b _ _ hreach hb hsh _ =>
+        obtain ⟨⟨blk', hb', hal⟩, -⟩ := hreach
+        by_cases h1 : b = 1
+        · subst h1
+          have : blk' = { locBlk with alive := false, died := some 2 } := by
+            simpa [Mem.free, Mem.update, mXL] using hb'.symm
+          subst this; cases hal
+        · by_cases h0 : b = 0
+          · subst h0
+            have : _ = xBlk := Option.some.inj (hb.symm.trans rfl)
+            subst this; simp [xBlk] at hsh
+          · simp [Mem.free, Mem.update, mXL, h0, h1] at hb
+  subst hm
+  have h0 : (mXL.free 1 locBlk).blocks 0 = some xBlk := rfl
+  refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
+  refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
+    (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_) (by simp [WriteClash])
+  · simp only [Mem.locOf, (hc.1 0 xBlk h0).2.2.2 16 rfl]
+  · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
+
 /-! #### `atexit`: a handler reads what `main` left in a thread-local object -/
 
 /-- `void (void)`, the type of an `atexit` handler (7.22.4.2p1). -/
@@ -1382,7 +1441,13 @@ theorem mV2_blocks (b : Nat) (blk : Block) (h : mV2.blocks b = some blk) :
 the placement of `mV`'s blocks at `16 * (b + 1)` extends to the new
 blocks 4 and 5. -/
 theorem threadStart_placed : ThreadStart LV mV mV2 1 (mV.threadStart LV).2.2 := by
-  refine .mk (by decide) (by decide) (fun b blk hb => ?_) ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩
+  refine .mk (by decide) (by decide) (fun b hb => ?_) (fun b blk hb => ?_) ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩
+  · have hb4 : 4 ≤ b := hb
+    have h0 : b ≠ 0 := fun h => by subst h; exact absurd hb4 (by decide)
+    have h1 : b ≠ 1 := fun h => by subst h; exact absurd hb4 (by decide)
+    have h2 : b ≠ 2 := fun h => by subst h; exact absurd hb4 (by decide)
+    have h3 : b ≠ 3 := fun h => by subst h; exact absurd hb4 (by decide)
+    simp [mV, h0, h1, h2, h3]
   · simp only [mV] at hb
     repeat (first | (split at hb; · cases hb; decide) | cases hb)
   · intro b blk hb
@@ -1429,8 +1494,12 @@ now; `mFull_premises`) but whose one block fills the address space. -/
 def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤ mFull.next ∧
+    (∀ b, mFull.next ≤ b → mFull.blocks b = none) ∧
     ∀ b blk, mFull.blocks b = some blk → blk.born < mFull.clock := by
-  refine ⟨by decide, by decide, fun b blk hb => ?_⟩
+  refine ⟨by decide, by decide, fun b hb => ?_, fun b blk hb => ?_⟩
+  · have hb4 : 4 ≤ b := hb
+    have h0 : b ≠ 0 := fun h => by subst h; exact absurd hb4 (by decide)
+    simp [mFull, h0]
   simp only [mFull] at hb; split at hb
   · cases hb; decide
   · cases hb
@@ -1440,7 +1509,7 @@ instance of `x`, so no thread of `LV` starts (an explicit restriction,
 as for automatic objects), though every other premise holds
 (`mFull_premises`). -/
 theorem threadStart_no_room (m' : Mem) (t : Nat) (inst : TlsMap) : ¬ ThreadStart LV mFull m' t inst := by
-  rintro ⟨-, -, -, pl, hc₁, hc₂, -⟩
+  rintro ⟨-, -, -, -, pl, hc₁, hc₂, -⟩
   have h0 : (mFull.threadStart LV).1.blocks 0 = some fullBlk :=
     (startTls_out LV LV.tlsSyms mFull).2 0 (.inl (by decide))
   have h1 : ((mFull.threadStart LV).1.blocks 4).map (fun k => (k.size, k.died)) = some (4, none) := by decide
@@ -1464,12 +1533,31 @@ after the stray allocation, a block is born at the current time, so a
 start then is not a step, and `TlsExit` at that time could not tell the
 thread's instances from the stray block. -/
 theorem threadStart_tick_used (m' : Mem) (t : Nat) (inst : TlsMap) : ¬ ThreadStart LV mVStray m' t inst := by
-  rintro ⟨-, -, hf, -⟩
+  rintro ⟨-, -, -, hf, -⟩
   have h4 : (mVStray.blocks 4).map (·.born) = some 1 := by decide
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp h4
   have := hf 4 blk hb
   have hc : mVStray.clock = 1 := by decide
   omega
+
+/-- `mV` with an object of the environment at its next block, 4, born at
+startup: a memory no allocation keeps (`InitMem.noOther`). -/
+def mVOcc : Mem :=
+  { mV with blocks := fun b => if b = 4 then some (vBlk 4 4 80 (fun _ => .undef) (.object true)) else mV.blocks b }
+
+/-- **A thread's start overwrites no block** (`ThreadStart`): in `mVOcc`
+the next block is taken, so `Mem.allocTls` would replace it with the new
+instance of `x`; the start is not a step, though the time, the startup
+bound and the birth times allow it. -/
+theorem threadStart_cursor_used (m' : Mem) (t : Nat) (inst : TlsMap) :
+    0 < mVOcc.clock ∧ LV.syms.length + LV.strs.length ≤ mVOcc.next ∧
+      (∀ b blk, mVOcc.blocks b = some blk → blk.born < mVOcc.clock) ∧
+      ¬ ThreadStart LV mVOcc m' t inst := by
+  refine ⟨by decide, by decide, fun b blk hb => ?_, ?_⟩
+  · simp only [mVOcc, mV] at hb
+    repeat (first | (split at hb; · cases hb; decide) | cases hb)
+  · rintro ⟨-, -, hn, -⟩
+    exact absurd (hn 4 (by decide)) (by simp [mVOcc])
 
 /-- **A thread's instances are never startup blocks**: from a memory
 whose next block is below `LT`'s startup blocks (here the empty memory

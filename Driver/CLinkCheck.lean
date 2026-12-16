@@ -483,9 +483,31 @@ def tlsRefOf (P : Program) : Option (String × String) :=
   P.globals.toList.findSome? fun g => g.init.bind fun i =>
     ((VerifiedCC.C.staticInitRefs i.typed).find? tls.contains).map (g.name, ·)
 
+/-- The first static initialiser of `P` whose flattened form takes the
+address of a thread-local object of `P` (`C.Linked.WF.tlsNoAddr` fails),
+as the initialised object's name and the thread-local name. -/
+def tlsAddrOf (P : Program) : Option (String × String) :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  P.globals.toList.findSome? fun g => g.init.bind fun i =>
+    i.flat.toList.findSome? fun
+      | .addr sym _ => if tls.contains sym then some (g.name, sym) else none
+      | _ => none
+
+/-- The message for a static initialiser that names or takes the address
+of a thread-local object, a link error whatever the compiler supports
+(`tlsRefOf`, `tlsAddrOf`). -/
+def tlsInitProblem (L : Linked) : Option String :=
+  match L.units.findSome? tlsRefOf, L.units.findSome? tlsAddrOf with
+  | some (g, t), _ => some s!"the initialiser of '{g}' names the thread-local object '{t}', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)"
+  | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
+  | none, none => none
+
 /-- Why units fail `wfCore`: a target, the first symbol whose
 declarations do not agree (`symOK`), or the first static initialiser
-naming a thread-local object (`noTlsRef`, `tlsRefOf`). -/
+naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
+object that only the compiler's slice refuses is reported after any
+initialiser that names it, which no compiler support would admit
+(`tlsInitProblem`). -/
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
@@ -497,12 +519,11 @@ def coreProblem (L : Linked) : Option String :=
       -- not on thread storage duration, cite that rule.
       if symOKWith true L s then
         if (L.objDecls s).all (·.2.threadLocal) then
-          s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
+          (tlsInitProblem L).getD
+            s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => match L.units.findSome? tlsRefOf with
-      | some (g, t) => some s!"the initialiser of '{g}' names the thread-local object '{t}', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)"
-      | none => some "C.Linked.WF fails"
+    | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -523,9 +544,7 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
   unfold coreProblem
   split
   · simp
-  · split
-    · simp
-    · split <;> (try split) <;> simp
+  · split <;> simp
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by

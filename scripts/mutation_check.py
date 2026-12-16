@@ -10034,6 +10034,12 @@ MUTATIONS += [
          hunks=[("  | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: ops)",
                  "  | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: .threadExit :: ops)")],
          test=(TLS_TESTS, "asm_thread_envWrong")),
+    dict(id="m4t-start-cursor",
+         what="ThreadStart: a thread may start with a block at the allocation cursor, which its instance replaces",
+         file=C_TLS,
+         hunks=[("      (∀ b, m.next ≤ b → m.blocks b = none) →",
+                 "      (∀ b, m.next ≤ b → m.blocks b = none ∨ True) →")],
+         test=(TLS_TESTS, "threadStart_cursor_used")),
 ]
 
 if __name__ == "__main__":

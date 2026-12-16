@@ -3560,6 +3560,7 @@ that its named test fails on the meaning (Codex round 14).
 | `m4t-exit-main` | C/Tls | TlsExit: a time-zero end (the main thread's) is not refused | C/SemTestsTls `tls_exit_not_main` | not measured |
 | `m4t-asm-start` | C/Asm | AsmBadOps.threadStart: a thread start in an asm block is a violation only when another follows | C/SemTestsTls `asm_thread_envWrong` | not measured |
 | `m4t-asm-exit` | C/Asm | AsmBadOps.threadExit: ending the main thread in an asm block is a violation only when another follows | C/SemTestsTls `asm_thread_envWrong` | not measured |
+| `m4t-start-cursor` | C/Tls | ThreadStart: a thread may start with a block at the allocation cursor, which its instance replaces | C/SemTestsTls `threadStart_cursor_used` | not measured |
 
 ## Milestone 4, structures and unions as values (the ABI step)
 

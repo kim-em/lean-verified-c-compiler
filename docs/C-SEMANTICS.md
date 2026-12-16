@@ -3816,7 +3816,9 @@ choice; `Tls.lean`):
   is born at `m.clock`. Every other allocation advances the clock
   (`Mem.alloc`), so this fails only after an instance allocated outside
   a thread's start (`Mem.allocTls` alone), and then the start is not a
-  step (`threadStart_tick_used`). So the units' blocks born at `t` after
+  step (`threadStart_tick_used`). It also needs no block at `m.next` or
+  after (as `InitMem.noOther` and every allocation keep), so that
+  `Mem.allocTls` overwrites none (`threadStart_cursor_used`). So the units' blocks born at `t` after
   startup are exactly that thread's instances. The new instances are unshared
   and unrevealed, also those of objects with external linkage
   (`threadStart_exported_unshared`), although foreign code on the new
@@ -3877,7 +3879,9 @@ choice; `Tls.lean`):
   thread. The main thread ends only with the process (`exit`,
   or returning from `main`, which is calling `exit`, 5.1.2.2.3), so its
   instances, like the static objects, never die: returning from `main`
-  frees only `main`'s blocks (`main_return_keeps_tls`), and they stay alive while
+  frees only `main`'s blocks (`main_return_keeps_tls`; and with an
+  automatic object of `main` alive, it dies and `x` still reads its
+  value, `main_return_frees_local_keeps_tls`), and they stay alive while
   the `atexit` handlers run (glibc never frees the main thread's static
   TLS block): a registered `void` handler called by `exit` reads what
   `main` stored (`atexit_reads_main_tls`, closed, step by step: the
@@ -3946,8 +3950,12 @@ so a set of units violating either has no semantics:
 * `tlsNoRef`: nor does the typed form of a static initialiser name a
   thread-local object anywhere (`staticInitRefs`), by the unit's own
   declaration of the name: neither an arithmetic constant expression
-  nor an address constant may designate one (6.6p7, p9; an operand of
-  `sizeof` or `_Alignof` is not evaluated, and the frontend folds it:
+  nor an address constant may designate one (6.6p7, p9; the operand of
+  a `sizeof` whose type is not a variable length array type, or of
+  `_Alignof`, is not evaluated (6.5.3.4p2), and the frontend folds it;
+  a thread-local object never has a variable length array type,
+  6.7.6.2p2, and a `sizeof` of such a type, which is evaluated, is no
+  constant expression:
   `int n = sizeof t;` links and does not make `t` a symbol,
   `frontend_sizeof_tls_links`). The walk covers arrays, structures and
   unions (`tls_nested_ref_unlinkable`, each correctly sized and refused

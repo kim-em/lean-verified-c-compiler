@@ -182,7 +182,9 @@ this holds unless an instance was allocated outside a thread's start). Not at ti
 at one): a thread started then could not end (`TlsExit` refuses time
 zero). Nor below the startup blocks (the symbols' and the string
 literals', `InitMem.next`): the instances are allocated at `m.next` and
-after, so none is a startup block, which `TlsExit` never ends.
+after, so none is a startup block, which `TlsExit` never ends. Nor over
+a block: no block is at `m.next` or after (as `InitMem.noOther` and every
+allocation keep), so `Mem.allocTls` replaces none.
 The tick `m.clock` is then the new thread's alone: the blocks born at it
 are exactly its instances, which is what `TlsExit` ends. Instances that
 no placement can hold are an explicit restriction of the supported
@@ -201,6 +203,7 @@ thread's instances of the exported objects the same way, at its start,
 as part of the environment's contract for threads. -/
 inductive ThreadStart (L : Linked) (m : Mem) : Mem → Nat → TlsMap → Prop
   | mk : 0 < m.clock → L.syms.length + L.strs.length ≤ m.next →
+      (∀ b, m.next ≤ b → m.blocks b = none) →
       (∀ b blk, m.blocks b = some blk → blk.born < m.clock) →
       (∃ pl, Mem.Consistent (m.threadStart L).1 pl) →
       ThreadStart L m (m.threadStart L).1 (m.threadStart L).2.1 (m.threadStart L).2.2

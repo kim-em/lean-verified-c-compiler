@@ -1688,6 +1688,36 @@ def tlsRefUnit (tl : Bool) : CFrontend.Ast.Program :=
         name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy,
         align := 1, init := some bInit }] }
 
+/-- As `tlsRefUnit true`, but `t` is a thread-local definition, so a
+symbol of the program that the slice refuses (`symOK`). With
+`flatOnly`, `b` is an `int *` whose flattened initialiser is a
+relocation to `t` and whose typed form is a constant naming nothing (an
+AST the frontend does not produce: `tlsNoAddr` alone fails). -/
+def tlsRefDefUnit (flatOnly : Bool) : CFrontend.Ast.Program :=
+  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
+  let ptrTy : CFrontend.Ast.QualType := .mk (.pointer intTy) {} none
+  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
+  let tG : CFrontend.Ast.GlobalVar :=
+    { (default : CFrontend.Ast.GlobalVar) with
+      name := "t", symbol := "t", linkage := .external, status := .tentative, type := intTy,
+      align := 4, threadLocal := true }
+  let pInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
+  let bInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+  let bG : CFrontend.Ast.GlobalVar :=
+    if flatOnly then
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := ptrTy, align := 8,
+        init := some pInit }
+    else
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy, align := 1,
+        init := some bInit }
+  { (default : CFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
+
 /-- **The link check refuses a typed initialiser naming a thread-local
 object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
 `t` is not a symbol of the program (no relocation, no other use), so
@@ -1699,6 +1729,13 @@ theorem typed_tls_ref_refused : True := by
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
     "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
+  -- A thread-local definition: the initialiser is reported, not the
+  -- slice's refusal of `t`, since no compiler support would link it.
+  run_tac expectEq (CLinkCheck.problem [tlsRefDefUnit false]) (some
+    "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
+  -- Only a flattened relocation to `t`: `tlsNoAddr`.
+  run_tac expectEq (CLinkCheck.problem [tlsRefDefUnit true]) (some
+    "the initialiser of 'b' takes the address of the thread-local object 't', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)")
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a

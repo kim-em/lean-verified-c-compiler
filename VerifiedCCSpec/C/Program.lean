@@ -435,8 +435,9 @@ structure Linked.WF (L : Linked) : Prop where
       L.syms[b]? = some s' → ∀ d' ∈ L.objDecls s', d'.2.threadLocal = false
   /-- Nor does the typed form of a static initialiser name a thread-local
   object anywhere: neither an arithmetic constant expression nor an
-  address constant may designate one (6.6p7, p9; an operand of `sizeof`
-  or `_Alignof` is not evaluated, and the frontend folds it), so that a
+  address constant may designate one (6.6p7, p9; the operand of a
+  `sizeof` whose type is not a variable length array type, or of
+  `_Alignof`, is not evaluated, 6.5.3.4p2, and the frontend folds it), so that a
   `_Bool b = (_Bool)&t;`, whose flattened form is an integer, does not
   link either. It is checked against the unit's own declaration of the
   name, whether or not the program otherwise uses the symbol (a name
