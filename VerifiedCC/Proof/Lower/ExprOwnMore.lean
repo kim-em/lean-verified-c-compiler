@@ -191,8 +191,9 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   rintro ⟨r', m', hr⟩
   cases hr with
   | logR _ h => rw [ht] at h; cases h
-  | valR h =>
+  | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | litStore | litStoreBF | litBFIndet => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)
@@ -213,7 +214,8 @@ theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR
       refine CUm.seqd hcu fun v fp' hv => ?_
       have hv1 : eb.eval G ρ = some v := hv.1
       rw [he] at hv1; cases hv1
-      exact CUm.red (.valR (.inl ⟨_, _, _, rfl⟩)) (valR_set hv.2)
+      obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+      exact CUm.red (.valR (.inl ⟨_, _, _, rfl⟩) hg) (valR_set hv.2)
   · rcases hcu with ⟨v, fp', hs, hv⟩ | hw
     · exact (h ⟨_, _, .set hv.1⟩).elim
     · exact hw.ctx (IsCtx.seqd _ _ _)

@@ -17,6 +17,7 @@ import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
+import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
@@ -73,12 +74,16 @@ import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
+import VerifiedCC.Backend.X64.Rules
+import VerifiedCC.Backend.X64.Rules.Code
+import VerifiedCC.Backend.X64.Rules.Baseline
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Alloc
 import VerifiedCC.IR.Live
 import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
+import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
@@ -144,6 +149,7 @@ import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
+import VerifiedCC.Backend.X64.RulesTests
 import VerifiedCC.Proof.Select.Exec
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.OkTests
@@ -169,7 +175,11 @@ import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Emit.DataLink
-import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Select.Match
+import VerifiedCC.Proof.Select.Sound
+import VerifiedCC.Proof.Select.Scratch
+import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SimInstr
@@ -335,6 +345,9 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsCompLit
+import VerifiedCC.C.SemTestsCompLitBF
+import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
 import VerifiedCC.C.SemTestsAsm
@@ -343,6 +356,7 @@ import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsSmallGapsFrontend
+import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields

@@ -857,7 +857,7 @@ theorem bf_compound_comma_call_ok (E : EnvSpec) (log : List Event) :
       (memB [24]) ∧
     Red X (bfCompE (.val (.int 4) bfWrSeq.settleCall)) (memB [24])
         (.val (.int 7) (bfWrSeq.settleCall ++ bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [24] bfB 7 [0]) := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)), .valR (.inr ⟨_, _, rfl⟩), ?_⟩
+  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   exact Red.bfCompound (bty := uintTy) (blk := blkB [24]) (v := .int 3) (a := 3) (z := 7) (z' := 7) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [24] true rfl rfl rfl rfl) rfl rfl
     ⟨by

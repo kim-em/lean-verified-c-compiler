@@ -90,10 +90,9 @@ PR named in section 10.
   function (`Mx.Func.rename σ`) and is proved as an `Mx → Mx` refinement
   on `Mx`'s semantics (section 5). Emission then places the colours with
   an injective assignment, so `Assignment.Valid` stays as it is and
-  emission's proof never reasons about liveness. The existing emission
-  theorem covers the spill-only phase (`spillAll` on colours) unchanged;
-  placing colours in registers generalises it to every
-  `Assignment.Valid` assignment (section 5.6, PR 3). This replaces COMPILER-ARCH.md's plan of weakening
+  emission's proof never reasons about liveness. The emission theorem
+  holds for every `Assignment.Valid` assignment (section 5.6, PR 3,
+  proved), so it covers `place` on colours. This replaces COMPILER-ARCH.md's plan of weakening
   `Assignment.Valid` to "distinct when simultaneously live" inside
   emission's Kraken-level proof: interference is reasoned about once, on
   `Mx`'s small register file of 64-bit values, not on Kraken states.
@@ -601,7 +600,7 @@ sees edges without arguments; it stays, unchanged, so that emission's
 proof is untouched, and can be removed later.
 
 Destruction is in the pipeline (PR 4): `Backend.x64.emit` emits
-`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`),
+`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`) placed by `place`,
 so emission's edge buffer only sees edges without arguments. Its
 totality premises are kept by destruction: `Mx.Ok`
 (`Proof.Destruct.unit_ok`), `NamesOk'` (`Proof.Destruct.namesOk'_destruct`)
@@ -684,7 +683,19 @@ totality would have to prove unreachable, which is the same proof again.
    `allocatable`, every other colour in its own spill slot: an injective
    `Assignment` using only `allocatable`, which is `Assignment.Valid`
    as it stands. Ties are broken by colour, so the output is
-   deterministic (PLAN.md, *Reproducibility*).
+   deterministic (PLAN.md, *Reproducibility*). As built (`place`,
+   `Backend/X64/Place.lean`, PR 3): the loop depth is approximated
+   without a dominator tree, as the number of back edges of the
+   depth-first walk liveness uses (`Mx.blockOrder`; an edge to a block at
+   or before its source in reverse postorder, so storage order plays no
+   part for the blocks reachable from the entry) whose span in reverse
+   postorder contains the block, capped at 6, computed in one sweep over
+   the spans' endpoints. A span can miss some of a loop's blocks and
+   include blocks outside it (Place.lean's docstring has an example); a function parameter
+   counts 1 as such, whatever the entry block's depth; the spill slots are numbered by rank after the
+   registers, so the frame has one slot per spilled colour. The weight
+   only orders the colours, so the approximation costs registers, never
+   correctness: `place_valid` holds for any ranking.
 
 ### 5.3 PLAN.md's constraints, one by one
 
@@ -847,14 +858,14 @@ greedy colouring is merely a heuristic; correctness does not change.
 
 ### 5.6 Emission with registers
 
-`EmitCorrectStatement` (`Proof/Emit/Correct.lean`) is proved for any
-`Mx.Ok` units and the assignment `spillAll`: every register in its own
-spill slot. Applied to the allocator's output, that is "every colour in
+*The spill-only stage (before PR 3; history).* `EmitCorrectStatement`
+(`Proof/Emit/Correct.lean`) was first proved for any `Mx.Ok` units and
+the assignment `spillAll`: every register in its own spill slot. Applied to the allocator's output, that is "every colour in
 its own spill slot", already a valid use of the allocator: frames shrink
 from one slot per virtual register to one per colour, and the theorem
 needs no change. The spill area is sized by the largest spill index plus
 one (`Frame.spillCount`), and `spillAll` uses the register's id, so
-today's frames are sized by the largest virtual-register id, not by the
+frames under `spillAll` are sized by the largest virtual-register id, not by the
 number of registers. Selection's ids are sparse, so many slots go
 unused. The allocator's colours are dense, from 0, so the first saving
 is the compact renumbering, and coalescing adds to it. The baseline
@@ -864,16 +875,46 @@ of the baseline table (section 9 records acceptance, `.text` and
 timings). PR 2b collects them per function in RegallocTests'
 corpus check (`checkCorpus`, which already compares register counts
 before and after allocation), and reports them in its description.
-Putting colours in callee-saved registers needs
+
+*Now (PR 3).* `compileUnit` emits with `place`: the colours in registers
+get save slots, and only the spilled colours get spill slots, numbered
+densely by rank (section 5.2, step 5). Putting colours in callee-saved
+registers needed
 emission's proof generalised from `spillAll` to every `Assignment.Valid`
-assignment *(to prove, PR 3)*: `FCtx.ldV`/`stV` already emit register
-moves for `Loc.reg`, and the prologue already saves the registers of
-`Frame.saves`; the proof must show a register location's value survives
-an internal call (the callee's prologue saves and its returns restore
-it) and an external call (callee-saved registers are preserved by the
-target lifting's ABI conformance, TARGET-SEMANTICS.md), and that the
-frame's other contents are unchanged. This is the largest single proof of
-the milestone, and it is independent of the allocator's.
+assignment *(proved, PR 3)*. `FCtx.ldV`/`stV` emit register moves for
+`Loc.reg`, and the prologue saves the registers of `Frame.saves`. The
+settled details:
+
+* **The assignment is part of the context.** `ECtx.al` is the assignment
+  emission used for each function, `EmitCorrectStatement` quantifies over
+  it with the hypothesis that it is valid for every function of the units
+  (`(al f).Valid f`), and `Placed.valid` carries that to the obligations.
+  `Main.Chain.refines` instantiates it with `place` and `place_valid`.
+* **What a caller sees** (`callerView`): the frames below an activation
+  read the callee-saved registers as its epilogue will give them back, a
+  register its frame saves (`Frame.saves`, the registers that are homes)
+  from its save slot, any other from the machine. `Rest` and `Pend` are
+  stated over that view, so a step of the activation that keeps the bytes
+  from its return address up, its save slots (`SaveByte`), and the
+  callee-saved registers its frame does not save keeps them (`Rest.step`).
+  At an entry the view is the machine's registers (`EntryAt`); the
+  prologue stores them in the save slots before the parameters' moves,
+  and `entry_reach` shows the view unchanged across it.
+* **Across an internal call** the caller's register homes are those
+  registers at the callee's entry, and the callee's view of the
+  registers below it is exactly them (`Rest.internal` with the caller's
+  `ActHomes`); its epilogue restores them (`seq_restore`, `seq_retL`).
+  The callee's non-parameter homes start from what its locations hold
+  (`homeRegs`).
+* **Across an external call** the pending call records the registers at
+  the call (`Saved.of`), the caller's homes are read through that record
+  (`savedView`), and the open semantics' return (`extRet`) restores
+  exactly those callee-saved registers (TARGET-SEMANTICS.md).
+* **The frame's other contents** are unchanged because a home store
+  writes only its register or its own spill slot (`StoredHome`,
+  `InstrPost`), spill slots and save slots are disjoint
+  (`SaveByte.not_spill`, `spill_below`), and both lie below the return
+  address.
 
 ## 6. Instruction selection from proved rules
 
@@ -888,13 +929,13 @@ structure Rule where
   pat : Pat
   /-- Side conditions on the match, decidable (a constant fits 32 bits,
   a scale is 1, 2, 4 or 8, a constant is a power of two). -/
-  side : Match → Bool
+  side : Option (Match → Bool)
   /-- The `Mx` code, over the match, the holes' lowered operands and
   scratch registers from `k`, with the result: an expression rule's
-  result operand (`Res.opnd`), an instruction rule's write to its
-  destination (`Res.dest d`, given), or none (`Res.none`, an
+  result operand (`Out.opnd`), an instruction rule's write to its
+  destination (`Out.dest d`, given), or none (`Out.none`, an
   effect-only rule). -/
-  code : Match → Operands → Dest → Nat → List Mx.Straight × Res × Nat
+  code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
   /-- An instruction rule's code is never empty (below). -/
@@ -970,8 +1011,8 @@ a field proved once per rule, as `Select.selInstr_ne_nil` is today):
 the simulation matches the source's instruction step with the tile's
 last `Mx` instruction, so an empty tile would leave the step with
 nothing to match. A zero-byte copy therefore keeps today's lowering,
-one scratch move (`selCopy` at size zero), and the selection tests
-include it. Below, "the destination" is an instruction rule's `d`, and for an
+one scratch move (`Rules.copyTile` at size zero), and the selection
+tests include it. Below, "the destination" is an instruction rule's `d`, and for an
 expression rule the result operand's register when it is a scratch
 register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
@@ -1004,7 +1045,7 @@ units, so a store or a copy that the flat semantics allows is allowed
 by `Mx.exec` and the rule's memory effect is the flat one) and
 in which each hole's **operand** (any operands, as `code` receives them) evaluates to the hole's flat
 value at its IR width. A subexpression hole's operand is what its own
-tiling returned (`Res`). A `?x` hole's operand is the temporary's own
+tiling returned. A `?x` hole's operand is the temporary's own
 register, `.reg (tempReg x)`, and a `?c` hole's is the immediate of its
 bit pattern; the tiler supplies both with no code. So the baseline rule
 for `.temp x` returns `?x`'s operand with empty code, as
@@ -1023,14 +1064,17 @@ defined, the result operand evaluates to the value (an instruction
 rule: the code gives the destination its value; an effect-only rule:
 performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
-6.5p5), the code may do anything that stays in the rule's write and
-memory footprint. Today's signed-addition tile in fact completes with a
+6.5p5), nothing is required of the code's memory effect: a source that
+goes wrong licenses any target behaviour. The only bound on such a run
+is the register discipline below (`ScratchSsa`, on every match);
+`RefsOk` bounds the slots and symbols the code names, not the addresses
+it reaches, so no memory footprint is guaranteed on undefined inputs. Today's signed-addition tile in fact completes with a
 wrapped result; the division and remainder tiles do not: for a zero
 divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
 `Mx.Instr.div`, whose execution is `.wrong`, which the same discipline
-also allows. That is the backward simulation's own discipline: a source that
-goes wrong licenses any target behaviour. It touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4).
+also allows. That is the backward simulation's own discipline. Where the
+evaluation is defined, the code touches memory exactly as the matched
+instruction does, and leaves the flags dead (D4).
 
 The **register discipline** is not part of `RuleSound`. `RuleSound`
 assumes every hole has a defined flat value, so for a hole such as
@@ -1071,8 +1115,8 @@ assignment to `x₁ := x₁ + 1`. So every rule supports the aliased case
 on every path, and the selection tests keep such a case (an aliased
 destination before SSA, and the unreachable self-loop after it).
 
-Today's lowering of `IR.Instr.copy` (`__builtin_memcpy`, C17 7.24.2.1;
-`Select.selCopy` and `selPieces` on main) moves every chunk through one
+The lowering of `IR.Instr.copy` before the rules (`__builtin_memcpy`,
+C17 7.24.2.1; `Select.selCopy` and `selPieces`) moved every chunk through one
 scratch register, so a 16-byte copy writes it twice. Its baseline rule
 keeps the chunks exactly as they are, those of the flat semantics
 (`Cfg.copyBytes`): eight bytes at a time while at least eight remain,
@@ -1118,7 +1162,8 @@ instructions are proved against Kraken once, in emission.
 
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
-expression, but by `Select.selAddr`'s three cases, kept as they are: a
+expression, but by the three cases of the address lowering before the
+rules (`Select.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1170,7 +1215,7 @@ not per type. Two build-time theorems in the test library:
 
 ```lean
 theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all     -- and for `IR.Instr`, `Cfg.Inst`, `Cfg.Term`
-theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
+theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s && r.sideFree) := by decide
 ```
 
 `sigs_complete` is proved by cases on the constructor (with no
@@ -1198,8 +1243,8 @@ same checked link that `baselineFor` gives the table. A call, a
 terminator or a lifetime erasure is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
-= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
-at every type a baseline rule, of one kind or the other, which is
+= Sigs.table ++ Sigs.fixed ++ Sigs.refused` (the last the signatures selection does not lower, below), the two theorems give every IR operation
+at every type that selection lowers a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
 (PLAN.md, *Coverage*). The tiler has no separate fallback: its
@@ -1213,6 +1258,44 @@ a rule's code with that rule's proof, `coverage` follows from
 the table that PLAN.md names), and there is no second, unchecked
 lowering that could bypass a proved rule or emit a different
 sequence, for the table's operations or for the fixed ones. Selection's totality rests on `baselineFor` being total.
+
+**As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
+`s : TSig` (expressions and straight-line instructions), `.fixed s`
+with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
+the terminators) or `.refused s` with `s : RSig`; `sigOf` is a class
+(`HasSig`) with an instance for each of `Expr t`, `IR.Instr`,
+`Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
+(`FixedRule s`, whose lowering takes the signature's node type
+`FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`
+(`AFixed`), covering its own signature. **Refusal.** `RSig` is the type
+of the signatures selection does not lower, and `Sigs.refused` lists
+them: the floating-point operations (`fconst`, `fneg`, `fcmp`,
+`ftruth`, `itof`, `ftoi`, `farith`, `fconv` at each format), a call
+(direct or indirect) whose signature returns a floating value, and the
+return of a floating value. Selection stays total with no error type:
+the tiler gives a refused expression a placeholder tile that computes
+nothing, a refused instruction no code, and a refused return a
+placeholder `trap`. The pipeline never runs these, since it refuses a
+unit with such a node before selection (`FuncExtra.fltFree`, part of
+`ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
+`refuses_iff` (a signature is tagged refused exactly when it is one of
+`Sigs.refused`) is proved over every `RSig`, and `refused_expr_selected`,
+`refused_instr_selected` and `refused_term_selected` check the
+selector's actual output at each refused node. The refused
+signatures are exactly what that check refuses by a node's own
+constructor and recorded types: `fltFree_expr`, `fltFree_instr` and
+`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
+`termFltFree` as "no node has a refused signature" and, besides, no
+floating type where no signature records one (a call's parameter types,
+an edge's argument types); `funcFltFree` adds the function's and its
+blocks' parameter types. A floating temporary, `set`, `load`, `store`
+or `init` is a table signature: `fltFree` admits it, and its baseline
+tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage stays over the table and
+the fixed signatures, which are the non-refused ones. The tests
+(`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
+node and then on every type it records (`table_complete`,
+`refused_complete`, and `decide` for each fixed signature), and
+`coverage` and `fixed_coverage` by `decide`.
 
 ### 6.3 Tiling, termination and composition
 
@@ -1255,6 +1338,51 @@ contains the pattern. That fold, like every pattern that spans
 instructions (an address computed by one instruction and used by the
 next), needs the single-use facts SSA provides and belongs to the
 milestone-8 cross-instruction rules.
+
+**As implemented** (PR 6a; `Backend/X64/Select.lean`,
+`Proof/Select/Tiler.lean`). PR 6 is split in three: 6a the rule
+framework, the baseline rules and `Select.correct` over them, with
+generated code unchanged; 6b per-function scratch numbering and the
+entry zeroing of only the live temporaries (`solve_least`); 6c the
+optional rules, measured. Until 6b, scratch registers are numbered per
+instruction from 0, as before, and the entry block zeroes every
+temporary the function mentions, so machine SSA (the last bullet above)
+is not yet established. The settled details:
+
+* The tiler (`Select.selExpr`) takes the optional rules as a list
+  `opt`, tries them at each node largest pattern first (the first of the
+  largest, in list order), and otherwise takes `baselineFor` of the
+  node's signature; it is well-founded on the expression's size
+  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  so its operand is always its own register with no code (a branch's
+  edge arguments, temporaries, have no code whatever `opt` is).
+  `selectWith opt` is selection with the rules `opt`, and `select` is
+  `selectWith []`.
+* Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
+  register (`toReg`) at once, so that a constant child's move comes
+  right after the child's code, as the tiles before the rules had it.
+* `Legal i` is `ShapeExtra`'s fact on a single instruction: it has no
+  floating operation (`instrFltFree`) and a `ptrDiff`'s scale is in
+  `(0, 2 ^ 63)` (`ScaleLegal`, replacing the per-tile `ScaleOk`).
+  `ExprSound` likewise assumes `exprFltFree`.
+* `RuleSound` is stated for sources whose flat step is defined: the
+  register discipline that bounds an undefined source's code is
+  `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`
+  quantify over the matches that have the pattern's holes and metadata
+  in order (`Pat.Binds`), which every match does.
+* `Select.correct_with` is `Select.correct` for any list of sound
+  optional rules (every `Rule` carries its proofs), and `correct` is its
+  instance at `[]`. The simulation's relations take `opt`.
+* The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
+  come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
+  than tile by tile; a straight-line instruction's symbols are
+  `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
+  emission's.
+* The copy rule uses a fresh scratch register per chunk (6.1). The
+  copy's chunks, their order and widths are as before, but the fresh
+  registers change the allocator's interference, so the code after
+  allocation can differ in its spill slots (on the corpus, `memcpy.c`
+  and `compound-seq-builtin.c`, with the same instructions otherwise).
 
 ## 7. Liveness: one solver, two languages
 
@@ -1317,7 +1445,7 @@ With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
 `place`:
 
 ```
-Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (for place, PR 3; spillAll until then)
+Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (any valid assignment, place: PR 3)
 Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
 Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
 Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct, over rules        (PR 6)
@@ -1436,7 +1564,7 @@ generalisation is the largest proof, so the order is:
    fit shorter displacements: `Backend/X64/Frame.lean`), though every
    register is still spilled; the baseline table is remeasured. (Split from PR 2 because the generalisation touches about
    a hundred lemma statements.)
-3. **Emission with registers**: `EmitCorrectStatement` and emission's
+3. **Emission with registers** *(proved)*: `EmitCorrectStatement` and emission's
    totality for every `Assignment.Valid` assignment; `place` (A5). In
    the pipeline: colours in callee-saved registers. The first large
    code-size change. Its tests include an emitted `Mx` fixture with
@@ -1466,7 +1594,10 @@ generalisation is the largest proof, so the order is:
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
    `Select.correct` over rules, per-function scratch registers, entry
    zeroing of only the temporaries live at the entry (5.4) with
-   `solve_least`; the first optional rules, measured.
+   `solve_least`; the first optional rules, measured. Split as 6a (the
+   rules, the baseline and the tiler, code unchanged), 6b (per-function
+   scratch registers and live-entry zeroing) and 6c (optional rules); see
+   6.3, *As implemented*.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. The colouring changes
    only the visiting order. Optimality is guaranteed for the full

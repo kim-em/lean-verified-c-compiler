@@ -43,6 +43,7 @@ theorem bindParams_same {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih => exact ih
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
+  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 end
 
@@ -264,6 +265,7 @@ theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedK Y ret
   | loopWhile _ _ k ih => exact fun h => ih h.2.2.2
   | loopDo _ _ k ih | loopFor _ _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
   | endSwitch k ih => exact ih
+  | stmtExpr _ _ _ _ _ _ _ => exact fun h => h.elim
   | endBlock _ k ih =>
     cases k with
     | stop => exact fun _ => trivial
@@ -401,6 +403,24 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
       rw [hkp] at this
       exact (enter_typed hen this.2 this.1).symm) (enter_same hen), hs.2⟩
   | gotoUB | switchEnterUB | switchUB => trivial
+  | gotoInLeave hf _ _ | gotoInS hf _ _ _ =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hsi
+    replace hk := Progress.goodK_of hk (by rintro ⟨-, h⟩; cases h)
+    rw [Progress.goodK_seekIn hk] at hf; cases hf
+  | gotoInUB | stmtExprUB => trivial
+  | stmtExprS _ hp _ =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    cases (Progress.plug_GR hp he).1 with
+    | src he => cases he with
+      | node hk => simp [C.kidsOf] at hk
+  | stmtExprEnd | stmtExprVoid =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hsi
+    rcases hk with hk | ⟨h, -⟩
+    · exact hk.elim
+    · cases h
+  | stmtExprVal | stmtExprLoc =>
+    obtain ⟨_, _, P, B, _, _, _, _, hc, _⟩ := hsi
+    exact hc.elim
   | nullSwitch => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initIndet | pragmaS => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
@@ -464,6 +484,8 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | initBFIndet => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initBFUB => trivial
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
+  | initAggV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initAggUB | exprAggUB => trivial
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩

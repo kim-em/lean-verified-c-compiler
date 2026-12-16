@@ -33,12 +33,14 @@ def _root_.VerifiedCC.C.Cont.inBrk : Cont → Bool
   | .stop => false
   | .seq _ k | .initRest _ _ _ k | .endBlock _ k => k.inBrk
   | .loopWhile .. | .loopDo .. | .loopFor .. | .endSwitch _ => true
+  | .stmtExpr _ _ _ _ _ k => k.inBrk
 
 /-- A continuation is inside a loop of the activation. -/
 def _root_.VerifiedCC.C.Cont.inLoop : Cont → Bool
   | .stop => false
   | .seq _ k | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => k.inLoop
   | .loopWhile .. | .loopDo .. | .loopFor .. => true
+  | .stmtExpr _ _ _ _ _ k => k.inLoop
 
 /-- The statements a continuation will run have their jumps inside loops
 and `switch`es. -/
@@ -47,6 +49,7 @@ def JK : Cont → Prop
   | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
   | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => JK k
   | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => Typed.jumps true true body = true ∧ JK k
+  | .stmtExpr .. => False
 
 /-- The statements an expression context will run have their jumps
 inside loops and `switch`es. -/
@@ -102,6 +105,7 @@ theorem JK.breakOut : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.breakOut
     simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨-, rfl⟩ := h
     exact hk
+  | .stmtExpr .., _, _, hk, _ => hk.elim
 
 theorem JK.continueAt : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.continueAt = some (bs, k') → JK k'
   | .stop, _, _, _, h => by simp [Cont.continueAt] at h
@@ -116,6 +120,7 @@ theorem JK.continueAt : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.contin
     simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨-, rfl⟩ := h
     exact hk
+  | .stmtExpr .., _, _, hk, _ => hk.elim
 
 /-- Inside a loop or `switch`, `break` finds it. -/
 theorem inBrk_breakOut : ∀ {k : Cont}, k.inBrk = true → ∃ bs k', k.breakOut = some (bs, k')
@@ -125,6 +130,9 @@ theorem inBrk_breakOut : ∀ {k : Cont}, k.inBrk = true → ∃ bs k', k.breakOu
     obtain ⟨bs, k', h'⟩ := inBrk_breakOut (k := k) h
     exact ⟨_, k', by simp only [Cont.breakOut, h', Option.map_some]; rfl⟩
   | .loopWhile .., _ | .loopDo .., _ | .loopFor .., _ | .endSwitch _, _ => ⟨_, _, rfl⟩
+  | .stmtExpr _ _ _ _ _ k, h => by
+    obtain ⟨bs, k', h'⟩ := inBrk_breakOut (k := k) h
+    exact ⟨_, k', by simp only [Cont.breakOut, h', Option.map_some]; rfl⟩
 
 /-- Inside a loop, `continue` finds it. -/
 theorem inLoop_continueAt : ∀ {k : Cont}, k.inLoop = true → ∃ bs k', k.continueAt = some (bs, k')
@@ -134,6 +142,9 @@ theorem inLoop_continueAt : ∀ {k : Cont}, k.inLoop = true → ∃ bs k', k.con
     obtain ⟨bs, k', h'⟩ := inLoop_continueAt (k := k) h
     exact ⟨_, k', by simp only [Cont.continueAt, h', Option.map_some]; rfl⟩
   | .loopWhile .., _ | .loopDo .., _ | .loopFor .., _ => ⟨_, _, rfl⟩
+  | .stmtExpr _ _ _ _ _ k, h => by
+    obtain ⟨bs, k', h'⟩ := inLoop_continueAt (k := k) h
+    exact ⟨_, k', by simp only [Cont.continueAt, h', Option.map_some]; rfl⟩
 
 /-! ### Jumps into a `switch` body -/
 
@@ -313,6 +324,18 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hk', ht⟩ := enter_jk hen hp hk₁
     exact ⟨ht, hk', hj.2.2⟩
   | gotoUB => trivial
+  | gotoInLeave hf _ _ | gotoInS hf _ _ _ =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    rw [goodK_seekIn hk] at hf; cases hf
+  | gotoInUB | stmtExprUB => trivial
+  | stmtExprS _ hp _ =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    cases (plug_GR hp he).1 with
+    | src he => cases he with
+      | node hk => simp [kidsOf] at hk
+  | stmtExprEnd | stmtExprVoid => exact hj.2.1.elim
+  | stmtExprVal | stmtExprLoc => exact hj.2.1.elim
   | nullSwitch | switchSkip => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | @switchV n fp body k a stk m fs t a' m' k' hsel hent =>
     obtain ⟨hk', ht⟩ := enter_jk hent (selectCase_jpath (brk := true) (lp := k.inLoop) hj.1 hsel) hj.2.1
@@ -369,6 +392,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initBFV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initBFIndet => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initBFUB => trivial
+  | initAggV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initAggUB | exprAggUB => trivial
   | retInternal =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
