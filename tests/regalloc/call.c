@@ -2,8 +2,14 @@
    Released under the Apache License 2.0; see LICENSE and NOTICE.
 
    Compiled by the allocator's pipeline (tests/regalloc-corpus.sh):
-   values live across external calls, the calls' results used, a loop
-   carrying registers around a call. (Calls through function pointers
+   external calls whose results are used, nested calls, and a loop with
+   an external call. The C locals here are stack slots (the lowering
+   keeps every automatic object in memory until milestone 8), reloaded
+   after each call, so no virtual register is live across a call in
+   this file. A register live across two calls is checked on use() in
+   the preprocessing fixtures (RegallocTests.allocUseAsm, which asserts
+   it on the allocated unit), and in Mx by RegallocTests.liveAcrossTwoCalls'
+   cases. (Calls through function pointers
    are outside the slice; RegallocTests.indy, in Mx, makes one.) The driver, host/call-main.c, prints
    the results; the same program built by the host compiler gives the
    expected output. */

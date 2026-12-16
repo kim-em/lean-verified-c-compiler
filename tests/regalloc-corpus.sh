@@ -18,7 +18,13 @@ unset CDPATH   # `cd` would print the directory it found through CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/regalloc-corpus.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend lean-cc >/dev/null
+# Quiet on success; on failure (a failing #guard, say) Lake's output is
+# the diagnostic, so it is printed.
+if ! build_log=$(LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend lean-cc 2>&1); then
+  printf '%s\n' "$build_log" >&2
+  echo "regalloc corpus: the build failed" >&2
+  exit 1
+fi
 cat > "$work/Main.lean" <<'EOF'
 import VerifiedCC.Backend.X64.RegallocTests
 import Driver.Frontend
@@ -88,11 +94,12 @@ tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 32
 tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 18 35
 tri2-c17|-std=c17|tests/regalloc/tri2.c|1 18 34
 CASES
-# The ISO fixtures use no GNU extension: GCC in strict C17 refuses most
-# (`-std=c17` alone selects C17's preprocessing, not strictness). It
-# accepts a backslash followed by blanks at a line's end, the splice
-# extension pp-gnu.c exercises deliberately, so the bytes are checked
-# for that directly.
+# The ISO fixtures: GCC in strict C17 (`-pedantic-errors`; `-std=c17`
+# alone selects C17's preprocessing, not strictness) is a diagnostic
+# check that catches most GNU constructs, not a proof that a fixture is
+# ISO C17 only. It accepts, for one, a backslash followed by blanks at a
+# line's end (the splice extension pp-gnu.c exercises deliberately), so
+# the bytes are checked for that directly.
 for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
   gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
   if grep -nE '\\[[:blank:]]+$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
