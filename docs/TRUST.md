@@ -844,8 +844,11 @@ review). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:
 `checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
 `callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70, #94 and
-#109), each proved equal to the check `checkFile_nil` names, so they add
-nothing to trust; the other checks run as specified.
+#109), and builds the model and runs the boundary, export and dynamic
+checks with a merge sort of the foreign labels and the labels' map
+(`modelFast`, `imageProblemsFast`; issue #116), each proved equal to
+what `checkFile_nil` names, so they add nothing to trust; the other
+checks run as specified.
 The statements' link premise
 places each of our sections at a multiple of its alignment
 (`LinkedFrom`, integration round 3); it is decidable and checked on a

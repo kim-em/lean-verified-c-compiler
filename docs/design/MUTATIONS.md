@@ -3330,7 +3330,7 @@ for issue #95).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `i70-image-slow-calltarget` | Target/ImageCheck | imageProblems: the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` uses) | not measured |
+| `i70-image-slow-calltarget` | Target/ImageCheck | imageProblemsFast (the driver's, since issue 116): the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` and `imageProblemsFast` use) | not measured |
 
 ## Issue 95 (Codex on PR #93)
 
@@ -3406,6 +3406,46 @@ below change only the cost.
 | `i109-sym-slow` | Target/ImageFast | checkFast: `LinkCheck.symErrors` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
 | `i109-sym-find` | Target/ImageFast | symErrorsFast: the image's symbols searched, not `symMap` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
 | `i109-readback-own-map` | Target/ImageCheck | checkFile: the read-back with its own `labelMap` | VerifiedCC/Target/ImageTests `check_fast` (one `labelMap` in `checkFile`) | not measured |
+
+## Issue 116 (the foreign pieces' sort and the labels' addresses)
+
+`checkFile` builds the model by `modelFast` and runs the boundary,
+export and dynamic checks by `imageProblemsFast`. `modelFast` is `model`
+(`modelWith`) with `foreignPiecesFast`, which orders each foreign
+piece's labels (all the foreign labels in one interval of a section
+outside our pieces, which may be thousands of definitions) by
+`sortByFast`, a merge sort (`List.mergeSort`),
+not by `Link.sortBy`, an insertion sort; `sortByFast_eq`
+(`Target/ImageFast.lean`) proves them equal, so `foreignPiecesFast_eq`
+and `modelFast_eq` hold. `imageProblemsFast` runs
+`boundaryProblemsWith`, `exportProblemsWith` and `dynamicProblemsWith`,
+which the specifications are at `Linked.addr`, at the labels' map that
+`checkFile` already builds (`labelMap_get`), so `imageProblemsFast_eq`
+holds. The equality proofs catch a disagreement between a fast path and
+its specification; a change to what both compute alike, in a body they
+share (`modelWith`, or the `...With` checks: dropping the relocation
+check from `dynamicProblemsWith`, say), changes both sides and leaves the
+proofs valid, so the regression tests of the checks (the `dyn_*`,
+`model_*` and boundary tests) protect the behaviour they share. The
+mutations below change only the cost; `image_fast_sort` checks the
+constants `checkFile`, `modelFast`, `foreignPiecesFast` and
+`imageProblemsFast` use, that `checkFile` builds one `labelMap`, and
+that the shared bodies use only their callbacks (no `foreignPieces`,
+`Link.sortBy` or `Linked.addr`, and no `labelMap` built again), which no
+equality proof can see, and that `sortByFast` is `List.mergeSort`; it
+sorts 20,000 labels in ascending order, the insertion sort's worst case,
+and in descending order.
+`i70-image-slow-calltarget` now changes `imageProblemsFast`, the path
+the driver runs; `imageProblemsFast_eq` rewrites both sides by
+`callTargetProblemsFast_eq`, so the mutant reaches `call_target_fast`
+(Codex round 1 on PR #137).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i116-model-slow` | Target/ImageCheck | checkFile: `model`, not `modelFast` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-image-slow` | Target/ImageCheck | checkFile: `imageProblems`, not `imageProblemsFast` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-sort-insertion` | Target/ImageCheck | foreignPiecesFast: `Link.sortBy` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-boundary-addr` | Target/ImageCheck | imageProblemsFast: the boundary check at `Linked.addr` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
 
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
