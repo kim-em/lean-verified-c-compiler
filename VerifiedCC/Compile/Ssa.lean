@@ -235,7 +235,7 @@ def dedupL (ls : List Label) : List Label :=
 
 /-- The predecessor blocks of each block, each once. -/
 def predsOf (f : Func) : Std.HashMap Label (List Label) :=
-  f.preds.fold (fun m l ps => m.insert l (dedupL ps)) {}
+  f.preds.map fun _ ps => dedupL ps
 
 /-- The walk that gives the visiting order: a block is visited once; a
 visited block's successors that are candidates (single-predecessor
@@ -262,8 +262,9 @@ decreasing_by
 
 /-- The visiting order: from the entry and every block with a number of
 predecessors other than one, each single-predecessor block after its
-predecessor; then the blocks not reached (on or below cycles of
-single-predecessor blocks), in storage order. -/
+predecessor; then every block in storage order (visiting skips those
+already visited, so this reaches those on or below cycles of
+single-predecessor blocks). -/
 def order (f : Func) (pm : Std.HashMap Label (List Label)) : List Label :=
   let labels := f.blocks.map (·.1)
   let all := Std.HashSet.ofList labels
@@ -271,7 +272,7 @@ def order (f : Func) (pm : Std.HashMap Label (List Label)) : List Label :=
   let roots := labels.filter fun l => !cand l
   let succ := fun l => (((f.index[l]?).map fun b => b.term.edges.map (·.target)).getD [])
   let r := orderGo all labels (fun l h => by simpa [all, Std.HashSet.contains_ofList] using h) succ cand {} roots []
-  r.1.reverse ++ labels.filter fun l => !r.2.contains l
+  r.1.reverse ++ labels
 
 /-! ### The certificate -/
 
@@ -319,12 +320,15 @@ blocks before it. -/
 def bases (bs : List (Label × Block)) : Std.HashMap Label Nat :=
   (bs.foldl (fun (p : Std.HashMap Label Nat × Nat) lb => (p.1.insert lb.1 p.2, p.2 + lb.2.body.length)) ({}, 0)).1
 
+/-- The versions each body's definitions leave, from positions `bs`. -/
+def defsOf (f : Func) (bs : Std.HashMap Label Nat) : Std.HashMap Label Env :=
+  f.index.map fun l b => envAfter {} (bs.getD l 0) b.body
+
 /-- The certificate of steps 2 and 3. -/
 def initCert (f : Func) (live : Label → List ATemp) (pm : Std.HashMap Label (List Label)) : Cert :=
   let ix := f.index
   let bs := bases f.blocks
-  let ld : Std.HashMap Label Env :=
-    f.blocks.foldl (fun m lb => m.insert lb.1 (envAfter {} (bs.getD lb.1 0) lb.2.body)) {}
+  let ld := defsOf f bs
   let s := (order f pm).foldl (visit f ix live pm ld) ⟨{}, {}, 0⟩
   { N := modulus f, kIn := s.kIn, phi := s.phi, base := bs }
 
@@ -379,8 +383,7 @@ def cert (f : Func) : Cert :=
   let live := fun l => liveIn f l
   let pm := predsOf f
   let c := initCert f live pm
-  let ld : Std.HashMap Label Env :=
-    f.blocks.foldl (fun m lb => m.insert lb.1 (envAfter {} (c.baseOf lb.1) lb.2.body)) {}
+  let ld := defsOf f c.base
   removeLoop (f.blocks.map (·.1)) pm ld c
 
 /-! ### Construction -/

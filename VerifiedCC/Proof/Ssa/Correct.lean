@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Ssa.Fwd
+import VerifiedCC.Proof.Ssa.Construct
 
 /-!
 # `Ssa.correct_gen`: construction refines, given consistent certificates
@@ -92,5 +93,39 @@ consistent certificates. -/
 theorem correct_gen (hG : Good) (hall : AllOk gs) (m₀ : C.Mem) :
     Refines (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, []) :=
   (bsim gs E hG hall).refines (i := 0) ⟨.wait .nil, rfl⟩
+
+/-- **Every certificate the construction uses is consistent.** -/
+theorem good : Good := by
+  intro f hok
+  simp only [ok, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
+  obtain ⟨⟨_, hnd⟩, hp⟩ := hok
+  apply cert_consistent
+  · intro l b hb
+    rcases mem_pre_blocks (Func.block_mem hb) with h | rfl
+    · exact hnd _ h
+    · simp [entryBlock]
+  · exact hasPred_false hp
+
+/-- The functions of well-formed units with distinct block parameters
+are all constructible. -/
+theorem allOk {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g)
+    (hnd : ∀ g ∈ gs, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup) : AllOk gs := by
+  intro u sym fn h
+  unfold funcIn at h
+  cases hu : gs[u]? with
+  | none => rw [hu] at h; cases h
+  | some g =>
+    rw [hu] at h
+    have hg := List.mem_of_getElem? hu
+    have hf := List.mem_of_find?_eq_some h
+    exact ok_of (hok g hg fn hf) (hnd g hg fn hf)
+
+/-- **SSA construction refines** (docs/design/SSA.md, 3.3): for
+well-formed units with distinct block parameters, the constructed units
+refine the originals from every startup memory. -/
+theorem correct (hok : ∀ g ∈ gs, Cfg.Ok g)
+    (hnd : ∀ g ∈ gs, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup) (m₀ : C.Mem) :
+    Refines (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, []) :=
+  correct_gen gs E good (allOk hok hnd) m₀
 
 end VerifiedCC.Proof.Ssa
