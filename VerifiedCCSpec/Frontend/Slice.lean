@@ -1672,7 +1672,10 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   let kept := reachable cs roots
   let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
   let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
-  let strs := fs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
+  -- The literals a kept definition designates (not computed for a unit
+  -- with none). A list: the unit is refused anyway if any is left
+  -- (`slice.string`), so the lookup's cost is that of a rejected unit.
+  let strs := if p.strings.isEmpty then [] else fs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
   { p with
     functions := fs
     globals := gs

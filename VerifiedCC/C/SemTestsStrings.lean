@@ -21,9 +21,10 @@ checks that they reject their mutations.
   `frontend_wide` (the element types of `L`, `u`, `U` and `u8` literals,
   and a concatenation), `frontend_distinct` (each occurrence of a literal
   is its own object), `frontend_too_long` (a literal longer than its
-  array is a constraint violation, refused), `frontend_sizeof_string`
-  (the literal of `sizeof "abc"` is still an object of the unit, which is
-  why the intake refuses any unit with one).
+  array is a constraint violation, refused; with `-fpermissive`,
+  truncated, `frontend_permissive_truncation`), `frontend_sizeof_string`
+  (the literal of `sizeof "abc"` is still an object of the elaborated
+  unit, which `Slice.check` refuses and `Slice.prune` removes).
 * **Startup**: `str_resolves` and `str_ptr_init` (the address of a literal
   in a static initialiser resolves to its block, after the symbols', so
   the initialiser has bytes), `str_links` (`const char *s = "hi";` links),
@@ -141,8 +142,23 @@ theorem frontend_too_long : True := by
     | .ok _ => throwError "accepted"
   trivial
 
+/-- With `-fpermissive` the frontend warns of `char s[2] = "abc";` and
+keeps the first two units, as GCC does: the step has no null, and
+`Step.initString` runs it (`init_string_truncated`). -/
+theorem frontend_permissive_truncation : True := by
+  run_tac do
+    let opts : CFrontend.Options := { permissive := true }
+    let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" "void f(void) { char s[2] = \"abc\"; }"
+    if ds.any (·.severity == .error) then throwError "parse"
+    let (p, ds) := Elab.elaborate opts sys tu
+    if ds.any (·.severity == .error) then throwError "rejected"
+    unless ds.any (·.id == "init.string-too-long") do throwError "no warning"
+    unless bodyOf p == [.init "s" #[.string #[] #[97, 98] 2]] do throwError m!"steps: {repr (bodyOf p)}"
+  trivial
+
 /-- `sizeof "abc"` evaluates no literal, but the literal is an object of
-the unit, which the startup memory holds (`InitMem.strs`). -/
+the elaborated unit (`Slice.check` refuses it); `Slice.prune` removes
+it, as no definition designates it, so the intake accepts the unit. -/
 theorem frontend_sizeof_string : True := by
   run_tac do
     let p ← parseOk "int f(void) { return sizeof \"abc\"; }"
@@ -658,6 +674,14 @@ theorem init_string_wide (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
       (afterSt (arrTy 2 wTy) [.int 0x34, .int 0x12, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] k a) := by
   have hb : strInitBytes (unitSize T .int) #[0x1234, 98, 0] 2 2 =
       [.int 0x34, .int 0x12, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
+  unfold afterSt; rw [← hb]
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+
+/-- `char s[2] = "abc"` under `-fpermissive`: the frontend's truncated
+units `a b`, no null, copied as they are. -/
+theorem init_string_truncated (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
+    Step LS E log (initSt (arrTy 2) (.string #[] #[97, 98] 2) k a) none (afterSt (arrTy 2) [.int 97, .int 98] k a) := by
+  have hb : strInitBytes (unitSize T .char) #[97, 98] 2 2 = [.int 97, .int 98] := by decide
   unfold afterSt; rw [← hb]
   exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 

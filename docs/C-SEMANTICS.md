@@ -1811,11 +1811,17 @@ follows them. A literal's block has the size of its units
 units' little-endian bytes (`unitBytes`, every byte an integer byte),
 is owned by the units (`Owner.unit`) and is read-only
 (`.object false`), like a `const` object (`str_startup_block`,
-`wide_block`, `char16_block`). It is shared with the environment, exposed
-and at its load address exactly when the environment can reach it
+`wide_block`, `char16_block`). It is shared with the environment,
+exposed and revealed exactly when the environment can reach it
 (`ExportReach`, as for any block): `const char *p = "hi";` with `p`
-external shares the literal (`str_exported_shared`), a literal no
-exported pointer reaches stays private (`str_startup_witness`).
+external shares the literal (`str_exported_shared`,
+`str_exported_witness`), and a literal that no exported pointer reaches
+stays private (`str_startup_witness`). `InitMem` fixes no particular
+address. The statements' startup memories (`Main.ImageMem`, `Main.pins`)
+put a revealed literal at the load address of its unit's label
+`tag..str.N` (`Open.localLabel`, as for an internal symbol), and pin
+every literal there (`str_pins`, `str_image_mem` in
+tests/lean/ImageStartTests).
 
 **Evaluation** (`Red.stringLit`). A literal designates its array, an
 lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
@@ -1886,7 +1892,12 @@ steps of the declaration's list (*Statements*, the semantics' reading of
 6.7.9p23). An initialiser that itself writes into a later subobject
 (`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
 or not. That is the existing treatment of every initialisation step, not
-one particular to strings.
+one particular to strings, and it admits more than C17 does. 6.7.9p19
+puts the initialisations in list order, and only the evaluations of the
+initialiser expressions are unsequenced (p23, footnote 152). So
+`{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
+int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
+semantics allows (*Known imprecisions*).
 `count` is `min N units.size`: all the units, null included
 (`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
 literal without its null fills the array, in which case the null is
@@ -2449,6 +2460,18 @@ not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
+
+* **The order of an initialiser's writes.** The semantics takes a
+  declaration's initialisation steps (`Step.initStore`, `initZero`,
+  `initString`) in any order among those remaining, except for volatile
+  ones. C17 6.7.9p19 puts the initialisations in list order, and only the
+  evaluations of the initialiser expressions are indeterminately
+  sequenced (p23 and its footnote). An initialiser expression that writes
+  into another subobject of the object it initialises can therefore end
+  with values C17 excludes (*String literals*). The fix is to order the
+  writes of all steps, while still evaluating the expressions in any
+  order. It changes the existing rules, so it is a follow-up for all of
+  them together.
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
