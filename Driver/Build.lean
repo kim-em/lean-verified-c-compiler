@@ -836,23 +836,28 @@ def ldOperandsOf (o : Options) (names : List String) (driverT : Bool) : List Str
 further directories, which the driver does not follow. -/
 def ldScriptReadWords : List String := ["INCLUDE", "INPUT", "GROUP", "SEARCH_DIR", "STARTUP"]
 
-/-- The first of `ldScriptReadWords` the bytes `b` of a linker script hold
+/-- The first of the words `words` the bytes `b` of a linker script hold
 as a word (not inside a longer name: `INPUT_SECTION_FLAGS` is none),
 read as bytes, whatever their encoding; also in a comment, conservatively. -/
-def scriptReadWord? (b : ByteArray) : Option String :=
+def scriptWord? (words : List String) (b : ByteArray) : Option String :=
   let nameByte (c : UInt8) : Bool :=
     (c ≥ 0x30 && c ≤ 0x39) || (c ≥ 0x41 && c ≤ 0x5a) || (c ≥ 0x61 && c ≤ 0x7a) || c == 0x5f
-  ldScriptReadWords.find? fun w =>
+  words.find? fun w =>
     let ws := w.toUTF8
     (List.range (b.size + 1 - min (b.size + 1) ws.size)).any fun i =>
       (List.range ws.size).all (fun j => b[i + j]! == ws[j]!) &&
         (i == 0 || !nameByte b[i - 1]!) && (i + ws.size ≥ b.size || !nameByte b[i + ws.size]!)
 
+/-- The first of `ldScriptReadWords` in the bytes `b` (`scriptWord?`). -/
+def scriptReadWord? (b : ByteArray) : Option String := scriptWord? ldScriptReadWords b
+
 /-- Is the file at `f` neither an ELF file nor an archive, ordinary or
-thin (so that ld reads it as a linker script)? False when it cannot be
-read. -/
+thin (so that ld reads it as a linker script)? True when it is not a
+regular file, which is not opened (a FIFO's bytes would be consumed);
+false when it cannot be read. -/
 def notElfOrArchive (f : String) : IO Bool := do
   try
+    if (← System.FilePath.metadata f).type != .file then return true
     let h ← IO.FS.Handle.mk f .read
     let b ← h.read 8
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
@@ -867,13 +872,35 @@ def readableFile (f : String) : IO Bool := do
     return true
   catch _ => return false
 
+/-- The linker options that are pure queries (issue #39): the linker
+prints its answer and exits with status 0 before it reads an input or
+writes an output, whatever else the command line says. GNU ld's
+`--version` and `--help` (either dash; ld exits at once, as gold and
+lld do). Not `-v` or `-V`: ld prints its version and goes on to link
+(gcc's startup files are inputs, so it writes the output), and not
+`--target-help`, `--print-*` and the like. -/
+def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- A link that is a pure linker query (issue #39: Meson's probe
+`cc -Wl,--version`): an option of `ldQueryNames` among the words the
+linker reads, read with their operands (`linkerWords`,
+`parseLdForwarded`: in `-Wl,-Map,--version` the map is `--version`). It
+links no executable, so it is no unchecked link (`uncheckedFinalLink`):
+it gets no note, and `-fvcc-require-image-check` does not refuse it.
+With C compiled here it is refused (`linkRefusal`): there is no image to
+check. -/
+def linkerQuery (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
+
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
 * a file of `ldSearchNames` or of `-T` named by a relative path that is
   not a readable file in the current directory, where ld looks first
   (`readableFile`): ld would search its directories for it (a
-  `--default-script` only without a `-T` script, which overrides it);
+  last `--default-script` only without a `-T` script, which overrides
+  it, or with one that uses `INSERT`, which augments it);
 * an input format chosen (`-b`, `--format`);
 * a linker script (of `ldScriptNames`, `-T`, or an input reaching ld
   that is no ELF file nor archive, ordinary or thin) that is not a
@@ -883,15 +910,23 @@ The files named as ld reads them are protected by `forwardedReads`. A
 library `-l` finds that is a linker script is not followed (a known
 gap: docs/DRIVER.md). -/
 def refuseLinkSearch (o : Options) : IO Unit := do
-  unless runsLinker o do return
+  unless runsLinker o && !linkerQuery o do return
   unless (ldOperandsOf o ldMriNames false).isEmpty do
     die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
     die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
-  -- ld reads `--default-script` only without a `-T` script.
+  -- ld reads the last `--default-script` only, and only without a `-T`
+  -- script or with one that augments it (`INSERT`, read as bytes as
+  -- `scriptWord?` reads them; also a script it cannot read, conservatively).
   let explicit := ldOperandsOf o ["-T", "-script", "--script"] true
-  let defaults := if explicit.isEmpty then ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false else []
+  let augments ← explicit.anyM fun (f : String) => do
+    try
+      if (← System.FilePath.metadata f).type != .file then return true
+      return (scriptWord? ["INSERT"] (← IO.FS.readBinFile f)).isSome
+    catch _ => return true
+  let defaults := if explicit.isEmpty || augments then
+    (ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false).getLast?.toList else []
   let searched := ldOperandsOf o (ldSearchNames.filter (!ldScriptNames.contains ·)) false ++ explicit ++ defaults
   for f in searched do
     unless (System.FilePath.mk f).isAbsolute || (← readableFile f) do
@@ -1985,15 +2020,6 @@ units the linked-image check runs with. -/
 def Plan.compiledUnits (p : Plan) : Nat :=
   p.steps.foldl (fun n s => match s with | .compile .. => n + 1 | _ => n) 0
 
-/-- The linker options that are pure queries (issue #39): the linker
-prints its answer and exits with status 0 before it reads an input or
-writes an output, whatever else the command line says. GNU ld's
-`--version` and `--help` (either dash; ld exits at once, as gold and
-lld do). Not `-v` or `-V`: ld prints its version and goes on to link
-(gcc's startup files are inputs, so it writes the output), and not
-`--target-help`, `--print-*` and the like. -/
-def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
-
 /-- The linker options after which GNU ld writes no output, whatever
 else the command line says (Codex round 2 on PR #128): the pure queries
 (`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
@@ -2011,18 +2037,6 @@ that it writes no output (Codex round 2 on PR #128), read as
 def linkerNoOutput (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
-
-/-- A link that is a pure linker query (issue #39: Meson's probe
-`cc -Wl,--version`): an option of `ldQueryNames` among the words the
-linker reads, read with their operands (`linkerWords`,
-`parseLdForwarded`: in `-Wl,-Map,--version` the map is `--version`). It
-links no executable, so it is no unchecked link (`uncheckedFinalLink`):
-it gets no note, and `-fvcc-require-image-check` does not refuse it.
-With C compiled here it is refused (`linkRefusal`): there is no image to
-check. -/
-def linkerQuery (o : Options) : Bool :=
-  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
-    as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
 
 /-- A final link of an executable for which the plan compiles no unit
 here (PR 21's ninth and tenth reviews), decided from the build plan, not

@@ -788,9 +788,11 @@ refused_overwrite "-Wl,--version-script,v.map -o v.map" v.map -nostdlib -Lvs -Wl
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"
 (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map) \
   && pass "a version script in the current directory shadows the -L one, which the link replaces" || fail "shadowed version script"
-# An unreadable file in the current directory does not shadow the -L one.
+# An unreadable file in the current directory does not shadow the -L one
+# (skipped where mode 000 is still readable: root, CAP_DAC_OVERRIDE).
 cp "$tmpl/vs/v.map" "$tmpl/v.map"; rm -rf "$work"; cp -a "$tmpl" "$work"; chmod 000 "$work/v.map"
-if (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map 2>"$out/ur.err"); then fail "an unreadable v.map shadowing vs/v.map: accepted"
+if [ -r "$work/v.map" ]; then pass "an unreadable v.map: skipped, this process can read a mode-000 file"
+elif (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map 2>"$out/ur.err"); then fail "an unreadable v.map shadowing vs/v.map: accepted"
 elif grep -q "ld would search its directories for 'v.map'" "$out/ur.err" && cmp -s "$tmpl/vs/v.map" "$work/vs/v.map"; then pass "an unreadable v.map does not shadow vs/v.map: refused, vs/v.map intact"
 else fail "an unreadable v.map: $(head -1 "$out/ur.err")"; fi
 chmod 600 "$work/v.map"; rm -f "$tmpl/v.map"
@@ -809,6 +811,28 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }
 (cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1 2>/dev/null \
   && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1 2>/dev/null) \
   && pass "a -T script overriding a missing --default-script rebuilt" || fail "-T with a missing --default-script rebuilt"
+# ld reads only the last --default-script: a missing earlier one is no
+# search (Codex round 6 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--default-script=absent.ld -Wl,--default-script=lay.ld -o d2 \
+  && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--default-script=absent.ld -Wl,--default-script=lay.ld -o d2) \
+  && pass "a missing --default-script before the last one rebuilt" || fail "two --default-script options rebuilt"
+# A -T script with INSERT augments the default script, which ld still
+# reads: a default script found through -L is refused.
+printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$tmpl/aug.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/vs/dflt.ld"
+refused_with "-T with INSERT and a --default-script found through -L, replacing a file" "ld would search its directories for 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
+rm -f "$tmpl/aug.ld" "$tmpl/vs/dflt.ld"
+# A pure linker query reads no script: not refused.
+rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
+(cd "$work" && "$cc" -Wl,--version -Wl,--default-script=absent.ld -o q > /dev/null) \
+  && pass "-Wl,--version with a missing --default-script and an existing output: answered" || fail "-Wl,--version with an existing output"
+# A positional input that is a FIFO is not opened (its bytes would be
+# consumed): a relocatable rebuild (no unit-record pre-scan, which reads
+# a final link's inputs as ld does) is refused, not hung.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkfifo "$work/p.o"; touch "$work/f"
+if (cd "$work" && timeout 20 "$cc" -nostdlib -r f.s p.o -o f 2>"$out/fifo.err"); then fail "a FIFO input on a rebuild: accepted"
+elif grep -q "'p.o' is not a regular file" "$out/fifo.err"; then pass "a FIFO input on a relocatable rebuild: refused"
+else fail "a FIFO input on a rebuild: $(head -1 "$out/fifo.err")"; fi
 : > "$tmpl/old.out"
 refused_with "-b binary, replacing a file" "an input format chosen" -nostdlib f.s -Wl,-e,f,-b,binary,vs/v.map -o old.out
 rm -f "$tmpl/old.out"

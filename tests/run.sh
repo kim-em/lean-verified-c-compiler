@@ -700,11 +700,18 @@ fi
 chmod 0700 "$sl/lto/ro"
 #     A link that fails before the members' probes writes no time report
 #     over a member's header (the reads are not all known yet).
-printf 'INPUT(%s)\n' "$sl/dso/libfs.so" > "$sl/dso/fs-abs.ld"
-if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh "$sl/dso/fs-abs.ld" --time-report=hf.h -o ../app-trd 2>"$out/stage.err"); then fail "separate link: a recorded DSO from a linker script must be refused"
+#     The script is a library -l finds, which the early guard against
+#     scripts' reads (issue #19) does not scan, so the recorded-DSO check
+#     refuses it; named as an input, the early guard does (below).
+printf 'INPUT(%s)\n' "$sl/dso/libfs.so" > "$sl/dso/fs-abs.ld"; cp "$sl/dso/fs-abs.ld" "$sl/dso/libfsabs.so"
+if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh -L"$sl/dso" -lfsabs --time-report=hf.h -o ../app-trd 2>"$out/stage.err"); then fail "separate link: a recorded DSO from a linker script must be refused"
 elif grep -q "a shared library with lean-cc's units (loaded by the link" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
   pass "separate link: a link refused before the members' probes writes no time report over a member's header"
 else fail "separate link: time report before the members' probes: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
+if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh "$sl/dso/fs-abs.ld" --time-report=hf.h -o ../app-trd 2>"$out/stage.err"); then fail "separate link: a linker script with INPUT on a rebuild must be refused"
+elif grep -q "fs-abs.ld' uses INPUT" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: a linker script input with INPUT, replacing a member's header: refused early, the header intact"
+else fail "separate link: a linker script with INPUT on a rebuild: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
 #     An explicit archive with an unused 32-bit member: skipped, as ld
 #     skips it.
 printf '\t.text\n\t.globl other32\nother32:\n\tret\n' | as --32 -o "$sl/res/o32.o"

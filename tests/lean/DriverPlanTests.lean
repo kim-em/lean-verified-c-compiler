@@ -541,4 +541,8 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- Only when the build assembles: -S and -E do not.
 #guard (ok ["-S", "-Wa,--version", "a.S"]).isSome
 #guard (ok ["-E", "-Wa,--version", "a.S"]).isSome
+-- Nor a driver query or objects alone (Codex round 6 on PR #155).
+#guard (ok ["--version", "-Wa,--version"]).isSome
+#guard (ok ["-Wa,--version", "f.o", "-o", "app"]).isSome
+#guard rejected ["-Wa,--version", "a.c", "-o", "app"]
 #guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"

@@ -5794,15 +5794,6 @@ checked for compatibility (*Type compatibility*).
     store). C17 also allows 0, the read before the store (6.5.2.4p2),
     because `Red.incDec` commits its store at once.
 
-* Unused declarations of one function in two units with incompatible
-  enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
-  enum q f(void);`) are linked, although C17 6.2.7p2 makes the program
-  undefined. A declaration that no unit uses or defines makes no symbol
-  of the link (`unitSyms`), and the link check (`wfCore`) compares the
-  types of the link's symbols only, so these two are never compared.
-  The intake refuses an enumerated type only in declarations a unit
-  uses or defines (*Type compatibility*; `link_enum_signature_gap`).
-
   Each order the semantics keeps is one C17 allows. Where the two
   orders differ only in the values computed, the semantics has fewer
   behaviours than C17, and a compiler meeting it meets C17. Some
@@ -5838,6 +5829,16 @@ checked for compatibility (*Type compatibility*).
   nondeterministic restores the undefined behaviour of these examples
   (their tests are to flip); that change is queued as its own design
   task.
+
+* Unused declarations of one function in two units with incompatible
+  enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
+  enum q f(void);`) are linked, although C17 6.2.7p2 makes the program
+  undefined. A declaration that no unit uses or defines makes no symbol
+  of the link (`unitSyms`), and the link check (`wfCore`) compares the
+  types of the link's symbols only, so these two are never compared.
+  The intake refuses an enumerated type only in declarations a unit
+  uses or defines (*Type compatibility*; `link_enum_signature_gap`).
+
 * **A member reached through a loaded pointer is a member access.**
   `p->c`, with `p` a pointer read from an object (a parameter, a
   variable, a union member holding `&x` read as a `union u *`), is not

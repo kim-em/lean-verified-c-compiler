@@ -94,16 +94,20 @@ search its directories (the `-L` ones, gcc's, those of a script's
 `SEARCH_DIR`) for a file named by a relative path that is not a
 readable file in the current directory, where ld looks first: the
 operand of `-T` or of an ld option that searches (the scripts, the
-version, dynamic-list, symbol-list and section-ordering files; a
-`--default-script` only without a `-T` script, which overrides it); if
+version, dynamic-list, symbol-list and section-ordering files; the
+last `--default-script` only, without a `-T` script, which overrides it,
+or with one that uses `INSERT`, which augments it); if
 it names an MRI script (`-c`, `--mri-script`) or chooses an input format
 (`-b`, `--format`); and if a linker script it names (by `-T`, an ld
 option, or as an input reaching ld that is no ELF file nor archive,
 ordinary or thin; a C or assembly source reaches it as its object) is
 not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
 `SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose
-files and directories are not followed. A library that `-l` finds and
-that is a linker script is not followed: a known gap),
+files and directories are not followed. A pure linker query
+(`-Wl,--version`) reads no script and is not checked. Known gaps: a
+library that `-l` finds and that is a linker script, and a
+`-R`/`--just-symbols` operand that is no object (ld reads it as a
+script), are not scanned),
 `-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
