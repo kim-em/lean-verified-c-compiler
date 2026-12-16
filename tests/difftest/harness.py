@@ -196,7 +196,8 @@ def probe_slice(argv, scratch):
     # The same rejection rule as for every file (slice_check), plus a
     # slice diagnostic: a checker that crashes after printing one is broken.
     v, msg = slice_check(argv, bad)
-    if v != "out" or "[slice." not in msg:
+    # The id of a diagnostic line, not any text: the path may hold "[slice.".
+    if v != "out" or not any(i.startswith("slice.") for i in rejection_ids(msg)[0]):
         return "broken", f"out-of-slice probe not rejected with a slice diagnostic ({v}): {msg[:400]}"
     return "ready", ""
 

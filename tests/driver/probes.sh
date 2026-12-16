@@ -66,9 +66,11 @@ check() {
   else
     decisive "$tool" "$dlog" > "$out/$tool-decisive.log"
     if ! [ -s "$out/$tool-decisive.log" ]; then fail "$tool: detection failed (exit $rc), and the check that stopped it is not found in $dlog"
-    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log"; then
+    elif grep -qE -- "lean-cc: [^ ]*\.c: $nocompile" "$out/$tool-decisive.log" \
+         && grep -qE '\[slice\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" \
+         && ! grep -qE '\[(slice|bounds|names|typed|scoped)[a-z0-9]+\.[a-z0-9.-]*\]' "$out/$tool-decisive.log"; then
       pass "$tool: detection fails as an expected rejection: its test program is outside the slice ($(grep -o '\[slice\.[a-z0-9.-]*\]' "$out/$tool-decisive.log" | sort -u | tr '\n' ' '))"
-    else fail "$tool: detection failed (exit $rc), not on the first slice's rejection of its test program"; fi
+    else fail "$tool: detection failed (exit $rc), not on the slice's rejection of its test program with a current [slice.*] id"; fi
   fi
   if [ "$vp" -eq 1 ]; then
     grep -qxF -- "$banner" "$all" && pass "$tool: the version probe was answered" \

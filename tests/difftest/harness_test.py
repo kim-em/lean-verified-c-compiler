@@ -94,6 +94,10 @@ def run(d):
         sp = script(d, "spell-" + idp, 'case "$2" in *slice-bad.c) echo "$2:1:1: error: a double [' + idp
                     + '.type]" >&2; echo "lean-cc: $2: outside the slice (1 reason above)" >&2; exit 1 ;; esac\nexit 0\n')
         t(f"slice probe: a checker rejecting with [{idp}.type] is {want}", harness.probe_slice([sp], d)[0] == want)
+    # "[slice." in the path, not in the id, is no slice diagnostic.
+    sp = script(d, "spell-path", 'case "$2" in *slice-bad.c) echo "/x/[slice.path]/bad.c:1:1: error: a double '
+                '[slice1.type]" >&2; echo "lean-cc: $2: outside the slice (1 reason above)" >&2; exit 1 ;; esac\nexit 0\n')
+    t("slice probe: [slice. in the path with an old id ([slice1.type]) is broken", harness.probe_slice([sp], d)[0] == "broken")
 
     # --- Sanitizer reports.
     diag = b"x.c:1:5: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'\n"

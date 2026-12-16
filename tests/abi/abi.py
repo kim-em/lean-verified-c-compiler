@@ -85,8 +85,11 @@ BOUND_EXEMPT = ("bounds.params",)
 def expected_rejection(err):
     """Is `err` a compile failure of the first slice's parameter bound
     alone (exit 1 is checked by the caller)?"""
-    ids, tagged = harness.rejection_ids(harness.decode(err, 10 ** 9))
-    return tagged and bool(ids) and ids <= set(BOUND_EXEMPT)
+    text = harness.decode(err, 10 ** 9)
+    ids, tagged = harness.rejection_ids(text)
+    # lean-cc's summary line, in its current spelling (docs/DRIVER.md, *Stable ids*).
+    summary = re.search(r"^lean-cc: .+: outside the slice \([0-9]+ reasons? above\)$", text, re.M)
+    return tagged and bool(ids) and ids <= set(BOUND_EXEMPT) and bool(summary)
 
 
 def membership(work, slice_argv):
