@@ -164,9 +164,11 @@ theorem transfer_closed (f : Func) : Live.Closed f.vregs (transfer f) := by
     · unfold Block.vregs; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨i, hi, hv⟩))
 
 /-- The live-in sets, by the generic solver over the function's
-registers. -/
+registers, the blocks visited in reverse order (liveness is backward, so
+a block mostly sees its successors' sets of the same round). -/
 def liveSol (f : Func) : Live.Sol VReg :=
-  Live.solve (f.blocks.map (·.1)) f.vregs (transfer f) (transfer_closed f) [] (fun l v hv => by simp [Live.Sol.get] at hv)
+  Live.solve (f.blocks.map (·.1)).reverse f.vregs (transfer f) (transfer_closed f) {}
+    (fun l v hv => by rw [Live.get_empty] at hv; cases hv)
 
 /-- The registers live at the start of block `l`'s body (after its
 parameters are assigned). -/
@@ -184,6 +186,6 @@ theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some 
     ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
   intro v hv
   have ht : v ∈ transfer f (liveIn f) l := by unfold transfer; rw [hb]; exact hv
-  exact Live.solve_fix _ _ _ _ _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩) ht
+  exact Live.solve_fix _ _ _ _ _ _ (List.mem_reverse.mpr (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
 end VerifiedCC.Backend.X64.Mx

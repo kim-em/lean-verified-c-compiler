@@ -31,8 +31,10 @@ is.
   its parameter share a colour (`edge_coalesced`); a division's two
   destinations differ even when one is dead (`divBoth`); a dead write in
   a loop body does not take the colour of a register live around the
-  back edge (`loop`); the live-in sets of a chain of twenty diamonds have
-  no repetitions (`diamonds`);
+  back edge (`loop`); the live-in sets of a chain of twenty diamonds are
+  exactly the two registers live through them, without repetitions
+  (`diamonds`); a chain of a thousand blocks is solved, quickly
+  (`jumps`);
 * the corpus (`checkCorpus`): every program of `tests/intake/accept`
   without a header selects to units whose allocation passes
   `Mx.Unit.check` and emits, uses no more registers than the selected
@@ -173,7 +175,26 @@ def diamonds (n : Nat) : Mx.Func :=
 
 /- The live-in sets are sets: no repetitions however many diamonds (a
 concatenating merge would give `2^20` entries at the entry). -/
-#guard (List.range 61).all fun l => let s := liveIn (diamonds 20) l; s.length ≤ 2 && (s.map (·.id)).eraseDups.length == s.length
+#guard
+  let f := diamonds 20
+  let sol := liveSol f
+  (List.range 61).all fun l => (sol.get l).length == 2 && (sol.get l).contains (r 1) && (sol.get l).contains (r 2)
+
+/-- A chain of `n` blocks, each jumping to the next, `r1` defined at the
+start and returned at the end. Liveness takes two Gauss–Seidel rounds
+(one that propagates `r1` to the start, one that finds nothing new);
+round-robin rounds that see only the previous round's sets would need
+`n`, each scanning every block, which made 300 blocks take seconds. -/
+def jumps (n : Nat) : Mx.Func :=
+  { name := { name := "c" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := (0, { params := [], body := [.mov .b64 (r 1) (.imm 1)], term := .jmp ⟨1, []⟩ }) ::
+      ((List.range n).map fun k => (k + 1, { params := [], body := [], term := .jmp ⟨k + 2, []⟩ })) ++
+      [(n + 1, { params := [], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard
+  let f := jumps 1000
+  let sol := liveSol f
+  (sol.get 0).isEmpty && (List.range 1001).all fun k => sol.get (k + 1) == [r 1]
 
 /-! ## The corpus -/
 

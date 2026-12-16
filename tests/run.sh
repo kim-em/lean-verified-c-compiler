@@ -1868,6 +1868,11 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
 
+# --- The register allocator on the intake corpus as it is now
+#     (tests/regalloc-corpus.sh; the build's own run is cached by module).
+if "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; then pass "$(tail -1 "$out/regalloc-corpus.log")"
+else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
+
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
 grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"
