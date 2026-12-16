@@ -20,7 +20,7 @@ summarised here, not re-argued.
 
 | File | Defines |
 |---|---|
-| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`) |
+| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
@@ -28,7 +28,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
-| `Subobject.lean` | the subobject at an initialiser's path, volatile parts, the aggregate types an initialisation zeroes first |
+| `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
@@ -37,7 +37,7 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompLitBF.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
@@ -1267,7 +1267,9 @@ volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
 ordinary `Step.initZero`, silent, as for a structure with a volatile
 ordinary member (`hasVolatile` does not look inside structures;
 structures with volatile members are outside the intake, *Structures
-and unions*).
+and unions*). A compound literal's bit-fields are initialised by the
+same steps, as `Red` rules (`Red.litPickBF` to `Red.litZeroBF`;
+*Compound literals*).
 
 *Objects without an initialiser.* The frontend gives `struct S s;` an
 initialisation with no steps, which has the two alternatives of every
@@ -2208,6 +2210,56 @@ the intake and the semantics. Strict C17 rejects it at file scope
   array, it writes the units copied and then zeros in one step
   (`Red.litString`, `strInitBytes`), with its writes in the footprint,
   byte by byte (`lit_string_runs`, `frontend_lit_single_steps`).
+* **Bit-fields** (6.7.2.1p10, 6.7.9p9, p10, p21). A step at a path that
+  ends at a named bit-field (`bfSubobject`: through elements and members,
+  as `subobject` for other members, which gives none for a bit-field) is
+  taken as `Step.initStoreBF` to `Step.initZeroBF` take a declared
+  object's (*Bit-fields*). The frontend gives a step for every named
+  member, a bit-field's among them, none for an unnamed bit-field
+  (`frontend_lit_bf_steps`). A store at a bit-field is picked as any
+  store, from any place among the pending ones, the steps taken settled
+  (`Red.litPickBF`; `lit_bf_any_order`). Its value, already converted to
+  the field's declared type, is written in the field's width
+  (`Red.litStoreBF`, `Mem.BFWrite`, reduced modulo `2 ^ width` as for
+  assignment; `lit_bf_store_runs`, `lit_bf_int_wraps`), also into a
+  `const` literal, as a store is. A zero step makes the field zero
+  (`Red.litZeroBF`; `lit_bf_zero_runs`), the first pending step, as
+  `Red.litZero` takes it; that includes the zero steps of the named
+  bit-fields that `zeroParts` makes for a zeroed structure
+  (`lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
+  `lit_bf_nested_store` stores through it). A bit-field is written byte
+  by byte, keeping the other bits of its bytes, so no access or
+  alignment is asked. The literal's start has zeroed those bytes before
+  (`Red.litStartAgg`: no ordinary step covers them, `stepsCover`), as
+  `Step.initAgg` does for a declared object. The writes are in the
+  footprint as a bit-field store's (`bfFoot`: the field's bits and a
+  read of each byte holding them), settled as `Red.litStore`'s write is:
+  `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
+  field through a pointer to an earlier instance conflicts
+  (`lit_bf_settled`). An indeterminate value, which the frontend gives
+  without a conversion when it has the field's declared type, is copied,
+  the field taking an arbitrary value of its width (`Red.litBFIndet`;
+  `lit_bf_indet_copied`): the model choice of `Step.initBFIndet`, more
+  defined than C (*Known imprecisions*). Undefined, the redex being in
+  the slice with no step, as `Step.initBFUB`: the missing value of a call
+  (6.9.1p12; `lit_bf_void_ub`), a floating initialiser whose value does
+  not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
+  unit beyond the object (`BFInit`), which the frontend's layouts never
+  give. A zero step whose unit is beyond the object is stuck, as
+  `Step.initZeroBF` is. A literal with a bit-field step is never taken
+  as one covering step (`oneStep`, since `stepsCover` counts no
+  bit-field bytes), so a literal evaluated again in its object's
+  lifetime that has one is refused (*Order*). A volatile bit-field, or
+  one in a volatile structure, gives no `bfSubobject` (its store would be
+  a volatile access, *Volatile accesses*), and a literal with one has no
+  start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
+  enumerated type is no bit-field to `bfSubobject` either, so its step
+  is stuck, as enumerated objects are outside the semantics. No accepted
+  program reaches these rules: the intake refuses every compound
+  literal, this one included (`tests/intake/reject/complit-bitfield.c`,
+  `slice.expr`). A bit-field access inside a statement expression is not
+  affected: the bit-field rules are expression rules, whatever the
+  continuation.
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
@@ -2301,20 +2353,6 @@ the intake and the semantics. Strict C17 rejects it at file scope
     the domain, and refusing the zero step keeps a member left out of the
     list from turning the refusal into undefined behaviour at the later
     load.
-  * A store or zero step into a bit-field member (`subobject` has none),
-    including the zero step of a named bit-field that `zeroParts` makes.
-    The frontend gives a step for every named member, so a literal of a
-    structure or union with a named bit-field, at any depth, is stuck
-    (`(struct S){.a = 1}`, and `(struct S){.b = 1}` for its zero step of
-    `a`; `lit_bitfield_stuck`). No accepted program reaches it: the
-    intake refuses every compound literal, this one included
-    (`tests/intake/reject/complit-bitfield.c`, `slice.expr`). A declared
-    object's bit-fields have these steps (`Step.initStoreBF`,
-    `Step.initZeroBF`, *Bit-fields*); a literal's would be `Red` rules,
-    and `bfSubobject` and `BFInit` are defined after `Red`, in
-    `Step.lean`, so they are left to a later slice. A bit-field access
-    inside a statement expression is not affected: the bit-field rules
-    are expression rules, whatever the continuation.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
   * A literal of a type holding a structure with a flexible array member
@@ -5560,7 +5598,7 @@ checked for compatibility (*Type compatibility*).
   other store, so it gives the result of one of the orders.
   Bit-level footprints for every access would give the clash.
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
-  `Step.initBFIndet`) gives the field an arbitrary determinate value of
+  `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
   for the neighbouring bits below.
 * A bit-field store into indeterminate bytes gives the other bits of
@@ -5676,7 +5714,11 @@ expression, jumps out of it and inside it, and its objects;
 `SemTestsCompLitFrontend.lean` checks the frontend's representation
 of both (the block a literal belongs to, file-scope literals, the
 frontend's own literals and statement expressions, refused jumps into
-a statement expression).
+a statement expression). `SemTestsCompLitBF.lean` covers the bit-fields
+of literals: the frontend's steps at a bit-field, a store and a zero
+step, through a member and from a split zero step, the copied
+indeterminate value, the undefined void and out-of-range floating
+values, the refused volatile bit-field, and the settled footprint.
 `VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic
 functions*): the psABI layout (registers, the overflow area, `__int128`
 in two registers or rounded to 16, an argument that does not fit not

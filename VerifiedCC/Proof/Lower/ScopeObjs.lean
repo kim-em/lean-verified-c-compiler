@@ -254,6 +254,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litString _ _ _ _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litStore _ _ _ _ _ hi => exact funBack_initialise hi
+  | litStoreBF _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litBFIndet _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litZeroBF _ _ _ _ _ hw => exact funBack_bfWrite hw
   | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaCopy _ hg =>
