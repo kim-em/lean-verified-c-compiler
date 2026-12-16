@@ -46,9 +46,9 @@ Compound literals:
   unsequenced with the other operand, 6.8p4, 6.5p2),
   `lit_inits_no_conflict` (`(int[2]){i++, i++}`: the initialisers are
   indeterminately sequenced, 6.7.9p23, so defined);
-* `lit_zero_conflicts_alias` (the zeroing's writes conflict with an
-  unsequenced read of a member through a pointer to the literal's
-  earlier instance);
+* `lit_zero_conflicts_alias`, `lit_zero_array_alias` (the zeroing's
+  writes, byte by byte, conflict with an unsequenced read of a member or
+  an element through a pointer to the literal's earlier instance);
 * `lit_volatile_member_stuck`, `lit_packed_stuck` (a volatile member at
   any depth, a misaligned packed member: outside the domain);
 * `lit_no_access_stuck` (a store with no access: outside the domain);

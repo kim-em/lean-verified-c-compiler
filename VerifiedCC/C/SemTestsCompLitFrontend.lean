@@ -22,7 +22,9 @@ representation:
   iteration, C17 6.5.2.5p5), and of the block holding a label a `goto`
   goes back to (`frontend_lit_goto_same_block`: the jump keeps it, so the
   literal designates the same object, 6.5.2.5p15, while a loop's
-  body gets a new one each iteration, p16);
+  body gets a new one each iteration, p16), while a literal in a loop's
+  controlling expression is a local of a block around the loop
+  (`frontend_lit_loop_header_block`: the same object on every test);
 * a file-scope compound literal is a global `__compound_literal.N` with no
   linkage and a static initialiser, which the program's start
   initialises as any other object of static storage duration
