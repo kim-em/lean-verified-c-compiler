@@ -3640,8 +3640,9 @@ a member*).
 | `cm-volstep-store-clash-member` | C/Step | VolStep.store: the store checked against the operands' side effects is a representation access whatever its lvalue | C/SemTestsCharMember `vol_member_pending_wide_ok` | not measured |
 | `cm-lvrepr-complit` | C/Expr | lvRepr: a compound literal may be accessed as a representation | C/SemTestsCompLit `lit_incr_defined` | not measured |
 | `cm-bytewrites-repr` | C/Expr | byteWrites: a compound literal's zero or string writes are member accesses, so they do not meet a wider scalar | C/SemTestsCompLit `lit_zero_array_alias` | not measured |
-| `cm-ptrcast-addrof` | C/Expr | ptrCast: &* is not looked through, so (&*(union u *)&g.i)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-addrof` | C/Expr | ptrCast: an address is not looked through, so (&*(union u *)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-qualonly-composite` | C/Expr | qualOnlyPtrConv: a qualifier-only conversion of a union pointer changes the type, so ((const union u *)&g)->c is flagged | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-ptrcast-decay` | C/Expr | ptrCast: a decayed member array is not looked through, so ((struct t *)&x)->a[0].c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |

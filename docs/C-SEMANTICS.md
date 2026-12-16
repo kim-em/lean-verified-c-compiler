@@ -2123,7 +2123,8 @@ literal its unnamed object (6.5.2.5p4), a member
 access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
 or union is reached through a pointer converted from another type
 (`((union u *)&x)->c`, through conditionals, comma expressions, pointer
-arithmetic, `&*` and enclosing members, but not a conversion that only
+arithmetic, `&*`, the address or decay of an intermediate member
+(`((struct t *)&x)->a[0].c`) and enclosing members, but not a conversion that only
 adds qualifiers, `((const union u *)&g)->c`: `memberBaseCast`,
 `ptrCast`, `qualOnlyPtrConv`). C17 makes such an access undefined unless
 a `union u` is there (6.5.2.3p4), which the semantics does not check
@@ -5716,7 +5717,10 @@ checked for compatibility (*Type compatibility*).
   conditional with one flagged arm, whichever arm is selected
   (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
   equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
-  form not listed in *Byte accesses through a member*: any pointer
+  form not listed in *Byte accesses through a member*, and a member
+  reached through a converted pointer even when the conversion is back
+  to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
+  designate `g.c`): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these

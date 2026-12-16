@@ -62,28 +62,37 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
   | .pointer (.mk (.composite a) _ _), .pointer (.mk (.composite b) _ _) => decide (a = b)
   | _, _ => false
 
+mutual
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
 changes more than qualifiers (`qualOnlyPtrConv`), through conditionals,
-comma expressions, pointer arithmetic and `&*` (`&*q` is `q`, 6.5.3.2p3). -/
+comma expressions and pointer arithmetic, or the address or decay of an
+lvalue whose structure or union is reached through one
+(`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
+`((struct S *)&x)->a` decayed). -/
 def ptrCast : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
-  | .mk (.addrOf (.mk (.deref q _) ..)) .. => ptrCast q
+  | .mk (.addrOf a) .. => memberBaseCast a
+  | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a
   | _ => false
 
-/-- Whether the structure or union a member access goes through is
-reached through such a conversion (`((union U *)&x)->c`). C17 makes the
-access undefined unless a `union U` is there (6.5.2.3p4); the semantics
-does not check that (`Red.member` checks the offset and size only), so as
-a model rule the access is taken as one that may be to the representation
-of whatever object the bytes belong to (here `x`'s). -/
+/-- Whether the lvalue `e`, or the structure or union a member access goes
+through, is reached through such a conversion (`((union U *)&x)->c`,
+`((struct S *)&x)->a[0].c`). C17 makes the access undefined unless such
+an object is there (6.5.2.3p4); the semantics does not check that
+(`Red.member` checks the offset and size only), so as a model rule the
+access is taken as one that may be to the representation of whatever
+object the bytes belong to (here `x`'s). The rule is syntactic, so a
+conversion back to an enclosing union (`((union U *)&g.i)->c`, with `g` a
+`union U`, 6.7.2.1p16) is flagged too, conservatively. -/
 def memberBaseCast : Ast.Expr → Bool
   | .mk (.member e ..) .. => memberBaseCast e
   | .mk (.deref q _) .. => ptrCast q
   | _ => false
+end
 
 mutual
 /-- Whether an access through the lvalue `e` may be an access to the

@@ -71,7 +71,7 @@ partial def accs (e : Ast.Expr) : List String :=
 
 def src : String :=
   "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
-  "struct s { union u m; };\n" ++
+  "struct s { union u m; }; struct t { union u a[1]; }; unsigned x;\n" ++
   "void f(union u *p, unsigned char *q, int k) {\n" ++
   "  ((g.i = 2) != 0) + g.c;\n" ++
   "  ((g.i = 2) != 0) + g.b[1];\n" ++
@@ -101,16 +101,19 @@ def src : String :=
   "  ((g.i = 2) != 0) + *((void)0, &g.c);\n" ++
   "  ((g.i = 2) != 0) + *((void)0, (unsigned char *)&g.i);\n" ++
   "  ((g.i = 2) != 0) + *(((void)0, g.b) + 1);\n" ++
-  "  ((g.i = 2) != 0) + ((union u *)&g.i)->c;\n" ++
-  "  ((g.i = 2) != 0) + ((union u *)&g.i)->b[1];\n" ++
-  "  ((g.i = 2) != 0) + (*(union u *)&g.i).c;\n" ++
-  "  ((g.i = 2) != 0) + ((union u *)&g.i + 0)->c;\n" ++
-  "  ((g.i = 2) != 0) + (k ? (union u *)&g.i : p)->c;\n" ++
-  "  ((g.i = 2) != 0) + ((void)0, (union u *)&g.i)->c;\n" ++
-  "  ((g.i = 2) != 0) + ((struct s *)&g)->m.c;\n" ++
-  "  ((g.i = 2) != 0) + (&*(union u *)&g.i)->c;\n" ++
+  "  ((x = 2) != 0) + ((union u *)&x)->c;\n" ++
+  "  ((x = 2) != 0) + ((union u *)&x)->b[1];\n" ++
+  "  ((x = 2) != 0) + (*(union u *)&x).c;\n" ++
+  "  ((x = 2) != 0) + ((union u *)&x + 0)->c;\n" ++
+  "  ((x = 2) != 0) + (k ? (union u *)&x : p)->c;\n" ++
+  "  ((x = 2) != 0) + ((void)0, (union u *)&x)->c;\n" ++
+  "  ((x = 2) != 0) + ((struct s *)&x)->m.c;\n" ++
+  "  ((x = 2) != 0) + (&*(union u *)&x)->c;\n" ++
   "  ((g.i = 2) != 0) + ((const union u *)&g)->c;\n" ++
   "  ((g.i = 2) != 0) + ((const union u *)p)->c;\n" ++
+  "  ((x = 2) != 0) + ((struct t *)&x)->a[0].c;\n" ++
+  "  ((x = 2) != 0) + (&((struct s *)&x)->m)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&g.i)->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -166,11 +169,14 @@ type), `*(&*(unsigned char *)&g.i + 1)`, `*((&g.c + 1) + 0)` and
 `*((void)0, (unsigned char *)&g.i)`: through a
 pointer, flagged (the reads of `q` and `k` are not); and so are a member
 of a union reached through a pointer converted from another type,
-`((union u *)&g.i)->c`, `->b[1]`, `(*(union u *)&g.i).c`, through `+ 0`,
+`((union u *)&x)->c`, `->b[1]`, `(*(union u *)&x).c`, through `+ 0`,
 a conditional and a comma, and a member of a member of a converted
-pointer, `((struct s *)&g)->m.c`, and through `&*`,
-`(&*(union u *)&g.i)->c` (`memberBaseCast`, a model rule: C17 makes these
-undefined unless such an object is there, 6.5.2.3p4). -/
+pointer, `((struct s *)&x)->m.c`, through `&*`, `(&*(union u *)&x)->c`,
+through a decayed member array, `((struct t *)&x)->a[0].c`, and the
+address of a member, `(&((struct s *)&x)->m)->c` (`memberBaseCast`, a
+model rule: C17 makes these undefined unless such an object is there,
+6.5.2.3p4); and, conservatively, the cast back to the enclosing union,
+`((union u *)&g.i)->c` (6.7.2.1p16; *Known imprecisions*). -/
 theorem frontend_pointer_lvalues : True := by
   run_tac do
     expectStmt 5 ["w", "r*"]
@@ -193,6 +199,9 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 33 ["w", "r*"]
     expectStmt 34 ["w", "r*"]
     expectStmt 35 ["w", "r*"]
+    expectStmt 38 ["w", "r*"]
+    expectStmt 39 ["w", "r*"]
+    expectStmt 40 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
