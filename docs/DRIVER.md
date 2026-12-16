@@ -343,7 +343,9 @@ otherwise `lean-cc` fails listing every problem:
   linked executables* in `docs/design/LINKING.md`; the environment's
   return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
   `-pie` or `-no-pie` selects the kind, and that kind is checked too.
-  A PIE is checked
+  A PIE linked at a fixed address (`-Wl,-Ttext-segment=`, which GNU ld
+  then makes an `ET_EXEC` that still has `DF_1_PIE`) is refused with a
+  note to link it with `-no-pie` (#187's eighth review). A PIE is checked
   under stricter rules than a non-PIE executable for symbolic
   relocations into our data (`docs/design/CODE-MODELS.md`, section 2):
   an address word naming an object that the C library defines weak,

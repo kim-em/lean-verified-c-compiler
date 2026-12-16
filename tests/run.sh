@@ -359,6 +359,16 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
     && pass "code model: -I with a directory named -Dinc reaches the probe whole" \
     || fail "code model: -I -Dinc and the probe: $(head -3 "$out/fakepie/err")"
 else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err")"; fi
+#     A PIE linked at a fixed address (-Ttext-segment, #187's eighth
+#     review): GNU ld gives an ET_EXEC with DF_1_PIE, refused with a note
+#     to link with -no-pie, which then links a checked ET_EXEC.
+if "$cc" -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m.c" -o "$out/fakepie/tts" 2>"$out/fakepie/err"; then
+  fail "code model: a -pie link at a fixed address must be refused"
+elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/tts" ] \
+   && "$cc" -fvcc-require-image-check -no-pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m.c" -o "$out/fakepie/tts" 2>"$out/fakepie/err" \
+   && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
+  pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
+else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
 else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
