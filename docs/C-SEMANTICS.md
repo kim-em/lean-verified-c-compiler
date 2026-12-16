@@ -5646,11 +5646,15 @@ checked for compatibility (*Type compatibility*).
   conditional with one flagged arm, whichever arm is selected
   (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
   equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
-  form not listed in *Byte accesses through a member*. With an
-  unsequenced access to a wider member these are spurious undefined
-  behaviours, in rarely written forms. Telling them apart needs the
-  pointer value to carry the designated object (as for *A byte member
-  reached through a pointer*).
+  form not listed in *Byte accesses through a member*: any pointer
+  spelling other than the listed ones (conditional arms, pointer
+  arithmetic, and the rest) is classified conservatively, pending
+  pointer provenance. With an unsequenced access to a wider member these
+  are spurious undefined behaviours, in rarely written forms; each was
+  already undefined before byte accesses through a member were told
+  apart, so this narrows a pre-existing imprecision. Telling them apart
+  needs the pointer value to carry the designated object (as for *A
+  byte member reached through a pointer*); that follow-up is queued.
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they
