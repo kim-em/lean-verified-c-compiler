@@ -614,9 +614,12 @@ and placed, `BindParams`, so that a placement failure stays undefined)
 but that returns a structure or union (which the psABI may return
 through a hidden pointer in the first register, `%rdi`, moving every
 argument along: not modelled, `CallStep.internalVa` asks another result
-type) or passes an argument of the SSE
-class (a floating one, named or variadic), which has no layout yet
-(`vaLayout`, `vaFixed`). A variadic definition is prototyped, so its
+type) or passes a floating argument, named or variadic, which has no
+layout yet (`vaLayout`, `vaFixed`): a `float` or `double` is of the SSE
+class (the vector registers' half of the register save area), a `long
+double` of the X87 class (passed in memory, psABI §3.2.3, and excluded
+by the slice's policy on every target, `FltCallOut`), so an SSE layout
+would not cover it. A variadic definition is prototyped, so its
 parameters receive their declared types. -/
 def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧

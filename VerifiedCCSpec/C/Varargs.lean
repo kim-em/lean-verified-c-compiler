@@ -29,7 +29,9 @@ environment needs no special rule for it.
 
 Only arguments of the INTEGER class (psABI §3.2.3) are laid out: the
 integer types and pointers, in one or two eightbytes. The SSE class
-(`double`) comes with the floating-point slice.
+(`float` promoted to `double`, and `double`) comes with the floating-point
+slice; `long double` is of the X87 class (passed in memory), which the
+slice excludes on every target.
 -/
 
 namespace VerifiedCC.C

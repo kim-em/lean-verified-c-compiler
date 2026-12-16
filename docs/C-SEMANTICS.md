@@ -1906,7 +1906,9 @@ undefined or indeterminate, as GCC does on x86-64):
   variadic arguments of those types (`vaWords`, `vaLayout`): the SSE
   class (`double`) needs the vector registers' half of the register save
   area and `fp_offset`, a follow-up now that floating values have ABI
-  values (external calls pass them); the structures wait for their
+  values (external calls pass them), and would not cover `long double`,
+  of the X87 class (passed in memory, psABI §3.2.3), which the slice
+  excludes on every target (`FltCallOut`); the structures wait for their
   arguments. A call to a variadic definition of
   the units with a floating argument, named or variadic, is outside the
   domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
