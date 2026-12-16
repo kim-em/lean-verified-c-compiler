@@ -248,7 +248,11 @@ anyway; section 5.3 and 7.2 give the argument.
    is race-free under both readings.
 9. **Not modelled.** Dependency ordering (item 1), signal handlers and
    `atomic_signal_fence` between a thread and its handler, `fork`,
-   asynchronous cancellation, memory-mapped I/O, and non-temporal or
+   **thread cancellation of either kind** (`pthread_cancel` has no
+   contract in the POSIX profile of D10, so no thread is ever cancelled:
+   neither asynchronously nor, under the default deferred type, at a
+   cancellation point such as `pthread_cond_wait`, which would run
+   cleanup handlers and make `pthread_join` report `PTHREAD_CANCELED`), memory-mapped I/O, and non-temporal or
    write-combining memory (5.4). `_Atomic` objects that are not
    lock-free are accessed only through `libatomic` (1.1). **A lock-free
    object can be reached both inline and through `libatomic`**: the
@@ -603,8 +607,9 @@ call into the units at `start` with argument `arg`. So:
      write, a runtime departure** recorded in `docs/TRUST.md` (an
      unordered read of `*key` races with C17's write but not with
      glibc's). A test exhausts the keys with a preinitialised output and
-     checks that its bytes are unchanged; `tss_set` (which may fail, 7.26.6.4p3: then the stored value is
-     unchanged; the pinned glibc fails the first non-null set of a
+     checks that its bytes are unchanged; `tss_set` (which may fail, returning `thrd_error`, 7.26.6.4p4; C17
+     does not say what the stored value is then, and the contract
+     follows the pinned runtime, which leaves it unchanged; the pinned glibc fails the first non-null set of a
      higher-numbered key when its allocation fails, and returns
      `thrd_nomem` rather than C17's `thrd_error`, a status departure
      recorded in `docs/TRUST.md`; a regression checks that the rejected
@@ -986,7 +991,15 @@ The contracts use them like this:
   depth are contract state** of the generation: its owner (a `TId`, or none) and, for an
   `mtx_recursive` mutex, its depth. A lock succeeds only when the mutex
   has no owner, or is recursive and owned by the caller (depth + 1);
-  otherwise it blocks, and `mtx_trylock` returns `thrd_busy`.
+  otherwise it blocks, and `mtx_trylock` returns `thrd_busy`. **A
+  blocked `mtx_timedlock` has a second way out**, as `cnd_timedwait`
+  has: once the environment's `TIME_UTC` time has reached the deadline
+  it read from `*ts`, the contract may complete the call with
+  `thrd_timedout` (7.26.4.4p2–3), with no `syncAcq` and no change of
+  owner or depth, even if the owner never unlocks. A fixed-schedule
+  test holds the mutex on one thread, lets the other's timed lock pass
+  its deadline, and checks the result, the unchanged owner and the
+  absence of an acquire.
   `mtx_trylock` may also return `thrd_busy` **spuriously** on a free
   mutex (7.26.4.5p3), with no channel acquire and no change of owner;
   the contract allows it, and a test checks that a busy result on a
@@ -1787,7 +1800,19 @@ gives:
   (all its releases so far) before its accesses and `syncRel` after
   them, **on the paths that take the lock**. The pinned `fwrite`
   returns before locking when `size` or `nmemb` is zero, so that path
-  has no channel operation and orders nothing; the ordinary nonempty,
+  has no channel operation and orders nothing. **The locking mode is
+  stream state**: a stream switched to caller-managed locking
+  (`__fsetlocking(stream, FSETLOCKING_BYCALLER)`, a glibc extension that
+  a foreign component may call before passing the stream on) sets
+  `_IO_USER_LOCK`, and the pinned `_IO_fwrite` then branches around the
+  lock (at `0x781a5`) even for a nonempty call. The contract keeps the
+  mode per stream and, in caller-managed mode, performs no lock, no
+  drain and no channel operation; its accesses to the stream's state
+  are then unprotected `env` accesses, so two threads using the stream
+  without a lock of their own race (`envWrong`). A test makes a
+  nonempty `fwrite` on such a stream between a payload write and a
+  flag store and checks that the payload read still races. On a
+  stream in the default mode, the ordinary nonempty,
   non-recursive path takes the lock with `lock cmpxchg` and releases it
   with `xchg`, so its list has a `drain` at both ends as well. Tests: an
   empty `fwrite` by the writer between a payload write and a relaxed
@@ -2146,11 +2171,11 @@ any access (below), so each operation has a fresh tick of at least 1. An event
 of `q`. A thread that acquires `k` and reads both races on `q` only,
 which a litmus row checks (3.7).
 
-**Steps with several events.** The C semantics is gaining a
-pending-events state (branch `sem-multi-event`): a step that makes
-several events (a `volatile` `+=` or `++`, a bit-field
-read-modify-write of a `volatile` object, a `volatile` atomic RMW,
-exchange or compare-exchange) takes one silent step to
+**Steps with several events.** The C semantics has a pending-events
+state (on `origin/main` since `33f6e0af`), which the concurrent wrapper
+reuses as it is: a step that makes several events (the uses on `origin/main`,
+such as a `volatile` `+=` or `++`; a `volatile` atomic RMW, exchange or compare-exchange would
+be one too, but stays refused, below) takes one silent step to
 `State.emit evs s'`, with its whole memory effect applied, and
 `Step.emitCons` then emits the events one per step. In the concurrent
 machine, **other threads may step between those events**. The memory
@@ -3554,7 +3579,13 @@ once, which the per-thread proofs plug into:
 1. **Thread-local semantics with sync events.** On both sides, define the
    semantics of one thread, in which every atomic operation, fence,
    `spawn` and `threadEnd`, **every external call boundary** (`extCall`,
-   `extRet`, `callIn`, `retOut`) and every channel operation
+   `extRet`, `callIn`, `retOut`), **every inline assembly boundary**
+   (`Event.asm`, `asmStep` and `asmRet`, on `origin/main` since
+   `58b175cd`: each block is an external event whose `AsmContract`
+   operations are environment operations, so a block that touches
+   shared memory or fences states it with the `EnvOp`s of 2.2, `armw`
+   or `afence` for a locked instruction or `mfence`, and those
+   operations are matched like an external call's) and every channel operation
    (`syncRel`, `syncAcq`) is a *sync event* carrying its location,
    values and order. So the footprint obligation below is checked
    between consecutive such events, and moving a shared read from after
@@ -3569,7 +3600,22 @@ once, which the per-thread proofs plug into:
    per-thread simulation must also show that, between two consecutive
    sync events, the target's accesses to shared memory are covered by
    the source's: target writes ⊆ source writes, target reads ⊆ source
-   reads ∪ source writes. Accesses to memory **no other thread can reach**
+   reads ∪ source writes. **One narrow exception: a failed locked
+   compare-exchange's write-back.** A failed `lock cmpxchg` writes its
+   destination with the value it read, in the same indivisible locked
+   operation (the SDM's write cycle on failure), and the access checker
+   reports it as a write, while the source has only an atomic read of
+   the object (`casFail`, or for a loop's failed attempt, 7.1, the
+   RMW's covering read). The obligation counts that write as covered by
+   the source's read of the same location when the value written is the
+   value read, and **only if the source checked write permission** of
+   the object there (`casFail`'s `Mem.WritableAt`, or the RMW's own
+   write), so a target that does it on an object defined `const` is
+   still rejected (6.7.3p6). A failed `casFail` write-back to
+   `*expected` is a separate, ordinary source write and is not part of
+   the exception. The simulation tests of a failed compare-exchange and
+   of an RMW loop with a failed attempt exercise it, and a negative
+   test checks that a write of a different value is not covered. Accesses to memory **no other thread can reach**
    are not counted: spills, and stack slots whose address no other
    thread can obtain. Reachability here is cross-thread, not exposure
    to foreign code: a thread that release-stores `&local` into an atomic
