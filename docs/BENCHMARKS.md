@@ -365,6 +365,35 @@ response files, and, on a fresh `--tag`, a modified cached file named
 relative to the compile's directory, plainly and as `--src=`, never
 compiled).
 
+## Code size and compile time on the test corpus
+
+The workloads above are outside the slices `lean-cc` compiles today, so
+milestone 7 (docs/design/SSA.md) tracks its passes on the test corpus
+instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--out FILE]`
+compiles every C source under `tests/` (except `tests/out` and
+`tests/intake/reject`) and the difftest generator's programs at seeds 1
+to 50 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
+`lean-cc -c`, three times each, and writes one row per file: accepted or
+rejected, the object's `.text` bytes, and the medians of the
+`compileUnit` pass (`--time-report`) and of the whole invocation's wall
+time. This is a development measurement, not protocol-grade: it runs on
+whatever host it is run on, with no pinning and no idle rule, so its
+code sizes are exact and its times are indicative only.
+
+The baseline, at the base of the milestone-7 series (origin/main
+`8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the
+shared development host (192 CPUs, load average about 100 during the
+run):
+
+| Corpus | Files accepted | `.text` bytes | `compileUnit` (sum of medians) |
+|---|---|---|---|
+| `tests/` sources | 82 (32 rejected) | 339 352 | 0.31 s |
+| generated, seeds 1 to 50, two feature sets | 100 | 8 869 999 | 8.14 s |
+| total | 182 | 9 209 351 | 8.45 s |
+
+Every PR of the series reruns the script and records the change against
+this table in its description.
+
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its

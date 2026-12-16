@@ -1,0 +1,804 @@
+# SSA, the proved allocator and rule-based selection (milestone 7)
+
+Status: **design for milestone 7**. Nothing here is in Lean yet except
+the baseline measurement (section 9). It fixes where SSA form sits in
+the pipeline, the SSA invariant and its checker, SSA construction and
+destruction, the register allocator and its proof, instruction selection
+from proved rules with its coverage check, how the new passes compose
+with the existing simulation proofs, and the order of the pull requests.
+
+It is designed from PLAN.md (*The compiler*, *Ground rules*, milestones 7
+and 8), `docs/design/COMPILER-ARCH.md` (sections 3 and 6),
+`docs/design/MEMORY-SPIKE.md` and the code of this repository. The
+algorithms are textbook ones, from the sources recorded in
+`docs/SOURCES.md`: Cytron et al. for the placement criterion, Braun et al.
+for the removal of trivial parameters (recorded with this document),
+Rastello and Bouchez Tichadou (eds.) for liveness, SSA destruction and
+SSA-based register allocation, and Appel and Cooper and Torczon for
+interference, colouring and tiling. No other compiler, verified compiler,
+formal semantics or paper about a verified compiler was consulted.
+
+**No trusted change.** Every pass here is compiler-side and untrusted. The
+C semantics, the target lifting, the statements in
+`VerifiedCCSpec/Correctness.lean` and the totality premises are
+unchanged; the main theorems keep their statements and get new links in
+the chain that proves them (section 8). If a later step finds that it
+needs a trusted change, it stops and asks first.
+
+Statements marked *(to prove)* are not in Lean yet. Each is owed by the
+PR named in section 10.
+
+## 1. Where SSA sits in the pipeline
+
+```
+ Lc.Unit
+   │  linearise                                    Compile/Linearise.lean
+   ▼
+ Cfg.Unit, temporaries mutable, no block parameters
+   │  ssa         (construction, section 3)        Compile/Ssa.lean            new
+   ▼
+ Cfg.Unit in SSA form (Cfg.Ssa), block memory
+   │   ┊ [milestone 8: SSA optimisations, Cfg → Cfg, proved on Cfg.lts]
+   │  (memory bridge: same program, blocks → flat bytes)
+   ▼
+ Cfg.Unit, flat memory
+   │  select      (rules, section 6)               Backend/X64/Select*.lean
+   ▼
+ Mx.Unit: machine SSA (block parameters = Cfg's, one vreg per temporary)
+   │  alloc       (section 5)                      Backend/X64/Alloc*.lean
+   ▼
+ Mx.Unit over colours (vreg k = colour k), still with block parameters
+   │  destruct    (section 4)                      Backend/X64/Destruct.lean   new
+   ▼
+ Mx.Unit without block parameters
+   │  emit o · (place m)   (place: colour → Loc, injective)
+   ▼
+ Obj
+```
+
+### Decisions
+
+* **S1. SSA form is `Cfg` under an invariant, not a new language.** This
+  was fixed in milestone 3 (COMPILER-ARCH.md, section 2 and 6): `Cfg`
+  already has typed block parameters and edges whose arguments are
+  transferred simultaneously, loop back edges included
+  (`Cfg.Act.enter`, `Temps.setAll`, after every argument is evaluated).
+  A block parameter is the φ-function of the textbooks; there is no φ
+  instruction. SSA form is `Cfg.Ssa` (section 2), decided by a proved
+  checker. Construction, the milestone-8 passes and the memory bridge
+  share one syntax and one semantics.
+* **S2. Construction runs on block memory, above the bridge.** The
+  milestone-8 SSA passes need the C memory model (D3), so SSA form has to
+  exist there. Construction itself touches only temporaries, so its proof
+  is about `Cfg.lts` and relates equal memories (D2).
+* **S3. SSA survives selection.** Selection maps each temporary to one
+  virtual register and each block parameter to an `Mx` block parameter
+  (COMPILER-ARCH.md 3.4), so the allocator sees machine SSA and its
+  interference graph is chordal (section 5.4). Section 6 removes the one
+  thing that breaks this today: tile scratch registers reused across
+  tiles.
+* **S4. Destruction comes after allocation, on `Mx`.** The copies an
+  edge needs depend on the colours: a parameter coloured like its
+  argument needs no copy. So the parallel copies are sequentialised after
+  colouring, on colours (section 4).
+* **S5. The allocator is a renaming plus an injective placement.**
+  Allocation substitutes a colour for every virtual register of a
+  function (`Mx.Func.rename σ`) and is proved as an `Mx → Mx` refinement
+  on `Mx`'s semantics (section 5). Emission then places the colours with
+  an injective assignment, so `Assignment.Valid` and emission's proof
+  stay as they are. This replaces COMPILER-ARCH.md's plan of weakening
+  `Assignment.Valid` to "distinct when simultaneously live" inside
+  emission's Kraken-level proof: interference is reasoned about once, on
+  `Mx`'s small register file of 64-bit values, not on Kraken states.
+* **S6. Every pass is total and has no error branch.** None of the new
+  passes can fail: each is a total function, and each is proved to
+  establish what the next pass's proof assumes. The failure census
+  (`docs/COMPLETENESS.md`) gains no row except where a pipeline check
+  moves (section 8.3).
+
+## 2. The SSA language and its semantics
+
+**Syntax** is `Cfg`'s (`VerifiedCC/IR/Cfg.lean`): a function is a list of
+labelled blocks, each with typed parameters (`List ATemp`), a body of
+`Inst`s and a terminator whose edges carry argument expressions
+(`List AExpr`). Construction only ever puts temporaries in edge
+arguments, as selection's `ShapeExtra` asks of branches.
+
+**Semantics** is `Cfg.lts` (block memory) and `Cfg.flatLTS` (flat
+memory), unchanged. The points that matter here:
+
+* an edge evaluates all of its arguments in the source block's
+  temporaries, then assigns the target's parameters at once
+  (`Cfg.Take`, `Act.enter`), so a back edge may permute values;
+* reading a temporary never fails: `Expr.eval` of `.temp x` is
+  `some (ρ x)`, and a temporary that was never assigned holds `.undef`
+  on block memory (`Temps.init`) and zero on flat memory. So passing a
+  never-assigned temporary along an edge is defined, and means "the
+  value is indeterminate on this path".
+
+**The invariant `Cfg.Ssa f`** (new, `IR/Cfg/Ssa.lean`) is stated in terms
+of the program's paths, independently of how a checker computes it
+(PLAN.md, *SSA middle end*):
+
+1. **Edge arity and types.** `Cfg.FuncOk f`: every edge has its target's
+   arity, and the types match by construction (an argument is an
+   `AExpr`, a parameter an `ATemp`; `EdgeOk` compares the type lists).
+2. **One definition.** Every temporary has at most one *definition
+   site*: a parameter of one block, or the destination of one
+   instruction (`set`, `load`, `ptrAdd`, `ptrCmp`, `ptrDiff`,
+   `ptrToInt`, `intToPtr`, `ptrTruth`, the result of a `call`). A
+   temporary with no definition site is *defined at the entry*, with the
+   indeterminate value.
+3. **Definitions dominate their uses, at the use site.** With
+   `Cfg.Path f l₀ … lₙ` a path along the terminators' edges, a site `d`
+   *dominates* a site `u` if every path from the entry block to `u`
+   passes `d` before reaching `u`. Every use of a temporary is dominated
+   by its definition site. The use site of an edge argument is the end
+   of the *source* block (the argument is read there, before the
+   transfer), not the target; the use site of a parameter's value is
+   inside the target. Within a block, a definition dominates the
+   instructions after it.
+4. **Simultaneous transfer** is the semantics itself (above).
+
+`Ssa.check f : Bool` decides it, with `Ssa.check_sound : Ssa.check f =
+true → Cfg.Ssa f` *(to prove)*. It computes dominator sets by the
+iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
+⋂ Dom(p)` over the predecessors `p`; Cooper and Torczon, *Engineering a
+Compiler*, chapter 9; Appel, chapter 19), starting from the set of all
+labels and shrinking, so it terminates on lattice height (PLAN.md, *No
+fuel*). Soundness needs only that the result is a post-fixpoint of
+those equations: then, by induction on a path from the entry, every
+label in `Dom(b)` lies on every path to `b`. The checker never needs to
+compute the *least* dominator relation to be sound; it is complete only
+when it does, which tests check (`SsaTests`).
+
+Who relies on `Cfg.Ssa`: the milestone-8 SSA passes, each of which
+states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
+nor the allocator needs it for correctness (sections 3.3 and 5.5); the
+allocator needs it only for the optimality of its colouring. A
+milestone-8 pass obtains `Cfg.Ssa` from `ssa`'s output theorem,
+`Ssa.construct_ssa` *(to prove, PR 7)*; until that theorem exists it runs
+`Ssa.check` and, if the check fails, takes its explicit "no change"
+decision (PLAN.md, *Verified optimisation*). That is a decision of the
+pass, not a malformed certificate.
+
+## 3. Construction
+
+### 3.1 The algorithm
+
+`Ssa.func : Cfg.Func → Cfg.Func`, per function, in five steps. All of
+them are ordinary total functions; the iterations terminate on explicit
+measures.
+
+1. **Liveness of the temporaries** of the input (section 7, the shared
+   solver): `liveIn l`, the temporaries live at the start of block `l`'s
+   body.
+2. **Joins.** A block is a *join* if it has a number of predecessors
+   other than one, or if following its unique predecessors from it
+   comes back to it (a cycle of single-predecessor blocks, which can only
+   be unreachable). If the entry block has a predecessor, a new entry
+   block (a fresh label, no parameters) jumping to it is added first, so
+   that the entry stays parameterless (`FuncOk.entry`) and the old entry
+   becomes an ordinary block. Every join `l` gets one new parameter for
+   every temporary in `liveIn l`: the placement is *maximal over the
+   joins and pruned by liveness*. It is a superset of Cytron et al.'s
+   pruned placement, the iterated dominance frontier of the definition
+   sites restricted to the live blocks (Cytron et al., sections 4 and
+   5): every block of an iterated dominance frontier is a join.
+3. **Renaming.** Every original temporary `x` of type `t` and index `i`
+   gets *versions* `Temp t` of index `i + N·k` (`k ≥ 0`), where `N` is
+   one more than the largest index in the function, so the original
+   temporary of a version is its index modulo `N` and its type. Version
+   `k = 0` is `x` itself and is never assigned in the output: it is the
+   indeterminate value. Every definition site gets a fresh `k`. The
+   renaming environment at the start of a block, `envIn l : ATemp →
+   ATemp`, maps each temporary to its current version: at the entry,
+   every `x` to version 0; at a join, every live-in `x` to its new
+   parameter (the others to version 0); at a block with a unique
+   predecessor, the predecessor's environment at its end (`envOut`).
+   The body is rewritten through the environment, each definition
+   updating it. An edge to `c` passes `envOut l x` for each new parameter
+   of `c` for `x`, after the original arguments (renamed) of `c`'s
+   original parameters (renamed as definitions).
+4. **Removal of trivial parameters** (Braun et al., section 3.1, their
+   `tryRemoveTrivialPhi`, here applied to a finished graph): a new
+   parameter `p` of `c` is *trivial* if every edge into `c` passes either
+   `p` itself or one other temporary `v`. Substitute `v` for `p`
+   everywhere and drop `p` from `c` and from its edges; repeat until no
+   parameter is trivial. The measure is the number of new parameters.
+   For a reducible graph the result is the minimal pruned placement,
+   the one Cytron et al.'s algorithm computes; for an irreducible one it
+   may keep redundant parameters, which are correct, only wasteful.
+5. **Output**: the renamed blocks, with the new parameters, and the
+   unchanged function header (`name`, `sig`, `slots`, `params`).
+
+Why this rather than Cytron et al.'s own algorithm, whose placement
+criterion it reproduces: its correctness proof (section 3.3) is local and
+needs no dominance theory. Cytron et al.'s renaming walks the dominator
+tree and its proof of correctness is the theorem that a block outside the
+iterated dominance frontier has one reaching definition on all of its
+incoming edges, which needs dominators, dominance frontiers and their
+relation to paths, all proved. Here that property is replaced by a
+trivially established one (every join receives every live value on
+every edge), and step 4 only ever substitutes equals for equals.
+
+Cost: steps 2 and 3 are linear in the function's size times its live
+temporaries; step 4 is quadratic in the worst case. The baseline
+(section 9) tracks it.
+
+### 3.2 What the construction gains now, and when
+
+In the code the lowering produces today, a C local is a slot (memory),
+not a temporary (D2: every automatic object stays a block until the
+milestone-8 slot promotion). Temporaries hold the values of
+subexpressions, and only a few are assigned on more than one path: the
+results of `&&`, `||` and `?:`, assigned in both arms of an `ite`. So
+construction changes little before milestone 8's promotion of slots to
+temporaries, which turns every promotable local into a temporary
+assigned on many paths and relies on this construction to put it in SSA
+form. Promotion is then a simple pass (loads of the slot become reads of
+one temporary, stores become assignments to it), and all of the φ
+placement is here, proved once.
+
+Until destruction and allocation exist, SSA form costs code: every new
+block parameter is an edge move through emission's edge buffer (two
+loads and two stores). That is why construction lands after them
+(section 10).
+
+### 3.3 How the construction is proved
+
+**The certificate.** Construction returns, with the output, the
+environments `envIn` it used and the new parameters of each block. The
+theorem is about any output and certificate satisfying these
+conditions, decidable and local (`Ssa.Consistent f f' cert live`):
+
+* **C1 (versions).** Every temporary the output mentions is a version of
+  an original temporary of the same type: its index modulo `N` is an
+  original index (`Temp t` keeps the type by construction).
+* **C2 (bodies).** Output block `l` is input block `l` rewritten from
+  `envIn l`: each use `x` replaced by the current version of `x`, each
+  definition of `x` by some version of `x` (which becomes current).
+* **C3 (parameters).** The output parameters of `l` are the renamed
+  original parameters and one new parameter per `x` in a set `φ l`, and
+  `envIn l x` is that parameter for `x ∈ φ l`.
+* **C4 (edges).** An edge from `l` to `c` passes, for each new parameter
+  of `c` for `x`, the temporary `envOut l x`; and for every `x` live at
+  the start of `c` that is neither in `φ c` nor an original parameter of
+  `c`, `envIn c x = envOut l x`.
+* **C5 (entry).** `envIn entry x` is version 0 of `x` for every `x`.
+
+`live` must be a post-fixpoint of the liveness equations of the *input*
+(section 7), which the solver proves of its result.
+
+**The theorem** `Ssa.correct` *(to prove, PR 5)*: for units `gs` with
+`Cfg.Ok` and outputs `gs'` consistent with them function by function,
+
+```lean
+Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+```
+
+as a `BSim` with the relation: equal memories, equal environment state
+and logs; activations equal except for temporaries and code; at a point
+of block `l` with current environment `σ`, the output's remaining code is
+the rewriting of the input's from `σ`, and **for every temporary `x` live
+at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
+way at the point after their call. The step cases:
+
+* an instruction defining `x` as version `x_k`: its operands are live
+  before it, so they evaluate to equal values; afterwards `x` maps to
+  `x_k`, which holds the new value, and every other live `y` maps to a
+  version of `y`, which `x_k` is not (C1: versions of different
+  temporaries are different), so its value is untouched;
+* an edge from `l` to `c`: a new parameter for `x` receives
+  `ρ' (envOut l x) = ρ x`; a live `x` without a parameter keeps its
+  version (C4), and that version is no parameter of `c` (C1 and C3);
+* the entry: every temporary is `.undef` on both sides (C5, and version 0
+  is never assigned);
+* calls, returns and the environment are the same on both sides, with
+  the call's destination as a definition.
+
+No dominance and no SSA property appears: correctness holds for every
+consistent renaming, minimal or not, and even for one that assigns a
+version twice. **That is how the φ placement is proved:** it does not
+need to be. The placement decides only how many parameters there are.
+
+**The construction is consistent** *(to prove, PR 5)*: `Ssa.func` with
+its certificate satisfies C1–C5, by construction for steps 2 and 3
+(every join receives every live-in temporary on every edge, and a
+single-predecessor block starts from its predecessor's end), and step 4
+preserves C1–C5 because substituting `v` for `p` everywhere, in the
+code and in the certificate, maps each condition to itself: C4's
+equalities for the edges into `c` become `v = v`, since each of them
+passed `v` or `p`.
+
+**Consistency is proved, not checked.** There is no run-time check and
+no fallback: `Ssa.correct` with the consistency theorem gives the
+refinement for every input.
+
+**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → Cfg.Ssa (ssa
+g)`. One definition holds by construction (fresh versions). Dominance
+is the dominance theory that consistency avoided, and it is needed only
+by milestone 8, so it comes last; until then milestone-8 passes check
+(section 2).
+
+## 4. Destruction
+
+`Destruct.func : Mx.Func → Mx.Func`, after allocation (S4), on colours.
+
+1. **Edges with arguments leave `jmp` blocks.** A conditional branch
+   (`Mx.Term.br`) whose edge passes arguments gets a new block on that
+   edge (a fresh label, no parameters, `jmp` to the target with the
+   arguments). This splits the critical edges; emission today does the
+   same thing with its trampolines (`Seq.lean`, `SCtx.edgeLabel`).
+2. **Each `jmp` edge's parallel copy is sequentialised.** The copy is
+   `pᵢ := aᵢ` for the target's parameters, simultaneously. Pairs with
+   `pᵢ = aᵢ` (the colouring coalesced them) are dropped. The rest are
+   emitted as 64-bit `mov`s by the standard algorithm (Rastello and
+   Bouchez Tichadou, *Standard construction and destruction
+   algorithms*): while some pending copy's destination is no pending
+   copy's source, emit it; when only cycles remain, copy one source into
+   the function's scratch colour `t` and use `t` in its place. The
+   destinations are distinct (`Mx.Func.Ok.blockParams`, which the
+   allocator keeps), which is the algorithm's precondition. It
+   terminates on the number of pending copies, decreasing with every
+   emitted move, and with every cycle broken (which turns one copy into
+   an emitted one and a pending one whose source is `t`, no longer on a
+   cycle).
+3. **Block parameters are removed.** Every edge into a block now passes
+   nothing; the blocks keep their bodies.
+
+The scratch colour is one fresh colour per function, above every colour
+the allocator used, so it interferes with nothing by construction:
+PLAN.md's "scratch availability for parallel copies". Spill reloads need
+no allocator scratch at all: emission's sequences already move a
+spilled operand through its own scratch registers (`rax`, `rcx`, `rdx`,
+`r11`), which are never allocatable (`allocatable` is the callee-saved
+registers).
+
+**Proof** `Destruct.correct` *(to prove, PR 4)*: `Refines (Mx.lts
+(destruct ms) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)` for
+every `FL`, with the relation "registers equal except `t`, same code
+modulo the inserted moves and blocks"; the moves' lemma is that the
+emitted sequence, run on registers `ρ`, gives `ρ` updated by the
+parallel assignment, except at `t` (by induction on the algorithm's
+steps, with the invariant "every pending copy's source still holds its
+original value or `t` holds it"). The new blocks are entered only from
+the split edges, which the relation's index covers (one `Mx` step with no
+source step). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
+sees edges without arguments; it stays, unchanged, so that emission's
+proof is untouched, and can be removed later.
+
+Until destruction lands, the allocator's output keeps its block
+parameters and emission's edge buffer performs the parallel copies, which
+is already proved.
+
+## 5. The register allocator
+
+### 5.1 Proved allocator, not a validator
+
+PLAN.md asks for a register allocator proved correct, terminating and
+total, with a validator at most as a debugging aid. This design proves
+the allocator, and that choice is cheap here for a structural reason:
+**the allocator's correctness depends on no SSA property, no chordality
+and no optimality**. Any colouring that is proper for an interference
+relation built from a sound liveness is correct (5.5), and greedy
+colouring is proper in *every* order. SSA form and the dominance order
+only make the colouring use few colours. So the proof is about three
+simple facts (liveness is a post-fixpoint, greedy colouring is proper,
+renaming by a proper colouring refines), none of which a validator would
+avoid: a validator would still need the liveness proof to check
+interference, and its failure branch would be an internal error that
+totality would have to prove unreachable, which is the same proof again.
+
+### 5.2 The algorithm
+
+`Alloc.func : Mx.Func → Mx.Func`, then `place`:
+
+1. **Liveness** of the virtual registers (section 7). An edge from `b` to
+   `c` contributes `(liveIn c \ params c) ∪ args`.
+2. **Interference** (Appel, chapter 11; Chaitin's rule), symmetric by
+   construction:
+   * at each instruction, each register it defines interferes with each
+     register live after it, except that a 64-bit register copy
+     `mov .b64 d (.reg s)` does not make `d` interfere with `s` (they
+     hold the same value afterwards);
+   * the registers one instruction defines interfere with each other
+     (`div`'s quotient and remainder);
+   * a block's parameters interfere with each other and with every
+     register live at the start of the block that is not a parameter;
+   * the function's parameters likewise, at the entry.
+
+   Every write in `Mx` is a full 64-bit definition (`Regs.setW`
+   zero-extends, as x86-64 does for 32- and 64-bit writes, and `movx`
+   and `setcc` write all 64 bits), so there is no partial-register
+   liveness: a definition kills the whole register.
+3. **Colouring**: greedy, visiting the definitions in a dominator-tree
+   preorder of the blocks and program order within each (for strict SSA
+   that is a perfect elimination order reversed; Rastello and Bouchez
+   Tichadou, *Register allocation*), each register taking the least
+   colour no already-coloured neighbour has, **biased** towards the
+   colour of a copy-related register (the other side of a 64-bit copy, an
+   edge argument for a parameter, a parameter for an edge argument) when
+   no neighbour has it. The bias is the coalescing (section 5.4).
+   Correctness does not depend on the visiting order (5.5), so the
+   dominator tree needs no proof: an unproved approximation of it only
+   costs colours.
+4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
+   replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
+   arguments and results). `rename` is a structural map that changes
+   nothing but register identifiers.
+5. **Placement (spilling)**: the colours sorted by spill weight (static
+   uses and definitions, each weighted by `8 ^ loop depth`), the heaviest
+   `|allocatable|` colours placed in the callee-saved registers
+   `allocatable`, every other colour in its own spill slot: an injective
+   `Assignment` using only `allocatable`, which is `Assignment.Valid`
+   as it stands. Ties are broken by colour, so the output is
+   deterministic (PLAN.md, *Reproducibility*).
+
+### 5.3 PLAN.md's constraints, one by one
+
+* **Precoloured registers and overlapping x86 views.** None in `Mx`: it
+  has no physical registers. Instructions with fixed registers
+  (division in `rax`/`rdx`, shift counts in `cl`, the System V argument
+  and result registers) are pseudo-instructions over virtual registers,
+  and emission meets their constraints through its scratch registers.
+  A virtual register is 64 bits, each instruction says which low bits it
+  reads, and every write defines all 64 (5.2), so views never overlap
+  in the allocator's model.
+* **Register classes and tied operands.** One class today: the
+  general-purpose registers. The floats slice adds the SSE registers;
+  then the colouring runs once per class (a virtual register's class is
+  fixed by the instructions that define it, `Mx.Func.Ok` checking that it
+  is consistent), and the interference relation only relates registers
+  of one class. `Mx` is three-address, and emission makes it two-address
+  through scratch, so no operand is tied in `Mx`.
+* **Spilling.** For strict SSA the colouring needs exactly as many
+  colours as the most registers live at once (the interference graph is
+  chordal; greedy colouring in reverse perfect-elimination order is
+  optimal). If that exceeds `|allocatable|`, spilling is choosing which
+  colour classes live in memory (5.2, step 5): the whole class, for its
+  whole life. No spill or reload code is generated, because emission
+  already moves memory operands through its scratch registers. Splitting
+  live ranges to spill less is a milestone-8 improvement; it changes the
+  program (new copies) before allocation and keeps this proof.
+* **Coalescing.** By biased colouring: a copy's two sides, or an edge's
+  argument and parameter, get the same colour whenever neither has a
+  neighbour of that colour, and then destruction drops the copy. This is
+  conservative: it never adds a colour and never makes the graph
+  uncolourable. Iterated coalescing (George and Appel) on the
+  non-chordal graph is not needed for correctness; its use, if any, is
+  decided by measurements in milestone 8.
+* **Scratch availability** for spill reloads and parallel copies:
+  section 4.
+* **Live across calls.** `Mx`'s calls preserve every virtual register,
+  and the allocatable registers are the callee-saved ones, so no
+  constraint is needed. Allocating caller-saved registers to registers
+  not live across a call is a later improvement, which would add those
+  registers to `allocatable` with a per-register class constraint
+  ("not live across a call").
+
+### 5.4 Quality, not correctness
+
+Selection keeps the `Cfg` program's SSA form only if its scratch
+registers are fresh per function; today each tile numbers its scratch
+registers from zero (`Select.tmpReg k`, reused by every tile), which is
+correct but not SSA, so the interference graph is not chordal and greedy
+colouring is merely a heuristic. Section 6 makes them fresh. The entry
+block's zeroing of every temporary (`Select.zeroTemps`) defines every
+temporary at the entry; most of those definitions are dead, and a dead
+definition interferes only with what is live at it (the incoming
+parameters), so it costs little. Removing the zeroing is COMPILER-ARCH.md's
+open point *Entry zeroing of temporaries*.
+
+### 5.5 Proof obligations
+
+* **A1. Liveness is sound**: the solver's result is a post-fixpoint
+  (section 7).
+* **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
+  `σ v ≠ σ w` *(to prove, PR 2)*. Greedy colouring keeps the invariant
+  "the coloured registers are properly coloured", since each new register
+  avoids its coloured neighbours, and the interference relation is
+  symmetric; the bias only chooses among the colours that keep it.
+* **A3. Renaming by a proper colouring refines** `Alloc.correct`
+  *(to prove, PR 2)*: for every `FL` and `f₀`,
+
+  ```lean
+  Refines (Mx.lts (ms.map Alloc.unit) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)
+  ```
+
+  as a `BSim` whose relation keeps memory, frames, heaps, stack and
+  control equal and relates registers by **`ρ' (σ v) = ρ v` for every
+  `v` live at the current point**, suspended frames at the point after
+  their call. An instruction's operands are live before it, so they
+  agree; its definition `d` is written to `σ d`, which no register live
+  after it shares (interference) except a copy's source, which then holds
+  the same value. An edge assigns `σ p` for the parameters `p`; no two
+  coincide and none coincides with a live non-parameter (interference
+  at block entry). Where the `Mx` semantics chooses registers freely (a
+  callee's registers other than its parameters, `ArgsIn`; a call in), the
+  source side chooses `ρ := ρ' ∘ σ`, which satisfies the same premise
+  because `σ` is injective on the parameters. `FL` is a parameter, so the
+  frames are whatever the layout says on both sides: renaming changes no
+  slot, no name and no signature.
+* **A4. Totality.** `Mx.Unit.Ok (Alloc.unit m)` from `Mx.Unit.Ok m`
+  (labels, slots, arity and signature widths are untouched; parameters
+  stay distinct by interference), and the facts emission's totality
+  takes (`NamesOk'`, `unitChecks`, `dirPlaceable`) are register-blind, so
+  each is transported by a `rename` lemma.
+* **A5. Placement is valid**: `(place m).Valid f`, injective and inside
+  `allocatable`.
+* **Termination**: liveness on its measure (section 7); interference,
+  colouring and renaming are structural; colouring picks the least
+  colour in a finite list of excluded colours.
+
+### 5.6 Emission with registers
+
+`EmitCorrectStatement` (`Proof/Emit/Correct.lean`) is proved for any
+`Mx.Ok` units and the assignment `spillAll`: every register in its own
+spill slot. Applied to the allocator's output, that is "every colour in
+its own spill slot", already a valid use of the allocator: frames shrink
+from one slot per virtual register to one per colour, and the theorem
+needs no change. Putting colours in callee-saved registers needs
+emission's proof generalised from `spillAll` to every `Assignment.Valid`
+assignment *(to prove, PR 3)*: `FCtx.ldV`/`stV` already emit register
+moves for `Loc.reg`, and the prologue already saves the registers of
+`Frame.saves`; the proof must show a register location's value survives
+an internal call (the callee's prologue saves and its returns restore
+it) and an external call (callee-saved registers are preserved by the
+target lifting's ABI conformance, TARGET-SEMANTICS.md), and that the
+frame's other contents are unchanged. This is the largest single proof of
+the milestone, and it is independent of the allocator's.
+
+## 6. Instruction selection from proved rules
+
+### 6.1 The rule DSL
+
+A rule (`Backend/X64/Rules.lean`, new) is data plus a proof:
+
+```lean
+structure Rule where
+  name : String
+  /-- The IR pattern: an `Expr`/`Instr` shape with typed holes. -/
+  pat : Pat
+  /-- Side conditions on the holes' bindings, decidable (an immediate
+  fits 32 bits, a scale is 1, 2, 4 or 8, a constant is a power of two). -/
+  side : Binding → Bool
+  /-- The `Mx` code, over the holes' operands, a destination and scratch
+  registers from `k`. -/
+  code : Binding → Mx.VReg → Nat → List Mx.Instr × Nat
+  /-- The rule's proof against `Mx`'s semantics. -/
+  sound : RuleSound pat side code
+```
+
+`Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
+constructors, with holes `?e : Expr t` (any subexpression, tiled on its
+own), `?c : const` (a constant, bound to its bit pattern) and `?x :
+temp`. `RuleSound` says: for every binding the pattern matches and the
+side condition accepts, and every `Mx` state whose registers hold the
+holes' flat values (`Select.correct`'s register relation) and whose
+scratch registers from `k` are free, running `code` gives the
+destination the flat `Cfg` value of the matched expression, or goes
+wrong only where the flat `Cfg` evaluation does; it writes only the
+destination and scratch registers at or above `k`, touches memory exactly
+as the matched instruction does, and leaves the flags dead (D4). Each
+rule's proof uses `Mx.exec`'s lemmas only, never Kraken: `Mx`'s
+instructions are proved against Kraken once, in emission.
+
+### 6.2 Baseline rules and coverage
+
+Each of today's tiles (`Select.selExpr`, `selInstr`, `selTerm`) becomes
+a **baseline rule**: one constructor at one type, no side condition,
+with the proof that `Select.correct`'s per-tile lemmas already contain.
+The **coverage check** is a build-time theorem in the test library:
+
+```lean
+theorem coverage : ∀ op ∈ Ops.all, ∀ t ∈ Sty.all, (Rules.baseline.find? (·.pat.covers op t)).isSome := by decide
+```
+
+over the finite enumerations of operations (`IntBin`, `Shift`, `IntUn`,
+`Cmp`, conversions, the instruction kinds) and scalar types (`Sty.all`:
+the eight integer types and `ptr`), so a missing baseline rule fails the
+build (PLAN.md, *Coverage*). Selection's totality does not rest on the
+check: the tiler falls back to the baseline tile by exhaustive matching,
+as today, and `coverage` is the statement that the rule table agrees
+with it.
+
+### 6.3 Tiling, termination and composition
+
+The tiler is maximal munch over each expression tree: at each node it
+tries the optional rules, largest pattern first, takes the first whose
+pattern matches and whose side condition holds, tiles the holes'
+subexpressions recursively, and otherwise uses the baseline rule.
+
+* **Termination**: holes bind strict subterms (the matcher returns them
+  with `sizeOf` proofs), so tiling is well-founded on the expression's
+  size, with no fuel.
+* **Composition** (PLAN.md: live flags, clobbers, memory effects, traps
+  and shared uses): flags are never live across an `Mx` instruction
+  (D4); a rule writes only its destination and fresh scratch registers,
+  so values computed for an enclosing rule survive (the scratch index is
+  threaded as today); memory is touched only by the load, store,
+  initialisation and call rules, at the matched instruction's access;
+  traps (division) carry the instruction's undefined cases as
+  `RuleSound`'s "goes wrong only where `Cfg` does"; and `Cfg`
+  expressions are trees, so no subexpression is shared within a tile
+  (sharing is by temporaries, which are registers). The tiler's
+  correctness is `Select.correct`, reproved once over `RuleSound` rather
+  than tile by tile.
+* **Machine SSA**: the tiler numbers scratch registers per function, not
+  per tile (S3), so a tile's scratch registers are defined once.
+
+The first optional rules are those that need nothing but one expression
+tree: immediates in more operand positions, `lea` for additions with a
+scaled index, and addressing modes for loads and stores through
+`ptrAdd`-computed addresses where the address is one expression.
+Patterns that span instructions (an address computed by one instruction
+and used by the next) need the single-use facts SSA provides, and belong
+to milestone 8.
+
+## 7. Liveness: one solver, two languages
+
+Both construction (on `Cfg` temporaries) and allocation (on `Mx`
+registers) need liveness, and both proofs need only that it is a
+**post-fixpoint**: for every block `b`,
+`liveIn b ⊇ uses b ∪ (liveOut b \ defs b)`, with `liveOut b` the union
+over `b`'s edges of what the edge contributes (5.2). The solver
+(`IR/Live.lean`, new) is generic over a flow graph (blocks with use and
+definition lists per instruction, successor edges with their
+contribution):
+
+* round-robin iteration: each round recomputes every block's `liveIn` as
+  `old ∪ transfer`, and stops after a round that changes nothing;
+* termination: the sets grow and stay inside the function's finite set
+  of registers `U`, so `Σ_b (|U| − |liveIn b|)` decreases on every round
+  that changes something (PLAN.md, *No fuel*: a dataflow solver on
+  lattice height, over a finite domain);
+* soundness: a round that changes nothing means every block satisfies its
+  inequality, which is the post-fixpoint *(to prove, PR 2)*.
+
+The per-point sets inside a block are computed backwards from `liveOut`
+and are post-fixpoints by construction. Neither proof needs the *least*
+fixpoint; a larger set is still sound, only it interferes more. A
+worklist and bit sets are compile-time improvements behind the same
+theorem.
+
+## 8. How the existing proofs compose with the new passes
+
+### 8.1 The chain
+
+With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
+`ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
+`place`:
+
+```
+Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (for place, PR 3; spillAll until then)
+Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
+Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
+Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct, over rules        (PR 6)
+Cfg.flatLTS gs' FL          ⊑  Cfg.lts gs' E          Bridge.correct, on gs'
+Cfg.lts gs' E               ⊑  Cfg.lts gs E           Ssa.correct                       (PR 5)
+Cfg.lts gs E                ⊑  Lc.lts lcs E           Linearise.correct
+Lc.lts lcs E                ⊑  C.openLTS …            Lower.correct
+```
+
+each a `Refines`, chained by `Sem.Refines.trans` in `Main/Compose.lean`,
+as today. Every new link is between two instances of one existing
+semantics, from initial states of the same shape (`(.wait [] m₀, [])`,
+`Mx.init FL f₀`), so the links need no new semantics and no trusted
+definition.
+
+### 8.2 The premises the existing lemmas take, for the new programs
+
+* **The memory bridge on `gs'`** takes `ProgOk gs'`, `FuncSymsUnique
+  gs'`, `FreshAllocs' gs' E m₀`, `InitRel gs' FL m₀ f₀` and `ImageAreaOK`.
+  Construction changes only blocks' parameters, instruction operands and
+  destinations, and edge arguments: names, symbols, globals,
+  declarations, slots, calls' signatures and returns' types are the
+  same, so `ProgOk`, `FuncSymsUnique`, `InitRel` and `ImageAreaOK` are
+  transported by lemmas that the functions' "skeletons" are equal.
+  `FreshAllocs'` is about reachable states, and follows from
+  `Ssa.correct`'s relation (a reachable output state is related to a
+  reachable input state with the same memory and the same slot
+  instances, at the same `alloc`), as `Linearise.freshAllocs` follows
+  from `Linearise.reach`.
+* **Selection on `gs'`** takes `Cfg.Ok` and `ShapeExtra` of `gs'`:
+  construction keeps `Cfg.Ok` (new parameters at their arguments' types)
+  and `ShapeExtra` (distinct parameters, edge arguments that are
+  temporaries); `Compile.checkLinearised` moves after construction, and
+  totality owes it from the two preservation lemmas (8.3).
+* **Emission on `ms₂`** takes `Mx.Ok`, `IfaceMx` (function names,
+  parameter widths and signatures: untouched by renaming and
+  destruction), and for totality `NamesOk'` and `unitChecks`, all
+  register-blind or label-blind, transported by lemmas about `rename`
+  and `Destruct.func`. Emission's `layout_wf` and `bridge_init` are about
+  the emitted objects and the link, and are restated for `ms₂`.
+* **The interface and the data image** (`Main/Compose.lean`
+  `iface_lower`, `Main/DataImage.lean`) mention `select (linearise q)`
+  today; they become statements about the final units through the same
+  skeleton lemmas.
+
+### 8.3 The pipeline and totality
+
+```lean
+def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError B.Obj := do
+  let lc ← lower p
+  checkLowered p lc
+  let g := ssa (linearise lc)
+  checkLinearised g
+  B.emit o (B.select g)          -- x64.emit = emit o (destruct (alloc m)) place
+```
+
+The allocator and destruction live inside `Backend.x64.emit`, as
+COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
+total and has no error branch, so `Main.compile_total` needs only the
+preservation lemmas: `Cfg.Ok`, `ShapeExtra` and `progExtra` through
+`ssa` (for `checkLinearised`, whose row in `docs/COMPLETENESS.md` stays,
+now after construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
+`Alloc.unit` and `Destruct.unit`.
+
+Each pass enters the pipeline in the PR that proves it, replacing the
+previous behaviour (there is no option: an option would need both
+branches proved, and the unproved branch would be the one in use). The
+main theorems stay proved at every merge.
+
+## 9. The baseline
+
+Before any of this changes the generated code, `scripts/codegen-baseline.sh`
+measures it on the existing test corpus: every C source under `tests/`
+(except generated output and intake rejections) and the difftest
+generator's programs at seeds 1 to 50, with default features and with
+`+loops,+switch,+goto`. Per file it records whether `lean-cc` accepts
+it, the object's `.text` size, and the median over three compilations of
+the `compileUnit` pass (`--time-report`) and of the whole invocation.
+The result at the base of this series is
+`bench/results/codegen-baseline.tsv`, summarised in docs/BENCHMARKS.md,
+*Code size and compile time on the test corpus*. Every later PR in the
+series reruns it and reports the change; `compileUnit` is one pass in
+the time report, so the per-pass split inside it is a follow-up for the
+driver.
+
+## 10. The pull requests, in dependency order
+
+The allocator's correctness depends on nothing else here, construction
+costs code until destruction and allocation exist (3.2), and emission's
+generalisation is the largest proof, so the order is:
+
+1. **This design, the baseline, and the sources** (`docs/design/SSA.md`,
+   `scripts/codegen-baseline.sh`, `bench/results/codegen-baseline.tsv`,
+   `docs/BENCHMARKS.md`, `docs/SOURCES.md`). No compiler change.
+2. **Liveness and the allocator**: the generic solver (A1), `Mx`
+   liveness, interference, biased greedy colouring (A2),
+   `Mx.Func.rename` and `Alloc.correct` (A3), totality (A4); emission
+   with `spillAll` on colours. In the pipeline: frames shrink, the code
+   is unchanged otherwise.
+3. **Emission with registers**: `EmitCorrectStatement` and emission's
+   totality for every `Assignment.Valid` assignment; `place` (A5). In
+   the pipeline: colours in callee-saved registers. The first large
+   code-size change.
+4. **Destruction**: edge splitting, sequentialised parallel copies,
+   coalesced copies dropped, `Destruct.correct`.
+5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
+   `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
+   premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
+6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
+   rules, `coverage`, the tiler, `Select.correct` over rules, per-function
+   scratch registers; the first optional rules, measured.
+7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
+   prerequisites of milestone 8's SSA passes and of optimal colouring.
+
+Each PR records its effect on the baseline (code size and compile time)
+in its description and in docs/BENCHMARKS.md.
+
+## 11. Left out, deliberately
+
+* Live-range splitting, rematerialisation and spill-cost refinements:
+  milestone 8, behind the same allocator proof.
+* Caller-saved registers for values not live across calls (5.3).
+* Iterated register coalescing (George and Appel) and optimal
+  coalescing: measured first, in milestone 8.
+* Cross-instruction selection patterns (6.3): milestone 8.
+* Slot promotion (`mem2reg`): milestone 8, the first client of
+  construction (3.2).
+* The proof that Cytron et al.'s placement is minimal, or that step 4
+  reaches it on reducible graphs: a quality property, measured (the
+  number of block parameters is in the tests), not proved.

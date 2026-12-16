@@ -747,7 +747,10 @@ first PR and agreed with lane G before its proof starts.
 
 ## 6. Growth
 
-* **Milestone 7 (SSA, proved allocator, rule-based selection).** SSA
+* **Milestone 7 (SSA, proved allocator, rule-based selection).** The
+  design is now `docs/design/SSA.md`, which supersedes this sketch where
+  they differ: destruction is a pass after allocation, and the allocator
+  renames registers on `Mx` and keeps `Assignment.Valid` as it is. SSA
   construction is a `Cfg → Cfg` pass establishing `Cfg.Ssa` (block
   parameters already have the simultaneous-transfer semantics); there is
   no separate destruction pass: selection keeps block parameters as
