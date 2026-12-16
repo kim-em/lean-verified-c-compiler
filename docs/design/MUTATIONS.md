@@ -3728,7 +3728,12 @@ the `EnumParams` guards of `Step.callUB` and `Step.callInUB`), each
 killed by a definitions-only test of `VerifiedCC/C/SemTestsEnumAbi.lean`.
 The relations' new enum-table argument re-anchored 33 earlier mutations
 (the hunks name `OfAbi T cs es m`, `L.enums a.unit` and the extended
-guards); their changes are as before.
+guards); their changes are as before. Run once each (`-j 8`): the 33
+re-anchored ones and the five new ones killed in their named tests
+(`ea-callub-enumparam` and `ea-callinub-enumparam` were first rejected
+elsewhere, by `SemTestsFloat`'s uses of the two guards, which the test
+file then imported; it now imports `SemTests` only, and both are
+killed).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
