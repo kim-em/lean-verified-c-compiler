@@ -1463,12 +1463,32 @@ def check (p : Program) : Array Rejection :=
   -- symbols, which the slice does not see.
   let asms : Result := p.fileAsms.foldl (fun acc a =>
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
-  tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++ (checkComps p used).rejections
+  -- String literals (the strings slice): the semantics gives each
+  -- literal of the unit an object in the startup memory (`InitMem.strs`),
+  -- which the compiler does not emit yet, so a unit with any is refused,
+  -- also when no definition it keeps evaluates one (`sizeof "abc"`, or a
+  -- literal in a header definition `prune` removed). A use of a literal is
+  -- refused where it is too (`slice.expr`, `slice.init`).
+  let strs : Array Rejection := if p.strings.isEmpty then #[] else
+    #[{ id := "slice.string", message := "string literals are outside the slice" }]
+  tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++ (checkComps p used).rejections ++ strs
 
 /-- **The first slice**, as a source predicate: `check` finds nothing. -/
 def InSlice (p : Program) : Prop := (check p).isEmpty = true
 
 instance (p : Program) : Decidable (InSlice p) := inferInstanceAs (Decidable (_ = true))
+
+/-- A unit of the first slice has no string literals (`check`'s
+`slice.string`), so its startup memory has no blocks of them
+(`C.InitMem.strs`). -/
+theorem InSlice.strings {p : Program} (h : InSlice p) : p.strings = #[] := by
+  cases hp : p.strings.isEmpty
+  · unfold InSlice check at h
+    simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
+    have := congrArg Array.size (Array.isEmpty_iff.1 h)
+    simp only [Array.size_append, List.size_toArray, List.length_singleton, List.length_nil] at this
+    omega
+  · exact Array.isEmpty_iff.1 hp
 
 /-! ## Unused header definitions
 

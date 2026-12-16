@@ -845,6 +845,29 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
           steps.drop (i + 1)) k) a stk m)
+  -- String literals (the strings slice).
+  /-- An array initialised from a string literal (C11 6.7.9p14; the
+  frontend's `InitStep.string path units count`): successive code units
+  of the literal initialise the elements, the terminating null included
+  if there is room, and the elements left over are zero (6.7.9p21, as
+  for static storage, 6.7.9p10), all in one step, as `initZero` writes
+  (`strInitBytes`). The frontend gives `count`, the number of units
+  copied: all of them, or `n` when the literal (null included) is longer
+  than the array of `n` elements. Only the terminating null may be
+  dropped (`char s[3] = "abc"`); a longer literal violates the constraint
+  of 6.7.9p2 and has no rule, nor has an array with a volatile part (a
+  refusal: its elements' writes would be volatile accesses, in order,
+  which this rule does not make; docs/C-SEMANTICS.md, *String
+  literals*). The array's element type is an integer type, whose width
+  each unit takes. -/
+  | initString {b ty steps i path units count k a stk m off sty q n ek blk} :
+      steps[i]? = some (.string path units count) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      q.ty = .int ek → hasVolatile sty = false → count = min n units.size → units.size ≤ n + 1 →
+      m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+          (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)

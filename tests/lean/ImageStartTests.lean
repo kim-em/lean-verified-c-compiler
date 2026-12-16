@@ -91,16 +91,17 @@ theorem syms_U : (Main.srcOf unitsU).syms = [⟨none, "main"⟩] := unused_decl_
 
 theorem mU_init : InitMem (Main.srcOf unitsU) mU := by
   have hfd : (Main.srcOf unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨by rw [syms_U]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
+  have hst : (Main.srcOf unitsU).strs = [] := rfl
+  refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
-  · rw [syms_U] at h₁
+  · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
-    rw [this] at h₂; simp only [List.length_singleton] at h₁; omega
+    rw [this] at h₂; simp only [List.length_singleton, List.length_nil] at h₁; omega
   · show (if b = 0 then some bMain else none) = none
     rw [if_neg]; intro hb; subst hb; exact absurd h (by decide)
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ‹bMain.isObject = true›
@@ -120,7 +121,8 @@ theorem addr_main : Target.Open.addrNat Target.LinkTests.fixtureL "main" = some 
   decide +kernel
 
 theorem mU_image (s₀ : MachineState) : Main.ImageMem unitsU Target.LinkTests.fixtureL s₀ mU := by
-  refine ⟨rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
+  refine ⟨rfl, fun b s blk a hs hb ha => ?_, fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsU).strs = [] from rfl] at hx,
+    fun b s blk hs hb ho _ => ?_⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
     rw [syms_U] at hs; cases hs; cases ha
     exact ⟨"main", rfl, addr_main⟩
@@ -317,7 +319,9 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     by_cases h0 : b = 0
     · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
     · simp [mY, h0] at h
-  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
+  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_,
+    fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsY).strs = [] from rfl] at hx,
+    fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'; cases ha
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
     rw [syms_Y] at hs; cases hs
@@ -327,7 +331,7 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
-  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
     cases hl
     rw [addr_y] at ha; cases ha
     rw [hb.1] at hw; cases hw
@@ -366,7 +370,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
         { params := #[], locals := #[], body := .ret (some yRead) })] := rfl
   have hod : (Main.srcOf unitsY).objDecls ⟨none, "y"⟩ = [(0, gv "y" .external .declaration)] := rfl
   have hdf : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
-  refine ⟨by rw [syms_Y]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
+  have hst : (Main.srcOf unitsY).strs = [] := rfl
+  refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
+    fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩⟩
   · rw [syms_Y] at h
@@ -380,7 +386,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
     | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
-  · rw [syms_Y] at h₁
+  · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
     rw [this] at h₂; simp only [List.length_cons, List.length_nil] at h₁; omega
   · have h' : 2 ≤ b := h
@@ -427,7 +433,9 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
     Main.ImageMem unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
-  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
+  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_,
+    fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsY).strs = [] from rfl] at hx,
+    fun b s blk hs hb' ho _ i hi => ?_⟩
   · rw [syms_Y] at hs
     rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases hs; cases ha; exact ⟨"y", rfl, addr_y⟩
@@ -458,7 +466,7 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
   have hm5 : m = mYr 5 := by
     rcases hc with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; rfl
   subst hm5
-  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
   cases hl
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw

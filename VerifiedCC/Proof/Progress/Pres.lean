@@ -242,6 +242,11 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     rw [hU.target, comps_of_unit hP] at hsub
     have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
     rw [hv] at this; cases this
+  | initString hi =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_of_getElem? hi)
+    simp [Typed.initStep] at h₁
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -470,8 +475,14 @@ theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) := 
   · obtain ⟨s, hs'⟩ := Option.isSome_iff_exists.1 (by simpa using hs : (L.syms[b]?).isSome)
     obtain ⟨blk', hb', -, -, -, hd⟩ := h.blocks b s hs'
     rw [hb] at hb'; cases hb'; exact hd
-  · by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
+  · by_cases hst : b < L.syms.length + L.strs.length
+    · have hle := Nat.le_of_not_lt hs
+      obtain ⟨x, hx⟩ : ∃ x, L.strs[b - L.syms.length]? = some x :=
+        ⟨_, List.getElem?_eq_getElem (Nat.sub_lt_left_of_lt_add hle hst)⟩
+      obtain ⟨blk', hb', -, -, -, hd⟩ := h.strs _ x hx
+      rw [Nat.add_sub_of_le hle, hb] at hb'; cases hb'; exact hd
+    by_cases hn : b < m₀.next
+    · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hst) hn
       rw [hb] at hb'; cases hb'; exact hd
     · rw [h.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
