@@ -4715,6 +4715,15 @@ be spuriously undefined (**model restriction**). A `_Noreturn` target
 with a plain alias is fine: the function is declared `_Noreturn`
 (6.7.4p8), whichever name a call uses.
 
+An alias or a section on an entity with linkage that has a block-scope
+declaration is refused (`ResolveOK.blockAttrs`, `blockDecl`;
+`block_attrs_refused`, `frontend_block_attrs`). GCC ignores `alias` on a
+block-scope `extern` declaration and rejects `section` there, but the
+frontend merges the attribute into the entity, and the AST does not say
+which declaration supplied it, so a file-scope attribute on an entity
+also declared in a block is refused too (**model restriction**). A
+block-scope `static`, which has no linkage, may have a section.
+
 The rest is refused (*Refusals*, below).
 
 **Model choice**: an object alias and its target are one object, so a
@@ -4910,7 +4919,11 @@ the program without a meaning, so resolution refuses it
 not evaluated before resolution sees the unit:
 
 * the operand of `sizeof` and `_Alignof`;
-* the branches of `_Generic` that are not selected;
+* the controlling expression of `_Generic`, and the branches that are
+  not selected (`static int s; inline int f(void) { return _Generic(s,
+  int: 0); }` keeps no reference to `s`, so the 6.7.4p3 violation is
+  not seen, and a controlling expression can hide a use from the 6.9p5
+  external-definition check; `frontend_generic_control_erased`);
 * the arm of a conditional that constant folding discards, as in
   `1 ? (int *)0 : &s`;
 * a parameter's array bound (`int f(int a[static n])`), which the
@@ -5071,6 +5084,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
+| an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |

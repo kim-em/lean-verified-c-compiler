@@ -309,6 +309,31 @@ theorem frontend_asm_noreturn_merge : True := by
       (fun f => (f.name, f.noreturn)) == [("other", false)])
   trivial
 
+/-- Attributes on block-scope declarations, which GCC ignores (`alias`)
+or rejects (`section`): the frontend merges them into the entity, which
+has a block-scope declaration (`blockDecl`), so `ResolveOK.blockAttrs`
+refuses it. -/
+theorem frontend_block_attrs : True := by
+  run_tac do
+    let a ← parseOk ("int t(void) { return 4; }\nint main(void) { " ++ kE ++
+      " int a(void) __attribute__((alias(\"t\"))); return a(); }")
+    check "a: alias, block declaration" ((fun? a "a").any fun f =>
+      f.attrs.aliasOf == some "t" && blockDecl f.declLocs)
+    let a ← parseOk ("int t = 3;\nint main(void) { " ++ kE ++
+      " int t __attribute__((section(\"us\"))); return t; }")
+    check "t: section, block declaration" ((glob? a "t").any fun g =>
+      g.attrs.sectionName == some "us" && blockDecl g.declLocs)
+  trivial
+
+/-- `_Generic`'s controlling expression is erased too: no reference to
+the `static` `s` remains in the inline-only `f`, so `InlineRefsOK`
+cannot see the 6.7.4p3 violation (*Limitation*). -/
+theorem frontend_generic_control_erased : True := by
+  run_tac do
+    let a ← parseOk "static int s;\ninline int f(void) { return _Generic(s, int: 0); }"
+    check "no reference to s" ((fun? a "f").any fun f => f.body.any fun b => stmtRefs b.body == [])
+  trivial
+
 /-- An `asm` template that names a section's bound: the frontend keeps
 the template (`asmTemplates`), non-empty, and no
 reference to it (`usedSyms`), so only `ResolveOK.asmBounds` refuses it. -/

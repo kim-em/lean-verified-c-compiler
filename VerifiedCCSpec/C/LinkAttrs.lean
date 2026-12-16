@@ -538,6 +538,11 @@ def sectionUses (P : Program) : List (String × Nat) :=
   P.functions.toList.filterMap (fun f => if f.definition = .none then none else
     f.attrs.sectionName.map fun n => (n, 0))
 
+/-- Some declaration among `ds` is written at block scope (not an
+implicit declaration at a call). -/
+def blockDecl (ds : Array DeclLoc) : Bool :=
+  ds.toList.any fun d => d.scope == .block && !d.implicit
+
 /-- The section names that unit `Q` gives its definitions. -/
 def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
 
@@ -737,6 +742,19 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     sectionOK false (constObj g.type) n = true
   funSection : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → ∀ n, f.attrs.sectionName = some n →
     sectionOK true false n = true
+  /-- No entity with linkage that has a block-scope declaration
+  (`blockDecl`) has an alias or a section: GCC ignores `alias` on a
+  block-scope `extern` and rejects `section` there, but the frontend
+  merges the attribute into the entity, and which declaration supplied
+  it is not in the AST, so every such case is refused (**model
+  restriction**; a block-scope `static`, of no linkage, may have a
+  section; an inert declaration, `inertObj`, `inertFun`, takes no
+  part). -/
+  blockAttrs : ∀ (u : Nat) P, L.units[u]? = some P →
+    (∀ g ∈ P.globals.toList, L.inertObj u P g = false → g.linkage ≠ .none → blockDecl g.declLocs = true →
+      g.attrs.aliasOf = none ∧ g.attrs.sectionName = none) ∧
+    (∀ f ∈ P.functions.toList, L.inertFun u P f = false → blockDecl f.declLocs = true →
+      f.attrs.aliasOf = none ∧ f.attrs.sectionName = none)
   /-- One section of a unit holds one kind of entity (`sectionUses`):
   GCC refuses a section type conflict. -/
   sectionKinds : ∀ P ∈ L.units, ∀ x ∈ sectionUses P, ∀ y ∈ sectionUses P, x.1 = y.1 → x.2 = y.2
@@ -1065,6 +1083,10 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P hP g hg'; exact (hg P hP g hg').2
   · intro P hP g hg' hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
   · intro P hP f hf' hd n hn; rw [hfd P hP f hf' hd] at hn; cases hn
+  · intro u P hP
+    refine ⟨fun g hg' hi _ _ => ?_, fun f hf' hi _ => ?_⟩
+    · rw [hgi u P hP g hg' hi] <;> first | exact ⟨rfl, rfl⟩ | rfl
+    · rw [hfi u P hP f hf' hi] <;> first | exact ⟨rfl, rfl⟩ | rfl
   · intro P hP x hx; rw [hsu P hP] at hx; cases hx
   · intro u P hP g hg' t ht; rw [hga P (hu u P hP) g hg'] at ht; cases ht
   · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
