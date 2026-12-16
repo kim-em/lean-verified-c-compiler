@@ -115,6 +115,10 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
+-- A flexible array member of rows is refused too (`compShallowOk`), so the
+-- semantics' decay of an empty one (docs/C-SEMANTICS.md, *Known
+-- imprecisions*) is unreachable from compiled programs.
+#guard (ids? "struct S { long n; char c; int rows[][3]; } s;").map (fun l => !l.isEmpty && l.all (· == "slice.type")) == some true
 #guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
 #guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
 -- Arrays of arrays (semantics first, PR #173): an automatic initialiser

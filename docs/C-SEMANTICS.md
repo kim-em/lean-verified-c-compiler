@@ -3319,8 +3319,11 @@ checked for compatibility (*Type compatibility*).
   pointer may be formed (only its access, and a pointer past it, are
   undefined). Less defined than C, for one-dimensional members as for
   rows; the intake refuses every structure with a flexible array member
-  (`Slice.compShallowOk`). The fix is for `Red.member` to mark a
-  flexible array member's designator so that its decay asks nothing.
+  (`Slice.compShallowOk`; tests/lean/StructsTests: `struct s { int n;
+  int a[]; } g;` and `struct S { long n; char c; int rows[][3]; } s;`
+  are `slice.type`). The fix is for `Red.member` to mark a
+  flexible array member's designator so that its decay asks nothing,
+  queued as its own trusted follow-up.
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
