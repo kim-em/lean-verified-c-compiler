@@ -1665,25 +1665,45 @@ never silent (`vol_add_not_silent`).
   of an indeterminate value or a dangling pointer (restriction 2), an
   overflow (6.5p5), pointer arithmetic outside the object (6.5.6p8), a
   conflict among its operands, an indeterminate right operand
-  (`vol_add_indet_ub`, as `Step.exprUB` makes the ordinary form). Its
-  undefined executions all have the read's event when the read can be
-  made: there is none with the empty trace for `v += INT_MAX`
-  (`vol_add_overflow_not_ub_before_read`).
+  (`vol_add_indet_ub`, as `Step.exprUB` makes the ordinary form). It is
+  undefined after the read's event if the read can be made
+  (`VolRMWReadEvs`: `vol_add_overflow_step`), and with no event if it
+  cannot (`vol_add_misaligned_ub`); so its undefined executions all have
+  the read's event when the read can be made: there is none with the
+  empty trace for `v += INT_MAX` (`vol_add_overflow_not_ub_before_read`).
+  As for the other redexes, not once a conflict is there
+  (`exprConflictUB` takes it).
 * **A read that conflicts** with an unsequenced access of another
   operand (6.5p2: `(v = 4) + v++`, once the assignment is made) is
   undefined as soon as it is made, as any access is once it conflicts
   (*Unsequenced accesses*: nothing else happens once a conflict is
   there): `Step.volRMWReadConflictUB` makes the read's event and then
   undefined behaviour, without the write, and `Step.volRMW` asks the
-  expression after the read alone (`rmwAfterRead`) to have no conflict
-  (`vol_rmw_read_conflict_ub`, `vol_rmw_read_conflict_no_write`). A
-  write that conflicts, with a read that does not, is made with both
-  events, then `exprConflictUB` takes the conflict, as for a volatile
-  store (`Step.vol`). It is undefined after the
-  read's event if the read can be made (`VolRMWReadEvs`:
-  `vol_add_overflow_step`), and with no event if it cannot
-  (`vol_add_misaligned_ub`). As for the other redexes, not once
-  a conflict is there (`exprConflictUB` takes it).
+  expression after the read alone (`rmwAfterRead`), at the position it
+  steps (`Plug2`), to have no conflict (`vol_rmw_read_conflict_ub`,
+  `vol_rmw_read_conflict_no_write`; with one node at two positions, in
+  `(v = 4, v++) + v++`, the check is at the one stepped,
+  `vol_rmw_conflict_at_position`). A write that conflicts, after a read
+  that does not (`v++ + v` once the right operand has read `v`), is made
+  with both events, then `exprConflictUB` takes the conflict, as for a
+  volatile store (`Step.vol`): the trace has the read and the write.
+* **Unsequenced sibling accesses between the read and the write** (a
+  model choice, pending the project's decision 26). In `v++ + w`, C17
+  sequences the read of `v` before its update but leaves the read of `w`
+  unsequenced with both (5.1.2.3p3, 6.5p2, 6.5.2.4p2), so it may come
+  between them. The drain makes the read and the write of `v`
+  consecutive (*Multi-event steps*), so the semantics has the traces in
+  which `w` is read before or after both, not between; GCC makes the
+  read-modify-write as one load, computation and store. This, and the
+  order of the right operand above, depart from PLAN.md's rule that
+  unspecified evaluation order is nondeterministic: the semantics has a
+  subset of C17's traces, those of GCC's orders, so it constrains the
+  compiler more, not less. Allowing the others would need a runtime
+  expression holding the value read until the write.
+* **The left operand is evaluated once** (6.5.16.2p3): it is an operand
+  (`kidsOf`), evaluated once to a location that `VolRMW` reads and
+  writes, so `a[i++] += 3` increments `i` once, and both events are at
+  one address (`frontend_rmw_lhs_once`, `vol_add_only`).
 * **Outside the semantics.** A compound assignment with a floating
   computation type, also to an integer object (`volatile int v;
   v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a

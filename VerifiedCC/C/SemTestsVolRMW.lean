@@ -180,7 +180,7 @@ theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
   have h₁ : (openLTS L E).step (.expr (vadd 3) .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven), log) none
       (.emit [rdEv, .vol true 20 (.mk 32 10)] (.expr (.val (.int 10) [rd, wr]) .discard k a
         [.pending f args [rdEv, .vol true 20 (.mk 32 10)] rt e c k' a'] m'), log) :=
-    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv .here noConflict_val, by simp⟩
+    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val, by simp⟩
   simpa using Star.step h₁ (emit_drain L E _ _ log)
 
 /-! ### `v++` and `--v` -/
@@ -313,7 +313,7 @@ theorem vol_add_overflow_has_read (E : EnvSpec) (log : List Event) (a : Act) (k 
       | 1, hk => cases hk; cases hp; exact hr
   | volRMWReadConflictUB _ hp hv =>
     exfalso
-    cases hp with
+    cases hp.plug with
     | here => exact vol_add_overflow_no_step ⟨_, _, _, hv⟩
     | @kid _ _ _ i _ _ _ _ hk hp =>
       match i, hk with
@@ -368,7 +368,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [VolRedex, vadd, addN] at hvr
   | callUB hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | volRMW _ hp hv =>
-    rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    rcases plug_vadd hp.plug with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
@@ -377,7 +377,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     obtain ⟨ev, rfl⟩ := List.length_eq_one_iff.mp this
     exact ⟨rfl, ev, rfl⟩
   | volRMWReadConflictUB _ hp hv =>
-    rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    rcases plug_vadd hp.plug with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
@@ -492,7 +492,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
       (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven), log ++ [wEv])
       none (.emit [rdEv, .vol true 20 (.mk 32 7)] (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m'),
         log ++ [wEv]) :=
-    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv .here noConflict_val, by simp⟩
+    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val, by simp⟩
   have := Star.step h₁ (Star.step h₂ (emit_drain L E _ _ (log ++ [wEv])))
   simpa using this
 
@@ -525,11 +525,10 @@ read, without the write** (`Step.volRMWReadConflictUB`). -/
 theorem vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr confE .discard k a [] (mem 8 seven)) none (.emit [rdEv] .wrong) := by
   obtain ⟨m', hv⟩ := vol_postinc_events
-  have hp : Plug confE (vinc false true) (.val (.int 7) [rd, wr]) (.op plusN intTy [.val (.int 4) [wr], .val (.int 7) [rd, wr]]) :=
-    .kid (i := 1) rfl .here
-  have hpR : Plug confE (vinc false true) (rmwAfterRead (.val (.int 7) [rd, wr]))
+  have hp : Plug2 confE (vinc false true) (.val (.int 7) [rd, wr])
+      (.op plusN intTy [.val (.int 4) [wr], .val (.int 7) [rd, wr]]) (rmwAfterRead (.val (.int 7) [rd, wr]))
       (.op plusN intTy [.val (.int 4) [wr], .val (.int 7) [rd]]) := .kid (i := 1) rfl .here
-  exact .volRMWReadConflictUB (L := L) (noConflict_le1 confE (by decide)) hp hv hpR (confE_read_conflicts _)
+  exact .volRMWReadConflictUB (L := L) (noConflict_le1 confE (by decide)) hp hv (confE_read_conflicts _)
 
 /-- **Nor is the write made:** `(v = 4) + v++` has no step that makes both
 events of `v++` (`Step.volRMW` asks the read to conflict with nothing). -/
@@ -538,32 +537,81 @@ theorem vol_rmw_read_conflict_no_write (E : EnvSpec) (log : List Event) (a : Act
     ¬ Step L E log (.expr confE .discard k a [] (mem 8 seven)) none (.emit evs (.expr e' .discard k a stk' m')) := by
   intro h
   cases h with
-  | volRMW _ hp hv hpR hnc =>
+  | volRMW _ hp hv hnc =>
     cases hp with
     | here => cases hv
-    | @kid _ _ _ i _ _ _ _ hk hp =>
+    | kid hk hp =>
+      rename_i i _ _ _
       match i, hk with
       | 0, hk => cases hk; cases hp; cases hv
       | 1, hk =>
         cases hk
-        rcases plug_vinc hp with ⟨rfl, rfl⟩ | ⟨_, _, rfl⟩
-        · cases hv with
+        cases hp with
+        | kid hk₂ hp₂ =>
+          rename_i j _ _ _
+          match j, hk₂ with
+          | 0, hk₂ => cases hk₂; cases hp₂; cases hv
+        | here =>
+          cases hv with
           | incDec _ hacc _ _ _ hl =>
             cases hacc
             cases hl with
             | mk hres =>
               cases hres
-              cases hpR with
-              | kid hk' hp' =>
-                rename_i j _ _
-                match j, hk' with
-                | 0, hk' => cases hk'; cases hp'
-                | 1, hk' =>
-                  cases hk'
-                  rcases plug_vinc hp' with ⟨-, rfl⟩ | ⟨_, _, h⟩
-                  · exact hnc (confE_read_conflicts _)
-                  · cases h
-        · cases hv
+              exact hnc (confE_read_conflicts _)
+  | call _ hc => cases hc
+
+/-! ### The read is checked where the step is: `(v = 4, v++) + v++`
+
+With one `v++` node in both places (the frontend may share it), once
+`v = 4` is made: the left increment is after the comma's sequence point,
+so its read conflicts with nothing, and the right one's read conflicts
+with the write (C11 6.5p2). The right increment's write is not made,
+although the same redex at the left position could be (`Plug2`: the
+check is at the position stepped). -/
+
+def wrS : Touch := ⟨true, 0, 4, 4, true⟩
+
+def sharedE : RExpr := .op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), vinc false true]
+
+theorem shared_right_conflicts (v : Val) :
+    ExprConflict (.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v [rd]]) :=
+  ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
+    ⟨wrS, by simp [RExpr.touched, vinc, touchedList], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩⟩
+
+/-- **The right increment's write is not made.** -/
+theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (evs : List Event)
+    (v : Val) (fp : Footprint) (stk' : List Frame) (m' : Mem) :
+    ¬ Step L E log (.expr sharedE .discard k a [] (mem 8 seven)) none
+      (.emit evs (.expr (.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v fp]) .discard k a stk' m')) := by
+  intro h
+  generalize hT : RExpr.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v fp] = tgt at h
+  cases h with
+  | volRMW _ hp hv hnc =>
+    cases hp with
+    | here => cases hv
+    | kid hk hp =>
+      rename_i i _ _ _
+      match i, hk with
+      | 0, hk =>
+        cases hk
+        simp only [List.set, RExpr.op.injEq, List.cons.injEq] at hT
+        cases hT.2.2.2.1
+      | 1, hk =>
+        cases hk
+        cases hp with
+        | kid hk₂ hp₂ =>
+          rename_i j _ _ _
+          match j, hk₂ with
+          | 0, hk₂ => cases hk₂; cases hp₂; cases hv
+        | here =>
+          cases hv with
+          | incDec _ hacc _ _ _ hl =>
+            cases hacc
+            cases hl with
+            | mk hres =>
+              cases hres
+              exact hnc (shared_right_conflicts _)
   | call _ hc => cases hc
 
 /-! ### `c += 200` on `volatile unsigned char c` holding 100

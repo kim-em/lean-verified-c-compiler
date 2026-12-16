@@ -62,6 +62,23 @@ cannot. -/
 def VolRMWReadEvs (T : Target) (r : RExpr) (m : Mem) (evs : List Event) : Prop :=
   (∃ ev, VolRMWRead T r m ev ∧ evs = [ev]) ∨ ((¬ ∃ ev, VolRMWRead T r m ev) ∧ evs = [])
 
+/-- `e` with the redex `r` at one evaluable position replaced by `a`,
+giving `ea`, and at the same position by `b`, giving `eb` (`Plug`, twice
+at one position: `Step.volRMW` checks the expression after the read alone
+at the position it steps). -/
+inductive Plug2 : RExpr → RExpr → RExpr → RExpr → RExpr → RExpr → Prop
+  | here {r a b} : Plug2 r r a a b b
+  | kid {n ty kids i k r a ka b kb} : kids[i]? = some k → Plug2 k r a ka b kb →
+      Plug2 (.op n ty kids) r a (.op n ty (kids.set i ka)) b (.op n ty (kids.set i kb))
+  | seqd {n ty fp e r a ea b eb} : Plug2 e r a ea b eb → Plug2 (.seqd n ty fp e) r a (.seqd n ty fp ea) b (.seqd n ty fp eb)
+
+/-- The first replacement of a `Plug2` is a `Plug`. -/
+theorem Plug2.plug {e r a ea b eb : RExpr} (h : Plug2 e r a ea b eb) : Plug e r a ea := by
+  induction h with
+  | here => exact .here
+  | kid hk _ ih => exact .kid hk ih
+  | seqd _ ih => exact .seqd ih
+
 /-- A read-modify-write's result after its read only: the footprint
 without the write, its last access (`Step.volRMW`,
 `Step.volRMWReadConflictUB`). -/

@@ -108,4 +108,37 @@ theorem frontend_rmw_no_extra_read : True := by
     expectOk (readsOf "volatile int v; void f(void) { v += 3; v++; v += v; }") [0, 0, 1]
   trivial
 
+/-- The number of `++`/`--` nodes in `e`. -/
+partial def incDecs (e : Ast.Expr) : Nat :=
+  let here := match e.node with
+    | .incDec .. | .ptrIncDec .. => 1
+    | _ => 0
+  here + ((operands e.node).map incDecs).sum
+
+/-- For each expression statement of `f` that is a compound assignment:
+the `++`/`--` nodes in its left operand and in the whole statement. -/
+def lhsIncDecsOf (src : String) : Except String (List (Nat × Nat)) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun
+        | .expr e => match e.node with
+          | .compoundAssign _ _ l .. => some (incDecs l, incDecs e)
+          | _ => none
+        | _ => none)
+    | _ => .error "no function f with a block body"
+
+/-- **A left operand with a side effect is evaluated once** (C11
+6.5.16.2p3): in `a[i++] += 3` with volatile elements, the frontend's node
+has the only `i++` in its left operand, an operand that the semantics
+evaluates once, to a location (`kidsOf`, `Plug`), which `VolRMW` both
+reads and writes (`SemTestsVolRMW.vol_add_only`: both events at one
+address). -/
+theorem frontend_rmw_lhs_once : True := by
+  run_tac do
+    expectOk (lhsIncDecsOf "volatile int a[4]; int i; void f(void) { a[i++] += 3; }") [(1, 1)]
+    expectOk (formsOf "volatile int a[4]; int i; void f(void) { a[i++] += 3; }") ["int"]
+  trivial
+
 end VerifiedCC.C.SemTestsVolRMWFrontend

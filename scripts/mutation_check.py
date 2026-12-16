@@ -6267,8 +6267,8 @@ MUTATIONS += [
     dict(id="me-volrmw-readconflict",
          what="Step.volRMW: the write is made although the read conflicts",
          file=C_STEP,
-         hunks=[("      Plug e r (rmwAfterRead r') eR → ¬ ExprConflict eR →\n",
-                 "      Plug e r (rmwAfterRead r') eR → True →\n")],
+         hunks=[("      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR →\n",
+                 "      VolRMW L.target r m evs r' m' → True →\n")],
          test=(C_TESTS_RMW, "vol_rmw_read_conflict_no_write")),
     dict(id="me-readconflict-write",
          what="Step.volRMWReadConflictUB: the write's event is made too",
@@ -6276,6 +6276,12 @@ MUTATIONS += [
          hunks=[("      Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)",
                  "      Step (.expr e c k a stk m) none (.emit evs .wrong)")],
          test=(C_TESTS_RMW, "vol_rmw_read_conflict_ub")),
+    dict(id="me-plug2-position",
+         what="Plug2.kid: the second replacement is not made at the position of the first",
+         file=C_VOLRMW,
+         hunks=[("      Plug2 (.op n ty kids) r a (.op n ty (kids.set i ka)) b (.op n ty (kids.set i kb))",
+                 "      Plug2 (.op n ty kids) r a (.op n ty (kids.set i ka)) b (.op n ty kids)")],
+         test=(C_TESTS_RMW, "vol_rmw_conflict_at_position")),
 ]
 
 if __name__ == "__main__":
