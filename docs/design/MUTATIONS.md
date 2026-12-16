@@ -2785,10 +2785,13 @@ tests/lean/IntakeTests).
 | `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
 | `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
 | `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
+| `str-volstep-string` | C/Step | volStep: a string step is never volatile | `vol_string_step_pending` | |
 
-The last four come from Codex's first review of the PR: string symbols
+`str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
 are per unit (each unit numbers its own `.str.N`), the volatility of an
-enclosing object, and the literals of pruned header definitions.
+enclosing object, and the literals of pruned header definitions;
+`str-volstep-string` from its second (a later volatile store must not
+pass a pending volatile string step, C11 6.7.9p19).
 
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so

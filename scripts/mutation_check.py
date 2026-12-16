@@ -6253,6 +6253,12 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("    strings := p.strings.filter fun d => strs.contains d.symbol }", "    strings := #[] }")],
          test=(INTAKE_TESTS, "used_helper_string_kept")),
+    # Codex round 2.
+    dict(id="str-volstep-string",
+         what="volStep: a string step is never volatile (so a later volatile store passes it)",
+         file=C_STEP,
+         hunks=[("    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList", "    | some (_, sty) => false")],
+         test=(C_TESTS_STR, "vol_string_step_pending")),
 ]
 
 if __name__ == "__main__":

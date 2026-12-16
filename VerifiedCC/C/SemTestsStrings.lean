@@ -341,12 +341,13 @@ theorem wide_block (blk : Block) (h : StrBlock T { symbol := ".str.0", elem := .
       blk.contents 4 = .int 98 ∧ blk.contents 8 = .int 0 ∧ blk.contents 12 = .undef := by
   refine ⟨h.size, h.align, ?_, ?_, ?_, ?_, ?_⟩ <;> (rw [h.contents]; decide)
 
-/-- `u"é"` (U+00E9): `char16_t` (`unsigned short`) units, 4 bytes,
-aligned to 2, the code unit little-endian. -/
+/-- `u"\u1234"`: `char16_t` (`unsigned short`) units, 4 bytes, aligned
+to 2, each code unit little-endian (both bytes of it). -/
 theorem char16_block (blk : Block)
-    (h : StrBlock T { symbol := ".str.0", elem := .ushort, units := #[0xE9, 0] } blk) :
-    blk.size = 4 ∧ blk.align = 2 ∧ blk.contents 0 = .int 0xE9 ∧ blk.contents 1 = .int 0 := by
-  refine ⟨h.size, h.align, ?_, ?_⟩ <;> (rw [h.contents]; decide)
+    (h : StrBlock T { symbol := ".str.0", elem := .ushort, units := #[0x1234, 0] } blk) :
+    blk.size = 4 ∧ blk.align = 2 ∧ blk.contents 0 = .int 0x34 ∧ blk.contents 1 = .int 0x12 ∧
+      blk.contents 2 = .int 0 ∧ blk.contents 3 = .int 0 := by
+  refine ⟨h.size, h.align, ?_, ?_, ?_, ?_⟩ <;> (rw [h.contents]; decide)
 
 /-! ### Two equal literals are two objects -/
 
@@ -419,6 +420,38 @@ theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl))⟩
+
+/-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
+read through an lvalue of type `char`. -/
+def hiE : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
+    .rvalue default) (.mk (.intConst 1) (.mk (.int .long) {} none) .rvalue default) 1 false) (.mk (.pointer cTy) {} none)
+    .rvalue default) false) cTy .lvalue default) false false) cTy .rvalue default
+
+/-- **`"hi"[1]` is `'i'`**, from the source expression: the literal
+designates its block (`Red.stringLit`), decays to a pointer to its first
+element (`Red.arrayDecay`), the pointer moves one element
+(`Red.ptrAdd`), and the read gives 105. -/
+theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val (.int 105) fp) m' := by
+  have hnc : NoConflict [[], []] := by
+    intro i j f g _ hi _ hc
+    obtain ⟨x, hx, -⟩ := hc
+    have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
+    subst this; cases hx
+  have hres : mS.Resolve (mS.norm (.blk 1 0)) 3 1 1 0 :=
+    .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
+  refine ⟨_, _, .step .here (.unfold rfl) (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.unfold rfl)
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.stringLit (by decide))
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.arrayDecay rfl hres)
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
+    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.ptrAdd hnc (.blk (blk := bS) rfl rfl rfl (by decide) (by decide) (by decide)))
+    (.step (.kid (i := 0) rfl .here) .deref
+    (.step .here (.load (c := .int 1 true) (al := 1) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+        (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl))) .refl)))))))))⟩
 
 /-- `"hi"[0] = 'x'` (an assignment through the literal's element). -/
 def assignR : RExpr :=
@@ -581,5 +614,22 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+
+/-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
+(composite 0 of `LV`): the string step of `s` is volatile (`volStep`), so
+the store to `n` cannot be made before it (`Step.initStore`, C11 6.7.9p19,
+5.1.2.3p6), though the string step itself has no rule; so is a string
+step into a member of a volatile structure. -/
+def cV : Composite :=
+  { tag := some "V", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "s", type := arrTy 3 vcTy, offset := 0 },
+      { name := some "n", type := .mk (.int .int) { volatile := true } none, offset := 4, align := 4 }] }
+
+theorem vol_string_step_pending :
+    volStep T #[cV] (.mk (.composite 0) {} none) (.string #[.member 0 0] #[97, 98, 0] 3) = true ∧
+    volStep T #[cS] (sTy { volatile := true }) (.string #[.member 0 1] #[97, 98, 0] 3) = true ∧
+    volStep T #[cS] sTy (.string #[.member 0 1] #[97, 98, 0] 3) = false := by
+  decide
 
 end VerifiedCC.C.SemTestsStrings

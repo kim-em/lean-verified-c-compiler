@@ -348,12 +348,17 @@ def hasVolatile : QualType → Bool
     | _ => false
 
 /-- The initialisation step `st` of an object of type `ty` writes a
-subobject with a volatile part (`hasVolatile`). -/
+subobject with a volatile part (`hasVolatile`); for a string step, also
+one inside a volatile object (`volAbove`), so that a later volatile
+store cannot be made before it although it has no rule
+(`Step.initString`). -/
 def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
   | .store path _ | .zero path => match subobject T cs ty path.toList with
     | some (_, sty) => hasVolatile sty
     | none => false
-  | .string _ _ _ => false
+  | .string path _ _ => match subobject T cs ty path.toList with
+    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList
+    | none => false
 
 /-- A function some parameter of which is volatile-qualified. -/
 def hasVolParam (body : FunctionBody) : Bool := body.params.toList.any (·.var.type.quals.volatile)

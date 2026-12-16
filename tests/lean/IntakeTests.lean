@@ -241,6 +241,9 @@ theorem string_unit_rejected :
 #guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
 #guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
+#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++

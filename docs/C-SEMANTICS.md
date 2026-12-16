@@ -1879,9 +1879,14 @@ zero-filled (`init_string_zero_fill`, `char s[5] = "ab"`). Each unit
 takes the width of the element type (`init_string_wide`, `wchar_t w[2]
 = L"ab"`). A literal longer than the array by more than its null
 violates 6.7.9p2 (no initialiser may provide a value for an object
-outside the entity); the frontend rejects it (`init.string-too-long`,
-`frontend_too_long`) and the rule has no case for it
-(`init_string_too_long_stuck`). At file scope the frontend flattens the
+outside the entity). By default the frontend rejects it
+(`init.string-too-long`, `frontend_too_long`). The rule has no case for
+such a step (`init_string_too_long_stuck`), which the frontend never
+emits. With `-fpermissive` the frontend instead warns and keeps the first
+`N` units, as GCC does (lean-c-frontend #45), and emits the truncated
+step (`units.size = N`). The rule runs that step: the semantics is then
+that of the program GCC's extension makes of the constraint violation,
+not of C17, which gives it none. At file scope the frontend flattens the
 same initialiser to bytes (`StaticInit.string`), and the startup memory
 holds them like any other static initialiser.
 
@@ -1891,10 +1896,15 @@ holds them like any other static initialiser.
   the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
   has volatile type, 6.5.2.3p3), initialised from a literal
   (`volatile char s[3] = "ab"`) has no rule
-  (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`): its elements' writes are volatile
-  accesses (5.1.2.3p6), events of the trace in order, which one bulk
-  write does not make, and `VolStep` has no case for a string step.
-  Stuck, not undefined.
+  (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
+  The pending step still counts as a volatile one (`volStep`,
+  `vol_string_step_pending`), so a volatile store later in the list
+  cannot be made before it (6.7.9p19): in `struct { volatile char s[3];
+  volatile int n; } x = { "ab", 1 };` the write of `n` never happens.
+  The refusal is because the elements' writes are volatile accesses
+  (5.1.2.3p6), events of the trace in order, which one bulk write does
+  not make, and `VolStep` has no case for a string step. Stuck, not
+  undefined.
 * The intake refuses every unit with a string literal (`slice.string`,
   `InSlice.strings`), as it refuses their uses (`slice.expr`,
   `slice.init`): the compiler emits no literal objects yet. The check is
