@@ -261,13 +261,16 @@ the structures and unions of `u`'s table), a type whose compatibility
 across units `tyCompatIn` decides more strictly than C11 6.2.7p1: an
 enumerated type (compared by table index, not by definition, nor with
 its compatible integer type, 6.7.2.2p4), a union (whose members are
-compared in order, though two units may declare them in any order), or
-an atomic type (which `tyCompatIn` relates to nothing, not even
-itself). -/
+compared in order, though two units may declare them in any order), an
+atomic type (which `tyCompatIn` relates to nothing, not even itself), or
+a variable length array (whose length `tyCompatIn` compares as written,
+though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
+prototype with `int (*)[2]`). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
   | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
   | atomic {t s a} : VaInexact L u (.atomic t s a)
+  | vla {q n} : (n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)
   | pointer {q} : VaInexact L u q.ty → VaInexact L u (.pointer q)
   | array {q n} : VaInexact L u q.ty → VaInexact L u (.array q n)
   | ret {f} : VaInexact L u f.ret.ty → VaInexact L u (.function f)
@@ -287,14 +290,15 @@ Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
 compared: the argument is a value, which has none.
 
 A model choice: two pointer types either of which names an enumerated
-type, a union or an atomic type, also through the members of a structure
-or union (`VaInexact`), always agree. `tyCompatIn` decides their
+type, a union, an atomic type or a variable length array, also through
+the members of a structure or union (`VaInexact`), always agree. `tyCompatIn` decides their
 compatibility more strictly than C11 6.2.7p1 (enumerated types by table
 index, union members in order, atomic types never), so it would make
 undefined a read that C defines (`enum E *`, `union U *` with the
 members declared in another order, or `struct S *` for a `struct S`
 with such a member, passed from one unit and read in another; `_Atomic
-int *` read as itself). Such a read is defined here instead,
+int *` read as itself; `int (*)(int, int (*)[2])` read as `int (*)(int,
+int (*)[*])`). Such a read is defined here instead,
 also when the pointed-to types are not compatible (a refinement), as
 GCC's is: a pointer loaded from its eightbyte. -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=

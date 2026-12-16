@@ -552,8 +552,9 @@ format has no rule). -/
   no rightmost parameter before the `, ...`); lean-c-frontend rejects it,
   so no program reaches it. The frontend drops `parmN`, so `va_start`
   does not depend on it, as GCC's does not: a `parmN` that is not the
-  last named parameter, or one declared `register` or with a type that
-  the default argument promotions change (`short`; undefined, 7.16.1.4p4),
+  last named parameter, or one declared `register`, with an array or
+  function type, or with a type not compatible with its promoted type
+  (`short`; undefined, 7.16.1.4p4),
   is defined here, as with GCC: a refinement. A second `va_start` on the same `ap` without a `va_end`
   in between (undefined, 7.16.1.4p3) sets it again, as GCC does: a
   refinement. The macros' accesses to the structure are not in the

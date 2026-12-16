@@ -1539,8 +1539,10 @@ undefined or indeterminate, as GCC does on x86-64):
   (7.16.1.2p2), are defined: the structure is set again;
 * `va_start` does not depend on `parmN` (the frontend drops it): a
   `parmN` that is not the rightmost named parameter, or one declared
-  `register` or with a type the default argument promotions change
-  (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC;
+  `register`, with an array or function type, or with a type not
+  compatible with its type after the default argument promotions
+  (`short`, `float`), is undefined (7.16.1.4p4) and defined here, as with
+  GCC;
 * a copy of a `va_list`'s bytes by other means (`memcpy`; assigning the
   structure is outside the slice, which has no structure assignment) is
   a `va_list`, with the state copied, as `va_copy`'s
@@ -1556,18 +1558,23 @@ undefined or indeterminate, as GCC does on x86-64):
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a union or an atomic type at any depth,
+  naming an enumerated type, a union, an atomic type or a variable
+  length array at any depth,
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
-  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`): across units
+  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
+  `ok_vla_fn_ptr`): across units
   the semantics compares enumerated types by their table indices
   (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
   integer types (6.7.2.2p4), and union members in order, though 6.2.7p1
   lets two units declare them in any order, and it relates an atomic
-  type to nothing, not even itself; so the check would make undefined a
+  type to nothing, not even itself, and the lengths of variable length
+  arrays as written, though such an array is compatible with one of any
+  length (6.7.6.2p6); so the check would make undefined a
   read that C defines, such as `enum E *`, `union U *`, or `struct S *`
   for a `struct S` with an `enum E` member, passed from one unit and read
-  in another, or `_Atomic int *` read as itself. So
+  in another, `_Atomic int *` read as itself, or `int (*)(int, int
+  (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
   from its eightbyte, as GCC's is.
@@ -1590,8 +1597,11 @@ undefined or indeterminate, as GCC does on x86-64):
   overflow area;
 * a call from the environment (`Step.callIn`) to a variadic definition:
   `CallInTarget` asks a non-variadic one, so it is the environment's
-  violation (its arguments in registers and on the stack would need the
-  ABI's `%al` and stack layout to be part of the event);
+  violation. The event (`Event.callIn`) has the arguments as ABI values,
+  without their C types; the layout of INTEGER arguments would follow
+  from their widths, but `va_arg`'s type check (`VaArgOK`) needs their
+  promoted types, which tell apart arguments of the same width (`long`
+  and `long long`);
 * the record of the slots (`Mem.vaSlots`) is the semantics', not
   memory's: the environment's view (`Mem.envView`) keeps it, and the
   environment's writes to an area do not change it. No `EnvOp` reads it,

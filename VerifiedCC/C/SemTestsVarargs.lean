@@ -451,6 +451,18 @@ theorem ok_atomic_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .atomic)⟩)))
 
+/-- `int (*)(int, int (*)[k])`, for an array length `k`. -/
+def fnPtrArr (k : ArrayLen) : CType :=
+  .pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array intTy k) {} none)) {} none] false true)) {} none)
+
+/-- **And pointers naming a variable length array:** `int (*)(int, int
+(*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C11 6.7.6.2p6,
+6.7.6.3p15), which `tyCompatIn`'s comparison of lengths does not
+relate. -/
+theorem ok_vla_fn_ptr (v : Val) : VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.param (q := .mk (.pointer (.mk (.array intTy .unspecified) {} none)) {} none)
+    (by simp [FunType.params]) (.pointer (.vla (.inl rfl)))))⟩)))
+
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
 The activation has the frame of the call: the areas 1 and 2, and
@@ -1189,6 +1201,16 @@ theorem call_va_double_out :
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inl ⟨.mk (.intConst 0) dblTy .rvalue default, by simp, rfl⟩⟩
+
+/-- **A call is outside the domain only if its named parameters can be
+bound** (`VaCallOut`): one whose named parameters cannot be placed stays
+undefined (`Step.callUB`), whatever its floating arguments. -/
+theorem vaCallOut_binds {L' : Linked} {u₀ : Nat} {m : Mem} {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
+    (h : VaCallOut L' u₀ m args fty kids) :
+    ∃ p vs fps u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ L'.funDefIn u sym = some (d, body) ∧
+      ∃ a' m' bs, BindParams L' (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs :=
+  let ⟨p, vs, fps, _, _, u, sym, d, body, hk, _, _, _, _, _, _, hd, _, _, _, hb, _⟩ := h
+  ⟨p, vs, fps, u, sym, d, body, hk, hd, hb⟩
 
 /-- **A missing value is not outside the domain** (`VaCallOut`): with
 `double g(void) {}` falling off its end, `f(1, g())` passes the missing
