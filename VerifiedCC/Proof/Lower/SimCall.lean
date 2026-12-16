@@ -207,7 +207,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
           Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩,
-        Progress.intEnumParam_none (Progress.units_paramsNotEnum hS.units)⟩
+        .inl (Progress.intEnumParam_none (Progress.units_paramsNotEnum hS.units))⟩
       (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC

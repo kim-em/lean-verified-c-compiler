@@ -1711,7 +1711,7 @@ theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty ty ki
     Step L E log (.expr e c k a stk Mem.empty) none .wrong :=
   .callUB hp ho (fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb)
     ⟨Or.inr fun ⟨_, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb,
-      fun ⟨_, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb⟩ hk hc
+      .inl fun ⟨_, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb⟩ hk hc
 
 /-- So is a call to a live definition through an incompatible function
 type, `((void (*)(struct S))g)(s)` for `void g(int)` (C11 6.5.2.2p9),
@@ -1723,7 +1723,7 @@ theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty ty kids 
     (hkind : blk.kind = .function (some u) sym) (hd : L.funDefIn u sym = some (d, body))
     (hi : ¬ L.CompatTy u a.unit (.function d.type) (.function fty)) (hne : ¬ IntEnumParam L m kids) :
     Step L E log (.expr e c k a stk m) none .wrong := by
-  refine .callUB hp ho ?_ ⟨Or.inr ?_, hne⟩ hk hc
+  refine .callUB hp ho ?_ ⟨Or.inr ?_, .inl hne⟩ hk hc
   · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, hc', -⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
@@ -1747,9 +1747,9 @@ layouts: the call is not `CallReady`. -/
 theorem callUB_missing_arg (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m p vs fps}
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
-    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) (hne : ¬ IntEnumParam L m kids) :
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) :
     Step L E log (.expr e c k a stk m) none .wrong := by
-  refine .callUB hp ho ?_ ⟨Or.inr ?_, hne⟩ hk hc
+  refine .callUB hp ho ?_ ⟨Or.inr ?_, .inr ⟨p, vs, fps, hv, .void, hvoid, .inl rfl⟩⟩ hk hc
   · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).2 rfl
@@ -2154,7 +2154,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       some (.ptr p :: vs, fps) → p = .blk 0 0 ∧ vs = [.int 1, .void] := fun h => by
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
     exact ⟨h.1.1.symm, h.1.2.symm⟩
-  refine .callUB (Plug.here (r' := .hole [])) ?_ ?_ ⟨.inr ?_, ?_⟩ (by simp [RExpr.done]) ?_
+  refine .callUB (Plug.here (r' := .hole [])) ?_ ?_ ⟨.inr ?_, .inl ?_⟩ (by simp [RExpr.done]) ?_
   · rintro ⟨_, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).2 rfl

@@ -33,12 +33,15 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   missing value of an `enum` function is any bits of the compatible
   type's width, and no other width);
 * the unit's own table at the steps: `extRet_enum_unit_table`,
-  `retOut_enum_step`, `extCall_enum_step` (unit 1's enum 0 is 32 bits
+  `retOut_enum_step`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
   wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
-  `CallStep.external` use the table of the activation's unit);
+  `CallStep.external` use the table of the activation's unit, and a
+  callback's violation the callee's);
 * the parameters no rule binds (`EnumParams`): `int_enum_param_not_ub`
-  (a ready call from the units into a definition with an `enum`
-  parameter is not undefined, `IntEnumParam` in `CallUBGuard`),
+  (a call from the units into a definition with an `enum` parameter is
+  not undefined, `IntEnumParam` in `CallUBGuard`),
+  `int_enum_param_missing_ub` (unless it passes the missing value of a
+  call, `BadArg`),
   `callIn_enum_param_no_ub` (nor is such a callback, `Step.callInUB`).
 -/
 
@@ -252,18 +255,54 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
     (by rw [hargs]; exact .cons (.enum rfl (.int (n := 4) rfl)) .nil) rfl hcl
 
+/-- **A callback into unit 1 reads its `enum u` argument with unit 1's
+table** (`EnvViolation`, `ArgsReadable`): 8 bits, the width of unit 0's
+enum 0, are the environment's violation, and 32 bits are readable. -/
+theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops}
+    {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : CallInTarget L2e m f 1 d body) (hp : body.params.toList.map (·.incoming.ty) = [.enum 0]) :
+    EnvViolation L2e E log stk m (.callIn f [.mk 8 5] ops) ∧
+      ArgsReadable L2e.target (L2e.comps 1) (L2e.enums 1) m₁ [.enum 0] [.mk 32 5] := by
+  refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, d, body, ht, ?_⟩)⟩, ?_⟩
+  · rw [hp]
+    simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
+      and_true, not_exists]
+    intro m₂ v h
+    cases h with
+    | enum he h =>
+      cases he
+      generalize hav : AbiVal.mk 8 5 = av at h
+      cases h with
+      | int _ _ hn => cases hn; cases hav
+  · simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
+      and_true]
+    exact ⟨_, _, .enum rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
+
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
 /-- A call from the units into a definition with a parameter of
-enumerated type (`IntEnumParam`) is not undefined, whether or not it is
+enumerated type (`IntEnumParam`), passing no argument undefined to pass
+(`BadArg`), is not undefined, whether or not it is
 otherwise ready (`CallReady`: through a function type with the
 compatible integer type as its parameter, `Linked.CompatTy` sees no
 compatibility, C17 6.7.2.2p4): the guard of `Step.callUB` fails (outside
 the domain). -/
 theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
-    (hx : IntEnumParam L m kids) :
+    (hx : IntEnumParam L m kids) (hb : ¬ BadArg m kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids :=
-  fun ⟨_, h⟩ => h hx
+  fun ⟨_, h⟩ => h.elim (· hx) hb
+
+/-- But a call passing the missing value of a call (`cb(missing())`,
+C17 6.9.1p12), an indeterminate value or a dangling pointer, is undefined
+before any binding (`BadArg`): the guard holds, into a definition with an
+enumerated parameter too. -/
+theorem int_enum_param_missing_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p vs fps}
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) :
+    CallUBGuard L E log u₀ m args fty kids := by
+  refine ⟨.inr ?_, .inr ⟨p, vs, fps, hv, .void, hvoid, .inl rfl⟩⟩
+  rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+  rw [hv] at hv'; cases hv'
+  exact (hpass _ hvoid).1 rfl
 
 /-- A callback into a definition with a parameter of enumerated type has
 no step to undefined behaviour (`Step.callInUB` needs `¬ EnumParams`),

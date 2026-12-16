@@ -415,7 +415,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
-        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, intEnumParam_none hPE⟩ hall hc⟩
+        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, .inl (intEnumParam_none hPE)⟩ hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

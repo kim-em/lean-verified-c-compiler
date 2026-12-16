@@ -808,6 +808,13 @@ def IntEnumParam (m : Mem) (kids : List RExpr) : Prop :=
     m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     EnumParams body
 
+/-- Some argument among the evaluated operands `kids` of a call is
+undefined to pass, whatever the callee: indeterminate or a pointer to a
+dead object (`Passable`, an explicit restriction), or the missing value
+of a call (C17 6.9.1p12). -/
+def BadArg (m : Mem) (kids : List RExpr) : Prop :=
+  ∃ p vs fps, valsOf kids = some (.ptr p :: vs, fps) ∧ ∃ v ∈ vs, v = .void ∨ ¬ Passable m v
+
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
@@ -818,12 +825,14 @@ with a parameter of enumerated type (`IntEnumParam`), ready or not: a
 call through a function type whose parameter is the enumerated type's
 compatible integer type is compatible with it (C17 6.7.2.2p4,
 6.7.6.3p15), which `CallReady`'s `Linked.CompatTy` does not see, so
-every such call is outside the domain *(choice)*. -/
+such a call is outside the domain *(choice)*, unless an argument is
+undefined to pass whatever the binding (`BadArg`: indeterminate, a
+dangling pointer, or the missing value of a call, 6.9.1p12). -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
       ¬ IntVolAgg L m kids) ∨
-    ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumParam L m kids
+    ¬ CallReady L E log u₀ m args fty kids) ∧ (¬ IntEnumParam L m kids ∨ BadArg m kids)
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,

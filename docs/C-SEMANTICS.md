@@ -3841,10 +3841,11 @@ recorded in the unit's enum table (`EnumInfo.compatible`, `Linked.enums`;
 lean-c-frontend `docs/AST.md`), never recomputed here; it is GCC's:
 `unsigned int` when no constant is negative, else `int`, or the first
 wider type that holds the constants; for an enumeration with GCC's
-`packed` attribute the smallest character or `short` type that does,
-falling back to those same candidates (`unsigned int` and wider) when
-none does (a packed enumeration with the constant 65536 is `unsigned
-int`); and for a C23 fixed underlying type that type
+`packed` attribute the smallest character or `short` type that does
+(unsigned ones when no constant is negative, signed ones otherwise),
+falling back to the candidates without `packed` when none does
+(`unsigned int` and wider, or `int` and wider: a packed enumeration with
+the constant 65536 is `unsigned int`, one with -32769 is `int`); and for a C23 fixed underlying type that type
 (`frontend_enum_compatible`).
 So the ABI relations take the unit's enum table beside its composite
 table (`ToAbi T cs es`, `OfAbi T cs es`, `OfAbiRet L cs es`,
@@ -3884,7 +3885,10 @@ covers every call into such a definition, not only one otherwise ready
 compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
 cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), which
 `Linked.CompatTy` does not see (*Type compatibility*), so it too is
-outside the domain rather than undefined. An enumerated result can be
+outside the domain rather than undefined, unless an argument is
+undefined to pass whatever the binding (`BadArg`: indeterminate, a
+dangling pointer, or the missing value of a call, 6.9.1p12;
+`int_enum_param_missing_ub`). An enumerated result can be
 discarded (`get();`, `(void)get()`) and converted to `_Bool`
 (`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
 `_Bool f(void) { return get(); }`); its promotion or other conversion to
@@ -5196,11 +5200,14 @@ undefined). Model choices are marked *(choice)*.
   `Linked.enumRel`, `enumMatch`). Enumerated *values* cross the
   boundary with the environment as their compatible integer type
   (*Enumerated types at the boundary*). Enumerated *objects* have no
-  rules yet: an `lvalue` conversion, a store or a conversion with an
-  enumerated source or destination type is outside the slice of the
-  semantics (stuck; *Restrictions*), and so is a call into a definition
-  with an enumerated parameter, which no rule binds (`EnumParams`;
-  *Known imprecisions*). A follow-up gives them the rules of their
+  rules yet: an `lvalue` conversion, a store, or an integer promotion or
+  arithmetic, assignment or cast conversion with an enumerated source or
+  destination type is outside the slice of the semantics (stuck;
+  *Restrictions*); the conversions that do not ask an integer source,
+  to `_Bool` (`Conv.toBool`) and to `void` (`Conv.toVoid`), apply to an
+  enumerated value (`enum_toBool`). A call into a definition with an
+  enumerated parameter, which no rule binds, is outside the domain too
+  (`EnumParams`; *Known imprecisions*). A follow-up gives them the rules of their
   compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a

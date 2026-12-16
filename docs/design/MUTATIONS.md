@@ -3738,6 +3738,12 @@ After Codex round 1 on PR #205, `IntEnumParam` became a conjunct of the
 whole `CallUBGuard` (every call into such a definition, ready or not):
 `ea-callub-enumparam`, `m4sv-intvolagg-ub` and `m4sv-callready` were
 re-anchored and run again, all killed.
+After round 2, `BadArg` keeps the undefined arguments (the missing value
+of a call, an indeterminate value, a dangling pointer) undefined into such a
+definition: `ea-callub-enumparam` and `m4sv-callready` re-anchored, and
+the new `ea-callub-enumparam-badarg` and `ea-callin-violation-enums` (a
+callback's arguments checked with the callee's enum table), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all four killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3745,4 +3751,6 @@ re-anchored and run again, all killed.
 | `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
 | `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
 | `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
+| `ea-callub-enumparam-badarg` | C/Step | Step.callUB: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
+| `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
