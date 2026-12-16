@@ -18,7 +18,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_ftoi_f32_u64`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
   `lc_itof`, `lc_itof_signedness`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
-  `lc_farith_sub`, `lc_farith_nan_choice` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
+  `lc_farith_sub`, `lc_farith_nan_choice` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_overflow`, `lc_fconv_same_exact`
   (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
@@ -208,6 +208,16 @@ theorem lc_fconv_demote (m : Mem) :
       (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x3DCCCCCD)) m :=
   .fconv rfl (.f64f32 (by decide +kernel))
 
+/-- A finite `double` beyond `float`'s range narrows to an infinity:
+`(float)1e300` is `+inf`. C11 6.3.1.5p1 leaves it undefined; Annex F
+(F.3: IEEE 754's conversion, overflow to infinity under rounding to
+nearest) defines it, and the dialect follows Annex F
+(`InstrStep.fconv`, as `C.FltConv`). -/
+theorem lc_fconv_overflow (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x7E37E43C8800759C)) m
+      (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x7F800000)) m :=
+  .fconv rfl (.f64f32 (by decide +kernel))
+
 /-- A conversion to the same format copies every bit, a signalling NaN's
 payload included. C17 does not require this (6.5.4p6 only removes excess
 range and precision); it is the dialect's guarantee (docs/PROFILE.md,
@@ -216,14 +226,20 @@ NaN, not a quieted one (`InstrStep.fconv`, as `C.FltConv`). -/
 theorem lc_fconv_same_exact (m : Mem) :
     InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m
       (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF4000000000001)) m ∧
-    ¬ C.FltConv .f64 .f64 (.f64 0x7FF4000000000001) (.f64 0x7FFC000000000001) :=
+    ∀ ρ' m', InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m ρ' m' →
+      ρ' ⟨.flt .f64, ⟨0⟩⟩ = .f64 0x7FF4000000000001 :=
   ⟨.fconv rfl (.f64f64 (by
       unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy; simp only [↓reduceDIte]; rfl)),
-    fun h => by
+    fun ρ' m' h => by
       cases h with
-      | f64f64 h =>
-        unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy at h; simp only [↓reduceDIte] at h
-        exact absurd (congrArg BitVec.toNat h) (by decide)⟩
+      | fconv he hc =>
+        cases he
+        cases hc with
+        | f64f64 hp =>
+          unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy at hp
+          simp only [↓reduceDIte] at hp
+          subst hp
+          simp [Cfg.Temps.set]⟩
 
 /-! ### Instructions -/
 

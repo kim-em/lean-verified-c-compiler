@@ -435,13 +435,18 @@ def selFunc (f : Cfg.Func) : Mx.Func :=
 
 end Select
 
-/-- Select one unit. Total, and correct only for a unit with
-`ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and
-function names, declared slots, and `FuncExtra`, which includes having
-no floating operation): `Select.correct` assumes it. The compile
-pipeline refuses a unit without it (`checkLinearised`) before
-selecting; called directly on a unit without it, `select` may give wrong
-code, for instance a placeholder for a floating operation. -/
+/-- Select one unit. Total, and correct only for a unit with both of
+`Select.correct`'s premises on the CFG: `Cfg.Ok` (the CFG's own
+well-formedness: every edge to a block of the function, with its arity,
+the entry block, declared slots, parameters matching the signature) and
+`ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
+declared slots, and `FuncExtra`, which includes having no floating
+operation). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
+refuses a unit without `ShapeExtra` (`checkLinearised`) before
+selecting. Called directly on a unit without either, `select` may give
+wrong code: a jump to a missing label, or a placeholder for a floating
+operation. -/
 def select (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map Select.selFunc }
 

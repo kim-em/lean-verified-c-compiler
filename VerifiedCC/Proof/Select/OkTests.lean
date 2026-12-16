@@ -20,11 +20,11 @@ floating part:
 * `flt_load_store_accepted`: a `double` copied by a load and a store,
   which select at its width, as an integer of that width, passes;
 * `mx_flt_sig_refused`: at the `Mx` boundary, `Mx.Func.check` refuses a
-  `double(double)` function, whose arguments and result emission would
+  function with a `double` parameter, a `double` result, or both, whose arguments and result emission would
   pass in the INTEGER registers, and accepts `long(long)`; and emission's
-  `unitChecks` refuses a declaration `double g(double)`
-  (`mx_flt_decl_refused`), and `emit` itself refuses a unit defining
-  `double f(double)` and accepts one defining `long f(long)`.
+  `unitChecks` refuses such a declaration (`mx_flt_decl_refused`), and
+  `emit` itself refuses a unit defining such a function and accepts one
+  defining `long f(long)`.
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -63,26 +63,36 @@ theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
 
-/-- `t f(t x) { return x; }` in `Mx`. -/
-def mxId (t : Sty) : Mx.Func :=
-  { name := ⟨"f", false⟩, sig := { params := [t], ret := some t }, slots := [], params := [(.b64, ⟨0⟩)],
+/-- `long`, the INTEGER-class type of the tests, and `double`. -/
+abbrev L : Sty := .int .b64 true
+abbrev D : Sty := .flt .f64
+
+/-- `r f(p x) { return x; }` in `Mx`. -/
+def mxId (p r : Sty) : Mx.Func :=
+  { name := ⟨"f", false⟩, sig := { params := [p], ret := some r }, slots := [], params := [(.b64, ⟨0⟩)],
     entry := 0, blocks := [(0, { params := [], body := [], term := .ret (some (.b64, ⟨0⟩)) })] }
 
+/-- A floating parameter alone, a floating result alone, or both, is
+refused. -/
 theorem mx_flt_sig_refused :
-    (mxId (.int .b64 true)).check = true ∧ (mxId (.flt .f64)).check = false := by decide
+    (mxId L L).check = true ∧ (mxId D L).check = false ∧ (mxId L D).check = false ∧
+      (mxId D D).check = false := by decide
 
-/-- A unit declaring `t g(t)`, defining nothing. -/
-def declUnit (t : Sty) : Mx.Unit :=
-  { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [t], ret := some t } }],
+/-- A unit declaring `r g(p)`, defining nothing. -/
+def declUnit (p r : Sty) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r } }],
     funcs := [] }
 
 theorem mx_flt_decl_refused :
-    unitChecks (declUnit (.int .b64 true)) [] = true ∧ unitChecks (declUnit (.flt .f64)) [] = false := by decide
+    unitChecks (declUnit L L) [] = true ∧ unitChecks (declUnit D L) [] = false ∧
+      unitChecks (declUnit L D) [] = false ∧ unitChecks (declUnit D D) [] = false := by decide
 
-/-- A unit defining `mxId t`. -/
-def defUnit (t : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId t] }
+/-- A unit defining `mxId p r`. -/
+def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
-#guard (emit { unitTag := "t" } (defUnit (.int .b64 true)) spillAll).toOption.isSome
-#guard (emit { unitTag := "t" } (defUnit (.flt .f64)) spillAll).toOption.isNone
+#guard (emit { unitTag := "t" } (defUnit L L) spillAll).toOption.isSome
+#guard (emit { unitTag := "t" } (defUnit D L) spillAll).toOption.isNone
+#guard (emit { unitTag := "t" } (defUnit L D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t" } (defUnit D D) spillAll).toOption.isNone
 
 end VerifiedCC.Proof.Select.OkTests

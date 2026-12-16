@@ -16,7 +16,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   and `farith_nan_first`: of two NaNs, the first operand's),
   a conversion to the same format copies every bit (`fconv_same_bits`),
   one between the formats keeps a NaN's payload as far as it fits
-  (`fconv_nan_payload`),
+  (`fconv_nan_payload`), and a finite value beyond `float`'s range narrows
+  to an infinity (`fconv_overflow`),
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
   return (`flt_param_roundtrip`), and through an outbound call with mixed
@@ -331,6 +332,13 @@ theorem fconv_nan_payload :
     (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
       (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8000000000001))).map
       (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00000 := by decide +kernel
+
+/-- `(float)1e300` is `+inf` (`cvtsd2ss` overflows to an infinity; Annex
+F.3), as in the block semantics (`lc_fconv_overflow`). -/
+theorem fconv_overflow :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7E37E43C8800759C))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7F800000 := by decide +kernel
 
 /-- Of two quiet NaNs, flat addition returns the first operand's
 (`addsd` keeps its destination's NaN): either is permitted by the C view,
