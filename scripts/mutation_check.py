@@ -6266,6 +6266,13 @@ MUTATIONS += [
          hunks=[("    pure ⟨.blk ((srcOf units).syms.length + i) 0, .addr (BitVec.ofNat 64 a), true⟩",
                  "    pure ⟨.blk i 0, .addr (BitVec.ofNat 64 a), true⟩")],
          test=("tests/lean/ImageStartTests.lean", "str_pins")),
+    # Codex round 5.
+    dict(id="str-imagemem-addr",
+         what="ImageMem: a revealed literal may be at any address, not its unit's label's",
+         file=MAIN_CORR,
+         hunks=[("    blk.addr = some a → ∃ l, imageLabel units ⟨some x.1, x.2.symbol⟩ = some l ∧ Open.addrNat L l = some a) ∧",
+                 "    blk.addr = some a → True) ∧")],
+         test=("tests/lean/ImageStartTests.lean", "str_image_mem")),
 ]
 
 if __name__ == "__main__":

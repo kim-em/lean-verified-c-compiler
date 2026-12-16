@@ -333,6 +333,81 @@ theorem str_exported_shared (m : Mem) (hm : InitMem LX m) :
   have hsh := ((hm.sharedIff 1 blk hb).2 hr)
   refine ⟨blk, hb, hsh, by rw [hm.exposedShared 1 blk hb, hsh], by rw [hm.revealed 1 blk hb, hsh]⟩
 
+/-- `p` external: shared, exposed and revealed at 16. -/
+def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
+
+/-- The literal, shared, exposed and revealed at 32. -/
+def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
+
+def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1 }
+
+theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
+    (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by
+  by_cases h0 : b = 0
+  · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
+    · simp [mX, h0, h1] at h
+
+/-- Both blocks of `LX` are reachable by the environment: `p` by its
+external symbol, the literal through `p`'s bytes. -/
+theorem mX_reached (b : BlockId) (hb : b < 2) : ExportReach LX mX b := by
+  have h0 : ExportReach LX mX 0 := .sym (s := ⟨none, "p"⟩) (by decide) rfl
+  match b, hb with
+  | 0, _ => exact h0
+  | 1, _ =>
+    refine .word (i := 0) h0 rfl (by decide) ?_
+    have hg : Mem.getBytes bPX 0 8 = fragsOf 1 := by decide
+    rw [hg]
+    exact ⟨.blk 1 0, by decide, .inl ⟨0, rfl⟩⟩
+
+/-- **A startup memory of `const char *p = "hi";`** (`p` external): the
+literal is shared, exposed and revealed, as `str_exported_shared` says
+every startup memory has it, so such a memory exists. -/
+theorem str_exported_witness : InitMem LX mX := by
+  have hs : LX.syms = [⟨none, "p"⟩] := by decide
+  have hst : LX.strs = [(0, sHi)] := rfl
+  have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
+  refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
+    fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl,
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩⟩
+  · rw [hs] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      exact ⟨bPX, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl), rfl, rfl, rfl⟩
+    | _ + 1, h => cases h
+  · rw [hst] at h
+    match i, h with
+    | 0, h =>
+      cases h
+      exact ⟨bSX, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+    | _ + 1, h => cases h
+  · rw [hs, hst] at h₁
+    have : mX.next = 2 := rfl
+    rw [this] at h₂; simp only [List.length_singleton] at h₁; omega
+  · have h' : 2 ≤ b := h
+    show (if b = 0 then _ else if b = 1 then _ else none) = none
+    have h0 : b ≠ 0 := fun e => by subst e; exact absurd h' (by decide)
+    have h1 : b ≠ 1 := fun e => by subst e; exact absurd h' (by decide)
+    simp [h0, h1]
+  · rcases mX_cases b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> cases ho
+  · rcases mX_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact ⟨fun _ => mX_reached _ (by decide), fun _ => rfl⟩
+  · rcases mX_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mX_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · intro b blk hb
+    rcases mX_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+    · exact ⟨by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+  · intro b b' blk blk' hne hb hb' _ _
+    rcases mX_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases mX_cases b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · left; decide
+    · right; decide
+    · exact absurd rfl hne
+
 /-- `L"ab"`: three `wchar_t` (`int`) units, 12 bytes, aligned to 4,
 little-endian (C11 6.4.5p6: each wide character initialises an element
 of `wchar_t`). -/

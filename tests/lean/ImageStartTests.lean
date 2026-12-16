@@ -498,4 +498,34 @@ theorem str_pins :
         (.blk 2 0, .addr 0x402010, true), (.blk 3 0, .addr 0x402013, true)] := by
   decide
 
+/-- A memory whose only block is `u`'s literal (block 2), revealed at `a`. -/
+def mStrAt (a : Nat) : Mem :=
+  { blocks := fun b => if b = 2 then some { SemTestsStrings.bS with addr := some a } else none, next := 4, clock := 1 }
+
+theorem srcOf_unitsStr_syms : (Main.srcOf unitsStr).syms.length = 2 := by decide
+
+theorem srcOf_unitsStr_strs : (Main.srcOf unitsStr).strs = [(0, SemTestsStrings.sHi), (1, SemTestsStrings.sYo)] :=
+  rfl
+
+/-- **`ImageMem`'s clause on revealed literals**: `u`'s literal revealed
+at its own unit's label `u..str.0` (`0x402010`) satisfies it; revealed at
+`v..str.0` (`0x402013`, the other unit's `.str.0`), it matches no image
+`strL` loads, whatever the loaded state. -/
+theorem str_image_mem (s₀ : MachineState) :
+    (∀ i x blk a, (Main.srcOf unitsStr).strs[i]? = some x →
+      (mStrAt 0x402010).blocks ((Main.srcOf unitsStr).syms.length + i) = some blk → blk.addr = some a →
+      ∃ l, Main.imageLabel unitsStr ⟨some x.1, x.2.symbol⟩ = some l ∧ Target.Open.addrNat strL l = some a) ∧
+    ¬ Main.ImageMem unitsStr strL s₀ (mStrAt 0x402013) := by
+  refine ⟨fun i x blk a hx hb ha => ?_, fun h => ?_⟩
+  · rw [srcOf_unitsStr_strs] at hx; rw [srcOf_unitsStr_syms] at hb
+    match i, hx with
+    | 0, hx =>
+      cases hx; cases hb; cases ha
+      exact ⟨"u..str.0", rfl, by decide⟩
+    | 1, hx => cases hb
+  · obtain ⟨l, hl, ha⟩ := h.2.2.1 0 (0, SemTestsStrings.sHi) _ 0x402013 (by rw [srcOf_unitsStr_strs]; rfl)
+      (by rw [srcOf_unitsStr_syms]; rfl) rfl
+    cases hl
+    exact absurd ha (by decide)
+
 end ImageStartTests

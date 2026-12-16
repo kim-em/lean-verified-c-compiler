@@ -1873,11 +1873,20 @@ the literal agree).
 The frontend gives `char s[N] = "..."` (and `char s[] = "..."`, whose `N`
 it completes from the literal, 6.7.9p22) with automatic storage duration
 as
-`InitStep.string path units count`, with no `StringData`: the literal is
-only the initialiser, not an object of the program. The rule writes the
+`InitStep.string path units count`, with no `StringData`. C17 6.4.5p6
+still gives the literal its own static array, but here it is only the
+initialiser's source of values: no expression designates it, so its
+identity cannot be observed, and the elaborated program leaves it out
+(an omission of the representation, not a difference in meaning). The rule writes the
 `N` elements of the (sub)object at `path` in one step, as `initZero`
 does: the first `count` units, then zeros to the end (6.7.9p21, the
 elements left over are initialised as for static storage, 6.7.9p10).
+Like `Step.initStore`, the step may be taken before or after the other
+steps of the declaration's list (*Statements*, the semantics' reading of
+6.7.9p23). An initialiser that itself writes into a later subobject
+(`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
+or not. That is the existing treatment of every initialisation step, not
+one particular to strings.
 `count` is `min N units.size`: all the units, null included
 (`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
 literal without its null fills the array, in which case the null is
