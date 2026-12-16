@@ -737,6 +737,7 @@ private def has (id : String) (src : String) : Bool :=
 -- scope, to a label still in it (C-SEMANTICS.md, Not covered, stuck):
 -- refused.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0]; }"
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; for (;;) { return ({ break; 0; }); } return a[0]; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.

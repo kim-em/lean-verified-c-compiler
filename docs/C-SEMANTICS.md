@@ -2429,7 +2429,15 @@ typedef that sets no bound (*Excluded* below).
   bound a synthesised statement expression saves first, below) is the computed `size_t`
   value, which wraps: C17 would make it undefined (6.5p5), and the
   interpreter computes it the same way, so this is a model choice, more
-  defined than C. The exact size reads the saved bounds without an
+  defined than C. **Model choice:** every size expression of a
+  `sizeof` operand's type is evaluated, also one that does not change
+  the result (`sizeof(int (*[n])[m++])`, whose size is `n` pointers):
+  C17 6.7.6.2p5 leaves unspecified whether such a size expression is
+  evaluated, and the frontend emits a `vlaBound` for every dimension, so
+  the semantics takes the evaluating alternative, as GCC does. It admits
+  fewer behaviours than C (not the execution that leaves `m` unchanged;
+  with `m == 0`, the undefined evaluation, not the skipped one), so the
+  compiler is held to GCC's choice. The exact size reads the saved bounds without an
   access (`boundVal`). An allocation whose exact size nothing computes
   (an element type the frontend does not size) has no step: it is
   stuck, outside the slice (`vla_alloc_unknown_stuck`).
@@ -2584,13 +2592,15 @@ Through the statement-expression and compound-literal rules
 
 Not covered, stuck:
 
-* a `goto` out of a statement expression in the value of a `return`
-  inside a VLA's scope, to a label still in that scope (`int a[n];
-  return ({ goto out; 0; }); out: return a[0];`): the frontend wraps the
+* a `goto`, `break` or `continue` out of a statement expression in the
+  value of a `return` inside a VLA's scope, that stays in the scope
+  (`int a[n]; return ({ goto out; 0; }); out: return a[0];`, or `return
+  ({ break; 0; });` in a loop inside the scope): the frontend wraps the
   `return` in `vlaExit`, whose rule (`Step.vlaExitS`) puts the arrays on
-  a block frame before the value is evaluated, so the `goto`, leaving
-  that frame, frees them though it stays in their scope, and the next
-  `vlaExit` has no step (its arrays are dead). GCC returns `a[0]`.
+  a block frame before the value is evaluated, so the jump, leaving
+  that frame (`gotoLeave`, `breakOut`, `continueAt`), frees them though
+  it stays in their scope, and the next `vlaExit` has no step (its
+  arrays are dead). GCC returns `a[0]`.
   Keeping the pending return's cleanup apart from the scopes jumps
   leave needs a frame of its own, a queued follow-up (a dedicated `Cont`
   frame for a `return`'s VLA cleanup). The intake refuses the program
@@ -2978,8 +2988,14 @@ the intake and the semantics. Strict C17 rejects it at file scope
   A `break` or `continue` in a statement expression in a loop's
   controlling expression or `for` step belongs to the enclosing loop or
   `switch`, not to that loop (GCC; `stmt_expr_break_outer`,
-  `stmt_expr_continue_outer`). The `cleanup` attribute and VLAs
-  allocated inside a statement expression are outside this semantics.
+  `stmt_expr_continue_outer`). The `cleanup` attribute is outside this
+  semantics. A VLA allocated inside a statement expression follows the
+  VLA rules: the frontend lowers `({ int a[n]; a[0] = 42; a[0]; })` to
+  statements that allocate `a` (`vlaAlloc`), save the result in a
+  temporary and free `a` (`vlaFree`) before the value is the temporary's
+  (*Variable length arrays and `alloca`*), except for the pending-return
+  corner documented there (*Not covered, stuck*); the compiler's intake
+  refuses both.
 * **Jumps inside.** A `goto` to a label in the statements of an
   enclosing statement expression finds it with `Cont.seekIn` and enters
   the path to it, as `goto` does in a function body

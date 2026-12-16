@@ -309,6 +309,41 @@ theorem frontend_vm_ptr_diff : True := by
     check (isSizeOf bnd 4 sz) s!"the element size is not bound * 4: {repr sz.node}"
   trivial
 
+/-- The right operand of an assignment that is a `vmPtrAdd`, under
+conversions. -/
+partial def findPtrAdd (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr × Bool) :=
+  match e.node with
+  | .vmPtrAdd a i sz sub => some (a, i, sz, sub)
+  | .conv _ x _ _ => findPtrAdd x
+  | .assign _ r => findPtrAdd r
+  | _ => none
+
+/-- C17 6.5.6p10's example from source: `p += 1` is an assignment to `p`
+of a `vmPtrAdd` of 1 scaled by the bound of `n` that `p`'s declarator
+saved, times 4, `(*p)[2] =
+99` stores through the row `p` designates, and `p - a` is a `vmPtrDiff`
+of the same element size (`SemTestsVla.vla_std_example` runs these steps
+with that size). -/
+theorem frontend_std_example : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f"
+      "long f(int m, int n) { int a[m][n]; int (*p)[n] = a; p += 1; (*p)[2] = 99; return p - a; }"
+    let ss : Array Stmt ← blockOf b.body
+    let bnds := ss.filterMap fun s => match s with | .vlaBound x _ => some x | _ => none
+    -- the bound of `p`'s type `int (*)[n]`, the last one saved
+    let some bn := bnds.back? | .error "no bound for n"
+    let some (_, i, sz, sub) := ss.findSome? (fun s => match s with
+        | .expr e => findPtrAdd e | _ => none) | .error "p += 1 is no vmPtrAdd"
+    check (!sub && (reprStr i).contains "intConst 1") "the vmPtrAdd does not add 1"
+    check (isSizeOf bn 4 sz) s!"the vmPtrAdd's element size is not n * 4: {repr sz.node}"
+    check (ss.any fun s => match s with
+      | .expr e => (reprStr e).contains "intConst 99" && (reprStr e).contains "deref" | _ => false)
+      "(*p)[2] = 99 is not a store through *p"
+    let some (Stmt.vlaExit _ (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
+    let some (_, _, sz') := findPtrDiff e | .error s!"p - a is no vmPtrDiff: {repr e.node}"
+    check (isSizeOf bn 4 sz') s!"the vmPtrDiff's element size is not n * 4: {repr sz'.node}"
+  trivial
+
 /-- `typedef int Elem[8] __attribute__((aligned(32))); typedef Elem
 Row[n];`: the frontend keeps the alignment on the element type of `Row`
 (`Quals.align`), which `ptrAlign` asks (`vm_ptr_align_typedef`). -/
