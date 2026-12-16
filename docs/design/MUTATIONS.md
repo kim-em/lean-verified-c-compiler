@@ -2768,12 +2768,11 @@ contract (`recordEv`, `ContractOK`), its memory permissions
 (`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
 receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
 (`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
-`Mem.RevealMore` in `Step.asmUB` and `Step.asmEnter` (those of
-`Step.asmS0UB` and `Step.asmS0` have one each, `asm-s0-reveal` and
-`asm-s0-enter-reveal`) and `Mem.commit` in `AsmArgs.outW`,
-`AsmArgs.outMem` and `AsmArgs.inMem` have no mutation: a test would need
-operands whose placement a precondition depends on, or an ambiguous
-pointer at the boundary of two exposed objects.
+`Mem.RevealMore` and `Mem.AllPlaced` in `Step.asmUB` and
+`Step.asmEnter` have no mutation (those of `Step.asmS0UB` and
+`Step.asmS0` have one each: `asm-s0-reveal`, `asm-s0ub-placed`,
+`asm-s0-enter-reveal`, `asm-s0-placed`): a test would need operands
+whose placement a precondition depends on.
 Each was run once with
 `scripts/mutation_check.py`.
 
@@ -2786,7 +2785,7 @@ Each was run once with
 | `asm-s0-silent` | C/Step | Step.asmS0: a block without operands is silent | VerifiedCC/C/SemTestsAsm `asm_s0_event` | not measured |
 | `asm-conflict-defined` | C/Step | Step.asmConflictUB: conflicting operands are not undefined | VerifiedCC/C/SemTestsAsm `asm_conflict_ub` | not measured |
 | `asm-ub-none` | C/Step | Step.asmUB: a block that cannot start is stuck, not undefined | VerifiedCC/C/SemTestsAsm `asm_dead_output_ub` | not measured |
-| `asm-ub-disjoint` | C/Step | Step.asmUB: overlapping register outputs are undefined when the precondition fails | VerifiedCC/C/SemTestsAsm `asm_overlap_stuck` | not measured |
+| `asm-ub-disjoint` | C/Step | Step.asmUB: overlapping register outputs are undefined when the precondition fails | VerifiedCC/C/SemTestsAsm `asm_overlap_indet_not_ub` | not measured |
 | `asm-ub-pre` | C/Step | Step.asmUB: a failed precondition is not undefined | VerifiedCC/C/SemTestsAsm `asm_pre_ub` | not measured |
 | `asm-s0-ub` | C/Step | Step.asmS0UB: a block without operands whose precondition fails is not undefined | VerifiedCC/C/SemTestsAsm `asm_s0_pre_ub` | not measured |
 | `asm-ret-nostore` | C/Step | Step.asmRet: the register outputs are not stored | VerifiedCC/C/SemTestsAsm `asm_ret_stores` | not measured |
@@ -2814,6 +2813,10 @@ Each was run once with
 | `asm-trap` | C/Step | Step.asmTrap: a block may not trap | VerifiedCC/C/SemTestsAsm `asm_trap` | not measured |
 | `asm-trap-bad` | C/Step | Step.asmTrapBad: a trap the contract rules out is no violation | VerifiedCC/C/SemTestsAsm `asm_trap_bad` | not measured |
 | `asm-free` | C/Asm | Mem.AsmOps.free: a "memory" block may not free | VerifiedCC/C/SemTestsAsm `asm_free_output_ub` | not measured |
+| `asm-s0-placed` | C/Step | Step.asmS0: a block starts with addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_s0_needs_placement` | not measured |
+| `asm-inmem-commit` | C/Asm | AsmArgs.inMem: an ambiguous memory input is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_in_commits` | not measured |
+| `asm-outw-commit` | C/Asm | AsmArgs.outW: an ambiguous register output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_out_commits` | not measured |
+| `asm-outmem-commit` | C/Asm | AsmArgs.outMem: an ambiguous memory output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_mem_out_commits` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |

@@ -307,6 +307,18 @@ def AsmDisjoint (ws : List Touch) : Prop :=
   ∀ (i j : Nat) (t u : Touch), i ≠ j → ws[i]? = some t → ws[j]? = some u →
     t.blk ≠ u.blk ∨ t.off + t.size ≤ u.off ∨ u.off + u.size ≤ t.off
 
+/-- The register outputs' objects do not overlap, as `AsmDisjoint` asks,
+checked on the items alone, whether or not the other operands can be
+prepared (`Step.asmUB`): any two register outputs, however their
+lvalues resolve in `m` (an ambiguous pointer either way), share no
+byte. -/
+def AsmOutsDisjoint (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+  ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
+    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →
+    b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
+
 /-- The footprints of the operands' evaluations, each with the accesses
 the block's entry makes for it (`AsmArgs`'s `extra`). The operands are
 unsequenced with respect to each other (lean-c-frontend `docs/AST.md`,

@@ -6246,10 +6246,8 @@ MUTATIONS += [
     dict(id="asm-ub-disjoint",
          what="Step.asmUB: overlapping register outputs are undefined when the precondition fails",
          file=C_STEP,
-         hunks=[("      (∀ m₁ args vals regs ds xs ws roots,\n"
-                 "        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
-                 "        AsmDisjoint ws) →\n", "")],
-         test=(ASM_TESTS, "asm_overlap_stuck")),
+         hunks=[("      AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →\n", "")],
+         test=(ASM_TESTS, "asm_overlap_indet_not_ub")),
     dict(id="asm-ub-pre",
          what="Step.asmUB: a failed precondition is not undefined",
          file=C_STEP,
@@ -6328,10 +6326,10 @@ MUTATIONS += [
     dict(id="asm-enter-itemsok",
          what="Step.asmEnter: a block whose operands have no meaning starts",
          file=C_STEP,
-         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →\n"
+         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →\n"
                  "      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
                  "      NoConflict",
-                 "      Mem.RevealMore m m₀ →\n"
+                 "      Mem.RevealMore m m₀ → m₀.AllPlaced →\n"
                  "      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
                  "      NoConflict")],
          test=(ASM_TESTS, "asm_float_out_stuck")),
@@ -6414,6 +6412,29 @@ MUTATIONS += [
          hunks=[("  | free {m m₁ m' a ops} : mem = true → EnvOps A m [.free a] m₁ → AsmOps A mem rs m₁ ops m' →",
                  "  | free {m m₁ m' a ops} : False → mem = true → EnvOps A m [.free a] m₁ → AsmOps A mem rs m₁ ops m' →")],
          test=(ASM_TESTS, "asm_free_output_ub")),
+    dict(id="asm-s0-placed",
+         what="Step.asmS0: a block starts with addresses not fixed yet",
+         file=C_STEP,
+         hunks=[("      m₀.AllPlaced → AsmShare (asmMemory info) [] m₀ m₂ →", "      AsmShare (asmMemory info) [] m₀ m₂ →")],
+         test=(ASM_TESTS, "asm_s0_needs_placement")),
+    dict(id="asm-inmem-commit",
+         what="AsmArgs.inMem: an ambiguous memory input is not resolved",
+         file=C_ASM,
+         hunks=[("      m.Resolve (m.norm p) n al b off → (m.commit p true).Expose b m₁ base →\n      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →",
+                 "      m.Resolve (m.norm p) n al b off → m.Expose b m₁ base →\n      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →")],
+         test=(ASM_TESTS, "asm_amb_in_commits")),
+    dict(id="asm-outw-commit",
+         what="AsmArgs.outW: an ambiguous register output is not resolved",
+         file=C_ASM,
+         hunks=[("      AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →",
+                 "      AsmArgs T cs m items m' ins vals rs ds xs ws roots →")],
+         test=(ASM_TESTS, "asm_amb_out_commits")),
+    dict(id="asm-outmem-commit",
+         what="AsmArgs.outMem: an ambiguous memory output is not resolved",
+         file=C_ASM,
+         hunks=[("      (m.commit p true).Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →",
+                 "      m.Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →")],
+         test=(ASM_TESTS, "asm_amb_mem_out_commits")),
     dict(id="asm-record",
          what="recordEv: an event during a block is not in its history",
          file=C_STEP,

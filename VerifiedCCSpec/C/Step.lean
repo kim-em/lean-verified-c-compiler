@@ -1206,22 +1206,24 @@ inductive Step : State → Option Event → State → Prop
   (`AsmShare`), and the contract's precondition holds. The bytes of its
   write-only memory outputs that no other memory operand covers become
   indeterminate first (`asmKill`), so their dead values reach nothing.
-  As for the undefined cases, the addresses of more blocks may be fixed
-  first (`Mem.RevealMore`). The event is
+  As for the undefined cases, the addresses of the live blocks are fixed
+  first (`Mem.RevealMore`, `Mem.AllPlaced`), so the precondition holds in
+  the execution's placement, which no later reveal changes. The event is
   recorded for a pending external call (the block runs during it, in a
   callback), and the environment has control. -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
       NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
         (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)
   /-- An `asm` statement without operands (a basic `asm`, or an extended
-  one with none) starts at once. -/
+  one with none) starts at once, in a complete placement, as
+  `asmEnter`. -/
   | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
-      AsmShare (asmMemory info) [] m₀ m₂ →
+      m₀.AllPlaced → AsmShare (asmMemory info) [] m₀ m₂ →
       (E.asm info).pre log [] m₂.envView →
       Step (.stmt (.asm info outs ins) k a stk m) (some (.asm info []))
         (.wait (.asm info [] [] [] [] k a :: recordEv stk (.asm info [])) m₂)
@@ -1234,8 +1236,9 @@ inductive Step : State → Option Event → State → Prop
   6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6), an input has no ABI value
   (restriction 2), the operands' accesses conflict (6.5p2), or the
   contract's precondition fails. Only for operands with a meaning
-  (`AsmItemsOK`) whose register outputs do not overlap (overlapping ones
-  are a refusal, whatever the precondition). As for `volUB`, the addresses of more blocks may be
+  (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
+  the items alone: overlapping ones are a refusal, whatever the
+  precondition and whether or not the other operands can be prepared). As for `volUB`, the addresses of more blocks may be
   fixed first (`Mem.RevealMore`), so that a precondition on a memory
   operand's address that one placement meets and another does not is
   undefined in the executions with the other. The placement is then
@@ -1244,9 +1247,7 @@ inductive Step : State → Option Event → State → Prop
   yet. -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
-      (∀ m₁ args vals regs ds xs ws roots,
-        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
-        AsmDisjoint ws) →
+      AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
       (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
         AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
         NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ ∧

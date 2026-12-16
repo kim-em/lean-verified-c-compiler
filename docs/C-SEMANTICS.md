@@ -1966,23 +1966,28 @@ Four kinds of block are refused, that is, stuck rather than undefined
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
   order open. The refusal comes first: `asmUB` asks for disjoint
-  outputs too, so such a block is stuck whatever its contract's
-  precondition (`asm_overlap_stuck`, for every `EnvSpec`).
+  outputs too, checked on the operands' lvalues alone
+  (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
+  precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
+  not its other operands can be prepared (`asm_overlap_indet_not_ub`:
+  with an indeterminate input as well).
 
 As for a volatile access (`volUB`), the start and the undefined cases
 are both checked, for blocks with operands and without (`asmEnter`,
-`asmS0`, `asmUB`, `asmS0UB`), after the addresses of more blocks may
-have been fixed (`Mem.RevealMore`). The undefined cases are checked in
-a complete placement (`Mem.AllPlaced`: every live block has an address),
-so a precondition that holds in every execution's placement is never
-undefined because an address is not fixed yet (`asm_unplaced_not_ub`:
-a contract asking that `z` have an address). A contract whose precondition asks
-a memory operand's address to be 16-byte aligned is undefined in the
-executions where the object, aligned to 4, is placed at another address,
-even if some placement would meet it (`asm_pre_placement`, for a block
-without operands), and the block starts in the executions with a
-placement that meets it, in the memory with that placement
-(`asm_pre_placement_enter`).
+`asmS0`, `asmUB`, `asmS0UB`), after the addresses of the live blocks
+have been fixed (`Mem.RevealMore`), in a complete placement
+(`Mem.AllPlaced`: every live block has an address). So a precondition
+is checked in the execution's placement: one that holds there stays
+true, as no later reveal can move a block, and one that holds in every
+placement is never undefined because an address is not fixed yet
+(`asm_unplaced_not_ub`: a contract asking that `z` have an address). A
+contract whose precondition asks a memory operand's address to be
+16-byte aligned is undefined in the executions where the object,
+aligned to 4, is placed at another address, even if some placement
+would meet it (`asm_pre_placement`, for a block without operands, which
+also starts with `z` placed elsewhere), and the block starts in the
+executions with a placement that meets it, in the memory with that
+placement (`asm_pre_placement_enter`).
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -2084,7 +2089,12 @@ guarantee, stated as a property of the compiler. The rest is a *model
 choice*, stronger than GCC: a non-volatile block may not be deleted
 either, and no block moves across an external call or another event.
 Code that produces no event (ordinary computation, non-volatile memory)
-may still move across a block, as far as the block's permissions allow.
+may still move across a block, as far as the block's permissions allow
+and as long as the block's precondition is unchanged: `AsmContract.pre`
+sees the whole memory (`Mem.envView`, private blocks included), so
+moving even a store to a private object across a block without
+`"memory"` must keep the precondition's truth, as well as what the block
+may read and write.
 The cost is optimisations the verified compiler does not make.
 
 **Admissibility** belongs to the compiler, not to the semantics. GCC
@@ -2112,13 +2122,17 @@ as for any object a foreign unit defines.
 **Symbols named in a template.** A block can name an object in its
 template rather than through an operand. Two cases:
 
-* an `extern` object that the C code also uses: it is a symbol of the
-  link, shared like any external symbol, and a `"memory"` block may
-  access it. One that only the template names is not: the unit's
-  symbols are those its C code uses (`Program.usedSyms`), so the link
-  has no block for it, and its accesses are outside every object of the
-  semantics, the environment's violation. The C code must use it (an
-  operand naming it, or any other use);
+* an object with external linkage that the link has a block for: one a
+  linked unit defines (`unitSyms` keeps definitions, used or
+  not), or one declared `extern` that the C code of a unit uses. It is
+  shared like any external symbol (`ExportReach.sym`), and a
+  `"memory"` block may access it. An object declared `extern` that no
+  linked unit defines and that only templates name is not: a unit's
+  declarations are its symbols only when its C code uses them
+  (`usedSyms`), so the link has no block for it, and its
+  accesses are outside every object of the semantics, the environment's
+  violation. The C code must use it (an operand naming it, or any other
+  use);
 * a file-scope `static` object named by its assembler name. GCC needs
   `used` to emit one the C code does not use, and an object with an
   attribute is unlinkable here (`Linked.WF.noObjAttrs`). One the C code
@@ -2554,7 +2568,13 @@ justified*):
      `asm_pre_ub`, `asm_s0_pre_ub`). This is the counterpart of an
      external function's precondition, whose library clause the
      contract cites; an `asm` contract cites the block's specification
-     instead.
+     instead;
+   * a memory operand that names a member misaligned for its type (a
+     packed structure's): GCC passes its address, and x86 accesses it
+     unaligned, but the semantics asks a memory operand's object to be
+     aligned for its type (`AsmArgs.inMem`, `AsmArgs.outMem`), as it asks
+     of every access. The intake refuses packed structures and members
+     (*Out of this step*), so no accepted program has one.
 
    Kept: without them a block's meaning would depend on an evaluation
    order the frontend leaves open, or on inputs its author excluded.
@@ -2562,7 +2582,8 @@ justified*):
    the guarantee; *Inline assembly*, *Symbols named in a template*). A
    block that accesses a private object of the units (one never shared,
    a file-scope `static` named in the template), or an `extern` object
-   that only templates name (it is no symbol of the link), is the
+   that no linked unit defines and only templates name (it is no
+   symbol of the link), is the
    environment's violation, so an execution that makes such a block
    access it is not covered from that access on.
 
