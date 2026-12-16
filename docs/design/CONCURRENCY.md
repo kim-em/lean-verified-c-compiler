@@ -456,8 +456,10 @@ anyway; section 5.3 and 7.2 give the argument.
    this lowering (3.1). A litmus case (8) runs it, through the driver:
    a payload read after the RMW is race-free in the lowered program.
 19. **An access through a zero-size allocation's result is defined
-   (strengthening).** `malloc(0)`, `calloc` with a zero size and
-   `realloc(NULL, 0)` return a block of one reserved byte (2.2), for
+   (strengthening).** `malloc(0)`, `calloc` with a zero size,
+   `aligned_alloc(al, 0)` with a supported alignment, and
+   `realloc(NULL, 0)` return a block of one reserved byte (2.2), at the
+   requested alignment for `aligned_alloc`, for
    its identity and the allocator's channels, and the semantics does
    not forbid accessing it, while 7.22.3p1 does. A program that makes
    such an access is defined here and undefined in C17, so the C17
@@ -531,9 +533,16 @@ call into the units at `start` with argument `arg`. So:
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
      external calls under their existing contracts, which end the
      process with their own status. **Only when every handler has
-     returned** does the environment perform `Event.exit 0 ops`, which
-     follows the existing `exit` contract's handler order (7.22.4.4p3:
-     reverse order of registration). A test registers a handler that
+     returned** does the environment perform `Event.exit 0 ops`. The
+     handler order is a **live list** (7.22.4.4p3: reverse order of
+     registration, "except that a function is called after any
+     previously registered functions that had already been called at
+     the time it was registered"): the contract keeps the pending
+     handlers, a handler registered while exit processing runs goes to
+     the front of the pending list, and the next handler called is
+     always the front. So with `A` and then `B` registered, and `B`
+     registering `C`, the order is `B`, `C`, `A`. A test checks that
+     order, and the same holds for an `exit` call (2.1). A test registers a handler that
      calls `_Exit(7)` and checks that the process ends with status 7
      and that earlier-registered handlers do not run. A
      handler that uses a pointer into the ended thread's TLS uses a
@@ -582,11 +591,15 @@ call into the units at `start` with argument `arg`. So:
   precondition finds a repeated call from the trace
   (`VerifiedCCSpec/C/Env.lean`, the `exit` contract), which has no
   `extCall "exit"` for the two implicit entries. So the machine keeps an
-  `exiting` flag, set by all three, and 7.22.4.4p2 (calling `exit` more
-  than once is undefined) is checked against it: an `exit` call while
-  the flag is set is the program's undefined behaviour (`wrong`). Tests
-  call `exit` from a worker and from an `atexit` handler while an
-  implicit exit's handlers run, and expect `wrong`;
+  `exiting` mode at process scope, `normal` (set by all three) or
+  `quick` (set by `quick_exit`), and 7.22.4.4p2 and 7.22.4.7p2 are
+  checked against it: calling `exit` more than once, or `quick_exit`
+  more than once, or one of them in addition to the other, is the
+  program's undefined behaviour (`wrong`). Tests call `exit` from a
+  worker and from an `atexit` handler while an implicit exit's
+  handlers run, call `quick_exit` from a worker while normal exit
+  handlers run, and call `exit` from an `at_quick_exit` handler, and
+  expect `wrong` each time;
 - **a thread the environment runs on its own** (a foreign worker, or any
   thread with nothing pending, between call-ins) can act on shared
   memory without a pending call. The sequential `envStep` needs a
@@ -697,12 +710,22 @@ and the model allows it. The TSO tests include this case (8).
   unlock operations behave as atomic operations"). **They change the
   object's bytes**, which the program can inspect through `unsigned
   char` (on the pinned glibc a read after `mtx_lock` sees the changed
-  lock word). So each is an atomic RMW of the whole object by the
-  environment, relaxed (the ordering is the channels'), whose new
-  bytes the contract leaves to the environment, as the library's
-  representation, and the object has a history like any atomic object.
-  The target's environment performs the same operation with the bytes
-  glibc writes. A program's own non-atomic read of the bytes is then
+  lock word). So each such access is a **synchronisation-object
+  access** of the whole object, `EnvOp.objAcc a n k`, atomic for race
+  detection, whose kind `k` follows the path the library takes: a
+  read (`call_once` on a completed flag, which only loads it), or an
+  update whose new bytes the contract leaves to the environment, as the
+  library's representation (a lock, an unlock, an effective
+  `call_once`'s completion); updates make a history like any atomic
+  object's. **It implies no barrier and no ordering**: the ordering is
+  the channels', and the barrier is the path's `drain` (2.2, 5.2), so
+  `objAcc` is not an environment RMW in the TSO sense. On the target
+  it is performed through the thread's buffer, and a path with a
+  locked instruction has `drain` around it. The target's environment
+  performs the same operation with the bytes glibc writes. A completed
+  flag's read then conflicts with no read of the flag's representation,
+  and the store-buffering test with `call_once` on a completed flag
+  keeps its `0,0` outcome (8). A program's own non-atomic read of the bytes is then
   an ordinary access, racing with an unordered lock or unlock and
   seeing the bytes of the last one ordered before it. A test reads a
   mutex's bytes after `mtx_lock` on one thread and checks that the
@@ -713,8 +736,8 @@ and the model allows it. The TSO tests include this case (8).
   ordinary write, and `call_once`'s accesses to the flag are atomic
   accesses of the whole flag for race detection (C17 does not say so
   in words, but concurrent `call_once` calls on one flag must not race,
-  7.26.2.1p2), atomic RMWs with environment-chosen bytes, as for the
-  mutexes. An automatic `once_flag`
+  7.26.2.1p2), `objAcc` accesses as for the mutexes: a read on the
+  completed path, an update for the effective call's completion. An automatic `once_flag`
   published with a relaxed store races with another thread's
   `call_once` through the pointer, and with a release/acquire hand-off
   does not; a test checks both;
@@ -760,7 +783,14 @@ The contracts use them like this:
   synchronisation rule comes from POSIX, which is not a recorded source
   (decision D10);
 - `threadEnd` performs `syncRel` on `thread t`, and `thrd_join`
-  performs `syncAcq` on it, including that release, before it returns;
+  performs `syncAcq` on it, including that release, before it returns.
+  A successful join with a non-null `res` then writes the joined
+  thread's result code to `*res` (7.26.5.6p2), an ordinary write with
+  origin `prog`, after the acquire; with `res` null it writes nothing.
+  The result code is the one passed to `thrd_exit` or returned by the
+  start function, distinct from the join's own status. Tests join a
+  thread that returns 42 (`*res` is 42, the status `thrd_success`) and
+  join with `res` null;
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock
   acquiring every release so far. Once-initialisation (`call_once`,
   7.26.2.1p2: "completion of an effective call … synchronizes with all
@@ -884,7 +914,8 @@ The contracts use them like this:
   while the block lives (glibc's smallest chunk has usable space).
   The C17 corollary (3.1) excludes executions with such an access. Tests: two
   simultaneously live `malloc(0)` results are distinct and both
-  freeable, and a `malloc(0)` that reuses a freed region acquires its
+  freeable, `aligned_alloc(64, 0)` returns a non-null pointer that is
+  64-byte aligned and can be freed, and a `malloc(0)` that reuses a freed region acquires its
   last deallocation. A test has thread A
   write a separate plain payload and then call `realloc(p, 0)`, checks
   the null result, and has thread C obtain the region from `malloc` and
@@ -949,7 +980,10 @@ thread is started". So:
   shared keep their race records**: sharing the address supplies no
   happens-before edge. The contract keeps, for each `errno` slot, the
   owning thread's clocks at the library's last write to it and at its
-  reads since, and `tlsShare` creates the block with the slot's bytes
+  reads since, **seeded at thread start** with the slot's
+  initialisation as a write of the new thread at the start of its
+  clock (as for the units' TLS, above), so a slot no library call has
+  written still has a record, and `tlsShare` creates the block with the slot's bytes
   and with those write and read records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
   store, B's read races with the library's write; with a
@@ -957,8 +991,10 @@ thread is started". So:
   the other direction: if A's earlier `errno` write is ordered before
   B by a release flag, A's `perror` then reads the still-private slot,
   and A finally publishes `&errno` with a relaxed store, B's write
-  through the pointer races with `perror`'s read. Tests check all
-  three;
+  through the pointer races with `perror`'s read. And a new worker that
+  publishes `&errno` at once with a relaxed store, before any library
+  call, races with another thread's write through it (the seeded
+  record). Tests check all four;
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
@@ -1109,6 +1145,7 @@ its whole location:
 - `EnvOp.armw a n old new o`, for exchange, fetch-and-op and a
   successful compare-exchange;
 - `EnvOp.afence o`;
+- `EnvOp.objAcc a n k`, the synchronisation-object access of 2.2;
 - **copy-register forms for the `libatomic` helpers**:
   `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
   `EnvOp.armwR a n rOld rNew o`, whose labels carry the address, the
@@ -1117,8 +1154,13 @@ its whole location:
   buffer accesses do (`readRep`, `writeRep`), so the label exposes
   nothing and a pointer stored through the helper keeps its fragments.
   The byte-valued `aload`, `astore` and `armw` remain for foreign code,
-  which observes the representation and, for `aload`, shares the
-  pointees it reads (2.6). `acas` is already register-based.
+  which observes the representation. **Every foreign operation that
+  returns old bytes shares the pointees of the entry it read**: `aload`,
+  and also `armw` (an exchange or a fetch-and-op) and a foreign
+  compare-exchange, whose old entry may no longer be the latest. So a
+  foreign worker that exchanges a released pointer to an unexposed
+  object for null, with acquire ordering, can dereference it without
+  `envBad`; a test checks that. The helper forms expose nothing. `acas` is already register-based.
 
 Here `o` is one of the C orders, and `n` is the size of the object. For
 an object that is lock-free, `n` is 1, 2, 4 or 8, as for the units'
@@ -1441,7 +1483,11 @@ atomic operators sequenced like calls (1.2.8), `atomic_init` as a
 relaxed store (1.2.12), and the runtime orders the frontend makes
 `seq_cst` (1.2.14), and the non-lock-free RMWs lowered to a helper
 load and a compare-exchange loop (1.2.18); and they exclude
-executions that access a zero-size allocation's result (1.2.19). And they use **byte-level memory locations**
+executions that access a zero-size allocation's result (1.2.19), and
+executions in which a strong generic compare-exchange fails only
+because the comparison resolved undefined bytes of a representation
+copy independently (2.6: the over-approximation that lets the first
+such attempt fail, which 7.17.7.4p3 does not). And they use **byte-level memory locations**
 (1.2.11): the transcription `C17Exec.Consistent` takes as memory
 locations the bytes, and the runs of adjacent bit-fields (3.14's
 second case), not C17's scalar objects. The validation theorem states
@@ -1596,10 +1642,16 @@ in the access journal (4.1). The concurrent rule then:
    another thread `u` races with this access when its clock value is
    greater than the checking clock's entry for `u`, so that it does not
    happen before this access, and when at least one of the two is
-   non-atomic. **The checking clock depends on the access.** For the
-   step's ordinary accesses (the journal, 4.1, such as the read of
+   non-atomic. **The checking clock depends on the access and its
+   place in the step.** For the step's ordinary accesses that come
+   before its atomic access (the journal, 4.1, such as the read of
    `*expected` before a compare-exchange), it is `t`'s clock before the
-   step. For the step's atomic access itself, when it is an acquire
+   step. For those that come after an acquire in the same step (a
+   failed compare-exchange's write-back of `*expected` after a failure
+   read with acquire order, 4.1), it is the joined clock. A positive
+   test: a producer only reads `*expected` and then makes a release
+   store; a compare-exchange whose failure read, with acquire order,
+   reads that store writes `*expected` back without a race. For the step's atomic access itself, when it is an acquire
    (an acquire or `seq_cst` load, or an RMW whose order includes
    acquire), it is `t`'s clock joined with the snapshot that the access
    synchronizes with (3.5). An acquire load that reads a release store
@@ -2309,18 +2361,27 @@ Steps:
     drain, the plain load of the word and the comparison, then, after
     a match and any steps of other threads, the `*pd` read and the
     locked attempt. **The partial-word store and exchange loop the same
-    way**: the generic `__atomic_store` and `__atomic_exchange` read
-    `*val`, load the word, and attempt a `lock cmpxchg` of the word with
-    the object's bytes replaced; when another thread has changed a
-    neighbouring byte, the attempt fails and they read `*val` again and
-    retry (the 8-byte loops branch back at `0x255a` and `0x2e08` in the
-    pinned binary). So their contracts on this path are also steps with
-    other threads between them: each attempt reads `*val` (an ordinary
-    access) and makes an `aobserve`; a failed attempt changes nothing
-    and continues the call; the successful one is the `astoreR` or
-    `armwR`. A fixed-schedule test for each helper changes a
-    neighbouring byte between the attempts and checks the access list
-    (`*val`, attempt, `*val`, attempt) and the result. So they drain, unlike
+    way**: the generic `__atomic_store` and `__atomic_exchange` drain
+    and load the containing word first (at `0x2522` and `0x2dcc` in the
+    pinned binary), then read `*val` and attempt a `lock cmpxchg` of
+    the word with the object's bytes replaced. When another thread has
+    changed a neighbouring byte, the attempt fails; they then reuse the
+    word the failed `cmpxchg` returned, with no new plain load, read
+    `*val` again and retry (the loops branch back at `0x255a` and
+    `0x2e08`). So their contracts on this path are steps with other
+    threads between them. **The full word is target state**: the
+    target keeps the snapshot of the whole containing word in the
+    call's copy register across the steps, and replaces it with the
+    word each failed attempt returns; the source keeps only the
+    object's location, whose bytes the neighbours do not touch. In the
+    source a failed attempt changes nothing and needs no justification
+    from `a`'s history (it is caused by bytes outside the location), so
+    the source allows it at any attempt; it reads `*val` (an ordinary
+    access), and the successful attempt is the `astoreR` or `armwR`.
+    A fixed-schedule test for each helper changes a neighbouring byte
+    after the first snapshot and before the first locked attempt, and
+    checks the access list (`*val`, failed attempt, `*val`, successful
+    attempt) and the result. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -3123,14 +3184,14 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
 | **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query | yes | C4a |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
-| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4) |
+| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
 | **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`; statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4c, C5 |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
