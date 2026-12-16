@@ -102,6 +102,23 @@ theorem frontend_lit_in_loop_block : True := by
     expectOk ((bodyOf src).map fun b => (blockLocals b).take 2) [["p"], ["i"]]
   trivial
 
+/-- A compound literal in a `for` loop's controlling expression is not a
+local of the body's block but of a block around the loop, so every test
+of the condition evaluates it again in the same object's lifetime: the
+semantics refuses that for a literal of more than one step
+(`SemTestsCompLit.lit_reeval_multi_stuck`). -/
+theorem frontend_lit_loop_header_block : True := by
+  run_tac do
+    let src := "int f(int n) { int s = 0; for (int i = 0; i < *(int[2]){n, 1}; i++) { s++; } return s; }"
+    match bodyOf src with
+    | .error e => throwError m!"{e}"
+    | .ok b =>
+      unless (firstForBody b).map blockLocals == some [[]] do
+        throwError m!"the body's blocks: {(firstForBody b).map blockLocals}"
+      unless (blockLocals b).any (·.contains "__compound_literal.0") do
+        throwError m!"no block holds the literal: {blockLocals b}"
+  trivial
+
 /-- The compound literal after `L:` is a local of the block holding the
 label, so the `goto L` back keeps its block (`Step.gotoS`, `keptPart`):
 it designates the same object when evaluated again (6.5.2.5p15, whose

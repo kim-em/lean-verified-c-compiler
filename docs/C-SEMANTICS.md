@@ -1294,9 +1294,13 @@ integers.
 
 The semantics gives rules to compound literals (C17 6.5.2.5) and to GNU
 statement expressions (GCC's manual, *Statement Exprs*) ahead of the
-compiler: the intake still refuses both (`Slice`), so no proof uses them
-yet. The tests are `VerifiedCC/C/SemTestsCompLit.lean` (definitions
-only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
+compiler. The intake still refuses every `compoundLit` and `stmtExpr`
+node (`Slice`, `slice.expr`), so no proof uses these rules yet, and no
+program the intake accepts reaches the states they leave stuck. A
+file-scope literal has no such node: the frontend lowers it to a static
+object and an address initialiser, which the intake checks as globals
+and the existing startup semantics initialises (*Storage*, below). The tests are
+`VerifiedCC/C/SemTestsCompLit.lean` (definitions only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
 
 ### Compound literals (`Red.litStart` to `Red.litDone`)
 
@@ -1305,9 +1309,13 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   innermost enclosing block, and a loop body a block of its own. So the
   object is allocated on entry to that block, like the block's other
   objects (`AllocLocals`, 6.2.4p6), and freed on leaving it. Each
-  iteration of a loop gets a new instance (6.5.2.5p16;
-  `frontend_lit_in_loop_block`): the end of the body ends it, and the
-  next entry allocates a new block (`lit_loop_new_object`). A backward `goto` that stays in the
+  iteration of a loop gets a new instance of a literal in its body
+  (6.5.2.5p16; `frontend_lit_in_loop_block`): the end of the body ends
+  it, and the next entry allocates a new block (`lit_loop_new_object`).
+  A literal in a loop's controlling expression, or in a `for` loop's
+  increment, belongs to a block around the loop
+  (`frontend_lit_loop_header_block`), so every evaluation in one run of
+  the loop designates the same object, as after a backward `goto`. A backward `goto` that stays in the
   block keeps the instance, so evaluating the literal again designates
   the same object (6.5.2.5p15; `frontend_lit_goto_same_block`,
   `lit_goto_same_object`). At file
@@ -1336,27 +1344,34 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   (`Step.initStore`, any order), the order is fixed. The effects of the
   steps taken are settled before the next one (they are sequenced before
   it), so `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined. The
-  order of the stores is seen only by an initialiser that accesses the
-  literal's own object, which can only be its earlier instance, kept by
-  a backward `goto` (6.5.2.5p15). In `(struct S){.y = p->x, .x = n++}`,
-  with `p` pointing to that instance, p19 has `.y` read the old `x`,
-  while the layout order would store the new `x` first. *Refused:* a
-  store whose value's evaluation accessed the literal's own object (its
-  footprint touches the literal's block) is not made. The literal moves
-  to a form that has no rule and is not in the slice (`Red.litOwnAccess`,
-  `Red.litStore`), so it is stuck, not undefined (`lit_own_access_stuck`).
-  So no order the semantics takes is ever seen. *Known imprecision:* an
-  access made by a function that the initialiser calls is in no
-  footprint, so it is not refused, and it sees the frontend's order. The
-  general fix is the queued initialiser-store-order pull request
-  (evaluate the values, then store them in source list order), which will
-  lift this refusal. That pull request needs the list order, and the AST
-  does not keep it reliably. A store's value carries its source position
-  (`Expr.loc`), which orders stores written in one place. But a zero step
-  carries no position, a GNU range designator's stores share one value,
-  and positions from macro expansions need not follow the list. So the
-  frontend will have to record each step's place in the list. A GNU
-  range designator with side effects (`[0 ... 1] = ++i`), whose first
+  order of the steps can be seen only when the literal is evaluated
+  again in its object's lifetime (a backward `goto`, 6.5.2.5p15, or a
+  loop header, above), through a pointer to the earlier instance. It can
+  be seen by an initialiser, as in `(struct S){.y = p->x, .x = n++}` with
+  `x` declared first, where p19 has `.y` read the old `x` but the layout
+  order stores the new `x` first. It can also be seen by a call in a
+  sibling operand that runs between two steps (6.5.2.2p10). On a first
+  evaluation no pointer to the unnamed object exists before
+  `Red.litDone`, so nothing can see the order. *Refused:* a literal
+  evaluated again starts only if it has a single step that covers the
+  whole object (`oneStep`: one store, or one zero step over a scalar or
+  an array of them), which is taken at once. Otherwise it is stuck, not
+  undefined (`Red.litStart`, `Red.litStartAgg`;
+  `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
+  taken as evaluated before when one of its bytes is no longer
+  indeterminate (`AllocLocals` leaves every byte indeterminate). If
+  every store so far wrote indeterminate bytes, no order can be seen
+  either. 6.5.2.5p15's `(struct s){ j++ }` has one covering store, so it
+  runs (`lit_reeval_one_store`, `lit_goto_same_object`). The general fix
+  is the queued initialiser-store-order pull request (evaluate the
+  values, then store them in source list order), which will lift this
+  refusal. That pull request needs the list order, and the AST does not
+  keep it reliably. A store's value carries its source position
+  (`Expr.loc`), which orders stores written in one place. But a zero
+  step carries no position, a GNU range designator's stores share one
+  value, and positions from macro expansions need not follow the list.
+  So the frontend will have to record each step's place in the list. A
+  GNU range designator with side effects (`[0 ... 1] = ++i`), whose first
   store assigns a temporary that the later ones read, runs in the
   frontend's order. The intake still refuses that temporary
   (`slice.range`; `frontend_lit_range_temp`).
@@ -1375,8 +1390,9 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   scalar, so these writes are not in the footprint. The step is then
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
   `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
-  a structure's members except its unnamed bit-fields (6.7.9p9), and a
-  union's first named member (6.7.9p10). Every scalar it covers is thus
+  a structure's members except its unnamed bit-fields (6.7.9p9) and a
+  flexible array member (no elements, 6.7.2.1p18), and a union's first
+  named member (6.7.9p10). Every scalar it covers is thus
   written in the footprint. A literal of structure or union type, or
   an array of them, first zeroes the bytes that no step initialises
   (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
@@ -1426,8 +1442,8 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   * A store or zero step into a bit-field member (`subobject` has none),
     including the zero step of a named bit-field that `zeroParts` makes:
     a bit-field write is outside the slice.
-  * A store whose value's evaluation accessed the literal's own object
-    (*Order*, above; `lit_own_access_stuck`).
+  * A literal evaluated again in its object's lifetime with more than
+    one step, or with one step that does not cover it (*Order*, above).
   * A `.string` step (a character array initialised by a string
     literal), which has no rule, as for `init`.
 
@@ -2492,15 +2508,6 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
-* A compound literal's initialiser that calls a function which accesses
-  the literal's earlier instance (through a pointer kept across a
-  backward `goto`) is not refused, unlike a direct access
-  (`Red.litOwnAccess`): a call's accesses are in no footprint. It sees
-  the frontend's layout order of the stores, not the list order 6.7.9p19
-  asks for. The queued initialiser-store-order pull request (evaluate
-  the values, then store in source list order) is the general fix
-  (*Compound literals and statement expressions*, *Order*).
-
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
   indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
@@ -2643,10 +2650,11 @@ volatile arrays (in strict C17 too, and in layout order for designators).
 `VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
 statement expressions (*Compound literals and statement expressions*):
 the initialisation of a literal in the frontend's fixed step order
-(unlike a declared object's, taken in any order), the refusal of an
-initialiser that accesses the literal's own object, its aggregate
-zeroing and the splitting of a zero step into scalars, a new object for
-each loop iteration, a `const` literal, the initialisers' conflicts with the enclosing
+(unlike a declared object's, taken in any order), the refusal of a
+literal evaluated again with more than one step (and the single
+covering step it allows, as in 6.5.2.5p15), its aggregate zeroing and
+the splitting of a zero step into scalars, a new object for each
+iteration of a loop body, a `const` literal, the initialisers' conflicts with the enclosing
 expression and their absence among themselves, refused volatile
 literals, the value, lvalue and `void` results of a statement
 expression, jumps out of it and inside it, and its objects;

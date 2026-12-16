@@ -83,11 +83,18 @@ def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List
     | _ => false
 
 
+/-- An array of unknown size: a flexible array member (C17 6.7.2.1p18),
+which has no elements to initialise. -/
+def isFlexible : CType → Bool
+  | .array _ .incomplete => true
+  | _ => false
+
 /-- The zero steps that a zero step at `path` over a subobject of type
 `t` that holds a structure or union (`holdsComp`) is made of (6.7.9p10):
 one for each element of an array; one for each member of a structure,
 but for its unnamed bit-fields (6.7.9p9: they are no members to
-initialise; their bits are padding); for a union, one for its first
+initialise; their bits are padding) and a flexible array member (no
+elements, 6.7.2.1p18); for a union, one for its first
 named member (an unnamed bit-field is not one). A named bit-field
 member's step has no subobject (`subobject`), so the literal holding it
 is stuck (`Red.litZero` has no rule for it). -/
@@ -95,12 +102,27 @@ def zeroParts (cs : Array Composite) (path : Array SubobjectStep) : CType → Li
   | .composite c => match cs[c]? with
     | some d =>
       let named := (List.range d.members.size).filter fun i => match d.members[i]? with
-        | some mb => !(mb.name.isNone && mb.bitField.isSome)
+        | some mb => !(mb.name.isNone && mb.bitField.isSome) && !isFlexible mb.type.ty
         | none => false
       if d.isUnion then (named.take 1).map fun i => .zero (path.push (.member c i))
       else named.map fun i => .zero (path.push (.member c i))
     | none => []
   | .array _ (.fixed n) => (List.range n).map fun j => .zero (path.push (.element j))
   | _ => []
+
+/-- The steps `steps` of a literal of type `ty` and size `n` are one
+store, or one zero step over a scalar or an array of them, that covers
+every byte of the object (`stepsCover`): the initialisation is then one
+step, whose order with others cannot be seen, so the literal may be
+evaluated again in its object's lifetime (`Red.litStart`). -/
+def oneStep (T : Target) (cs : Array Composite) (ty : QualType) (n : Nat) : List InitStep → Bool
+  | [st] =>
+    (match st with
+      | .store _ _ => true
+      | .zero path => match subobject T cs ty path.toList with
+        | some (_, sty) => !holdsComp sty.ty
+        | none => false
+      | _ => false) && (List.range n).all (stepsCover T cs ty [st])
+  | _ => false
 
 end VerifiedCC.C

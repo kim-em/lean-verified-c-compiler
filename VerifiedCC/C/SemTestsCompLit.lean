@@ -25,8 +25,11 @@ Compound literals:
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
 * `lit_list_order`, `lit_first_pick` (the steps in the frontend's
   order, each evaluated and stored before the next);
-* `lit_own_access_stuck` (an initialiser that accessed the literal's own
-  object: outside the domain, as the order of the stores would show);
+* `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck` (a literal
+  evaluated again in its object's lifetime with more than one step, or
+  one step that does not cover it: outside the domain, as the order of
+  the steps could be seen), `lit_reeval_one_store` (6.5.2.5p15's
+  `(struct s){ j++ }` evaluated again starts);
 * `lit_goto_same_object` (6.5.2.5p15: a backward `goto` keeps the
   object, which is initialised again), `lit_loop_new_object`
   (6.5.2.5p16: a loop body's literal ends with each iteration, and the
@@ -147,9 +150,9 @@ theorem lit_int_runs :
         (.val .void [⟨true, 0, 0, 4, true⟩]) m') ∧
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m :=
-  ⟨.litStart rfl rfl rfl (noVol_int _), .litPick rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
+  ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl), .litPick rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) (by simp)⟩,
+      (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
     fun _ => .litDone rfl⟩
 
 /-- The memory after `(int){1}` is initialised. -/
@@ -169,7 +172,7 @@ theorem lit_incr_defined :
     ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]]) init1
       (.val (.int 2) [⟨true, 0, 0, 4, true⟩, ⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]) m' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) (by simp), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl), ?_⟩
   have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
@@ -192,14 +195,14 @@ theorem lit_ptr_runs :
       (.val .void [⟨false, 1, 0, 8, false⟩, ⟨true, 0, 0, 8, true⟩]) m' :=
   ⟨_, .litStore (c := .ptr) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
-      (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl) (by simp)⟩
+      (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
 /-- The steps are taken in the frontend's order, each initialiser
 evaluated and stored in turn: in `(int[2]){a, b}` the only step
 evaluates `a`, the store to element 0, the effects before it settled,
-and leaves the store to element 1 pending. (The order would show only
-to an initialiser that accesses the literal's own object, which is
-refused, `lit_own_access_stuck`.) -/
+and leaves the store to element 1 pending. (The order could be seen
+only when the literal is evaluated again, which is refused,
+`lit_reeval_multi_stuck`.) -/
 theorem lit_list_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     (h : Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void fp])
       (litMem) r' m') :
@@ -316,43 +319,40 @@ def ubComp (u : Bool) : Composite :=
       { name := some "b", type := intTy, offset := 4, align := 4 }],
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
+/-- A structure with a flexible array member, `struct { int n; int
+tail[]; }` (GNU C allows `(struct S){}` of it). -/
+def famComp : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "n", type := intTy, offset := 0, align := 4 },
+      { name := some "tail", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
+
 /-- The parts of a zero step (6.7.9p10): a union's first named member
 only (`union u { int i; char c; }`: `i`), a structure's members but its
-unnamed bit-fields (6.7.9p9), also as a union's first named member, and
-an array's elements. -/
+unnamed bit-fields (6.7.9p9), also as a union's first named member, an
+array's elements, and no step for a flexible array member (6.7.2.1p18:
+no elements). -/
 theorem lit_zero_parts :
     zeroParts SemTestsStructs.cs #[] (.composite 3) = [.zero #[.member 3 0]] ∧
       zeroParts #[ubComp false, ubComp true] #[] (.composite 0) = [.zero #[.member 0 1]] ∧
       zeroParts #[ubComp false, ubComp true] #[] (.composite 1) = [.zero #[.member 1 1]] ∧
       zeroParts SemTestsStructs.cs #[.element 1] (.array ptTy (.fixed 2)) =
-        [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] :=
-  ⟨rfl, rfl, rfl, rfl⟩
+        [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] ∧
+      zeroParts #[famComp] #[] (.composite 0) = [.zero #[.member 0 0]] :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- An initialiser that accesses the literal's own object (here it read
-`x`, block 0: the earlier instance a backward `goto` kept, 6.5.2.5p15)
-is outside the domain: the store is not made, and the literal moves to a
-form that has no step and is not in the slice, so it is stuck, not
-undefined (what the read sees would depend on the order of the stores,
-6.7.9p19, which the frontend's steps do not keep). -/
-theorem lit_own_access_stuck :
-    Red (XL intTy) (.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.val (.int 7) [⟨false, 0, 0, 4, false⟩]))
-        (litMem) (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) (litMem) ∧
-      (∀ r' m', Red (XL intTy) (.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.val (.int 7) [⟨false, 0, 0, 4, false⟩]))
-        (litMem) r' m' → r' = .op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) ∧
-      ¬ RedInSlice T (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) ∧
-      ∀ m, ¬ ∃ r' m', Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) m r' m' := by
-  refine ⟨.litOwnAccess rfl ⟨_, List.mem_singleton_self _, rfl⟩ (by simp), ?_,
-    by simp [RedInSlice, NodeInSlice, litN], ?_⟩
-  · intro r' m' h
-    cases h with
-    | logR hn => rcases hn with ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-    | valR hn => rcases hn with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-    | litStore hb _ _ _ _ _ hno =>
-      simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact absurd rfl (hno _ (List.mem_singleton_self _))
-    | litOwnAccess => rfl
-  · rintro m ⟨r', m', h⟩
-    cases h
+/-- `((int[2]){}) ... + p[1]`, with `p` pointing to the literal's
+earlier instance: the zero step over the whole array writes its 8 bytes
+in the footprint, byte by byte, so they meet the 4-byte read of element
+1 (bytes 4 to 7), unsequenced with it: undefined (6.5p2). -/
+theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (m : Mem) :
+    Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)],
+        .val (.int 0) [⟨false, 0, 4, 4, false⟩]]) c k (actOf int2Ty) stk m) none .wrong :=
+  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+    ⟨⟨true, 0, 4, 1, true⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
+      List.mem_singleton_self _,
+      ⟨rfl, .inr (.inl ⟨rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
 /-- A store the semantics cannot make, here of a whole structure value
 (no access, `accessOf`; also an `_Atomic` member's), is never picked:
@@ -460,10 +460,94 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
     simp [init1, Mem.update, Mem.commit]
   refine ⟨SemTestsJump.goto_back_keeps log E stk m,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-      (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl) (by simp), ?_⟩,
+      (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl), ?_⟩,
     fun _ _ => .litDone rfl⟩
   simp [Mem.update, Mem.commit]
   decide
+
+/-- The literal's block after an earlier evaluation: no byte of block 0
+is indeterminate any more. -/
+def oldMem : Mem :=
+  { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
+      else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
+    next := 2, clock := 2 }
+
+/-- A literal with more than one step evaluated again in its object's
+lifetime, as `(int[2]){a, b}` in a loop's controlling expression (the
+frontend puts it in the block around the loop,
+`frontend_lit_loop_header_block`) on the second test: the frontend's
+order of its stores could be seen through a pointer to the earlier
+instance, so it has no start and is not in the slice: stuck, not
+undefined. -/
+theorem lit_reeval_multi_stuck (a b : Ast.Expr) :
+    ¬ RedInSlice T (litSrc int2Ty #[.store #[.element 0] a, .store #[.element 1] b]) ∧
+      ¬ ∃ r' m', Red (XL int2Ty) (litSrc int2Ty #[.store #[.element 0] a, .store #[.element 1] b]) oldMem r' m' := by
+  refine ⟨by simp [RedInSlice, litSrc], ?_⟩
+  rintro ⟨r', m', h⟩
+  have e : (XL int2Ty).act.localVar litName = some (lvOf int2Ty) := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart hb hl _ _ hn hblk hf =>
+    simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    rw [e] at hl; cases hl
+    have e' : objSize (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) (lvOf int2Ty).type.ty = some 8 := rfl
+    rw [e'] at hn; cases hn
+    simp only [oldMem, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
+    rcases hf with hf | hf
+    · cases hf 0 (by decide)
+    · simp [oneStep] at hf
+  | litStartAgg _ hl hc => rw [e] at hl; cases hl; cases hc
+
+/-- A structure literal evaluated again whose one store does not cover
+the object (`(struct pt){.y = 7}`: `c` and `x` are zero-initialised,
+bytes the start does not set) is stuck too. -/
+theorem lit_reeval_partial_stuck :
+    ¬ ∃ r' m', Red (XL ptTy) (litSrc ptTy #[.store #[.member 0 2] seven]) oldMem r' m' := by
+  rintro ⟨r', m', h⟩
+  have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
+  | litStartAgg hb hl _ _ hn hblk _ _ hf =>
+    simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    rw [e] at hl; cases hl
+    have e' : objSize (XL ptTy).L.target ((XL ptTy).L.comps (XL ptTy).act.unit) (lvOf ptTy).type.ty = some 16 := rfl
+    rw [e'] at hn; cases hn
+    simp only [oldMem, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
+    rcases hf with hf | hf
+    · cases hf 0 (by decide)
+    · revert hf; decide
+
+/-- `struct s { int i; }`, of C17 6.5.2.5p15 (EXAMPLE 8). -/
+def sComp : Composite :=
+  { tag := some "s", isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def LSs : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[sComp] }] }
+def sTy : QualType := .mk (.composite 0) {} none
+def XS : Ctx := { L := LSs, act := actOf sTy }
+
+theorem noVol_s : ¬ VolPart (XS.L.comps XS.act.unit) sTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; exact noVol_int _ hv
+    · cases hm
+
+/-- C17 6.5.2.5p15 (EXAMPLE 8): `(struct s){ j++ }`, evaluated again by
+the backward `goto` (its object no longer fresh, `oldMem`), starts: its
+one store covers the whole object (`oneStep`), so it is taken at once
+and its order cannot be seen. With `lit_goto_same_object` (the same
+block, the new value stored) the example runs. -/
+theorem lit_reeval_one_store (e : Ast.Expr) :
+    ∃ m', Red XS (litSrc sTy #[.store #[.member 0 0] e]) oldMem
+      (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m' :=
+  ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s rfl rfl rfl (by decide)
+    (.inr rfl)⟩
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9: a literal in a loop body is a new object
 each iteration): the literal is a local of the body's block
@@ -499,7 +583,7 @@ theorem lit_const_init :
         (.val .void [⟨true, 0, 0, 4, true⟩]) constInit ∧
       ∀ v b off m'', ¬ Mem.Store constInit (.int 4 true) 4 (.blk 0 0) v b off m'' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl) (by simp), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl), ?_⟩
   rintro v b off m'' ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ _ _ =>
@@ -530,7 +614,7 @@ theorem lit_inits_no_conflict (e : Ast.Expr) :
         m' := by
   refine ⟨?_, ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
-      (aligned_of _ 0 (obj16 (fun _ => .undef)) 4 4 rfl (by decide) (by decide))) rfl rfl) (by simp)⟩⟩
+      (aligned_of _ 0 (obj16 (fun _ => .undef)) 4 4 rfl (by decide) (by decide))) rfl rfl)⟩⟩
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hne, hi, hj, -⟩
   cases hp with
   | here =>
@@ -558,7 +642,6 @@ theorem lit_void_store_ub :
     rw [e] at hl; cases hl; cases hs; cases ha
     cases hi with
     | mk _ _ he => cases he
-  | litOwnAccess _ _ hv => exact hv rfl
 
 /-- A literal with a volatile part is outside the domain: its store is
 never picked (no step), and the node is not in the slice, so it is stuck,

@@ -54,22 +54,22 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
   | logAndL =>
     cases hr with
-    | op hn hseq _ =>
+    | op _ hseq _ =>
       split
-      · exact .seqd hn (.src (hseq _ (by simp [seqRest])))
+      · exact .seqd (.src (hseq _ (by simp [seqRest])))
       · exact .val
   | logOrL =>
     cases hr with
-    | op hn hseq _ =>
+    | op _ hseq _ =>
       split
       · exact .val
-      · exact .seqd hn (.src (hseq _ (by simp [seqRest])))
+      · exact .seqd (.src (hseq _ (by simp [seqRest])))
   | @condL c t e _ _ _ _ b _ =>
     cases hr with
-    | op hn hseq _ => exact .seqd hn (.src (hseq _ (by cases b <;> simp [seqRest])))
+    | op _ hseq _ => exact .seqd (.src (hseq _ (by cases b <;> simp [seqRest])))
   | commaL =>
     cases hr with
-    | op hn hseq _ => exact .seqd hn (.src (hseq _ (by simp [seqRest])))
+    | op _ hseq _ => exact .seqd (.src (hseq _ (by simp [seqRest])))
   | localVar => exact .loc
   | globalVar => exact .loc
   | deref => exact .loc
@@ -80,7 +80,6 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
   | litPick | litZero | litDone => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litStore => exact .val
-  | litOwnAccess => cases hr with | seqd hn => simp [NodeOK, NodeInSlice] at hn
   | litZeroSplit => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
@@ -90,15 +89,13 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : 
   | logOrL => split <;> rfl
   | _ => rfl
 
-theorem red_notLv {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hg : GR L a r) (hr : NotLv r) :
-    NotLv r' := by
+theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : NotLv r) : NotLv r' := by
   cases h with
   | localVar => simp [NotLv] at hr
   | globalVar => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
-  | litOwnAccess => cases hg with | seqd hn => simp [NodeOK, NodeInSlice] at hn
   | unfold => exact notLv_op_of_src hr
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
@@ -179,9 +176,9 @@ theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L 
       · exact h₂ h'
   | seqd _ ih =>
     cases he with
-    | seqd hn hr =>
+    | seqd hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+      exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
 
 theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by
@@ -259,7 +256,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
       have hmem := List.mem_of_getElem? hi
       obtain ⟨r, hr, hn'⟩ := ih k hmem (hz k hmem) hkd
       exact ⟨r, fun r' => by obtain ⟨k', hk'⟩ := hr r'; exact ⟨_, .kid hi hk'⟩, hn'⟩
-  | @seqd n ty fp r _ _ ih =>
+  | @seqd n ty fp r _ ih =>
     cases hrd : r.done with
     | none =>
       obtain ⟨r₀, hr, hn'⟩ := ih (by simpa [RExpr.holes] using hh) hrd
