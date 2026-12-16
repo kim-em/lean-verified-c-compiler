@@ -255,9 +255,11 @@ calls too and which accepts exactly the units of
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
-**not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
+**not proved yet** (`scripts/main-unproved.txt`). It owes `WellTyped ∧
 InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
-from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
+from `TotalIntakeStatement`; that implication is now proved, from
+`WellTyped` and `InSlice` alone (`Proof.WellTyped.typed_of`,
+`scoped_of_wt`, below), and what is left is the composition. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
 nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
 far (issue #28): `WellTyped ∧ InSlice → Typed`
@@ -285,7 +287,12 @@ with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` (`res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
-depth (`initStep_of`). What is left is `Scoped`. On the notion of "used" (part 2 of
+depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+(`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
+its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
+integer conversion kind only between integer types (`Slice.checkConv`),
+so none converts a pointer (`convOk_of`). What is left is assembling
+`TotalWTStatement` from these and `TotalIntakeStatement`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
