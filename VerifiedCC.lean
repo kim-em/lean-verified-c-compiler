@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
@@ -104,6 +105,7 @@ import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.WellTyped.Program
+import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt

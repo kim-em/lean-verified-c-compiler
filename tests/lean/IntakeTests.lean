@@ -225,7 +225,7 @@ unless its pointers are converted to `void *` and its size is a constant
 are `unsigned int` zeros. -/
 theorem other_builtins_rejected :
     (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
-      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] (.mk (.pointer voidQ) {} none))]))) =
       (["slice.expr"], ["slice.expr", "slice.expr", "slice.expr"]) := by
   decide +kernel
 
@@ -272,6 +272,79 @@ theorem memcpy_value_discarded :
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
       [[], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
+
+private def convOf (q : QualType) : Expr :=
+  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
+
+/-- A size of `__builtin_memcpy` that converts a constant has it of an
+unqualified integer type of the slice (issue #28: the judgement also
+admits an enumerated, `__int128` or `const` one, which `Typed` does not
+and the frontend never gives a literal). -/
+theorem memcpy_size_const_type :
+    [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
+      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none))] =
+      [some 16, none, none, none] := by
+  decide +kernel
+
+/-- `__builtin_memcpy` has type `void *` (issue #28: the judgement
+admits a qualified or aligned pointer, `Typed` does not; and `const void *`,
+which C17 7.24.2.1p1 does not). -/
+theorem memcpy_type_unqualified :
+    [idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0]
+        (.mk (.pointer (.mk .void { const := true } none)) {} none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { align := 16 } none))]))] =
+      [["slice.expr"], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+/-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def ids23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- A C23 enumeration with a fixed underlying type gives its constants
+-- the enumerated type (C23, *Enumeration specifiers*), so a size `N` of it reaches the
+-- restriction from source, whatever the underlying type; and so does an
+-- enumeration without one with a constant outside the range of `int`,
+-- whose constants all have the enumerated type after its closing brace
+-- (C23; the frontend does it in GNU17 too, with a warning). A C17
+-- enumeration constant has type `int` (C17 6.7.2.2p3), and is in.
+#guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
+
+/-! String literals (the strings slice) are outside the slice: a unit
+with any is refused (`slice.string`), since the semantics gives each its
+startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
+refuses a literal no definition evaluates too (the literal of `sizeof
+"abc"` is still an object of the elaborated unit, `Program.strings`);
+`prune` removes the literals no kept definition designates, so the
+intake accepts that unit, and one whose only literal is in an unused
+header helper. -/
+
+theorem string_unit_rejected :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
+      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+  decide +kernel
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+#guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
+#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
@@ -428,6 +501,27 @@ private def sysM (f : String) : Bool := f == "/usr/include/m.h"
 
 theorem unused_helper_pruned :
     idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] ret0])).2 = [] := by
+  decide +kernel
+
+/-- A header helper that evaluates the literal `.str.0` (`"a"`). -/
+private def strHelper : FunctionDecl :=
+  mkFn "h" "/usr/include/m.h" .internal [] #[] (.block #[] #[.expr (.mk (.stringLit ".str.0")
+    (.mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none) .lvalue (at_ "/usr/include/m.h")), .ret none])
+
+private def strUnit (f : FunctionDecl) : Program :=
+  { unit #[strHelper, f] with strings := #[{ symbol := ".str.0", elem := .char, units := #[97, 0] }] }
+
+/-- `prune` removes the literal of the helper it removes (so the unit has
+none, and is in the slice), and keeps it with the helper. -/
+theorem unused_helper_string_pruned :
+    (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).2,
+      (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).1.strings.size) = ([], 0) := by
+  decide +kernel
+
+theorem used_helper_string_kept :
+    ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
+      (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
+        "slice.string") = (1, true) := by
   decide +kernel
 
 theorem used_helper_kept :
