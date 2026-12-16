@@ -682,6 +682,8 @@ def mV : Mem where
     else none
   next := 4
   clock := 1
+  vaSlots := fun _ _ => none
+  vaLive := fun _ _ => false
 
 theorem mV_blocks (b : Nat) (blk : Block) (h : mV.blocks b = some blk) :
     b < 4 ∧ blk.addr = some (16 * (b + 1)) ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.owner = .unit ∧
@@ -700,7 +702,7 @@ theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩⟩
+    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with
@@ -959,7 +961,7 @@ def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
     exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1 }
+def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem bytes_x : Mem.getBytes xBlk 0 4 = ([3, 0, 0, 0] : List (BitVec 8)).map .int := rfl
 
@@ -1004,7 +1006,7 @@ theorem env_startup_tls_addr_int :
 conversion of `x`, designating block 0, reads 3. -/
 theorem tls_read_main_instance (a : Act) :
     Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mX
-      (.val (.int 3) [⟨false, 0, 0, 4, false, false⟩]) mX := by
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1 0 xBlk rfl).2.2.2 16 rfl]
@@ -1013,14 +1015,14 @@ theorem tls_read_main_instance (a : Act) :
 /-- The activation of `f`, in `LV`'s unit 1, which declares `x`. -/
 def actF : Act :=
   { unit := 1, fn := useFd "f" "x", body := { params := #[], locals := #[], body := .ret (some (readG "x")) },
-    locals := fun _ => none }
+    locals := fun _ => none, va := none }
 
 /-- **A read across units sees the defining unit's instance**: `f`'s
 return expression `x`, in unit 1, which only declares `x`, evaluates in
 the startup memory `mV` to `3`, the initialiser unit 0 gives it, read
 from the main thread's instance (block 0), as a call of `f` returns it. -/
 theorem f_reads_x :
-    RedStar ⟨LV, actF⟩ (.src (readG "x")) mV (.val (.int 3) [⟨false, 0, 0, 4, false, false⟩]) mV := by
+    RedStar ⟨LV, actF⟩ (.src (readG "x")) mV (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) mV := by
   refine .step .here (.unfold rfl) ?_
   refine .step (.kid (i := 0) rfl .here) (.globalVar (b := 0) (by decide)) ?_
   refine .step .here ?_ .refl
@@ -1045,13 +1047,13 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
     m.blocks 0 = some xBlk := by
   cases h with
   | retOut _ hr hc =>
-    have hm₁ : ∀ t m₁ r', ToAbiRet LT mX t (.int 0) m₁ r' → m₁ = mX := by
-      intro t m₁ r' h'
+    have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mX t (.int 0) m₁ r' → m₁ = mX := by
+      intro cs t m₁ r' h'
       cases h' with
       | void => rfl
       | val ha => cases ha with
         | int _ => rfl
-    rw [hm₁ _ _ _ hr] at hc
+    rw [hm₁ _ _ _ _ hr] at hc
     cases hc with
     | done _ => rfl
     | step hs _ =>
@@ -1100,7 +1102,7 @@ def LH : Linked :=
   { target := T, units := [unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false]
       #[mainHFd, hFd, atexitFd]] }
 
-def aMain : Act := { unit := 0, fn := mainHFd, body := mainHBody, locals := fun _ => none }
+def aMain : Act := { unit := 0, fn := mainHFd, body := mainHBody, locals := fun _ => none, va := none }
 
 /-- `h`'s function block, shared (its address, 64, passed to `atexit`). -/
 def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
@@ -1108,7 +1110,7 @@ def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
 def mH3 : Mem :=
-  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1 }
+  { blocks := fun b => if b = 0 then some xBlk else if b = 3 then some hBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def bytes7 : List AByte := [.int 7, .int 0, .int 0, .int 0]
 
@@ -1145,7 +1147,7 @@ under its activation, the read of `x` gets `7`. Each step is shown on its own, a
 `closedInit` is a deliberate omission, left to the executable stepper. -/
 theorem atexit_reads_main_tls :
     Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0) [], .val (.int 7) []]) mH3
-        (.val (.int 7) [⟨true, 0, 0, 4, false, false⟩]) mH7 ∧
+        (.val (.int 7) [⟨true, 0, 0, 4, false, false, false⟩]) mH7 ∧
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0]))
         (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0]])) ∧
       (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0]]))
@@ -1153,7 +1155,7 @@ theorem atexit_reads_main_tls :
           (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [])) mH7)
             (logH ++ [.extCall "exit" [.mk 32 0]] ++ [.callIn 64 [] []])) ∧
         Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
-          (.val (.int 7) [⟨false, 0, 0, 4, false, false⟩]) mH7) ∧
+          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false⟩]) mH7) ∧
       ¬ ContractOK exitE [.extCall "exit" [.mk 32 0]] [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
       ¬ ContractOK exitE [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]]
         [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) := by
@@ -1424,7 +1426,7 @@ def fullBlk : Block :=
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
 now; `mFull_premises`) but whose one block fills the address space. -/
-def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1 }
+def mFull : Mem := { blocks := fun b => if b = 0 then some fullBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤ mFull.next ∧
     ∀ b blk, mFull.blocks b = some blk → blk.born < mFull.clock := by
@@ -1525,7 +1527,7 @@ theorem mV2_block4 :
 glibc): the main thread reads the second thread's instance of `x`
 (block 4) through a pointer to it, and sees `3`. -/
 theorem other_thread_read :
-    Red ⟨LV, actF⟩ (readAt 4) mV2 (.val (.int 3) [⟨false, 4, 0, 4, false, false⟩]) mV2 := by
+    Red ⟨LV, actF⟩ (readAt 4) mV2 (.val (.int 3) [⟨false, 4, 0, 4, false, false, false⟩]) mV2 := by
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp mV2_block4
   simp only [Prod.mk.injEq] at he
   obtain ⟨hbytes, hal, hsz, hal', hk⟩ := he
@@ -1551,6 +1553,7 @@ theorem other_thread_read_after_exit (m' : Mem) (hx : TlsExit LV 1 mV2 m') :
     cases hres with
     | blk hb' ha _ _ _ => rw [h4] at hb'; cases hb'; cases ha
   | loadNullptr _ hty _ => cases hty
+  | loadAgg _ _ hty _ => cases hty
 
 /-- A thread-local `int e` that the unit only declares, defined by the environment, used by `f`. -/
 def LE : Linked := { target := T, units := [unitOf #[gv "e" .external .declaration true] #[useFd "f" "e"]] }
