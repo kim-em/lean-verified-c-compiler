@@ -81,6 +81,8 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
   intro h
   cases h with
   | fltToFlt _ _ _ hd => cases hd
+  | castComp hs => cases hs
+  | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
   | fltToInt _ hs hf hd _ _ hr =>
     cases hs; cases hd
     have e : fltFmt T .double = some .f64 := rfl
@@ -103,6 +105,8 @@ theorem conv_float_toInt (m m' : Mem) (v : Val) :
   refine ⟨.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel), fun h => ?_⟩
   cases h with
   | fltToFlt _ _ _ hd => cases hd
+  | castComp hs => cases hs
+  | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
   | fltToInt _ hs hf hd _ _ hr =>
     cases hs; cases hd
     have e : fltFmt T .float = some .f32 := rfl
@@ -123,6 +127,7 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   cases h with
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
+  | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
 
 /-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
@@ -143,11 +148,13 @@ theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
   cases h with
   | fltToInt hk => rcases hk with h | h <;> cases h
   | fltToFlt _ _ _ hd => cases hd
+  | fltToWide hk => rcases hk with h | h <;> cases h
 
 /-- A conversion of a floating value to `_Bool` is not in the slice as a
 truncating conversion (`toBool` is). -/
 theorem slice_toBool_not_trunc : ¬ ConvInSlice T .cast (.float .double) (.int .bool) := by
-  simp [ConvInSlice, IsFlt, IsInt64, fltFmt]
+  simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+  decide
 
 /-! ### Conversions from integers (6.3.1.4p2) -/
 
@@ -158,26 +165,19 @@ theorem fromInt :
       intToFlt T .int .f64 (-1) = .f64 negOne64 := by
   decide +kernel
 
-/-- A `__int128` operand has no conversion to a floating type here (it
-is outside the slice, so stuck, not undefined): the 64-bit conversions do
-not cover it, and `2^64` must not become `0.0`. -/
-theorem int128_toFlt_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m' v := by
-  intro h
+/-- A `__int128` operand converts by `wideToFlt` (docs/C-SEMANTICS.md,
+*Small constructs*), not by the 64-bit conversions: `2^64` becomes `2^64`,
+never `0.0` (its low 64 bits). -/
+theorem int128_toFlt_not_low64 (m m' : Mem) :
+    Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64) ∧
+      ¬ Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m' (.f64 0) := by
+  refine ⟨.wideToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel), fun h => ?_⟩
   cases h with
-  | int _ _ hd => cases hd
   | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
-  | fltToInt _ hs => cases hs
+  | wideToFlt _ hs _ hd hf hr =>
+    cases hs; cases hd; cases hf
+    exact absurd hr (by decide +kernel)
   | fltToFlt _ hs => cases hs
-
-/-- Nor has a floating value a conversion to `__int128` (outside the
-slice, as the other direction): `(__int128)1.0` does not step. -/
-theorem toInt128_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .double) (.int .int128) (.f64 one64) m' v := by
-  intro h
-  cases h with
-  | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
-  | fltToFlt _ _ _ hd => cases hd
 
 /-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
 
@@ -561,7 +561,7 @@ theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
     Step L E log (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
       (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr
+  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,
@@ -729,10 +729,11 @@ theorem external_flt_no_call (L : Linked) (E : EnvSpec) (log : List Event) {e c 
 environment**: a passable value of that result type, returned to the
 environment, has no step to `.wrong`. -/
 theorem retOut_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {v k a m}
-    (hf : noAbiTy L.target a.fn.type.ret.ty = true) (hp : Passable m v) :
+    (hf : noAbiTy L.target a.fn.type.ret.ty = true) (hp : Passable m v) (hn : ¬ L.NoreturnFn a.fn) :
     ¬ Step L E log (.ret v k a [] m) none .wrong := by
   intro h
   cases h with
+  | retNoreturnUB h => exact hn h
   | retOutUB _ hg _ =>
     rcases hg with hg | hg
     · rw [hf] at hg; cases hg
