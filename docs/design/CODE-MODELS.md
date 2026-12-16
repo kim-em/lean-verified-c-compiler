@@ -331,8 +331,11 @@ of these hold:
   must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
   ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
-  `@nobits` section has none of. A symbolic relocation into zero-filled
-  storage stays allowed (#169's nineteenth review). `DT_RELACOUNT` occurs at
+  `@nobits` section has none of. A symbolic relocation that is not a
+  bias relocation (one to another object's definition) into zero-filled
+  storage stays allowed; one that resolves to the PIE itself is a bias
+  relocation and is refused there (#169's nineteenth and twentieth
+  reviews). `DT_RELACOUNT` occurs at
   most once (glibc keeps the last one, the reader's `tag` the first),
   and is at most the number of leading `RELATIVE` entries of `DT_RELA`.
   `DT_RELR` and `DT_TEXTREL` stay refused;
@@ -590,6 +593,18 @@ PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global
 functions, and a shared object as the image) are designed after PIE has
 landed, and reported before any implementation.
+
+**Required follow-up, before or in the PIC slice: `PT_GNU_RELRO` in the
+model** (the coordinator, on #169's eighteenth to twentieth reviews).
+`Linked` carries the image's nonempty `PT_GNU_RELRO` ranges, which the
+check fills, and `Linked.toImage`'s `readOnly` includes them besides
+the `.rodata` hull, so that the model refuses an environment allocation
+there (`Open.Ops.alloc`) as the process would. Until then, that the
+environment never announces those pages is a premise in docs/TRUST.md
+(*External contracts*): the foreign storage there outside the
+footprint (the GOT, `.dynamic`, a foreign unit's local
+`.data.rel.ro.local` objects) is not otherwise kept out of an
+announcement.
 
 ## 9. Decisions
 
