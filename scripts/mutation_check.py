@@ -9359,13 +9359,18 @@ MUTATIONS += [
     dict(id="la-ld-assign",
          what="ldAssigned: _end is not among the symbols GNU ld assigns",
          file=C_LINK_ATTRS,
-         hunks=[('def ldAssigned : List String := ["__bss_start", "_edata", "_end"]', 'def ldAssigned : List String := ["__bss_start", "_edata"]')],
+         hunks=[('["__bss_start", "_edata", "_end", "_DYNAMIC"', '["__bss_start", "_edata", "_DYNAMIC"')],
          test=(C_TESTS_LA, "ld_assign_refused")),
     dict(id="la-ld-env",
          what="ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined",
          file=C_LINK_ATTRS,
          hunks=[("  ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false", "  ldEnv : ∀ s ∈ ldAssigned, LE.undefined s = false")],
          test=(C_TESTS_LA, "ld_env_refused")),
+    dict(id="la-ld-dynamic",
+         what="ldAssigned: _DYNAMIC is not among the symbols GNU ld makes",
+         file=C_LINK_ATTRS,
+         hunks=[('"_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"]', '"_end", "_GLOBAL_OFFSET_TABLE_"]')],
+         test=(C_TESTS_LA, "ld_dynamic_refused")),
 ]
 
 if __name__ == "__main__":

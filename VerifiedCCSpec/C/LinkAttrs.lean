@@ -813,9 +813,11 @@ def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
     ∀ i, g.init = some i → (∀ s off, DataItem.addr s off ∈ i.flat.toList → declLinkage P s ≠ some .internal) ∧
       ∀ e ∈ staticScalars i.typed, ∀ s ∈ exprRefs e, declLinkage P s ≠ some .internal
 
-/-- The symbols GNU ld's default x86-64 ELF script (`ld --verbose`)
-assigns unconditionally, over any definition in an object file. -/
-def ldAssigned : List String := ["__bss_start", "_edata", "_end"]
+/-- The symbols GNU ld gives its own value over any definition in an
+object file: those its default x86-64 ELF script (`ld --verbose`)
+assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
+which it makes for a dynamically linked executable. -/
+def ldAssigned : List String := ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"]
 
 /-- The symbols GNU ld defines when a reference leaves them undefined:
 the default script's `PROVIDE` and `PROVIDE_HIDDEN` symbols, and

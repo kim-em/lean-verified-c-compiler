@@ -2915,6 +2915,7 @@ not look at other declarations).
 | `la-dot-syms` | C/LinkAttrs | ResolveOK.dotSyms: a function's symbol may begin with '.' | C/SemTestsLinkAttrs `dot_sym_refused` | not measured |
 | `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
 | `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

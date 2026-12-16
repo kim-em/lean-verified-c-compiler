@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `ld_assign_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -854,9 +854,11 @@ def packBody : Stmt := .ret (some (ex (.builtin .vaArgPackLen #[] "" false)))
 /-- `int (int, ...)`. -/
 def varTy : FunType := .mk intTy [intTy] true true
 
-/-- A variadic inline-only `sq(int, ...)`, using `__builtin_va_arg_pack_len()` or not. -/
+/-- A variadic inline-only `sq(int n, ...)`, using `__builtin_va_arg_pack_len()` or not. -/
 def sqVar (pack : Bool) : FunctionDecl :=
-  { sqInl (if pack then packBody else .ret (some (ex (.intConst 3)))) with type := varTy }
+  let b : FunctionBody :=
+    { params := #[param "n"], locals := #[], body := if pack then packBody else .ret (some (ex (.intConst 3))) }
+  { sqInl with type := varTy, body := some b }
 
 /-- C17 6.7.4p3: an inline definition referring to an identifier with
 internal linkage is refused. -/
@@ -991,7 +993,9 @@ def callSqVar : Ast.Expr :=
     #[ex (.intConst 1), ex (.intConst 2)] varTy)
 
 /-- `int sq(int n, ...) { return 4; }` -/
-def sqExtVar : FunctionDecl := { sqExt with type := varTy }
+def sqExtVar : FunctionDecl :=
+  let b : FunctionBody := { params := #[param "n"], locals := #[], body := .ret (some (ex (.intConst 4))) }
+  { sqExt with type := varTy, body := some b }
 
 /-- A unit with a variadic inline-only `sq(int, ...)` (without the pack
 builtins) and `main` calling `sq(1, 2)`, and a unit with the external
@@ -1004,12 +1008,15 @@ never called**: every call is the external definition's. A variadic one
 without it is called as any other (6.7.4p7 makes no exception): in
 `LVar` the choice of the copy calls `sq@inline`, which returns 3 where
 the other unit's `sq` returns 4, and the copy is variadic, as the
-call `sq(1, 2)` is. -/
+call `sq(1, 2)` is, with the one named parameter `n` (so `1` binds to
+`n` and `2` is the variadic argument, `CallStep.internalVa`). -/
 theorem inline_variadic_never :
     refsOf ((((LInl (sqVar true)).resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧
       refsOf (((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] ∧
       refsOf (((LVar.resolveWith LinkEnv.plain noInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] ∧
-      ((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.1.type.variadic) = some true := by
+      ((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.1.type.variadic) = some true ∧
+      ((LVar.resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline").map (·.2.params.size) = some 1 ∧
+      ((LVar.resolveWith LinkEnv.plain noInl).funDefIn 1 "sq").map (·.2.params.size) = some 1 := by
   decide
 def LMix : Linked := LOf [U0, U1]
 
@@ -1834,6 +1841,17 @@ theorem dot_sym_refused : ¬ ∃ ch, LDotSym.ResolveOK LinkEnv.plain ch := by
 (`ldAssign`): with `extern int _end __attribute__((alias("t")));` ld
 gives `_end` the end of `.bss`, so another unit's `&_end` is not `&t`. -/
 def LLdAssign : Linked := LOf [unitOf #[{ aAlias with symbol := "_end" }, tDef] #[]]
+
+/-- An alias with the assembler name `_DYNAMIC`, which GNU ld makes in
+a dynamically linked executable, and another unit comparing it with
+its target: GCC's `&a != &t` there is 1, resolution's would be 0. -/
+def LLdDynamic : Linked :=
+  LOf [unitOf #[{ aAlias with symbol := "_DYNAMIC" }, tDef] #[], unitOf #[aDecl, gv "t" .external .declaration] #[]]
+
+/-- `LLdDynamic` is refused (`ldAssign`). -/
+theorem ld_dynamic_refused : ¬ ∃ ch, LLdDynamic.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.ldAssign (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- `LLdAssign` is refused (`ldAssign`). -/
 theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := by

@@ -4741,9 +4741,11 @@ not assemble. Every entity of that symbol in the unit is refused, used
 or not (**model restriction**).
 
 In a unit with attributes or inline-only definitions, no entity may
-have a symbol that GNU ld's default script assigns over any definition
-(`ldAssigned`: `__bss_start`, `_edata`, `_end`; `ResolveOK.ldAssign`,
-`ld_assign_refused`): with `extern int _end __attribute__((alias("t")));`
+have a symbol that GNU ld gives its own value over any definition
+(`ldAssigned`: `__bss_start`, `_edata`, `_end`, which its default script
+assigns, and `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, which it makes for a
+dynamically linked executable; `ResolveOK.ldAssign`,
+`ld_assign_refused`, `ld_dynamic_refused`): with `extern int _end __attribute__((alias("t")));`
 in a unit defining `t`, ld gives `_end` the end of `.bss`, so another
 unit's `&_end` is not `&t` as resolution would make it (**model
 restriction**; a C program cannot otherwise declare these, 7.1.3p2
@@ -4876,11 +4878,11 @@ inputs are compiled, not a check.
 **Inline-only definitions** (6.7.4p7). By 6.7.4p7, a definition of a
 function with external linkage is an inline definition when every
 file-scope declaration of the function in its unit has the `inline`
-specifier and none has `extern`. A `static inline` definition is an
-ordinary internal definition. It is either
-such a C99 definition, or a
-GNU `extern inline` definition with `gnu_inline`, which the frontend
-gives the same `inlineOnly`. It "does not provide an external
+specifier and none has `extern` (a `static inline` definition is an
+ordinary internal definition, `.internal`). An inline-only definition
+(`inlineOnly`) is either such a C99 definition, or a GNU `extern inline`
+definition with `gnu_inline`, which the frontend gives the same
+`inlineOnly`. It "does not provide an external
 definition for the function", and "it is unspecified whether a call to
 the function uses the inline definition or the external definition".
 
@@ -5152,7 +5154,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
 | an entity whose symbol begins with `.`, in a unit that is not plain | `dotSyms` | `dot_sym_refused` |
-| an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`), in a unit that is not plain | `ldAssign` | `ld_assign_refused` |
+| an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`), in a unit that is not plain | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
