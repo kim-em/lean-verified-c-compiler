@@ -852,7 +852,7 @@ is unchanged.
 | alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); a pointer's alignment reads the innermost element type through any lengths (`ptrAlign` of `int (*)[][3]` is 4) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `arrayBase` |
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
-| a row designator decays only if a whole row is there: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
 | a conversion from an object pointer other than `void *` to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth (a conversion from `void *` is not checked, as for any pointer type: *Alignment*); for structures or unions there, none is checked, as for a pointer to a structure (*Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
@@ -3293,8 +3293,12 @@ checked for compatibility (*Type compatibility*).
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
   The same for subtraction and relational comparison of pointers into
-  different rows. More defined than C; the compiler must not use row
-  bounds.
+  different rows. Likewise, the decay of an array designator checks a
+  range of bytes (`arrayExtent`, `Mem.Resolve`: enough bytes, aligned for
+  the element), not that an array subobject starts there: for `int
+  a[2][2][3]`, `*(int (*)[2][3])((char *)&a + 4)` decays, although no
+  `int [2][3]` starts 4 bytes in (6.3.2.1p3). More defined than C; the
+  compiler must not use row bounds.
 * Alignment specifiers are not compared across units: the link check
   (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
   its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern

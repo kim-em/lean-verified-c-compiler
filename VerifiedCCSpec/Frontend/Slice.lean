@@ -1407,12 +1407,15 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
 
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
-bit-fields) within the object (`initFits`), and its path meets no array
-of arrays (`rowsOnPath`); a store's is of a type of
+bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a zero
 initialisation's is an object of the slice. These are `Typed.initStep`'s
 facts of the subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. An object whose type is outside
+is refused here, never an internal error. Its path also meets no array
+of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
+over a member `int m[2][3]` would type and lower), but a restriction of
+the intake, which keeps the slice as it was before `C.subobject` had
+paths through arrays of arrays. An object whose type is outside
 the slice is refused for its type (`checkObjTy`), not for its
 initialisers. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → Result
