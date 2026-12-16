@@ -1660,16 +1660,18 @@ theorem link_check_ast : True := by
 /-- Arrays of arrays link (`C.Linked.WF.defTypes`, `sameSize`, `initOK`:
 `objSize` through every dimension): a definition of `int g[2][3]` with
 a nested initialiser and a unit declaring and using it pass both
-checks (tests/link-units/md-decl.c); a declaration of `int g[3][2]`
-(md-decl-swapped.c), of the same size, is of an
-incompatible type (C17 6.2.7p2, 6.7.6.2p6: the element types `int [3]`
-and `int [2]` differ) and fails them. A used declaration of an incomplete
+checks (tests/link-units/md-decl.c); for `int h[2][2][3]`, a
+declaration of `int h[2][3][2]` (md-decl-swapped.c), of the same size
+and outer length, is of an incompatible type (C17 6.2.7p2, 6.7.6.2p6:
+the element types `int [2][3]` and `int [3][2]` differ, in their inner
+lengths) and fails them. A used declaration of an incomplete
 array of rows, `int m[][3]` (md-inc-rows.c), is refused (`C.DeclTypeOK`). -/
 theorem link_check_multidim : True := by
   run_tac do
     let def_ := "int g[2][3] = {{1, 2, 3}, [1][2] = 6};"
     expectEq (wfLinks? [def_, ← linkUnit "md-decl"]) (some (true, true))
-    expectEq (wfLinks? [def_, ← linkUnit "md-decl-swapped"]) (some (false, false))
+    expectEq (wfLinks? ["int g[2][2][3] = {{{1}}};", ← linkUnit "md-decl-swapped"]) (some (false, false))
+    expectEq (wfLinks? ["int g[2][3][2] = {{{1}}};", ← linkUnit "md-decl-swapped"]) (some (true, true))
     expectEq (wfLinks? ["const int c[2][2][2] = {{{1}}}; int f(void) { return c[1][1][1]; }"]) (some (true, true))
     -- Refused: an incomplete array of rows, declared and used (`C.DeclTypeOK`).
     expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))

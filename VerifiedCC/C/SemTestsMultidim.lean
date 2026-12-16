@@ -258,6 +258,40 @@ theorem row_diff (r' : RExpr) (m' : Mem) :
   cases h with
   | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
 
+/-- `int (*)[2][3]`. -/
+def matPtrTy : CType := .pointer mat
+
+/-- `a`'s memory with `a` at 16. -/
+theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
+  refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by cases hc⟩
+  · by_cases hb : b = 0
+    · subst hb
+      simp only [matObj, mem1, ↓reduceIte, Option.some.injEq] at h
+      subst h; exact ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩
+    · simp [matObj, mem1, hb] at h
+  · by_cases hb : b = 0
+    · by_cases hb' : b' = 0
+      · exact absurd (hb.trans hb'.symm) hne
+      · simp [matObj, mem1, hb'] at h'
+    · simp [matObj, mem1, hb] at h
+
+/-- **A conversion to a pointer to `int [2][3]` checks `int`'s alignment**
+(C11 6.3.2.3p7: a result not correctly aligned for the referenced type is
+undefined at the conversion, whatever is done with it; `ptrAlign` through
+`arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, the
+conversion of `&a` itself does. -/
+theorem cast_mat_ptr_align (m' : Mem) (v : Val) :
+    Conv T matObj .pointerToPointer (.pointer charTy) matPtrTy (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
+      ¬ Conv T matObj .pointerToPointer (.pointer charTy) matPtrTy (.ptr (.blk 0 1)) m' v := by
+  refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), fun h => ?_⟩
+  cases h
+  case ptrToPtr hd ha =>
+    cases hd
+    rcases ha with ha | ha
+    · cases ha
+    · exact absurd (ha _ matObj_consistent) (by decide)
+  all_goals simp_all
+
 /-! ### Initialisation -/
 
 /-- An activation in which `a` is block 0. -/
@@ -450,6 +484,11 @@ theorem frontend_init_paths : True := by
       "[1][2]=5@20:int"]
     check "b" ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1][0]=0@16:[2]int",
       "[1][1][0]=7@24:int", "[1][1][1]=8@28:int"]
+    -- Brace elision across a row (C11 6.7.9p20): `4` is `[1][0]`, at 12.
+    match initOffsets "int f(void) { int e[2][3] = {1, 2, 3, 4}; return 0; }" "e" with
+    | .ok got => expectEq got ["[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=3@8:int", "[1][0]=4@12:int",
+        "[1][1]=0@16:int", "[1][2]=0@20:int"]
+    | .error e => throwError m!"{e}"
     match initOffsets "int f(void) { volatile int v[2][2][2] = {{{1}}}; return 0; }" "v" with
     | .ok got => expectEq got ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1]=0@16:[2][2]int"]
     | .error e => throwError m!"{e}"
@@ -484,6 +523,8 @@ theorem frontend_static : True := by
       let gBytes := p.globals.toList.head?.bind fun (g : GlobalVar) => initBytes L 0 g 24
       expectEq (gBytes.map fun bs => bs.map fun | .int v => v.toNat | _ => 999)
         (some ([1, 0, 0, 0, 2, 0, 0, 0] ++ List.replicate 12 0 ++ [5, 0, 0, 0]))
+      let eBytes := p.globals.toList.getLast?.bind fun (g : GlobalVar) => initBytes L 0 g 24
+      expectEq (eBytes.map fun bs => bs.map fun | .int v => v.toNat | _ => 999) (some (List.replicate 24 0))
       expectEq (p.globals.toList.map fun (g : GlobalVar) => constObj g.type) [false, true, false]
   trivial
 

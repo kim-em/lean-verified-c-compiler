@@ -845,6 +845,7 @@ arrays of arrays, so the compiler and its proofs are unchanged.
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
 | a row designator decays only if a whole row is there: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| a conversion to a pointer to an array of arrays (`(int (*)[2][3])p`) is undefined unless the pointer is aligned for the element type at its innermost depth | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
 | `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
@@ -883,12 +884,15 @@ a[2];`, the semantics gives the members the value zero, where C17
 refuses every such declaration (`Slice.checkCompInit`, *Structures and
 unions*), so no compiled program meets it (*Known imprecisions*).
 
-**Refused.** A string literal initialising a row (`char a[2][4] = {"ab",
-"cd"}`, 6.7.9p14): the frontend gives one `InitStep.string` per row, and
-no rule takes a string step (of any array, one-dimensional too), so the
-declaration has no step. An initialiser through an array of arrays is
-refused by the intake also where it is a member of a structure
-(`Slice.rowsOnPath`: `struct S { int m[2][3]; } s = {.m[1][2] = 7};`).
+**Refused.** A string literal initialising a row of an automatic array
+(`void f(void) { char a[2][4] = {"ab", "cd"}; }`, 6.7.9p14): the
+frontend gives one `InitStep.string` per row, and no rule takes a string
+step (of any array, one-dimensional too), so the declaration has no
+step. (A static one is the frontend's flattened data, `initBytes`, as any
+static initialiser.) An automatic initialiser through an array of arrays
+is refused by the intake also where it is a member of a structure
+(`Slice.rowsOnPath`: `void f(void) { struct S { int m[2][3]; } s =
+{.m[1][2] = 7}; }`); a static one is flattened data, as before.
 An incomplete array whose element is an array (`extern int
 m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
 scalar element of an incomplete array, as it does for structures; the
