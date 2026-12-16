@@ -21,13 +21,14 @@ summarised here, not re-argued.
 | File | Defines |
 |---|---|
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
+| `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -141,7 +142,8 @@ this implementation, not of C:
 
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
-floating point, varargs, volatile compound assignment and `++`/`--`
+floating point in the intake (the semantics has its rules: *Floating
+point*; the intake refuses it), varargs, volatile compound assignment and `++`/`--`
 (volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
 statement expressions, the builtins other than those of *Builtins*,
 TLS, atomics.
@@ -160,6 +162,9 @@ TLS, atomics.
   indeterminate byte.
 * `mixed bs`: a partly indeterminate value, from a wider read of bytes
   some of which are indeterminate; it carries its bytes.
+* `f32 b`, `f64 b`: a `float` or `double`, its IEEE 754 binary32 or
+  binary64 bit pattern (*Floating point*). Every NaN keeps its sign and
+  payload.
 * `void`: the value of an expression of type `void`.
 
 ## Memory
@@ -754,7 +759,12 @@ Each tagged conversion node of the frontend has one meaning:
 
 * integer to integer (`intPromotion`, `usualArith`, `defaultArgPromotion`,
   `assign`, `cast`): `convInt` (6.3.1.1–6.3.1.3; to `_Bool`, 6.3.1.2);
-* `toBool`: 0 if the scalar compares equal to 0, else 1 (6.3.1.2);
+* `toBool`: 0 if the scalar compares equal to 0, else 1 (6.3.1.2): a
+  floating NaN is 1 and `-0.0` is 0 (`fltTruth`);
+* integer to floating (`usualArith`, `assign`, `cast`), floating to
+  integer (`assign`, `cast`; never to `_Bool`, which is `toBool`) and
+  between the floating types (`usualArith`, `assign`, `cast`,
+  `defaultArgPromotion`): *Floating point*;
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
@@ -786,6 +796,86 @@ Each tagged conversion node of the frontend has one meaning:
 
 A conversion in the slice with no result (an indeterminate operand, the
 undefined cases above) is undefined.
+
+## Floating point (`Float.lean`, milestone 4)
+
+`float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
+F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
+their size; `long double` has no values here (no size or chunk: the
+frontend refuses it as a value). The operations are those of
+`lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
+models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
+ties to even, no `FENV_ACCESS` (the floating-point environment is never
+read or changed, so the status flags are not observable). Where the C
+view leaves a choice, the semantics is a relation and the compiler may
+take any permitted result; a choice is never undefined.
+
+The semantics does not claim Annex F conformance (docs/PROFILE.md), but
+it takes F.3's IEEE operations where they define what ordinary C leaves
+undefined:
+
+* **Representation** (6.2.6.1): a value is its bit pattern. A load reads
+  the bytes as the pattern, little-endian, without canonicalising
+  (`Decode.flt`, `fltOfBytes`), and a store writes it (`Mem.encode`); a
+  NaN's bits survive a store, a load and an initialiser
+  (`nan_bytes`, `init_double_bytes`).
+* **Constants** (6.4.4.2): the frontend's bit pattern, in the format of
+  the constant's type (`Red.floatConst`, `floatConst_double`).
+* **Arithmetic** `+ - * /` (6.5.5, 6.5.6, `FltArith`): any result the C
+  view permits (`BinPermitted`). Never undefined: division by zero,
+  overflow and invalid operations have their IEEE results (F.3, replacing
+  the undefined behaviour of 6.5p5 and 6.5.5p5 for floating operands;
+  `1.0 / -0.0` is `-∞`, `div_negZero`). A NaN result may be any quiet
+  NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an operation
+  with a signalling-NaN operand may give any result (F.2.1, the library's
+  reading; `snan_any`). Where there is no NaN or signalling operand the
+  result is the correctly rounded one (`permitted_det`). `%` has no
+  floating form (6.5.5p2: a constraint), so it is no node of the slice
+  (`slice_no_fmod`).
+* **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs
+  included (IEEE 754-2019 §5.5.1): `-x` is not `0 - x`, which is `+0` at
+  `x = +0` (`neg_not_sub`).
+* **Comparisons** (6.5.8p6, 6.5.9p3, `fltCmp`): every ordered comparison
+  with a NaN is false, `!=` with a NaN is true, `-0.0 == +0.0`
+  (`compare`); the result is the `int` 0 or 1.
+* **Truth values** (6.3.1.2, 6.8.4.1p2, `fltTruth`): whether the value
+  compares unequal to 0: a NaN is true, `-0.0` false (`truth_float`).
+* **Integer to floating** (6.3.1.4p2, `intToFlt`): from an integer of at
+  most 64 bits, rounded to nearest, ties to even, when not exact (the
+  implementation-defined choice; `fromInt`). Always defined. A
+  `__int128` operand has no rule (it is outside the slice, so stuck:
+  `int128_toFlt_none`).
+* **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
+  toward zero if that is in the type's range, otherwise undefined, and
+  for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
+  of finite values only). Ordinary C, not Annex F's unspecified value
+  (F.4; docs/PROFILE.md, *Out-of-range float→integer conversion*). The
+  range is the type's: `(unsigned)-0.9` is 0 (the footnote's range of
+  portable values, `(-1, UINT_MAX + 1)`), `(int)2147483648.0` and
+  `(signed char)300.0` are undefined (`toInt_boundaries`,
+  `conv_toInt_ub`). To `_Bool` the conversion is `toBool`, a comparison
+  with 0, not a truncation (`conv_toBool_not_trunc`). The usual
+  arithmetic conversions never convert a floating operand to an integer
+  (6.3.1.8p1, `usualArith_not_toInt`).
+* **Between the floating types** (6.3.1.5, `FltConv`): any result the C
+  view permits. To the same format it is the identity, bit for bit,
+  signalling NaNs included (6.5.4; IEEE 754-2019 §5.5.1); `float` to
+  `double` is exact for numbers; `double` to `float` rounds to nearest
+  and overflows to an infinity (F.3, replacing the undefined behaviour of
+  6.3.1.5p1 for values out of range: `(float)1e300` is `+∞`, `convert`).
+* **Unsequenced accesses** in the operands of a floating operator or
+  comparison are undefined, as for integers (6.5p2;
+  `farith_conflict_ub`, `cmpFlt_conflict_ub`).
+
+Restrictions (later PRs of the slice): the intake refuses floating point
+(no program of the theorems' domain has a floating value yet); floating
+types have no ABI value yet (`abiWidth` is `none` for them), so no
+argument or result of an external call is floating; compound assignment
+and `++`/`--` with a floating computation type have no rule, and are
+outside the slice; `<fenv.h>` is outside the dialect (no `FENV_ACCESS`).
+The pinned frontend still predefines `__STDC_IEC_559__`, although the
+profile claims no Annex F conformance (docs/PROFILE.md), until its
+repin.
 
 ## Expressions (`Expr.lean`)
 

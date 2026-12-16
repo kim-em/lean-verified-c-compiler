@@ -2513,3 +2513,42 @@ order, and that `lean-cc` refuses those initialisers (issue #79).
 |---|---|---|---|---|
 | `i123-mixed-store-order` | C/Step | initStore: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_zero_first` | `vol_init_list_order` (`m4v-init-order`) |
 | `i123-mixed-zero-order` | C/Step | initZeroVol: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_first` | `vol_zero_all_in_order` (`m4v-zero-order`) |
+
+### Milestone 4, the floats slice: the C semantics
+
+Floating point in the C semantics (`VerifiedCCSpec/C/Float.lean` and the
+floating rules of `Mem.lean`, `Value.lean`, `Program.lean` and
+`Expr.lean`; docs/C-SEMANTICS.md, *Floating point*). One mutation per
+rule or premise, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsFloat.lean`; the C view's arithmetic is over
+`Rat`, so the tests evaluate it with `decide +kernel`. No proof uses the
+floating rules (the intake refuses floating point), so nothing else
+rejects them. Run once each (`-j 8`): all 19 killed in their named
+tests (`flt-decode-sign` survived the first run, when `nan_bytes` read
+back only a NaN with the sign bit clear; it now reads a negative NaN
+too). Two premises have no mutation: `Red.fneg`'s `arithFltOf` (without
+it, `fltNeg` of a mismatched format is `none`, so the mutant is
+equivalent) and `Decode.flt`'s byte premises (shared with `Decode.int`,
+whose mutations cover them).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `flt-toint-range` | C/Float | fltToInt: the range of `(int)` admits INT_MAX + 1 | C/SemTestsFloat `toInt_boundaries` | not measured |
+| `flt-toint-bool` | C/Value | Conv.fltToInt: to `_Bool` by truncation | C/SemTestsFloat `conv_toBool_not_trunc` | not measured |
+| `flt-toint-kind` | C/Value | Conv.fltToInt: the usual arithmetic conversions may convert to an integer | C/SemTestsFloat `usualArith_not_toInt` | not measured |
+| `flt-slice-tobool` | C/Value | ConvInSlice: a truncating conversion to `_Bool` is in the slice | C/SemTestsFloat `slice_toBool_not_trunc` | not measured |
+| `flt-fromint-width` | C/Value | Conv.intToFlt: a `__int128` converts through its low 64 bits | C/SemTestsFloat `int128_toFlt_none` | not measured |
+| `flt-fromint-signed` | C/Float | intToFlt: an unsigned operand converts as signed | C/SemTestsFloat `fromInt` | not measured |
+| `flt-cmp-nan` | C/Float | fltCmp: `a < b` is `!(a >= b)` | C/SemTestsFloat `compare` | not measured |
+| `flt-truth-bits` | C/Float | fltTruth: the bits' truth (`-0.0` true) | C/SemTestsFloat `truth_float` | not measured |
+| `flt-neg-sub` | C/Float | fltNeg: `-x` is `0 - x` | C/SemTestsFloat `neg_not_sub` | not measured |
+| `flt-arith-ref` | C/Float | FltArith: only the reference result | C/SemTestsFloat `zero_div_zero` | not measured |
+| `flt-narrow-ub` | C/Float | FltConv: double to float has no result | C/SemTestsFloat `convert` | not measured |
+| `flt-copy-any` | C/Float | FltConv: double to double need not keep the bits | C/SemTestsFloat `convert` | not measured |
+| `flt-decode-sign` | C/Mem | fltOfBytes: the sign bit dropped | C/SemTestsFloat `nan_bytes` | not measured |
+| `flt-encode-width` | C/Mem | encode: a double stored as 4 bytes | C/SemTestsFloat `nan_bytes` | not measured |
+| `flt-init-width` | C/Program | initItemBytes: a double initialiser of 4 bytes | C/SemTestsFloat `init_double_bytes` | not measured |
+| `flt-const-fmt` | C/Expr | Red.floatConst: the format need not be the type's | C/SemTestsFloat `floatConst_double` | not measured |
+| `flt-arith-conflict` | C/Expr | Red.farith: conflicting unsequenced operands defined | C/SemTestsFloat `farith_conflict_ub` | not measured |
+| `flt-cmp-conflict` | C/Expr | Red.cmpFlt: conflicting unsequenced operands defined | C/SemTestsFloat `cmpFlt_conflict_ub` | not measured |
+| `flt-slice-rem` | C/Expr | NodeInSlice: a floating `%` is in the slice | C/SemTestsFloat `slice_no_fmod` | not measured |

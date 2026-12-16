@@ -136,6 +136,9 @@ theorem toBool_wrongs {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.con
   | conv h => cases h with
     | toBool h => rw [ht] at h; cases h
     | int hk => rcases hk with h | h | h | h | h <;> cases h
+    | intToFlt hk => rcases hk with h | h | h <;> cases h
+    | fltToInt hk => rcases hk with h | h <;> cases h
+    | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
@@ -239,6 +242,8 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
       · refine Wrongs.pre (hs.ctx (IsCtx.seqd _ _ _)) (logR_wrongs hnd ?_)
         have hv1 : e.eval G ρ = some v := hv.1
         rcases v with _ | z | _ <;> try rfl
+        all_goals try exact (hv.2.2.2.1 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2 _ rfl).elim
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)

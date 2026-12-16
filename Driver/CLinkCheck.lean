@@ -169,8 +169,9 @@ or zero-initialised array costs nothing (PR 21's fifth review). -/
 def itemLen (L : Linked) (u : Nat) : DataItem → Option Nat
   | .zeros n => some n
   | .int w v => some (bytesOfInt w v).length
+  | .float32 _ => some 4
+  | .float64 _ => some 8
   | .addr sym _ => (L.resolve u sym).map fun _ => 8
-  | _ => none
 
 theorem itemLen_eq (L : Linked) (u : Nat) (it : DataItem) :
     itemLen L u it = (initItemBytes L u it).map List.length := by

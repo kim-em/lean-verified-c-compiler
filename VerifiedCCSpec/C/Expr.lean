@@ -256,6 +256,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       Red X (.src (.mk (.var (.global s)) ty cat loc)) m (.loc (.blk b 0) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
+  /-- A floating constant (C11 6.4.4.2): the bit pattern the frontend
+  gives it, in its type's format (`fltConst`). -/
+  | floatConst {n ty cat loc m fk f} : ty.ty = .float fk → fltFmt X.L.target fk = some f →
+      Red X (.src (.mk (.floatConst n) ty cat loc)) m (.val (fltConst f n) []) m
   /-- Start evaluating a node: its operands become runtime expressions. -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
@@ -287,6 +291,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
+  /-- `-e` on a floating operand (C11 6.5.3.3p3, `fltNeg`): the sign bit
+  flipped, exactly; never undefined, except on an indeterminate operand. -/
+  | fneg {k e ty a fp m f r} : arithFltOf X.L.target k = some f → fltNeg f a = some r →
+      Red X (.op (.unary .neg k e) ty [.val a fp]) m (.val r fp) m
   /-- A byte swap or bit count (`bitBuiltin`, GCC's builtins), on an
   integer operand; undefined for `clz` and `ctz` of zero. GCC documents
   these as functions, so they are sequenced as calls are: the operand's
@@ -322,6 +330,19 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | arith {o k a b ty x y f₁ f₂ m s w r} : arithIntOf k = some (s, w) → NoConflict [f₁, f₂] →
       intArith o s w x y = some r →
       Red X (.op (.arith o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m (.val (.int r) (f₁ ++ f₂)) m
+  /-- Floating arithmetic (C11 6.5.5, 6.5.6, F.3, `FltArith`): the
+  result is chosen here, among those the C view permits, and is then an
+  ordinary value (PLAN.md, *Nondeterminism*). Never undefined, except on
+  an indeterminate operand: division by zero, overflow and invalid
+  operations have their IEEE 754 results. -/
+  | farith {o k a b ty x y f₁ f₂ m f r} : arithFltOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      FltArith f o x y r →
+      Red X (.op (.arith o k a b) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+  /-- Floating comparison (C11 6.5.8p6, 6.5.9p3, F.3, `fltCmp`): false for
+  every ordered comparison with a NaN, true for `!=`. -/
+  | cmpFlt {o k a b ty x y f₁ f₂ m f t} : cmpFltOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      fltCmp f o x y = some t →
+      Red X (.op (.cmp o k a b) ty [.val x f₁, .val y f₂]) m (.val (.int (if t then 1 else 0)) (f₁ ++ f₂)) m
   /-- Integer comparison (C11 6.5.8p6, 6.5.9p3). -/
   | cmpInt {o k a b ty x y f₁ f₂ m} : cmpIsInt k → NoConflict [f₁, f₂] →
       Red X (.op (.cmp o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m
@@ -459,9 +480,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
   | .conv .functionDecay _, _ | .conv .arrayDecay _, _ => True
-  | .conv k e, ty => ConvInSlice k e.ty.ty ty.ty
-  | .unary _ k _, _ | .arith _ k _ _, _ => (arithIntOf k).isSome
-  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
+  | .conv k e, ty => ConvInSlice T k e.ty.ty ty.ty
+  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome)
+  | .arith o k _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome)
+  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref _, _ | .addrOf _, _ => True
   -- The byte swap and bit counts at this slice's widths (`Red.builtin`,

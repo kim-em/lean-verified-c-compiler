@@ -21,9 +21,10 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   pointers, and a function whose address escapes can be called back). It
   is owned by the units or by the environment (external objects and
   functions, and objects the environment allocates).
-* **Chunks** of every integer width, `_Bool`, and pointers; integer
-  values are mathematical integers (`Int`), their type given by the
-  expression.
+* **Chunks** of every integer width, `_Bool`, pointers, and the two
+  floating formats; integer values are mathematical integers (`Int`),
+  their type given by the expression; floating values are bit patterns
+  (`Val.f32`, `Val.f64`).
 * **Accesses** need the access's alignment in every consistent placement
   (`Aligned`), and stores need a writable object.
 * **Relational comparison and subtraction** of pointers (`PtrCmp`,
@@ -112,9 +113,22 @@ def natOfBytes : List (BitVec 8) → Nat
 def intOfBytes (signed : Bool) (bs : List (BitVec 8)) : Int :=
   if signed then (BitVec.ofNat (8 * bs.length) (natOfBytes bs)).toInt else natOfBytes bs
 
+/-- The floating formats of the dialect: IEEE 754 binary32 (`float`) and
+binary64 (`double`) (C11 F.2; `VerifiedCCSpec/C/Float.lean`). -/
+inductive FFmt where
+  | f32
+  | f64
+  deriving DecidableEq, Repr
+
+/-- The size in bytes of a value of the format. -/
+def FFmt.bytes : FFmt → Nat
+  | .f32 => 4
+  | .f64 => 8
+
 /-- Memory chunks: an integer of `size` bytes (1, 2, 4 or 8), signed or
 not; `_Bool`; a pointer to an object type or `void` (8 bytes); a pointer
-to a function type (8 bytes). The two pointer chunks differ only in how
+to a function type (8 bytes); a floating value of a format (4 bytes for
+binary32, 8 for binary64). The two pointer chunks differ only in how
 bytes that are not one pointer's fragments are read (`Decode.ptrInts`,
 `Decode.fnInts`): as the address of an object, or of a function. -/
 inductive Chunk where
@@ -122,12 +136,14 @@ inductive Chunk where
   | bool
   | ptr
   | fnPtr
+  | flt (f : FFmt)
   deriving DecidableEq, Repr
 
 def Chunk.size : Chunk → Nat
   | .int n _ => n
   | .bool => 1
   | .ptr | .fnPtr => 8
+  | .flt f => f.bytes
 
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
@@ -149,6 +165,11 @@ inductive Val where
   | mixed (bytes : List AByte)
   /-- The value of an expression of type `void`. -/
   | void
+  /-- A value of type `float`: its IEEE 754 binary32 bit pattern (C11
+  F.2), with no canonicalisation (a NaN keeps its sign and payload). -/
+  | f32 (b : BitVec 32)
+  /-- A value of type `double`: its binary64 bit pattern. -/
+  | f64 (b : BitVec 64)
   deriving DecidableEq, Repr, Inhabited
 
 /-- An indeterminate or partly indeterminate value. Using it other than
@@ -157,6 +178,13 @@ by copying it (into an object) is undefined (docs/C-SEMANTICS.md,
 def Val.Indet : Val → Prop
   | .undef | .mixed _ => True
   | _ => False
+
+/-- A floating value from its little-endian bytes (C11 6.2.6.1p4: the
+value is its object representation): the bit pattern, with no
+canonicalisation, so every NaN keeps its sign and payload. -/
+def fltOfBytes : FFmt → List (BitVec 8) → Val
+  | .f32, bs => .f32 (BitVec.ofNat 32 (natOfBytes bs))
+  | .f64, bs => .f64 (BitVec.ofNat 64 (natOfBytes bs))
 
 structure Mem where
   blocks : BlockId → Option Block
@@ -528,6 +556,13 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   `_Bool` holds only 0 and 1), so there is no rule for it. -/
   | bool {bs m' v} : ExposeFrags m bs m' → intBytes m' bs = some [v] → v.toNat ≤ 1 →
       Decode m .bool bs m' (.int v.toNat)
+  /-- Bytes read as a floating value (C11 6.2.6.1p4): their bit pattern,
+  unchanged (`fltOfBytes`; no canonicalisation, so a stored NaN reads
+  back with its sign and payload). Pointer fragments read as floating
+  bytes expose their blocks, as for an integer read (TS 6010: a
+  non-pointer read of a pointer's representation). -/
+  | flt {f bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →
+      Decode m (.flt f) bs m' (fltOfBytes f ints)
   /-- Any indeterminate byte makes the value indeterminate: a byte-sized
   read yields `undef`, a wider read the partly indeterminate value of its
   bytes read as integers. -/
@@ -552,6 +587,8 @@ def encode : Chunk → Val → Option (List AByte)
   | .int n _, .int v => some ((bytesOfInt n v).map .int)
   | .bool, .int v => some ((bytesOfInt 1 v).map .int)
   | .ptr, .ptr p | .fnPtr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
+  | .flt .f32, .f32 b => some ((bytesOfInt 4 b.toNat).map .int)
+  | .flt .f64, .f64 b => some ((bytesOfInt 8 b.toNat).map .int)
   | c, .undef => some (List.replicate c.size .undef)
   | c, .mixed bs => if bs.length = c.size then some bs else none
   | _, _ => none

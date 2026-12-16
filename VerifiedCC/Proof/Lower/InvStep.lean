@@ -58,6 +58,7 @@ theorem objPos_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : ObjPo
   | ptrInts _ h => exact objPos_bumpAmb (objPos_revealFrags h hp)
   | int h => exact objPos_exposeFrags h hp
   | bool h => exact objPos_exposeFrags h hp
+  | flt h => exact objPos_exposeFrags h hp
   | indet _ _ h => exact objPos_exposeFrags h hp
   | ptrIndet _ h => exact objPos_revealFrags h hp
   | fnWhole => exact hp

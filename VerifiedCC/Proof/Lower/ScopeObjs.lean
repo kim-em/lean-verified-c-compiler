@@ -169,6 +169,7 @@ theorem funBack_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : FunBack 
   | ptrInts _ h => exact (funBack_revealFrags h).trans (.of_blocks rfl)
   | int h => exact funBack_exposeFrags h
   | bool h => exact funBack_exposeFrags h
+  | flt h => exact funBack_exposeFrags h
   | indet _ _ h => exact funBack_exposeFrags h
   | ptrIndet _ h => exact funBack_revealFrags h
   | fnWhole => exact .refl _

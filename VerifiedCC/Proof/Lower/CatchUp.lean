@@ -304,11 +304,13 @@ theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ
 theorem convPtr_absurd {ck e ty} {T : Target}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (.conv ck e) ty) (hs : styOf? T ty.ty = some .ptr) : False := by
-  have : ∃ k₂, ty.ty = .int k₂ := by
-    rcases hck with rfl | rfl | rfl | rfl | rfl <;> exact hn.2
-  obtain ⟨k₂, hk⟩ := this
-  rw [hk] at hs
-  cases k₂ <;> simp [styOf?] at hs <;> (rename_i h; cases h)
+  have hp : ∃ q, ty.ty = .pointer q := by
+    revert hs; cases ty.ty <;> intro hs <;> simp [styOf?] at hs
+    · rename_i k₂; cases k₂ <;> simp at hs <;> (rename_i h; cases h)
+    · exact ⟨_, rfl⟩
+  obtain ⟨q, hq⟩ := hp
+  rcases hck with rfl | rfl | rfl | rfl | rfl <;>
+    simp [C.NodeInSlice, C.ConvInSlice, C.IsFlt, C.IsInt64, hq] at hn
 
 
 /-! ### Inversions -/

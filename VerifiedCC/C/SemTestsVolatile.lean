@@ -236,7 +236,7 @@ theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Privat
     | ptrWhole => exact hc
     | ptrInts _ hr => intro b' bk' h'; exact private_revealFrags hc hr b' bk' h'
     | ptrIndet _ hr => exact private_revealFrags hc hr
-    | int | bool | fnWhole | fnInts | fnIndet => cases hk
+    | int | bool | flt | fnWhole | fnInts | fnIndet => cases hk
     | indet hne => exact absurd hk.symm hne
 
 theorem private_store {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b off} (h : Private m)
@@ -443,6 +443,7 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
         rw [bmem_byte _ _ he] at hi
         cases hi
         exact absurd hv (by decide)
+      | flt => cases hk
       | indet _ _ he hi => rw [bmem_byte _ _ he] at hi; cases hi
       | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
 

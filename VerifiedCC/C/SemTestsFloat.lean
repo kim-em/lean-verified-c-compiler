@@ -1,0 +1,298 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Closed
+
+/-!
+# Semantics tests of floating point (milestone 4, the floats slice)
+
+One test, or a positive and a negative one, per rule of
+`docs/C-SEMANTICS.md`, *Floating point*, on concrete bit patterns. Like
+`SemTests.lean`, they import only the definitions. The C view's
+arithmetic is over `Rat`, so the tests evaluate it with `decide +kernel`
+(plain `decide` gets stuck on it).
+-/
+
+namespace VerifiedCC.C.SemTestsFloat
+
+open CFrontend CFrontend.Ast
+
+abbrev T : Target := Target.x86_64_linux
+
+/-! ### Bit patterns -/
+
+def zero64 : BitVec 64 := 0
+def negZero64 : BitVec 64 := 0x8000000000000000
+def one64 : BitVec 64 := 0x3FF0000000000000
+def negOne64 : BitVec 64 := 0xBFF0000000000000
+def negInf64 : BitVec 64 := 0xFFF0000000000000
+def inf64 : BitVec 64 := 0x7FF0000000000000
+/-- The positive quiet NaN with zero payload, and the negative one (x86's
+default NaN). -/
+def qnan64 : BitVec 64 := 0x7FF8000000000000
+def negQnan64 : BitVec 64 := 0xFFF8000000000000
+/-- A signalling NaN (quiet bit clear, payload 1). -/
+def snan64 : BitVec 64 := 0x7FF0000000000001
+def intMax64 : BitVec 64 := 0x41DFFFFFFFC00000  -- 2147483647.0
+def two31 : BitVec 64 := 0x41E0000000000000     -- 2147483648.0
+def negPoint9 : BitVec 64 := 0xBFECCCCCCCCCCCCD -- -0.9
+def three100 : BitVec 64 := 0x4072C00000000000  -- 300.0
+def e300 : BitVec 64 := 0x7E37E43C8800759C      -- 1e300
+def inf32 : BitVec 32 := 0x7F800000
+def two24 : BitVec 32 := 0x4B800000             -- 16777216.0f
+def two64 : BitVec 64 := 0x43F0000000000000     -- 2^64
+def half64 : BitVec 64 := 0x3FE0000000000000    -- 0.5
+
+/-! ### Types -/
+
+/-- `float` and `double` are binary32 and binary64, 4 and 8 bytes, with
+their chunks; `long double` has no values, so no size, alignment or
+chunk here (C17 6.2.5p10, F.2; docs/PROFILE.md, *Data model*). -/
+theorem layout :
+    sizeOf T (.float .float) = some 4 ∧ sizeOf T (.float .double) = some 8 ∧
+      alignOf T (.float .double) = some 8 ∧ sizeOf T (.float .longDouble) = none ∧
+      chunkOf T (.float .float) = some (.flt .f32) ∧ chunkOf T (.float .double) = some (.flt .f64) ∧
+      chunkOf T (.float .longDouble) = none ∧ abiWidth T (.float .double) = none := by
+  decide
+
+/-! ### Conversions to integers (C17 6.3.1.4p1) -/
+
+/-- Truncation toward zero where the result is in range; undefined (`none`)
+out of range, including the narrow types, and for NaNs and infinities
+(4p2). `(unsigned)-0.9` is `0` (the footnote's range `(-1, UINT_MAX+1)`). -/
+theorem toInt_boundaries :
+    fltToInt T .int .f64 (.f64 intMax64) = some 2147483647 ∧ fltToInt T .int .f64 (.f64 two31) = none ∧
+      fltToInt T .uint .f64 (.f64 two31) = some 2147483648 ∧
+      fltToInt T .uint .f64 (.f64 negPoint9) = some 0 ∧ fltToInt T .uint .f64 (.f64 negOne64) = none ∧
+      fltToInt T .schar .f64 (.f64 three100) = none ∧ fltToInt T .short .f64 (.f64 three100) = some 300 ∧
+      fltToInt T .long .f64 (.f64 qnan64) = none ∧ fltToInt T .long .f64 (.f64 inf64) = none ∧
+      fltToInt T .ulong .f64 (.f64 two64) = none := by
+  decide +kernel
+
+/-- `(int)2147483648.0` has no conversion: undefined (6.3.1.4p1). -/
+theorem conv_toInt_ub (m m' : Mem) (v : Val) :
+    ¬ Conv T m .cast (.float .double) (.int .int) (.f64 two31) m' v := by
+  intro h
+  cases h with
+  | fltToFlt _ _ _ hd => cases hd
+  | fltToInt _ hs hf hd _ hr =>
+    cases hs; cases hd
+    have e : fltFmt T .double = some .f64 := rfl
+    rw [e] at hf; cases hf
+    have e' : fltToInt T .int .f64 (.f64 two31) = none := by decide +kernel
+    rw [e'] at hr; cases hr
+
+/-- `(unsigned)-0.9` converts, to `0`. -/
+theorem conv_toUnsigned_defined (m : Mem) :
+    Conv T m .cast (.float .double) (.int .uint) (.f64 negPoint9) m (.int 0) :=
+  .fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel)
+
+/-- A conversion to `_Bool` is a comparison with 0 (6.3.1.2, `toBool`),
+not a truncation: no `(_Bool)0.5` is `0`. -/
+theorem conv_toBool_not_trunc (m m' : Mem) :
+    ¬ Conv T m .cast (.float .double) (.int .bool) (.f64 half64) m' (.int 0) := by
+  intro h
+  cases h with
+  | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
+  | fltToFlt _ _ _ hd => cases hd
+
+/-- The usual arithmetic conversions never convert a floating operand to
+an integer type (6.3.1.8p1: the common real type of a floating operand is
+floating). -/
+theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
+    ¬ Conv T m .usualArith (.float .double) (.int .int) (.f64 one64) m' v := by
+  intro h
+  cases h with
+  | fltToInt hk => rcases hk with h | h <;> cases h
+  | fltToFlt _ _ _ hd => cases hd
+
+/-- A conversion of a floating value to `_Bool` is not in the slice as a
+truncating conversion (`toBool` is). -/
+theorem slice_toBool_not_trunc : ¬ ConvInSlice T .cast (.float .double) (.int .bool) := by
+  simp [ConvInSlice, IsFlt, IsInt64, fltFmt]
+
+/-! ### Conversions from integers (6.3.1.4p2) -/
+
+/-- Rounded to nearest, ties to even: `16777217` to `float` is
+`16777216.0f`; `ULONG_MAX` to `double` is `2^64`; `-1` is exact. -/
+theorem fromInt :
+    intToFlt T .int .f32 16777217 = .f32 two24 ∧ intToFlt T .ulong .f64 18446744073709551615 = .f64 two64 ∧
+      intToFlt T .int .f64 (-1) = .f64 negOne64 := by
+  decide +kernel
+
+/-- A `__int128` operand has no conversion to a floating type here (it
+is outside the slice, so stuck, not undefined): the 64-bit conversions do
+not cover it, and `2^64` must not become `0.0`. -/
+theorem int128_toFlt_none (m m' : Mem) (v : Val) :
+    ¬ Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m' v := by
+  intro h
+  cases h with
+  | int _ _ hd => cases hd
+  | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
+  | fltToInt _ hs => cases hs
+  | fltToFlt _ hs => cases hs
+
+/-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
+
+/-- Every ordered comparison with a NaN is false, so `!(NaN < 1)` is true
+while `NaN >= 1` is false (F.9.3); `NaN != NaN`; `-0.0 == 0.0`. -/
+theorem compare :
+    fltCmp .f64 .lt (.f64 qnan64) (.f64 one64) = some false ∧
+      fltCmp .f64 .ge (.f64 qnan64) (.f64 one64) = some false ∧
+      fltCmp .f64 .ne (.f64 qnan64) (.f64 qnan64) = some true ∧
+      fltCmp .f64 .eq (.f64 qnan64) (.f64 qnan64) = some false ∧
+      fltCmp .f64 .eq (.f64 negZero64) (.f64 zero64) = some true ∧
+      fltCmp .f64 .lt (.f64 negInf64) (.f64 zero64) = some true := by
+  decide +kernel
+
+/-- A NaN is true and `-0.0` false as a condition (6.3.1.2). -/
+theorem truth_float (m : Mem) :
+    truth m (.f64 qnan64) = some true ∧ truth m (.f64 negZero64) = some false ∧
+      truth m (.f32 0) = some false := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp only [truth] <;> decide +kernel
+
+/-! ### Arithmetic (6.5.5, 6.5.6, F.3) -/
+
+/-- `%` has no floating form (a constraint, 6.5.5p2): a floating `%` is
+not a node of the slice. -/
+theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b) ty := by
+  simp [NodeInSlice, arithIntOf, fltBinOp]
+
+/-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
+the reference result is not a NaN, the C view permits exactly the
+reference result. -/
+theorem permitted_det {op : IEEEFloat.C.BinOp} {a b r : BitVec 64}
+    (hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary64) a ||
+      IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary64) b) = false)
+    (hz : op.zeroTie (f := IEEEFloat.Format.binary64) a b = false)
+    (hx : IEEEFloat.Bits.isNaN (f := IEEEFloat.Format.binary64) (IEEEFloat.C.BinOp.ref IEEEFloat.Format.binary64 op a b) = false) :
+    X86Float.C.Double.BinPermitted op a b r ↔ r = IEEEFloat.C.BinOp.ref IEEEFloat.Format.binary64 op a b := by
+  simp only [X86Float.C.Double.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy, hs, hz,
+    Bool.false_eq_true, ↓reduceIte, IEEEFloat.C.QuietRel, hx, forall_const]
+  constructor
+  · exact fun h => h.1
+  · intro h; exact ⟨h, fun h' => absurd h' (by simp)⟩
+
+/-- `1.0 / -0.0` is defined, and is `-∞` (F.3; not the undefined
+behaviour of 6.5.5p5), so `1 / -0.0 < 0`. -/
+theorem div_negZero (r : Val) : FltArith .f64 .div (.f64 one64) (.f64 negZero64) r ↔ r = .f64 negInf64 := by
+  have href : IEEEFloat.C.BinOp.ref .binary64 .div one64 negZero64 = negInf64 :=
+    BitVec.eq_of_toNat_eq (by decide +kernel)
+  constructor
+  · intro h
+    cases h with
+    | f64 hop hp =>
+      simp only [fltBinOp, Option.some.injEq] at hop; subst hop
+      rw [permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
+      rw [hp]
+  · rintro rfl
+    exact .f64 rfl ((permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel)).2 href.symm)
+
+/-- `0.0 / 0.0` permits every quiet NaN, of either sign (x86 gives the
+negative one at run time, GCC folds the positive one), and no number. -/
+theorem zero_div_zero :
+    FltArith .f64 .div (.f64 zero64) (.f64 zero64) (.f64 qnan64) ∧
+      FltArith .f64 .div (.f64 zero64) (.f64 zero64) (.f64 negQnan64) ∧
+      ¬ FltArith .f64 .div (.f64 zero64) (.f64 zero64) (.f64 zero64) := by
+  refine ⟨.f64 rfl (by decide +kernel), .f64 rfl (by decide +kernel), ?_⟩
+  intro h
+  cases h with
+  | f64 hop hp =>
+    simp only [fltBinOp, Option.some.injEq] at hop; subst hop
+    exact absurd hp (by decide +kernel)
+
+/-- A signalling-NaN operand permits any result (F.2.1, the C view's
+reading): `sNaN + 1.0` may be `0.0` or `1.0`, so both outcomes of
+`sNaN + 1.0 == 0.0` are reachable. Not undefined. -/
+theorem snan_any :
+    FltArith .f64 .add (.f64 snan64) (.f64 one64) (.f64 zero64) ∧
+      FltArith .f64 .add (.f64 snan64) (.f64 one64) (.f64 one64) := by
+  exact ⟨.f64 rfl (by decide +kernel), .f64 rfl (by decide +kernel)⟩
+
+/-- Unary minus flips the sign bit (6.5.3.3p3): `-(+0.0)` is `-0.0`, while
+`0.0 - 0.0` is `+0.0` only, so `-x` is not `0 - x`. It is exact on a
+signalling NaN too. -/
+theorem neg_not_sub (r : Val) :
+    fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) ∧ fltNeg .f64 (.f64 snan64) = some (.f64 0xFFF0000000000001) ∧
+      (FltArith .f64 .sub (.f64 zero64) (.f64 zero64) r → r = .f64 zero64) := by
+  refine ⟨by decide +kernel, by decide +kernel, ?_⟩
+  have href : IEEEFloat.C.BinOp.ref .binary64 .sub zero64 zero64 = zero64 :=
+    BitVec.eq_of_toNat_eq (by decide +kernel)
+  intro h
+  cases h with
+  | f64 hop hp =>
+    simp only [fltBinOp, Option.some.injEq] at hop; subst hop
+    rw [permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
+    rw [hp]
+
+/-! ### Evaluation -/
+
+def dblTy : QualType := .mk (.float .double) {} none
+def intQT : QualType := .mk (.int .int) {} none
+
+/-- A `double` constant is the frontend's bit pattern, as a `double`
+(6.4.4.2): its format is its type's. -/
+theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : Nat) (c : ValueCat) (l : SrcPos) (m m' : Mem)
+    (r : RExpr) (h : Red X (.src (.mk (.floatConst n) dblTy c l)) m r m') :
+    r = .val (.f64 (BitVec.ofNat 64 n)) [] := by
+  cases h with
+  | floatConst hty hf =>
+    cases hty
+    rw [hX] at hf
+    have e : fltFmt T .double = some .f64 := rfl
+    rw [e] at hf; cases hf; rfl
+  | unfold hk => simp [kidsOf] at hk
+
+/-- An unsequenced write and read of the same `double` object in the two
+operands of `+` are undefined (6.5p2), as for integers. -/
+theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.arith .add .double a b) dblTy
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | farith _ hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+
+/-- So are those in the operands of `<`. -/
+theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b) intQT
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | cmpFlt _ hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+
+/-! ### Conversions between the formats (6.3.1.5) -/
+
+/-- `(float)1e300` is `+∞`, not undefined (F.3); a cast to the same type
+keeps a signalling NaN's bits (6.5.4; IEEE 754-2019 §5.5.1). -/
+theorem convert :
+    FltConv .f64 .f32 (.f64 e300) (.f32 inf32) ∧
+      ∀ r, FltConv .f64 .f64 (.f64 snan64) r → r = .f64 snan64 := by
+  refine ⟨.f64f32 (by decide +kernel), fun r h => ?_⟩
+  cases h with
+  | f64f64 hp =>
+    simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte] at hp
+    rw [hp]
+
+/-! ### Representation (6.2.6.1) -/
+
+/-- A NaN's bits survive a store and a load: the bytes are the
+little-endian bit pattern, read back unchanged, sign and payload
+included. -/
+theorem nan_bytes :
+    Mem.encode (.flt .f64) (.f64 snan64) = some ((bytesOfInt 8 snan64.toNat).map .int) ∧
+      fltOfBytes .f64 (bytesOfInt 8 snan64.toNat) = .f64 snan64 ∧
+      fltOfBytes .f64 (bytesOfInt 8 negQnan64.toNat) = .f64 negQnan64 ∧
+      fltOfBytes .f32 (bytesOfInt 4 (0xFFC00001 : BitVec 32).toNat) = .f32 0xFFC00001 := by
+  refine ⟨rfl, ?_, ?_, ?_⟩ <;> decide
+
+/-- A `double` initialiser's bytes are its bit pattern, little-endian
+(6.7.9p10, 6.2.6.1). -/
+theorem init_double_bytes (L : Linked) (u : Nat) :
+    initItemBytes L u (.float64 0x3FF0000000000001) =
+      some ([0x01, 0, 0, 0, 0, 0, 0xF0, 0x3F].map .int) := by
+  simp only [initItemBytes]; decide
+
+end VerifiedCC.C.SemTestsFloat
