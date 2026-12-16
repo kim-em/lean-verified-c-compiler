@@ -72,8 +72,11 @@
 # SIGTERM. Misuse of the script's own arguments is also out of scope:
 # an --out or --corpus that aliases the script, a measured source or
 # each other; an empty or odd corpus; an unwritable or special output
-# path. The guards already present for some of these are kept, but no
-# more are sought. A finding that could make a correct invocation
+# path. A hostile or unusual inherited environment is out of scope too:
+# ignored or blocked signals, binutils or GCC environment variables
+# (GNUTARGET, GCC_EXEC_PREFIX and the like), a launch directory with odd
+# characters, a runner that dies at startup. The guards already present
+# for some of these are kept, but no more are sought. A finding that could make a correct invocation
 # report a wrong number or a wrong classification is in scope.
 set -euo pipefail
 unset CDPATH   # `cd` would print the directory it found through CDPATH
