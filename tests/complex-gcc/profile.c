@@ -12,8 +12,10 @@
    the profile, bit for bit, every NaN counting as one value (payloads
    and NaN signs are left to the NaN choice rule). First, the fixed
    quotients of `gcc_boundaries`, `nan_sign_scaled` (the signed zeros a
-   NaN part's sign gives) and `annexG_f32_overflow` are checked against
-   the bits those tests expect, so a short run checks them too.
+   NaN part's sign gives), `annexG_f32_overflow` and `mixed_vs_complex`
+   are checked against the bits those tests expect, so a short run
+   checks them too. The mixed real/complex operations are checked on the
+   random operands as well (a real operand taking part as a real value).
 
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
    GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
@@ -250,7 +252,22 @@ static long check_fixed(void) {
       bad++;
     }
   }
-  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0] + sizeof fixed32 / sizeof fixed32[0]);
+  /* `mixed_vs_complex`: (inf + 1i) * 2.0 is inf + 2i, (inf + 1i) * (2 + 0i) is inf + NaN i. */
+  {
+    volatile double a = INFINITY, b = 1.0, x = 2.0, zero = 0.0;
+    double _Complex p = __builtin_complex((double)a, (double)b);
+    double _Complex r1 = p * (double)x, r2 = p * __builtin_complex((double)x, (double)zero);
+    double px, py, qx, qy;
+    px = a * x; py = b * x;
+    cmul64(a, b, x, zero, &qx, &qy);
+    if (!same64(__real__ r1, INFINITY) || !same64(__imag__ r1, 2.0) || !same64(px, INFINITY) || !same64(py, 2.0) ||
+        !same64(__real__ r2, INFINITY) || !isnan(__imag__ r2) || !same64(qx, INFINITY) || !isnan(qy)) {
+      printf("fixed mixed: compiler %a %a, %a %a; profile %a %a, %a %a\n", __real__ r1, __imag__ r1,
+             __real__ r2, __imag__ r2, px, py, qx, qy);
+      bad++;
+    }
+  }
+  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0] + sizeof fixed32 / sizeof fixed32[0] + 1);
   return bad;
 }
 
@@ -266,8 +283,8 @@ int main(int argc, char **argv) {
     }
   }
   long fixed_bad = check_fixed();
-  long bad[4] = {0};
-  const char *name[4] = {"double /", "double *", "float /", "float *"};
+  long bad[6] = {0};
+  const char *name[6] = {"double /", "double *", "float /", "float *", "double mixed", "float mixed"};
   for (long i = 0; i < n; i++) {
     volatile double a = pick(), b = pick(), c = pick(), d = pick();
     double _Complex p = __builtin_complex((double)a, (double)b), q = __builtin_complex((double)c, (double)d);
@@ -281,6 +298,26 @@ int main(int argc, char **argv) {
     if (!same64(x, __real__ w) || !same64(y, __imag__ w)) {
       if (bad[1]++ < 5) printf("double * %a %a * %a %a: compiler %a %a, profile %a %a\n", a, b, c, d, __real__ w, __imag__ w, x, y);
     }
+    /* A real operand takes part as a real value (lean-c-frontend
+       docs/AST.md, *Complex arithmetic*): z * x and x * z part by part,
+       z / x part by part, x / z as (x + 0i) / z, and + and - on the real
+       part only. */
+    {
+      volatile double xr = c;
+      double _Complex m1 = p * (double)xr, m2 = (double)xr * p, m3 = p / (double)xr, m4 = (double)xr / p;
+      double _Complex m5 = p + (double)xr, m6 = (double)xr - p;
+      double ex[12], dx, dy;
+      ex[0] = a * xr; ex[1] = b * xr; ex[2] = xr * a; ex[3] = xr * b; ex[4] = a / xr; ex[5] = b / xr;
+      cdiv64(xr, 0.0, a, b, &dx, &dy); ex[6] = dx; ex[7] = dy;
+      ex[8] = a + xr; ex[9] = b; ex[10] = xr - a; ex[11] = -b;
+      double got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
+                        __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
+      for (int k = 0; k < 12; k += 2)
+        if (!same64(ex[k], got[k]) || !same64(ex[k + 1], got[k + 1])) {
+          if (bad[4]++ < 5) printf("double mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, a, b, (double)xr,
+                                   got[k], got[k + 1], ex[k], ex[k + 1]);
+        }
+    }
     volatile float fa = (float)ldexp(a, -(int)(rnd() % 900)), fb = (float)b, fc = (float)c, fd = (float)ldexp(d, -(int)(rnd() % 900));
     float _Complex fp = __builtin_complex((float)fa, (float)fb), fq = __builtin_complex((float)fc, (float)fd);
     float _Complex fz = fp / fq, fw = fp * fq;
@@ -293,8 +330,24 @@ int main(int argc, char **argv) {
     if (!same32(fx, __real__ fz) || !same32(fy, __imag__ fz)) {
       if (bad[2]++ < 5) printf("float / %a %a / %a %a: compiler %a %a, profile %a %a\n", fa, fb, fc, fd, __real__ fz, __imag__ fz, fx, fy);
     }
+    {
+      volatile float xr = fc;
+      float _Complex m1 = fp * (float)xr, m2 = (float)xr * fp, m3 = fp / (float)xr, m4 = (float)xr / fp;
+      float _Complex m5 = fp + (float)xr, m6 = (float)xr - fp;
+      float ex[12], dx, dy;
+      ex[0] = fa * xr; ex[1] = fb * xr; ex[2] = xr * fa; ex[3] = xr * fb; ex[4] = fa / xr; ex[5] = fb / xr;
+      cdiv32(xr, 0.0f, fa, fb, &dx, &dy); ex[6] = dx; ex[7] = dy;
+      ex[8] = fa + xr; ex[9] = fb; ex[10] = xr - fa; ex[11] = -fb;
+      float got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
+                       __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
+      for (int k = 0; k < 12; k += 2)
+        if (!same32(ex[k], got[k]) || !same32(ex[k + 1], got[k + 1])) {
+          if (bad[5]++ < 5) printf("float mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, fa, fb, (float)xr,
+                                   got[k], got[k + 1], ex[k], ex[k + 1]);
+        }
+    }
   }
   int fail = fixed_bad != 0;
-  for (int m = 0; m < 4; m++) { printf("%s: %ld mismatches of %ld\n", name[m], bad[m], n); fail |= bad[m] != 0; }
+  for (int m = 0; m < 6; m++) { printf("%s: %ld mismatches of %ld\n", name[m], bad[m], n); fail |= bad[m] != 0; }
   return fail;
 }

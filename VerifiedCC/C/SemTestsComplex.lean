@@ -703,6 +703,17 @@ theorem muldiv :
       cplxArithRun .f32 .div (.c32 0x7F7FFFFF 0x7F7FFFFF) (.c32 0x7F7FFFFF 0x7F7FFFFF) = some (.c32 one32 0) := by
   decide +kernel
 
+/-- A real operand takes part as a real value, not as a complex one
+with a `+0` imaginary part (Annex G.5.1, as GCC computes it): `(∞ + 1i)
+· 2.0` is `∞ + 2i`, while `(∞ + 1i) · (2 + 0i)` is `∞ + NaN i` (`∞·0`
+in the imaginary part), the bits GCC 14 gives at `-O0` on x86-64
+(`tests/complex-gcc/profile.c` checks both, and the mixed operations on
+its random operands). -/
+theorem mixed_vs_complex :
+    cplxArithRun .f64 .mul (.c64 inf64 one64) (.f64 two64) = some (.c64 inf64 two64) ∧
+      cplxArithRun .f64 .mul (.c64 inf64 one64) (.c64 two64 z64) = some (.c64 inf64 0xFFF8000000000000) := by
+  decide +kernel
+
 /-- Where GCC's `float _Complex` division differs from Annex G:
 `(FLT_MAX + FLT_MAX i)/(∞ + ∞i)` is `NaN + 0i`, as GCC 14 computes it
 (`-nan 0x0p+0` at `-O0` on x86-64), though G.5.1p4 asks for a complex
@@ -1151,6 +1162,90 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   · cases hp with
     | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (mem hi))
 
+/-- **A valid volatile complex access makes no step**: a read of a
+volatile `double _Complex` object, and a store of `1 + 2i` to it, have
+no step at all, with or without an event (no event yet: `VolAbi` has
+no complex case, and `Red.load`, `Red.assign` take non-volatile
+lvalues); with `vol_cplx_valid_stuck`, they are stuck. -/
+theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
+    (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+      [.loc (.blk 0 0) []]) c k a stk (cObj 16)) ev s) ∧
+      ¬ ∃ ev s, Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
+        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj 16)) ev s := by
+  have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
+  have hva : ∀ m v m' av, ¬ VolAbi L.target m (.complex .double) v m' av := by
+    intro m v m' av h; cases h
+  have kidl : ∀ (l : List RExpr) i q, (∀ x ∈ l, ∃ p fp, x = RExpr.loc p fp ∨ ∃ v, x = RExpr.val v fp) → l[i]? = some q →
+      ∃ p fp, q = RExpr.loc p fp ∨ ∃ v, q = RExpr.val v fp := fun l i q hl h => hl q (List.mem_of_getElem? h)
+  have hl1 : ∀ x ∈ [RExpr.loc (.blk 0 0) []], ∃ p fp, x = .loc p fp ∨ ∃ v, x = .val v fp := by simp
+  have hl2 : ∀ x ∈ [RExpr.loc (.blk 0 0) [], .val (.c64 one64 two64) []],
+      ∃ p fp, x = .loc p fp ∨ ∃ v, x = .val v fp := by simp
+  refine ⟨?_, ?_⟩ <;> rintro ⟨ev, s, h⟩
+  · have hw := (vol_cplx_valid_stuck L E log hT c k a stk r).1
+    rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
+    · exact hw h
+    cases h with
+    | exprStep _ hp hr =>
+      cases hp with
+      | here => cases hr with | load hv => exact absurd hv (by decide)
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
+    | vol _ hp hv =>
+      cases hp with
+      | here => cases hv with | load _ _ _ _ hab => exact hva _ _ _ _ hab
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
+    | call _ hcs =>
+      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false)
+          cdTy [.loc (.blk 0 0) []]) (.op (.call fn args fty) ty kids) r' e' := by
+        intro fn args fty ty kids r' e' hp
+        cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+    | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
+    | volRMW _ hp hv =>
+      cases hp with
+      | here => cases hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
+    | volRMWReadConflictUB _ hp hv =>
+      cases hp with
+      | here => cases hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hv
+    | volRMWUB _ hp hv =>
+      cases hp with
+      | here => exact hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> exact hv
+    | _ => exact hne ⟨rfl, rfl⟩
+  · have hw := (vol_cplx_valid_stuck L E log hT c k a stk r).2
+    rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
+    · exact hw h
+    cases h with
+    | exprStep _ hp hr =>
+      cases hp with
+      | here => cases hr <;> exact absurd ‹(ex _ vcdTy).ty.quals.volatile = false› (by decide)
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hr
+    | vol _ hp hv =>
+      cases hp with
+      | here => cases hv with | store _ _ _ _ _ _ hab => exact hva _ _ _ _ hab
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hv
+    | call _ hcs =>
+      have noCall : ∀ fn args fty ty kids r' e', ¬ Plug (.op (.assign (ex (.var (.local "z")) vcdTy) r)
+          cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (.op (.call fn args fty) ty kids) r' e' := by
+        intro fn args fty ty kids r' e' hp
+        cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
+      cases hcs <;> exact noCall _ _ _ _ _ _ _ ‹_›
+    | trap _ hp => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
+    | volRMW _ hp hv =>
+      cases hp with
+      | here => cases hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hv
+    | volRMWReadConflictUB _ hp hv =>
+      cases hp with
+      | here => cases hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hv
+    | volRMWUB _ hp hv =>
+      cases hp with
+      | here => exact hv
+      | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> exact hv
+    | _ => exact hne ⟨rfl, rfl⟩
 /-- A read of a whole `double _Complex` object records an access of the
 whole object (`TouchKind.whole`), which conflicts with an access of a part
 (`part_conflicts`). -/

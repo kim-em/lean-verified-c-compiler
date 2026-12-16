@@ -1159,12 +1159,15 @@ results are those of a GCC-compiled program in the profile's dialect.
   for the ratio one in each of Smith's branches, with GCC 14's bits:
   `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
   `tests/complex-gcc/profile.c` restates the whole profile, both formats'
-  `*` and `/`, in C and compares it with the compiler's results. With
+  `*` and `/` and the mixed real/complex operations (a real operand
+  taking part as a real value: `(∞ + 1i)·2.0` is `∞ + 2i`, while `(∞ +
+  1i)·(2 + 0i)` is `∞ + NaN i`, `mixed_vs_complex`), in C and compares
+  it with the compiler's results. With
   GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
   quadruples (special values, the ends of the range, these boundaries,
   random bit patterns and random powers of two), nor on the fixed
   quotients of `gcc_boundaries`, `nan_sign_scaled` and
-  `annexG_f32_overflow`, which it checks first. The profile entry as
+  `annexG_f32_overflow` and `mixed_vs_complex`, which it checks first. The profile entry as
   written has 2245 mismatches on the same quadruples.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
@@ -1247,7 +1250,8 @@ defined:
   initialisation with an indeterminate value, as for a volatile scalar
   (`Step.initVolCplxUB`; `double _Complex x; volatile double _Complex y
   = *&x;`, `vol_cplx_init_indet_ub`). A valid one is
-  stuck, with no step to `.wrong` (`vol_cplx_valid_stuck`);
+  stuck: no step to `.wrong` (`vol_cplx_valid_stuck`), and no other
+  step, with or without an event (`vol_cplx_no_step`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`). A
   part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
