@@ -36,6 +36,11 @@ inductive Callee where
   | indirect (p : Expr .ptr)
   deriving Repr
 
+/-- The floating arithmetic operators (C11 6.5.5, 6.5.6). -/
+inductive FBin where
+  | add | sub | mul | div
+  deriving DecidableEq, Repr
+
 inductive Instr where
   /-- `x := e`. -/
   | set {t : Sty} (x : Temp t) (e : Expr t)
@@ -75,6 +80,16 @@ inductive Instr where
   | copy (d s : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
+  -- The floats slice (docs/design/FLOATS.md, F14): the floating
+  -- operations whose NaN results are the implementation's choice, with a
+  -- relational step, so that the choice is made once, at the producing
+  -- operation.
+  /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`):
+  any result the C view permits. -/
+  | farith {f : C.FFmt} (x : Temp (.flt f)) (op : FBin) (a b : Expr (.flt f))
+  /-- `x := (f') a`, a conversion between the floating formats (C11
+  6.3.1.5; `C.FltConv`): any result the C view permits. -/
+  | fconv {f f' : C.FFmt} (x : Temp (.flt f')) (a : Expr (.flt f))
   deriving Repr
 
 /-- The offset by which `ptrAdd` commits an ambiguous pointer
