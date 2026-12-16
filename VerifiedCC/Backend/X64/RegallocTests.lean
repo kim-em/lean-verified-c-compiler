@@ -22,15 +22,16 @@ is.
 * small functions: a dead write before a `ret` does not take the
   returned register's colour (`retDead`, and across a jump, `retDeadJmp`); registers whose lives do not
   overlap share a colour
-  (`disjoint_share`), interfering ones do not (`interfere_differ`); a
-  64-bit copy's two sides share one (`copy_coalesced`), a 32-bit move's
-  do not (`narrow_move_differs`: it is not a copy, since it changes the
-  upper bits); a call's result may share an argument's colour when the
-  argument dies at the call (`call_result_shares`), not when it is live
-  after (`call_arg_live_differs`); a function's parameters, used or not,
-  are distinct (`fparams_distinct`), as are a block's parameters and
-  what is live into the block (`bparams_distinct`); an edge argument and
-  its parameter share a colour (`edge_coalesced`); a division's two
+  (`chain`), interfering ones do not (`both`); a
+  64-bit copy's two sides share one (`copy64`), unless the copy's target
+  is written again while the source is live (`copyRedef`), and a 32-bit
+  or 8-bit move's do not (`move32`, `narrowMove`: it is not a copy,
+  since it changes the upper bits); a call's result may share an
+  argument's colour when the argument dies at the call (`callDies`), not
+  when it is live after (`callLive`); a function's parameters, used or
+  not, are distinct (`twoParams`), as are a block's parameters, used or
+  not, and what is live into the block (`edges`, `edgesUnused`); an edge
+  argument and its parameter share a colour (`edges`); a division's two
   destinations differ even when one is dead (`divBoth`); a dead write in
   a loop body does not take the colour of a register live around the
   back edge (`loop`); the live-in sets of a chain of twenty diamonds are
@@ -204,6 +205,17 @@ def edges : Mx.Func :=
 
 #guard σ edges (r 5) != σ edges (r 1)
 #guard σ edges (r 2) == σ edges (r 5)
+
+/-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
+edge still writes `r5` (`SCtx.edgeMoves` moves every parameter), so the
+dead parameter must not take the colour of `r1`, live through it. -/
+def edgesUnused : Mx.Func :=
+  { name := { name := "eu" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, [r 2]⟩ }),
+      (1, { params := [r 5], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard σ edgesUnused (r 5) != σ edgesUnused (r 1)
 
 /-- The colouring without preferences (`prefOf` replaced by none), for
 the tests below in which the preference changes the choice. -/
