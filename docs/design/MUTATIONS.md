@@ -2395,7 +2395,12 @@ contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
 | `b2-flt-sqrt-op` | C/Builtins | fltBuiltinOp: __builtin_sqrt is fabs | C/SemTestsBuiltins2 `sqrt_step` | not measured |
 | `b2-flt-settle` | C/Expr | Red.fltBuiltin: the operand's accesses stay unsettled | C/SemTestsBuiltins2 `fabs_step` | not measured |
 | `b2-flt-kids` | C/Expr | builtinKids: __builtin_fabs and __builtin_sqrt do not unfold | C/SemTestsBuiltins2 `fltb_kids` | not measured |
-| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs and __builtin_sqrt are not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
+| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs is not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
+| `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
+| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may not make operations before it aborts | C/SemTestsBuiltins2 `chk_content_known` | not measured |
+| `b2-chk-proj-ev` | C/Builtins | chkProjEv: the call of a checking function is kept as it is | C/SemTestsBuiltins2 `chk_proj` | not measured |
+| `b2-chk-proj-log` | C/Builtins | Contract.chk: the unchecked function's contract sees the trace unprojected | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 

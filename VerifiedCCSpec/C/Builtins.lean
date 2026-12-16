@@ -65,6 +65,15 @@ def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
   | .sqrt => some .sqrt
   | _ => none
 
+/-- `sqrt` has a domain error on `a` (C17 7.12.7.5p2, 7.12.1p2): `a` is
+negative and not `-0.0` (`-inf` included); a NaN has none. With
+`math_errhandling & MATH_ERRNO`, as glibc's default, it sets `errno` to
+`EDOM`, an effect on the environment's state that the semantics does not
+model, so such a call is outside it (`Red.fltBuiltin` has no step). -/
+def sqrtDomainError (a : BitVec 64) : Bool :=
+  IEEEFloat.Bits.sign (f := .binary64) a && !IEEEFloat.Bits.isZero (f := .binary64) a &&
+    !IEEEFloat.Bits.isNaN (f := .binary64) a
+
 /-! ### The checking functions (`__*_chk`)
 
 `__builtin___memcpy_chk(d, s, n, os)` and the other checking builtins are
@@ -169,13 +178,34 @@ def ChkSpec.MayFire (k : ChkSpec) (args : List AbiVal) : Prop :=
    | some i => ∃ f, args[i]? = some f ∧ abiNat f ≠ 0
    | none => False)
 
-/-- A response by which a check that fired terminates the program: an
-abnormal termination (`Event.abort`) after nothing but output (the
-diagnostic, whose text and stream are glibc's). It reads and writes no
-memory. -/
+/-- A response by which a check that fired before any work terminates the
+program: an abnormal termination (`Event.abort`) after nothing but output
+(the diagnostic, whose text and stream are glibc's). It reads and writes
+no memory: a check decided by the arguments is made first. -/
 def ChkAbort : Event → Prop
   | .abort ops => ∀ o ∈ ops, ∃ fd v, o = .output fd v
   | _ => False
+
+/-- A response of a check that may fire after work has started (a check
+decided by memory, or by `flag`, such as glibc's on a `%n` met while
+formatting): an abort, after any operations, or operations (`envStep`)
+the call makes before it aborts. The operations are the environment's,
+so they must still be valid (`Mem.EnvOps`), on shared memory only. -/
+def ChkLate : Event → Prop
+  | .abort _ | .envStep _ => True
+  | _ => False
+
+/-- A trace event as the unchecked functions' contracts see it: the call
+of a checking function is the call of its unchecked function, with the
+unchecked function's arguments (`baseArgs`). Every other event is kept. -/
+def chkProjEv : Event → Event
+  | .extCall f args => match chkSpec? f with
+    | some k => .extCall k.base (k.baseArgs args)
+    | none => .extCall f args
+  | ev => ev
+
+/-- A trace as the unchecked functions' contracts see it (`chkProjEv`). -/
+def chkProjLog (log : List Event) : List Event := log.map chkProjEv
 
 /-- **The contract of a checking function**, from the contract `c` of the
 unchecked function and its prototype `ty`:
@@ -186,20 +216,27 @@ unchecked function and its prototype `ty`:
   arguments (`baseArgs`). A check decided by memory is not credited: a
   call whose destination is too small is undefined as the unchecked call
   is, and the abort is one of its behaviours (docs/C-SEMANTICS.md);
-* the environment's responses: when the check fires, only an abort
-  (`ChkAbort`); otherwise a response the unchecked function's contract
-  allows, or an abort where the check may fire (`MayFire`);
+* the environment's responses: when the check fires, only an abort after
+  output alone (`ChkAbort`); otherwise a response the unchecked
+  function's contract allows, or where the check may fire (`MayFire`) a
+  late abort, after work (`ChkLate`);
 * it may diverge only where the unchecked function may, and not when
   the check fires.
 
+The unchecked function's contract sees the trace with every call of a
+checking function as the call of its unchecked function (`chkProjLog`),
+so that a contract that reads the call it answers finds it.
+
 With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
-the contract is the unchecked function's on `baseArgs`. -/
+the contract is the unchecked function's on `baseArgs` and the projected
+trace. -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : FunType) : Contract where
   type := some ty
-  pre log vs m := k.FiresV vs ∨ c.pre log (k.baseArgs vs) m
+  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m
   allowed log args hist ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed log (k.baseArgs args) hist ev ∨ (k.MayFire args ∧ ChkAbort ev))
-  diverge log args hist := ¬ k.Fires args ∧ c.diverge log (k.baseArgs args) hist
+      (¬ k.Fires args → c.allowed (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
+        (k.MayFire args ∧ ChkLate ev))
+  diverge log args hist := ¬ k.Fires args ∧ c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 
 end VerifiedCC.C

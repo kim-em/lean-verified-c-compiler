@@ -27,11 +27,12 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
   effect is stuck);
 * the checking functions: `chk_table`, `chk_baseArgs`,
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
-  unchecked function's), `chk_fires_aborts`, `chk_fits_no_abort`,
+  unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_fits_no_abort`,
   `chk_content_known`, `chk_flag`;
 * `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
   bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
-  `fabs_step`, `sqrt_step`, `fltb_indet_ub`, `fltb_kids`;
+  `fabs_step`, `sqrt_domain`, `sqrt_step` (a domain error is stuck),
+  `fltb_indet_ub`, `fltb_kids`;
 * at the frontend boundary (checked when the file is elaborated):
   `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
   `frontend_expect_constant_p`, `frontend_refused`,
@@ -88,11 +89,19 @@ theorem objsize_only_step (m m' : Mem) (r : RExpr) :
     cases hv; exact ⟨rfl, rfl⟩
   | unfold hk => cases hk
 
-/-- `__builtin_dynamic_object_size` gives the same answers. -/
-theorem objsize_dynamic (m : Mem) :
+/-- `__builtin_dynamic_object_size` gives the same answers, and does not
+evaluate its operand either: it is its only step. -/
+theorem objsize_dynamic (m m' : Mem) (r : RExpr) :
     Red ctxA (.src (osE 1 true)) m (.val (.int 18446744073709551615) []) m ∧
-      Red ctxA (.src (osE 3 true)) m (.val (.int 0) []) m :=
-  ⟨.objectSize (k := .ulong) rfl (by decide), .objectSize (k := .ulong) rfl (by decide)⟩
+      Red ctxA (.src (osE 3 true)) m (.val (.int 0) []) m ∧ kidsOf (osE 0 true).node = none ∧
+      (Red ctxA (.src (osE 3 true)) m r m' → r = .val (.int 0) [] ∧ m' = m) := by
+  refine ⟨.objectSize (k := .ulong) rfl (by decide), .objectSize (k := .ulong) rfl (by decide), rfl, fun h => ?_⟩
+  cases h with
+  | objectSize hk hv =>
+    cases hk
+    rw [show objSizeUnknown ctxA.L.target .ulong 3 = some 0 by decide] at hv
+    cases hv; exact ⟨rfl, rfl⟩
+  | unfold hk => cases hk
 
 /-! ### Overflow predicates -/
 
@@ -166,8 +175,17 @@ theorem chk_table :
       chkSpec? "__snprintf_chk" = some ⟨"snprintf", some (3, .arg 1), some 2⟩ ∧
       chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .content), some 1⟩ ∧
       chkSpec? "__printf_chk" = some ⟨"printf", none, some 0⟩ ∧ chkSpec? "memcpy" = none ∧
-      -- Every checking function the frontend gives a prototype has a spec.
-      CFrontend.Ast.chkBuiltinNames.all (fun n => (chkSpec? n).isSome) = true := by
+      -- Every checking function the frontend gives a prototype, in its
+      -- alphabetical order, with its unchecked function and positions.
+      CFrontend.Ast.chkBuiltinNames.map chkSpec? = [
+        some ⟨"memcpy", some (3, .arg 2), none⟩, some ⟨"memmove", some (3, .arg 2), none⟩,
+        some ⟨"mempcpy", some (3, .arg 2), none⟩, some ⟨"memset", some (3, .arg 2), none⟩,
+        some ⟨"printf", none, some 0⟩, some ⟨"snprintf", some (3, .arg 1), some 2⟩,
+        some ⟨"sprintf", some (2, .content), some 1⟩, some ⟨"stpcpy", some (2, .content), none⟩,
+        some ⟨"stpncpy", some (3, .arg 2), none⟩, some ⟨"strcat", some (2, .content), none⟩,
+        some ⟨"strcpy", some (2, .content), none⟩, some ⟨"strncat", some (3, .content), none⟩,
+        some ⟨"strncpy", some (3, .arg 2), none⟩, some ⟨"vprintf", none, some 0⟩,
+        some ⟨"vsnprintf", some (3, .arg 1), some 2⟩, some ⟨"vsprintf", some (2, .content), some 1⟩] := by
   decide
 
 def memcpyK : ChkSpec := ⟨"memcpy", some (3, .arg 2), none⟩
@@ -194,12 +212,12 @@ function on its own arguments (GCC calls the unchecked function then). -/
 theorem chk_unknown_never_fires (c : Contract) (ty : FunType) (log hist : List Event) (ev : Event) (m : Mem)
     (d s n f : Nat) (hn64 : n < 2 ^ 64) :
     ((c.chk memcpyK ty).allowed log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
-        c.allowed log [a64 d, a64 s, a64 n] hist ev) ∧
+        c.allowed (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist) ev) ∧
       ((c.chk memcpyK ty).pre log [.int d, .int s, .int n, .int sizeUnknown] m ↔
-        c.pre log [.int d, .int s, .int n] m) ∧
-      ((c.chk strcpyK ty).allowed log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed log [a64 d, a64 s] hist ev) ∧
+        c.pre (chkProjLog log) [.int d, .int s, .int n] m) ∧
+      ((c.chk strcpyK ty).allowed log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed (chkProjLog log) [a64 d, a64 s] (chkProjLog hist) ev) ∧
       ((c.chk sprintfK ty).allowed log [a64 d, a32 0, a64 sizeUnknown, a64 f] hist ev ↔
-        c.allowed log [a64 d, a64 f] hist ev) := by
+        c.allowed (chkProjLog log) [a64 d, a64 f] (chkProjLog hist) ev) := by
   have ha (x : Nat) : abiNat (a64 x) = x % 2 ^ 64 := by simp [abiNat, a64]
   have h1 : abiNat (a64 n) ≤ sizeUnknown := by rw [ha]; unfold sizeUnknown; omega
   have h2 : ¬ sizeUnknown < abiNat (a64 n) := by omega
@@ -209,6 +227,16 @@ theorem chk_unknown_never_fires (c : Contract) (ty : FunType) (log hist : List E
   refine ⟨?_, ?_, ?_, ?_⟩ <;>
     simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, ChkSpec.baseArgs, ChkSpec.extra, memcpyK,
       strcpyK, sprintfK, List.zipIdx, h1, h2, h3, h4, h5]
+
+/-- The unchecked function's contract sees the call of a checking function
+as the call of the unchecked function, with its own arguments; other
+events are kept. -/
+theorem chk_proj :
+    chkProjLog [.extCall "__memcpy_chk" [a64 1, a64 2, a64 3, a64 4], .extCall "f" [a64 5],
+        .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5], .extRet none []] =
+      [.extCall "memcpy" [a64 1, a64 2, a64 3], .extCall "f" [a64 5], .extCall "snprintf" [a64 1, a64 2, a64 5],
+        .extRet none []] := by
+  decide
 
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
 call is defined whatever `memcpy` requires, and its only response is
@@ -237,9 +265,13 @@ precondition is `strcpy`'s: an overflowing copy is not credited. -/
 theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
     (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort []) ∧
+      -- A late check may abort after work, or make it first.
+      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort [.write 16 65]) ∧
+      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.envStep [.write 16 65]) ∧
       ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.abort []) ∧
+      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.envStep []) ∧
       ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
-  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkAbort, sizeUnknown]
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkLate, sizeUnknown]
 
 /-- A nonzero `flag` may ask for further checks: `__printf_chk(1, fmt)`
 may abort, `__printf_chk(0, fmt)` behaves as `printf`. -/
@@ -248,7 +280,7 @@ theorem chk_flag (ty : FunType) (log hist : List Event) :
     let k : ChkSpec := ⟨"printf", none, some 0⟩
     (c.chk k ty).allowed log [a32 1, a64 64] hist (.abort []) ∧
       ¬ (c.chk k ty).allowed log [a32 0, a64 64] hist (.abort []) ∧ (c.chk k ty).type = some ty := by
-  simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, abiNat, a32, a64, ChkAbort]
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, abiNat, a32, a64, ChkLate]
 
 /-! ### At the frontend boundary -/
 
@@ -415,9 +447,9 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
     Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false⟩]]) m
         (.val (.f64 zero64) [⟨false, 0, 0, 8, true⟩]) m ∧
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
-  refine ⟨.fltBuiltin rfl (by decide +kernel), fun h => ?_⟩
+  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
   cases h with
-  | fltBuiltin hb hp =>
+  | fltBuiltin hb _ hp =>
     cases hb
     simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
       IEEEFloat.C.UnOp.isExact, ↓reduceIte] at hp
@@ -425,21 +457,37 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
     have : IEEEFloat.C.UnOp.ref .binary64 .fabs negZero64 = zero64 := BitVec.eq_of_toNat_eq (by decide +kernel)
     rw [this]; exact ⟨rfl, rfl⟩
 
-/-- `__builtin_sqrt(4.0)` steps to `2.0`; `__builtin_sqrt(-1.0)` to a
-quiet NaN, either one. -/
+/-- `sqrt` has a domain error exactly on a negative operand other than
+`-0.0`, `-inf` included; a NaN has none (C17 7.12.7.5p2). -/
+theorem sqrt_domain :
+    sqrtDomainError negOne64 = true ∧ sqrtDomainError negInf64 = true ∧ sqrtDomainError negZero64 = false ∧
+      sqrtDomainError negQnan64 = false ∧ sqrtDomainError four64 = false ∧ sqrtDomainError zero64 = false := by
+  decide +kernel
+
+/-- `__builtin_sqrt(4.0)` steps to `2.0`, and to nothing else;
+`__builtin_sqrt(NaN)` to any quiet NaN. `__builtin_sqrt(-1.0)`, a domain
+error that sets `errno`, has no step and is not a redex of the slice: it
+is stuck, outside the semantics, not undefined. -/
 theorem sqrt_step (m : Mem) :
     Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 two64) []) m ∧
-      Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m (.val (.f64 negQnan64) []) m ∧
-      ¬ Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 four64) []) m :=
-  ⟨.fltBuiltin rfl (by decide +kernel), .fltBuiltin rfl (by decide +kernel), fun h => by
+      Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 qnan64) []]) m (.val (.f64 negQnan64) []) m ∧
+      ¬ Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 four64) []) m ∧
+      (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
+      ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) := by
+  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), fun h => ?_, ?_, ?_⟩
+  · cases h with
+    | fltBuiltin hb _ hp => cases hb; exact absurd hp (by decide +kernel)
+  · rintro ⟨r, m', h⟩
     cases h with
-    | fltBuiltin hb hp => cases hb; exact absurd hp (by decide +kernel)⟩
+    | fltBuiltin hb hd _ => exact absurd (hd rfl) (by decide +kernel)
+  · rintro ⟨-, h⟩; simp [NodeInSlice, fltbN, bitWidthOk] at h
 
-/-- An indeterminate operand has no step: the redex is in the slice, so
-this is undefined (C17 6.2.4p6, as for any use of it). -/
+/-- An indeterminate operand of `fabs` has no step: the redex is in the
+slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
 theorem fltb_indet_ub (m : Mem) :
-    RedInSlice T (.op (fltbN .sqrt) dblTy [.val .undef []]) ∧
-      ¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val .undef []]) m r m' := by
+    RedInSlice T (.op (fltbN .fabs) dblTy [.val .undef []]) ∧
+      ¬ ∃ r m', Red ctxA (.op (fltbN .fabs) dblTy [.val .undef []]) m r m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h

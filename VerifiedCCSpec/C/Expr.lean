@@ -413,12 +413,14 @@ format has no rule). -/
   (`X86Float.C.Double.UnPermitted`, `fltBuiltinOp`). `fabs` is exact, the
   sign bit cleared, NaNs included (a signalling one stays signalling);
   `sqrt` is correctly rounded, `sqrt(-0.0)` is `-0.0`, `sqrt(+inf)` is
-  `+inf`, and a negative operand or a quiet NaN gives any quiet NaN (any
-  sign and payload), a signalling NaN anything. Never undefined, except
-  on an indeterminate operand. The operand's accesses are settled when the
-  builtin returns, as for the other builtins (C17 6.5.2.2p10). `errno` is
-  not set (docs/C-SEMANTICS.md: a model choice). -/
-  | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op → X86Float.C.Double.UnPermitted op a r →
+  `+inf`, a quiet NaN gives any quiet NaN (any sign and payload), a
+  signalling NaN anything. A `sqrt` with a domain error (a negative
+  operand, `sqrtDomainError`) sets `errno` (7.12.1p2), which is not
+  modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
+  not in `NodeInSlice`). The operand's accesses are settled when the
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
+  | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
+      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
@@ -597,8 +599,9 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
-  -- builtins2: `__builtin_fabs` and `__builtin_sqrt` (`Red.fltBuiltin`).
-  | .builtin .fabs .., _ | .builtin .sqrt .., _ => True
+  -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
+  -- which has no step on a domain error, outside the semantics (stuck).
+  | .builtin .fabs .., _ => True
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
