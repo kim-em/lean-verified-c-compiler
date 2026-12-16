@@ -3199,8 +3199,10 @@ One mutation per load rule given the check of its read against the
 unsettled writes in its designator's footprint (docs/C-SEMANTICS.md,
 *Unsequenced accesses*; `WriteClash`, C17 6.5p2), each killed by a
 definitions-only test of `VerifiedCC/C/SemTestsLoadClash.lean`. Each was
-run once and is killed in its named test. The compiler's proofs were not
-run against the mutants.
+run once and is killed in its named test. Splitting `VerifiedCCSpec/C/Step.lean`'s
+`VolStep.load` premises re-anchored `m4v-read-stored` (Codex round 1
+on PR #197); it was run again and is killed by `vol_read_only_stored`.
+The compiler's proofs were not run against the mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
