@@ -146,6 +146,14 @@ def copy64 : Mx.Func :=
 
 #guard σ copy64 (r 1) == σ copy64 (r 2)
 
+/-- `r1 := 7; r2 := r1 (64-bit copy); r2 := 8; ret r1`: the copy's
+exception is local to it, so the second write to `r2`, with `r1` live,
+still makes them interfere (merged, the function would return 8). -/
+def copyRedef : Mx.Func :=
+  fn1 [.mov .b64 (r 1) (.imm 7), .mov .b64 (r 2) (.reg (r 1)), .mov .b64 (r 2) (.imm 8)] (r 1)
+
+#guard σ copyRedef (r 1) != σ copyRedef (r 2)
+
 /-- As `copy64` with a 32-bit move, which zero-extends: not a copy. -/
 def move32 : Mx.Func :=
   fn1 [.mov .b64 (r 1) (.imm 1), .mov .b32 (r 2) (.reg (r 1)), .alu .add .b64 (r 3) (r 1) (.reg (r 2))] (r 3)
