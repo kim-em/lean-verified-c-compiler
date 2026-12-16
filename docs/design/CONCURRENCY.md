@@ -407,10 +407,23 @@ anyway; section 5.3 and 7.2 give the argument.
    can still be placed inside an aligned 4-byte word or across an
    8-byte boundary. So the placement check is a separate premise of the
    external call, evaluated on the ABI arguments after the reveal
-   (`Contract.preAbi`, added in C4c), and its failure is the program's
-   undefined behaviour at that call. A test calls the generic load on
-   one 3-byte local in two executions, one placing it in an aligned
-   word (defined) and one across the boundary (`wrong`). A failed precondition is the
+   (`Contract.preAbi`, added in C4c). **The placement is bound, not
+   chosen per execution**: a `wrong` that only some source placements
+   reach would excuse, through `Beh.Improves`, a target execution whose
+   call passes a supported address, and would defeat `ConcSafe`'s
+   safety premise for a program the compiler places well. So the reveal
+   at such a call chooses only placements that satisfy the domain check
+   (a placement constraint, recorded as `Mem.observe` records others),
+   and the check fails only when no admissible placement exists given
+   the constraints already recorded: when the object's address is
+   forced, as for a 3-byte member at offset 7 of a 16-byte-aligned
+   buffer. Its failure is then the program's undefined behaviour in
+   every execution, not a choice. The compiler must place such an
+   object admissibly (an unrevealed 3-byte local passed to `libatomic`
+   gets 4-byte alignment), which the lowering's layout obligation
+   states. Tests: the generic load on one unrevealed 3-byte local is
+   defined in every source execution, and the compiled program places
+   it in an aligned word. A failed precondition is the
    program's undefined behaviour (`wrong`). A test calls the generic
    load on a 3-byte object at offset 7 and checks that the source goes
    `wrong`.
@@ -1515,7 +1528,16 @@ guard. The rest of a thread's TLS area belongs to the library: glibc
 writes `errno` there (when `strtol` overflows, say) before the program
 ever asks for it. That part is private to the environment **acting on
 that thread**, which may write it silently, as `Scribble` allows for
-private bytes; no other thread's environment step may touch it. **On
+private bytes; no other thread's environment step may touch it.
+**Tracked slots are the exception from the start**: the bytes of a slot
+the contracts model, `errno`'s among them, are never `Scribble`-able,
+even before any `tlsShare`; every write to them is a checked `tlsPriv`
+operation of a contract that says so. Otherwise, after an overflowing
+`strtol` records its private write of `ERANGE`, a later foreign call on
+the thread could overwrite the slot silently, and the first
+`__errno_location` would expose a value the source has no write for. A
+test makes an overflowing `strtol`, then a foreign call with no
+`errno` effect, then reads `errno`, and expects `ERANGE`. **On
 the target, the environment's silent writes go through the acting
 thread's buffer**, never directly to `mem`: after a `free`, glibc
 writes its free-list metadata into the chunk on the same thread, and
@@ -1901,9 +1923,12 @@ on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
 a lock with a locked instruction). That is a premise about the pinned
 `libatomic` (5.2). For an object that is not lock-free, the premise holds as long as
-every access to the object goes through `libatomic`, which the
-frontend guarantees for the units; an access by other means is then a
-mixed-size access (1.2.6) or a race. A lock-free object may be reached
+every **atomic** access to the object goes through `libatomic`, which
+the frontend guarantees for the units; an atomic access by other means
+is then a mixed-size access (1.2.6). Non-atomic accesses are not
+constrained beyond 3.2's rules: one ordered after every atomic access
+(a `memcpy` of the representation after joining all users, say) is
+defined, and an unordered one is a race. A lock-free object may be reached
 both inline and through the helper at the same width (1.2.9), and those
 accesses share one modification order and synchronize.
 
@@ -1950,8 +1975,17 @@ gives:
   (all its releases so far) before its accesses and `syncRel` after
   them, **on the paths that take the lock**. The pinned `fwrite`
   returns before locking when `size` or `nmemb` is zero, so that path
-  has no channel operation and orders nothing. **Stream state has
-  generations**, like a mutex's: a stream's state (its `obj` key, its
+  has no channel operation and orders nothing. **`fflush(NULL)` acts on
+  every stream** (7.21.5.2p3: all streams for which the behaviour is
+  defined): its contract is, for each open output or update stream
+  whose last operation was not input, in an order the environment
+  chooses, that stream's steps as for a one-stream call (its `syncAcq`,
+  its accesses to the stream's state and to a `setvbuf` buffer, its
+  `syncRel`, in default mode; none in caller-managed mode), as the
+  pinned glibc takes each stream's lock in turn. A test has two
+  threads with one buffered output stream each and a caller-provided
+  buffer, and a third that calls `fflush(NULL)`; the flush orders after
+  each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
   locking mode, its buffer) is created when it opens (`fopen`,
   `fdopen`, `freopen`, `tmpfile`, and `stdin`, `stdout` and `stderr` at
   startup) and retired by `fclose`; a later stream at the same `FILE *`
@@ -3626,7 +3660,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
@@ -3636,7 +3670,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3653,7 +3687,7 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3694,7 +3728,11 @@ keeps the C17 fence edge rather than falling to `Contract.any`. A
 driver regression suppresses the macro, does message passing with
 `(atomic_thread_fence)(memory_order_release)` and
 `(atomic_thread_fence)(memory_order_acquire)` around relaxed
-accesses, and expects no race. That includes
+accesses, and expects no race; since x86-TSO orders that pattern
+anyway, a target store-buffering test also puts
+`(atomic_thread_fence)(memory_order_relaxed)` between each thread's
+store and load and checks that `r1 == r2 == 0` is forbidden, which an
+inline relaxed fence (nothing) would allow. That includes
 the **lock-free query**, `__atomic_is_lock_free(size, ptr)`, which the
 frontend emits when it cannot fold the question. Its contract makes no
 memory operation and returns the pinned runtime's answer, a function of
@@ -3783,10 +3821,15 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
-**`Tso.PageMapped (Open.image L st (ifaceOf units)) s₀`** (written
-`Tso.PageMapped s₀` below) takes the linked image as well as `s₀`,
-since the same mapped bytes can belong to either layout. It takes the
-image **before rounding**: rounding a page that mixes a writable
+**`Tso.PageMapped L s₀`** (written `Tso.PageMapped s₀` below) takes
+the **linked layout** `L` as well as `s₀`, since the same mapped bytes
+can belong to either layout, and not only `Open.image`: the image omits
+opaque foreign pieces that no unit declares, and `Linked.layoutFrom`
+can encode such a piece as the same blank directive as a gap, so the
+image alone cannot tell padding after `.rodata` from a foreign `.data`
+piece on the same page. `L` keeps every piece's extent and section
+permissions, foreign ones included. The check reads those permissions
+**before rounding**: rounding a page that mixes a writable
 `.data` object with `.rodata` would mark both read-only and erase the
 difference the mixed-page check needs, so the check reads the original
 byte permissions of the image, and the three statements run the TSO
@@ -3814,7 +3857,9 @@ a containing word with a read-only byte (an aligned word never
 crosses a page). Tests: the existing three-byte `.rodata` fixture,
 ending mid-page, satisfies the premise and its page's padding is
 read-only under `Tso.image`; a layout that puts a writable object and
-a `.rodata` byte in one page fails it.
+a `.rodata` byte in one page fails it, and so does one that puts an
+undeclared foreign component's writable `.data` piece in the page
+after a unit's `.rodata`.
 `Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
 only the bytes of each linked piece, so a mapped three-byte object can
 sit in a word whose fourth byte is unmapped, where a partial-word
