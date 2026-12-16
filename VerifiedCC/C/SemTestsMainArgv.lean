@@ -434,6 +434,27 @@ memory): a store into `argv[0]`. -/
 theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0) (.ptr (.blk 2 0)) 3 0 m' :=
   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl rfl⟩
 
+/-- A modified argument string keeps its last-stored value past the end
+of `main`'s parameter objects (5.1.2.2.1p2): after the boot, a store of
+`'z'` into `argv[1][0]` and the release of the parameter blocks `argc`
+and `argv` (the blocks the body's `.endBlock` frees, 6.2.4p2), the string
+is alive and reads back `'z'`, as an `atexit` handler during `exit`
+would see it. -/
+theorem argv_str_survives (E : EnvSpec) :
+    ∃ a m₂ m₃ m₄, CStep (LAV) E (.start m₀ args2) none
+        (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
+      m₂.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m₃ ∧
+      (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0) 2 0 m₄ (.int 0x7a) := by
+  have g1 : Grid (mA.alloc 4 4 (localKind intTy)).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
+    (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+          (by decide) (by decide) (by decide)) rfl⟩
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl),
+    (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide))⟩
+
 /-! ### Undefined reads -/
 
 def argvAct : Act := Act.start 0 avMain avBody

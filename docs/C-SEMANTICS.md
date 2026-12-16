@@ -2609,12 +2609,12 @@ numbers here are C17's (unchanged from C11).
   * an object of its own, exactly as large as its string with the null
     character (a model choice). The null character ends the string, not
     necessarily the array that holds it (7.1.1p1): the standard does not
-    say how large the host's arrays are, or how they are laid out, so no
-    program may rely on more. Here, reading past a string's null
+    say how large the host's arrays are, or how they are laid out. Here, reading past a string's null
     character, or past `argv[argc]`, is out of bounds of the model's
     object, and undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
     `argv_array_oob_ub`), although on Linux the strings are contiguous
-    and `argv[argc + 1]` is `envp[0]` (the least defined reading).
+    and `argv[argc + 1]` is `envp[0]` (the least defined reading, a
+    restriction of the supported domain: *Restrictions*, 13).
 * **The parameters** (`ArgvParams`). The frontend gives `char *argv[]`
   adjusted to `char **` (6.7.6.3p7). "Or equivalent" (footnote 10) is
   read as: any names; a typedef name for `int` or for `char *`;
@@ -2649,9 +2649,13 @@ numbers here are C17's (unchanged from C11).
   body), so the semantics boots such a `main` as `char **argv` and does
   not check the bound: `char *argv[argc - 1]` started with no arguments
   is defined in the semantics, more defined than C. The same holds of
-  every function with a variable length array parameter (*Known
-  imprecisions*). The compiler's intake refuses variable length array
-  parameters (`profile.vla`), so no such program is compiled.
+  the outermost bound of every array parameter (*Known imprecisions*).
+  An inner bound (`int a[1][n]`) stays in the adjusted, variably
+  modified type, and the frontend emits a `vlaBound` entry statement for
+  it, which the source steps do not handle: outside the supported
+  domain. The compiler's intake refuses variable length array parameters
+  and variably modified types (`profile.vla`), so no such program is
+  compiled.
 * **`envp`.** A third parameter `char **envp` (J.5.1, a common
   extension) is refused (`envp_main_not_booted`): it does not fall out of
   the two-parameter form, since the environment strings would need a
@@ -2865,6 +2869,18 @@ justified*):
    images with such gaps; images from the default `ld` layout have one
    read-only data segment, and no gap). TODO: the read-only data as its
    loaded ranges, or the image check refusing gaps (FOLLOWUP-3).
+13. **The exact extent of the program's arguments** (`ArgsMem`; *The
+   program's arguments*). The model's `argv` array has exactly `argc + 1`
+   elements and each argument string exactly its characters and the null
+   character, so an access past `argv[argc]` or past a string's null
+   character is undefined (`argv_str_oob_ub`, `argv_array_oob_ub`). C17
+   does not fix the extent of the host's arrays, so such an access may be
+   defined in some C17 execution, for example a store to `argv[2]` in
+   `int main(int argc, char *argv[static 3])` started with one argument,
+   where the caller's array has three elements. Kept: the least defined
+   reading of an extent that 5.1.2.2.1p2 leaves to the host. The
+   guarantee is for programs that access only `argv[0]` to `argv[argc]`
+   and the strings up to their null characters.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -3002,7 +3018,8 @@ checked for compatibility (*Type compatibility*).
   (kim-em/lean-c-frontend#148), then the semantics to check it.
 
 * **Variable length array parameter bounds** (6.9.1p10, 6.7.6.2p5). The
-  frontend adjusts `T a[e]` with a non-constant `e` to `T *a` and keeps
+  frontend adjusts `T a[e]` with a non-constant outermost bound `e` to
+  `T *a` (an inner bound is not erased: *The program's arguments*) and keeps
   `e` only as an entry statement `(void)e;` when it has side effects, so
   the value is never checked: a bound that is not positive is defined in
   the semantics where C makes it undefined. More defined than C, the
