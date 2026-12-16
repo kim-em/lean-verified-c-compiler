@@ -411,6 +411,8 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
       exact (enter_typed hen this.2 this.1).symm) (enter_same hen), hs.2⟩
   | gotoUB | switchEnterUB | switchUB => trivial
   | nullSwitch => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initIndet | pragmaS => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | switchSkip => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | switchV hsel hen =>
     exact ⟨ActT.congr (hs.1.mono fun _ _ ⟨_, hc, h⟩ => (enter_typed hen (selectCase_tpath hc hsel) h).symm)
@@ -466,6 +468,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | condUB | retMissingUB | initUB | initVolUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initNullptr => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),

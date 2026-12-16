@@ -96,7 +96,7 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
     simp only [e3]
 
 /-- Compatible types have the same scalar size. -/
-theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) :
+theorem scalarSize_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
@@ -105,8 +105,8 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI width. -/
-theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}
-    (h : C.tyCompatIn R t t' = true) : C.abiWidth T t = C.abiWidth T t' := by
+theorem abiWidth_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) : C.abiWidth T t = C.abiWidth T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   all_goals first
@@ -114,8 +114,8 @@ theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI slot. -/
-theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}
-    (h : C.tyCompatIn R t t' = true) : abiSlot T t = abiSlot T t' := by
+theorem abiSlot_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) : abiSlot T t = abiSlot T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   all_goals first
@@ -123,12 +123,12 @@ theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- A type compatible with `void` is `void`. -/
-theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by
+theorem void_of_compatIn {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) : t = .void ↔ t' = .void := by
   cases t <;> cases t' <;> simp_all [C.tyCompatIn]
 
 /-- Compatible parameter lists have the same widths. -/
-theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} :
-    ∀ {ps ps' : List QualType}, C.paramsCompatIn R ps ps' = true →
+theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true →
       (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
@@ -138,7 +138,7 @@ theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Boo
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompatIn] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
-theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {f f' : FunType} (h : C.funCompatIn R f f' = true)
+theorem abiSig_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {f f' : FunType} (h : C.funCompatIn R E f f' = true)
     (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
     abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f

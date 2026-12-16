@@ -126,6 +126,10 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
+  | intPtrAdd _ _ _ hl _ hc hs _ =>
+    exact objPos_store hs (objPos_conv hc (objPos_commitAdd (objPos_load hl hp) _ _))
+  | loadNullptr _ _ hl => exact objPos_load hl hp
+  | assignNullptr _ _ _ _ hs _ => exact objPos_store hs hp
   | _ => exact hp
 
 theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
@@ -191,6 +195,8 @@ theorem objPos_step (hO : ObjsPos ps)
     | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
+  | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
+  | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initVol _ hv =>
     -- No volatile object in the slice (`GoodC`).
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv

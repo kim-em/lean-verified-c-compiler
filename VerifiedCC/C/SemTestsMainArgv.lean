@@ -500,6 +500,7 @@ theorem argv_str_oob_ub :
     | mk hr =>
       cases hr with
       | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+  | loadNullptr _ hty => cases hty
 
 /-- Reading `argv[argc + 1]`, past the array, is undefined (on Linux it is
 the first pointer of `envp`). -/

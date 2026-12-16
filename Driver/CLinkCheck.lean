@@ -19,8 +19,8 @@ names resolve) but not as C (PR 21's fourth review).
 `wfCheck` decides it, field by field, and `wfCheck_sound` proves that it
 is sound (`wfCheck L = true → L.WF`). This file is the driver's, not part
 of the trusted base: what the theorem assumes is `C.Linked.WF` itself.
-Its one check beyond it, `enumOK`, is the gate's: `C.Linked.WF` compares
-enumerated types by table index, so the gate refuses them in the
+Its one check beyond it, `enumOK`, is the gate's: the semantics has no
+enumerated objects, so the gate refuses enumerated types in the
 structures and unions a linked symbol's declarations reach.
 -/
 
@@ -119,10 +119,11 @@ def closure (cs₁ cs₂ : Array Composite) : Nat → List (Nat × Nat) → List
 /-- The relation of a list of pairs. -/
 def relOf (cl : List (Nat × Nat)) (a b : Nat) : Bool := cl.contains (a, b)
 
-/-- A pair of the candidate relation `R` matches (`C.compMatch`). -/
-def pairOK (cs₁ cs₂ : Array Composite) (R : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+/-- A pair of the candidate relation `R` matches (`C.compMatch`, with
+the units' relation `E` of enumerated types). -/
+def pairOK (cs₁ cs₂ : Array Composite) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
   match cs₁[p.1]?, cs₂[p.2]? with
-  | some c, some c' => compMatch R c c'
+  | some c, some c' => compMatch R E c c'
   | _, _ => false
 
 /-- The candidate relation for the check `P`, from the pairs `init` its
@@ -132,7 +133,7 @@ def candidate (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) : List (
 
 /-- `C.Linked.CompatBy`, checked of the candidate. -/
 def compatB (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  (candidate L u₁ u₂ init).all (pairOK (L.comps u₁) (L.comps u₂) (relOf (candidate L u₁ u₂ init))) &&
+  (candidate L u₁ u₂ init).all (pairOK (L.comps u₁) (L.comps u₂) (relOf (candidate L u₁ u₂ init)) (L.enumRel u₁ u₂)) &&
     (u₁ != u₂ || (candidate L u₁ u₂ init).all fun p => p.1 == p.2) &&
     P (relOf (candidate L u₁ u₂ init))
 
@@ -157,7 +158,7 @@ theorem compatB_sound {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)} 
 
 /-- `C.Linked.CompatTy`, decided (soundly). -/
 def compatTyB (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
-  compatB L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · t₁ t₂)
+  compatB L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
 theorem compatTyB_sound {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType} (h : compatTyB L u₁ u₂ t₁ t₂ = true) :
     L.CompatTy u₁ u₂ t₁ t₂ :=
@@ -246,7 +247,7 @@ def symOK (L : Linked) (s : Sym) : Bool :=
     (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
       (!d'.2.type.variadic &&
         compatB L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
-          (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming))))) &&
+          (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
   (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
   (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
@@ -261,10 +262,8 @@ def symOK (L : Linked) (s : Sym) : Bool :=
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
 
-/-- **`C.Linked.WF`, decided.** It does not see what `C.Linked.WF` cannot
-compare (enumerated types, which it compares by table index):
-`wfCheck` is the link check, which also refuses enumerated types reached
-through structures and unions. -/
+/-- **`C.Linked.WF`, decided.** `wfCheck` is the link check, which also
+refuses enumerated types reached through structures and unions. -/
 def wfCore (L : Linked) : Bool :=
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L)
 
@@ -277,7 +276,7 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →
         d'.2.type.variadic = false ∧
-          L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) ∧
+          L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
@@ -331,9 +330,10 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
 enumerated, complex or atomic type (`Slice.linkFree`). The semantics compares enumerated
-types across units by their table indices (`C.tyCompatIn`), so two
-units whose `struct in` holds different enumerated types at one index
-would pass `C.Linked.WF` (C17 6.2.7p1). The intake refuses this of the
+types across units by their tags and constants (`C.enumMatch`, C17
+6.2.7p1), but has no enumerated objects (docs/C-SEMANTICS.md,
+*Restrictions*), so such members are kept out of linked structures and
+unions. The intake refuses this of the
 symbols a unit defines or uses (`Slice.checkLinkReach`); this refuses
 it of the unused declarations of a symbol another unit contributes,
 which `C.Linked.WF` compares too. -/
@@ -387,22 +387,19 @@ def wfCheckWith (core : Bool) (L : Linked) : Bool :=
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
-of C units, and the tests): `C.Linked.WF` (`wfCore`), and what C17
-6.2.7p1 requires that `C.Linked.WF` cannot see: no declaration of a
-linked symbol reaches an enumerated member (`enumUnitsOK`, `enumOK`;
-`C.Linked.WF` compares enumerated types by their table indices, so two
-units whose `struct in` holds different enumerated types at one index
-would pass it).
+of C units, and the tests): `C.Linked.WF` (`wfCore`), and a restriction
+of the slice beyond it (not of C17 6.2.7p1, which only asks the types to
+be compatible, as `C.Linked.WF` checks): no declaration of a linked
+symbol reaches an enumerated member (`enumUnitsOK`, `enumOK`), as the
+semantics has no enumerated objects.
 
-Enumerated types elsewhere in a declaration's type are compared by
-index too, and this does not refuse them (issue #111): a prototype
-returning `enum e { A }` passes against a definition returning
-`enum d { B, C }` at the same index. The intake does: an enumerated type
+Enumerated types elsewhere in a declaration's type are compared by their
+tags and constants (`C.enumMatch`; issue #111: a prototype returning
+`enum e { A }` fails against a definition returning `enum d { B, C }`
+at the same index). The intake refuses them too: an enumerated type
 is not a type of the slice (`Slice.QualType.slice?`), so every unit the
 driver compiles has none in the type of a symbol it defines or uses,
-and a symbol of the link is one some unit defines or uses. A caller
-with elaborated units that have not passed the intake
-(`Slice.check`) must not rely on this check for them.
+and a symbol of the link is one some unit defines or uses.
 
 Not checked (issue #91): that the alignment specifiers of an object's
 declarations agree, as C17 6.7.5p7 asks of `_Alignas`. The elaborated

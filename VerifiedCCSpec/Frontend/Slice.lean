@@ -806,10 +806,10 @@ initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
 back (its label at or before it) while a block around both has an object
 declared without an initialiser, which C makes indeterminate again when
-the jump reaches its declaration again (6.8p3) but the semantics, which
-runs the frontend's `init` with no steps there as no store (`C.Step.initS`),
-would keep (`[slice.goto-back]`; docs/C-SEMANTICS.md, *A declaration
-reached again*; coarse: where the declaration is is not used); or it goes back over the
+the jump reaches its declaration again (6.8p3; the semantics does too,
+`C.Step.initIndet`, but the slice has not been checked against it, so it
+keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
+declaration reached again*; coarse: where the declaration is is not used); or it goes back over the
 initialisation of an aggregate `agg` (a structure, union or array) whose
 block stays (initialised before the `goto`, not before the label, and in
 scope at the label), which would run again on the same object
@@ -825,7 +825,7 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
         s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the slice") ++
     (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
       reject "slice.goto-back" loc
-        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again; the semantics does not), outside the slice"
+        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
      else ok) ++
     (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
       reject "slice.goto-reinit" loc
@@ -1007,10 +1007,11 @@ def isRangeTemp (v : LocalVar) : Bool :=
 def checkLocal (fn : String) (v : LocalVar) : Result :=
   let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
   -- The first store of the range assigns the temporary and the later ones
-  -- read it, but the semantics may perform an initialiser's stores in any
-  -- order (`Step.initStore`), so a read could come before the assignment
-  -- (Codex review of PR 15, round 1). A later slice can sequence the
-  -- assigning store first (docs/C-SEMANTICS.md, *Known imprecisions*).
+  -- read it; the semantics takes the stores that share a temporary in list
+  -- order (`Step.initStore`, `C.isRangeTempVar`, the same test as
+  -- `isRangeTemp`), but the lowering has not been checked against that
+  -- order, so the slice keeps them out (docs/C-SEMANTICS.md, *Small
+  -- constructs*).
   (if isRangeTemp v then
     reject "slice.range" v.loc
       s!"a GNU range designator whose value has side effects (held in '{v.name}' in '{fn}') is outside the slice"
@@ -1263,9 +1264,9 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics compares enumerated
-types across units by table index, not by their definitions, so the
-slice keeps them out of structures and unions, as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics has no enumerated
+objects, docs/C-SEMANTICS.md, *Restrictions*, so the slice keeps them
+out of structures and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -1539,9 +1540,9 @@ member naming an enumerated type, or holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). The semantics compares enumerated types across units by
-their table indices (`C.tyCompatIn`), not by their definitions, so two
-units whose `struct inner` holds different enumerated types at one index
-would otherwise link (C17 6.2.7p1); and it has no complex or atomic
+their tags and constants (`C.tyCompatIn`, `C.enumMatch`, C17 6.2.7p1),
+but has no enumerated objects, so the slice keeps enumerated members out
+of the structures and unions it can link; and it has no complex or atomic
 types, which `memberOk` keeps out of the entries held by value but not
 of those reached through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the

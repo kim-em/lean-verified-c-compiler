@@ -287,6 +287,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
             · rw [intOfBytes_byte] at hz
               have : y.toNat = z.toNat := by exact_mod_cast C.Val.int.inj hz
               omega
+          | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
       | indet h₁ h₂ he hi =>
         exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi))) hok
 

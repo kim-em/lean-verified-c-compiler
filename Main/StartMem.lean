@@ -78,7 +78,7 @@ theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = t
   simp only [instBEqArrayLen.beq] at h
   simpa using h
 
-theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem scalarSize_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
@@ -86,8 +86,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType}
     obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
+  · rw [← hn, ← hn']
 
-theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
   cases t with
   | array e k =>
@@ -111,14 +112,14 @@ theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h 
     | _ => exact scalarSize_compat (T := T) h hn hn'
 
 /-- A type compatible with a scalar has its scalar size as an element. -/
-theorem objSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
+theorem objSize_compat {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R E t t' = true) {n : Nat}
     (hn : scalarSize T t = some n) : C.objSize T cs t' = scalarSize T t' := by
   cases t <;> cases t' <;> simp_all [C.objSize, scalarSize, tyCompatIn]
 
 /-- An incomplete array compatible with a type of a size: that size is a
 multiple of the element's. -/
-theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
-    (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem objSize_incomplete {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
+    (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.objSize T cs t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
@@ -136,7 +137,7 @@ theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array C
 
 /-- An incomplete array compatible with a complete type: the complete
 type's size is a multiple of the element's. -/
-theorem sizeOf_incomplete {T : Target} {R : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem sizeOf_incomplete {T : Target} {R E : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.sizeOf T t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with

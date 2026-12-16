@@ -276,7 +276,7 @@ theorem openInit_requires_WF (s : State × List Event) : ¬ openInit LX s := by
   have := hwf.sameObjType ⟨none, "x"⟩ (by decide) (0, gv "x" .external .declaration) (by rw [hd]; simp)
     (1, gx2) (by rw [hd]; simp)
   obtain ⟨R, -, -, h⟩ := this.2
-  change tyCompatIn R (.int .int) (.int .uint) = true at h
+  change tyCompatIn R _ (.int .int) (.int .uint) = true at h
   simp only [tyCompatIn] at h
   exact absurd h (by decide)
 
@@ -427,6 +427,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     ¬ Conv T intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
   | ptrToPtr hdst hal =>
     cases hdst
     rcases hal with hv | hal
@@ -510,7 +511,7 @@ second may be evaluated first, and its value goes to `a[1]`. -/
 theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
-  .initStore (i := 1) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
+  .initStore (i := 1) rfl rfl (fun h => by simp [hasVolatile, intTy] at h) (fun _ _ => rfl)
 
 /-! ### Returning from `main` -/
 
