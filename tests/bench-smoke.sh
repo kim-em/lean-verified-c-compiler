@@ -467,11 +467,17 @@ if [ -x "$cc" ]; then
   mkdir -p "$rc_/far/deep"; ln -sfn far/deep "$rc_/lnk"
   echo 'int eight(void) { return 8; }' > "$rc_/far/link-only.h"
   printf '#include "link-only.h"\nint main(void) { return eight(); }\n' > "$rc_/tests/hdr2.c"
-  rc=0; CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # A bound that overflows (C17 6.6p4) is a rejection, not a size limit.
+  printf 'int a[2147483647 + 1];\nint main(void) { return 0; }\n' > "$rc_/tests/ovf.c"
+  # An assembler selected through a relative COMPILER_PATH is the one used.
+  mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
+  printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
+  rc=0; COMPILER_PATH="$rel/codegen-real/tools" CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
-    && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), LDEMULATION set, exit 1" \
+    && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
+    && [ -e "$rc_/as.used" ] \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"

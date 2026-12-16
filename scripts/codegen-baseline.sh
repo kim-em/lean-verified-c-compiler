@@ -145,12 +145,13 @@ trap 'cancel 143' TERM
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
 mkdir -p "$work/gen" "$work/tmp"
 export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
-# The search paths of the environment (tools, include files), relative
+# The search paths of the environment (tools, include files, GCC's own
+# tool and library directories), relative
 # entries anchored at where the script was started: each compilation
 # runs in its source's directory. An empty entry is the current
 # directory. Prefixed, not normalised: `link/..` is resolved by the
 # filesystem, through the link, as it would be without the script.
-for v in PATH CPATH C_INCLUDE_PATH; do
+for v in PATH CPATH C_INCLUDE_PATH COMPILER_PATH LIBRARY_PATH; do
   if [ -n "${!v-}" ]; then
     export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
   fi
@@ -251,14 +252,17 @@ with open(err, "w") as e:
         if cancelled:  # interrupted during the launch, before `procs` held the compiler
             killgrp()
             die(cancelled[0])
-        timer = threading.Timer(secs, expire)
-        timer.daemon = True
+        # A watchdog that is stopped and joined before the reap, so it is
+        # never inspecting or signalling the group as the leader is reaped.
+        stop = threading.Event()
+        timer = threading.Thread(target=lambda: stop.wait(secs) or expire(), daemon=True)
         timer.start()
         # Its exit observed but not reaped: the group is killed while the
         # leader's ID still holds it, then the leader is reaped.
         os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
         ns = time.perf_counter_ns() - t
-        timer.cancel()
+        stop.set()
+        timer.join()
     finally:
         killgrp()
     p = procs.pop()
@@ -347,8 +351,10 @@ rows="$work/rows"
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
 # `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
 # frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
-# `decl.array-too-large`, `decl.type-too-large`,
-# `decl.array-size-overflow`, the frontend's and the target's own limits,
+# `decl.array-too-large`, `decl.type-too-large` (not
+# `decl.array-size-overflow`, a bound whose constant expression
+# overflows, C17 6.6p4: the source's error, a rejection), the frontend's
+# and the target's own limits,
 # which C17 5.2.4.1 allows (it asks only for objects of 65 535 bytes): an
 # implementation limit is not the slice
 # refusing the program, so a source hitting one is a failure to look at,
@@ -358,7 +364,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large|array-size-overflow)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or

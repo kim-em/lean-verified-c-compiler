@@ -403,7 +403,9 @@ limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 parser's `[parse.too-deeply-nested]`, the elaborator's
 `[init.too-deep]`, or a size limit (`[unsupported.init-size]`,
 `[unsupported.json-depth]`, `[decl.array-too-large]`,
-`[decl.type-too-large]`, `[decl.array-size-overflow]`): the frontend's
+`[decl.type-too-large]`; not `[decl.array-size-overflow]`, an array
+bound whose constant expression overflows, C17 6.6p4, which is a
+rejection): the frontend's
 or the target's own limit, which C17 5.2.4.1 allows but does not set, not the slice) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
@@ -480,7 +482,7 @@ from `ok` to `rejected`. So a comparison reruns **both** compilers, the
 base's and the PR's, on the same host in the same environment, and
 compares those two runs. This table is the reference for the series'
 host, not a substitute for the base run elsewhere. Relative entries of
-`PATH`, `CPATH` and `C_INCLUDE_PATH` are taken from where the script is
+`PATH`, `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` and `LIBRARY_PATH` are taken from where the script is
 started, although each compilation runs in its source's directory.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
