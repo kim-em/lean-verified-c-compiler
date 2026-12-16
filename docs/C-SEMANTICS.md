@@ -1397,8 +1397,13 @@ calls are (*Builtins*): `Step.exprStep` fills the position of a
 builtin's redex by `PlugRet`, and that of any other redex by `Plug`
 (`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
 __builtin_popcount(15u))` is defined, as GCC gives, and so are its
-forms with the other byte swaps and bit counts, the overflow-checking
-builtins and `__builtin_memcpy`.
+forms with the other byte swaps and bit counts, with the overflow-checking
+builtins (`x += (x = 3, __builtin_add_overflow(a, b, &y))`), and with
+`__builtin_memcpy` with its value discarded (`x += (x = 3,
+(__builtin_memcpy(d, s, n), 1))`), and the forms with `&&`, `||` or
+`?:` in place of the comma when they evaluate the builtin. A builtin the
+operator skips settles nothing: `x += (x = 3) ||
+__builtin_popcount(15u)` stays undefined (`popcount_skipped_or_ub`).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
