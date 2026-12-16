@@ -98,6 +98,19 @@ inductive MisalignedPart (T : Target) (cs : Array Composite) : QualType → Prop
   | member {c q w i mb} : memberOf cs c i = some mb → MisalignedPart T cs mb.type →
       MisalignedPart T cs (.mk (.composite c) q w)
 
+/-- The object type `t` holds, at any depth, a structure with a flexible
+array member (C17 6.7.2.1p18; GNU C also lets such a structure be a
+member or an element). The member's pointer, `((struct S){1}).a`, may be
+formed although no element fits, and only an access is undefined; the
+semantics' array decay needs room for an element, so a compound literal
+of such a type is outside the domain (`Red.litStartAgg`): stuck, not
+undefined at that decay. -/
+inductive FlexPart (cs : Array Composite) : QualType → Prop
+  | here {c q w} {d : Composite} : cs[c]? = some d → d.hasFlexibleArray = true →
+      FlexPart cs (.mk (.composite c) q w)
+  | elem {e n q w} : FlexPart cs e → FlexPart cs (.mk (.array e n) q w)
+  | member {c q w i mb} : memberOf cs c i = some mb → FlexPart cs mb.type → FlexPart cs (.mk (.composite c) q w)
+
 /-- Two of an initialiser's stores have the same value expression, as the
 frontend gives each element of a GNU range designator whose value has
 no side effects (`[0 ... 1] = i`: a store per element, each reading `i`

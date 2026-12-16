@@ -1650,7 +1650,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
   `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
   a structure's members except its unnamed bit-fields (6.7.9p9) and a
-  flexible array member (no elements, 6.7.2.1p18), and a union's first
+  flexible array member (no elements, 6.7.2.1p18; a literal holding one
+  is refused, below), and a union's first
   named member (6.7.9p10). Every scalar it covers is thus
   written in the footprint. A literal of structure or union type, or
   an array of them, first zeroes the bytes that no step initialises
@@ -1722,6 +1723,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
     a bit-field write is outside the slice.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
+  * A literal of a type holding a structure with a flexible array member
+    (`FlexPart`; `lit_flex_stuck`). C17 6.7.2.1p18 lets
+    `((struct S){1}).a` form a pointer to the member although no element
+    fits, but the semantics' array decay needs room for an element, so
+    the literal is stuck rather than undefined at the decay.
   * A literal with two stores of the same value expression, a GNU range
     designator's (`SharedValue`; *Order*, above), or with a store that
     assigns a range designator's temporary (`RangeTemp`;
@@ -1787,9 +1793,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   frontend gives that statement expression no value and rejects a use of
   it (`conv.incompatible`), so such programs never reach these rules.
   Only a use that takes a `void` operand accepts that value: a cast to
-  `void`, an expression statement, the left operand of a comma, or the
-  arms of a conditional when both are `void` (6.5.15p3), which pass it on
-  (`Red.valR`). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
+  `void`, an expression statement, or the left operand of a comma; or a
+  use that passes it on (`Red.valR`): the right operand of a comma,
+  whose value is the comma's (6.5.17p2: `(0, ({ ; }))` is a `void`
+  expression), and the arms of a conditional when both are `void`
+  (6.5.15p3). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
   frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
   `stmt_expr_void_comma` runs that comma for any statements. The VLA
   statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
@@ -1811,7 +1819,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   enclosing statement expression finds it with `Cont.seekIn` and enters
   the path to it, as `goto` does in a function body
   (`Step.gotoInLeave`, `Step.gotoInS`, `Step.gotoInUB`;
-  `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave`). The function
+  `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave`; entering a
+  nested block allocates its objects, `stmt_expr_goto_into_block`). The function
   body's `seek` does not look into expressions, and the frontend gives
   every label a unique name (6.8.1p3), so a label is found by one of
   the two only (`frontend_stmt_expr_label_inside`). A backward `goto`

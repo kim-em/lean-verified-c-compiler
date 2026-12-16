@@ -1220,8 +1220,9 @@ inductive Step : State → Option Event → State → Prop
   /-- A statement expression whose last statement is not an expression
   statement has type `void` (GCC's manual): its value is `.void`, which
   a use that accepts a `void` operand takes (a cast to `void`, the left
-  operand of a comma, an expression statement) or passes on (the arms of
-  a conditional, both `void`, 6.5.15p3: `Red.valR`). -/
+  operand of a comma, an expression statement) or passes on (`Red.valR`:
+  the right operand of a comma, 6.5.17p2, and the arms of a conditional,
+  both `void`, 6.5.15p3). -/
   | stmtExprVoid {bs body e c k a stk m e'} : Plug e (.hole []) (.val .void []) e' →
       Step (.stmt .null (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- `goto l` from inside statement expressions to the label `l` in the

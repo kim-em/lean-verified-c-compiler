@@ -62,6 +62,8 @@ Compound literals:
   member at any depth, a misaligned packed member, stored, zeroed or
   initialised from a wide string, or not initialised at all: outside the
   domain);
+* `lit_flex_stuck` (a structure with a flexible array member: outside
+  the domain);
 * `lit_range_shared_stuck`, `lit_range_temp_stuck` (a GNU range
   designator's stores sharing one value expression, or assigning the
   temporary later ones read: outside the domain);
@@ -86,6 +88,8 @@ Statement expressions:
   `continue` in a loop's condition is the enclosing loop's, GCC),
   `stmt_expr_return_frees` (a `return` ends the objects);
 * `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave` (`Cont.seekIn`),
+  `stmt_expr_goto_into_block` (entering a nested block allocates its
+  object),
   `stmt_expr_goto_back_from_value` (from the value back into the
   statements, whose value is kept),
   `stmt_expr_goto_out` (a jump out ends its objects);
@@ -502,11 +506,13 @@ def pkuComp : Composite :=
       { name := some "i", type := intTy, offset := 0, align := 1 }],
     size := 4, align := 1, complete := true, hasFlexibleArray := false, packed := true }
 
-def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp] }] }
+def LV : Linked :=
+  { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp, famComp] }] }
 def vmTy : QualType := .mk (.composite 0) {} none
 def pkTy : QualType := .mk (.composite 1) {} none
 def pkwTy : QualType := .mk (.composite 2) {} none
 def pkuTy : QualType := .mk (.composite 3) {} none
+def famTy : QualType := .mk (.composite 4) {} none
 
 def XV (ty : QualType) : Ctx :=
   { L := LV, act := { actOf ty with body := { params := #[], locals := #[{ lvOf ty with align := 1 }], body := .null } } }
@@ -570,6 +576,22 @@ theorem lit_range_temp_stuck (v : Ast.Expr) (m : Mem) :
   | unfold hk => cases hk
   | litStart _ _ _ _ _ _ _ _ hr => exact hr ⟨0, _, "__range.1", _, _, _, v, _, _, _, rfl, by simp⟩
   | litStartAgg _ hl hc => cases hl; cases hc
+
+/-- A literal of a structure with a flexible array member,
+`(struct S){1}` with `struct S { int n; int tail[]; }`, has no start
+(`FlexPart`): `((struct S){1}).tail != 0` forms a pointer to the
+member, which C17 6.7.2.1p18 allows although no element fits, while the
+semantics' array decay needs room for one. Stuck, not undefined. -/
+theorem lit_flex_stuck (m : Mem) :
+    ¬ ∃ r' m', Red (XV famTy) (litSrc famTy #[.store #[.member 4 0] seven]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  have e : (XV famTy).act.localVar litName = some { lvOf famTy with align := 1 } := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ hl hc _ => rw [e] at hl; cases hl; cases hc
+  | litStartAgg _ hl _ _ _ _ _ _ _ _ _ _ _ hf =>
+    rw [e] at hl; cases hl
+    exact hf (.here rfl rfl)
 
 /-- The packed literal's block, one byte aligned. -/
 def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
@@ -879,6 +901,16 @@ theorem noConst_s : ¬ ConstPart (XS.L.comps XS.act.unit) sTy := by
     · cases hm; cases hv with | qual h => cases h
     · cases hm
 
+theorem noFlex_s : ¬ FlexPart (XS.L.comps XS.act.unit) sTy := by
+  intro h
+  cases h with
+  | here hd hf => cases hd; cases hf
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv
+    · cases hm
+
 theorem noMis_s : ¬ MisalignedPart XS.L.target (XS.L.comps XS.act.unit) sTy := by
   intro h
   cases h with
@@ -908,7 +940,7 @@ theorem lit_reeval_one_store (e : Ast.Expr)
       (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m' :=
   ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
     (by decide)
-    (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he)⟩
+    (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s⟩
 
 /-- C17 6.5.2.5p15 with its `struct s { int i; }` literal,
 `(struct s){ j++ }` (the value of `j++` given): the first evaluation
@@ -929,11 +961,11 @@ theorem lit_p15_struct (e : Ast.Expr)
       Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false⟩]) m₄ ∧
       (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
   refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
-      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he), _,
+      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, _,
-    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he), _,
+    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, ?_⟩
@@ -1267,6 +1299,22 @@ theorem stmt_expr_goto_inside (E : EnvSpec) (log : List Event) (e : RExpr) (c : 
       (.stmt (.label "L" sx) (.seq [.ite cn (.goto "L") .null] (.stmtExpr [] (some three) seBody e c kOuter))
         actF stk m) :=
   .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb) .nil
+
+/-- `({ { int y; L: s; } goto L; 3; })`: the `goto` to the label in a
+nested block of the statement expression enters that block, where `y`
+can be placed: `y` gets a new block (`m.next`, bound in the activation),
+the block's end is in the continuation, and after it the rest of the
+statement expression's statements and the statement expression itself,
+which still gives the value `3`. -/
+def yBody : List Stmt := [.block #["y"] #[.label "L" sx], .goto "L"]
+
+theorem stmt_expr_goto_into_block (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)
+    (m : Mem) (hc : ∃ pl, (SemTestsJump.mY m).Consistent pl) :
+    Step LS E log (.stmt (.goto "L") (.seq [] (.stmtExpr [] (some three) yBody e c kOuter)) actF stk m) none
+      (.stmt (.label "L" sx) (.seq [] (.endBlock [m.next] (.seq [.goto "L"]
+        (.stmtExpr [] (some three) yBody e c kOuter)))) (actF.bind "y" m.next) stk (SemTestsJump.mY m)) :=
+  .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb)
+    (.block (.cons (lv := SemTestsJump.lvy) rfl rfl hc .nil) (.seq .nil))
 
 /-- `({ L: s; if (c) goto L; ({ if (c) goto L; 1; }); })`, the jump
 made from a statement expression inside the value: the label is in the

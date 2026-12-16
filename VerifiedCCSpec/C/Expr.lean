@@ -658,7 +658,9 @@ format has no rule). -/
   (`MisalignedPart`: a packed structure or union; a later access to the
   member, initialised or not, could not be made), nor one with stores
   that share their value expression or assign a range temporary
-  (`SharedValue`, `RangeTemp`, as `Red.litStart`). -/
+  (`SharedValue`, `RangeTemp`, as `Red.litStart`), nor one holding a
+  structure with a flexible array member (`FlexPart`: the member's
+  pointer, which C allows, could not be formed). -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       (constObj lv.type = true ∨ ¬ ConstPart (X.L.comps X.act.unit) lv.type) →
@@ -666,7 +668,7 @@ format has no rule). -/
       n ≤ blk.size →
       ((∀ j < n, blk.contents j = .undef) ∨ oneStep X.L.target (X.L.comps X.act.unit) lv.type n steps.toList = true) →
       ¬ MisalignedPart X.L.target (X.L.comps X.act.unit) lv.type → ¬ SharedValue steps.toList →
-      ¬ RangeTemp steps.toList →
+      ¬ RangeTemp steps.toList → ¬ FlexPart (X.L.comps X.act.unit) lv.type →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []])
         (m.update b (Mem.setBytes blk 0 ((List.range n).map fun j =>
           if stepsCover X.L.target (X.L.comps X.act.unit) lv.type steps.toList j then blk.contents j else .int 0)))
