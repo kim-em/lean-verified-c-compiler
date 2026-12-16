@@ -2095,16 +2095,77 @@ indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
 "The same scalar object" (`Touch.Same`): the same bytes of the same
-object accessed with the same size, or a byte access (through a
-character type, which 6.5p7 permits, or `_Bool`) to one of the bytes of
-the scalar the other access covers: it reads or modifies the
-representation of that scalar, so `(x = 1) + (*(unsigned char *)&x = 2)`
-is undefined (`char_alias_conflicts`; PR 10's fourth review). Accesses
-that do not overlap, such as distinct elements of an array, or a byte of
-one element and another element, are to different objects
-(`elements_independent`). Overlapping accesses of different sizes wider
-than a byte (an `int` and a `short` inside it) are not in conflict, which
-is more defined than a byte-overlap reading.
+object accessed with the same size (the same region of storage, 3.15),
+or a byte access (through a character type, which 6.5p7 permits, or
+`_Bool`) that may be to the representation of another object
+(`Touch.repr`, below) to one of the bytes of the scalar the other access
+covers: it reads or modifies the representation of that scalar, so
+`(x = 1) + (*(unsigned char *)&x = 2)` is undefined
+(`char_alias_conflicts`; PR 10's fourth review). Accesses that do not
+overlap, such as distinct elements of an array, or a byte of one element
+and another element, are to different objects (`elements_independent`).
+Overlapping accesses of different sizes wider than a byte (an `int` and
+a `short` inside it) are not in conflict, which is more defined than a
+byte-overlap reading.
+
+**Byte accesses through a member** (`Touch.repr`, `lvRepr`; tests in
+`C/SemTestsCharMember.lean`). Each access records whether its lvalue may
+access the representation of another object, from the lvalue's syntax
+(`lvRepr`): a variable designates its own object (6.5.1p2), a member
+access (`.` or `->`) the member (6.5.2.3p3, p4), and an element of an
+array one of these designates (`u.b[1]`, `*u.b`, `*(u.b + 1)`) that
+element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
+(6.5.3.2p3), and `*(k ? p₁ : p₂)` an object `*p₁` or `*p₂` designates
+(6.5.15p5) when neither is flagged; these are not flagged, also through
+the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
+through pointer conversions that change only qualifiers
+between pointers to the same integer type (`*(const char *)&g.c`,
+6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). An index added to
+the address of a non-array member (`*(&g.c + 1)`) is flagged: the
+pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
+it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
+designate `g.c`). Any other lvalue, a dereferenced
+pointer in particular (`*(unsigned char *)&x`, `*q`, `q[1]`), is
+flagged. Only a flagged byte access is checked against
+the overlapping wider accesses. With `union u { unsigned i; unsigned
+char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,
+`((g.i = 2) != 0) + g.b[1]`, `(g.c = 1) + g.i`, `g.c = (g.i = 2)` and
+`g.i = (g.c = 1)` are defined (`member_byte_read_step`,
+`member_byte_index_step`, `member_byte_write_step`, the assignment step
+`assign_member_over_wide_ok`, and for the last the clash check
+`member_byte_no_clash`): a union's members are
+distinct objects that overlap (6.2.5p20, 6.7.2.1p6), and 6.5p2 makes
+undefined only two unsequenced accesses to the same scalar object, one
+a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
+`g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
+(a pointer into `g.i`'s representation; with `q = &g.c` they are
+undefined too, spuriously, *Known imprecisions*), and
+`(g.c = 1) + g.c`, the same byte through the same member, stay undefined
+(`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
+`same_member_byte_ub`). This is a model choice where
+C17 is unclear: footnote 97 describes reading another member as
+reinterpreting part of the stored representation, which one could read
+as an access to the stored value of the other member; the semantics takes
+the more defined reading, which only restricts the compiler, and is how
+GCC compiles these expressions. Members of the same size at the same
+offset (`union { int i; unsigned u; }`, `(g.i = 1) + g.u`) occupy the
+same region of storage, so they are one scalar object here and the
+access is undefined, as before (see *Known imprecisions*). C17
+6.5.16.1p3 makes an assignment undefined whose stored value is read from
+an object that overlaps the destination inexactly or with an
+incompatible type (`g.i = g.c`, `g.i = g.c++`); the semantics does not
+check it, so these are defined here (more defined than C, which only
+restricts the compiler). `g.i = g.c` was already defined before byte
+accesses through a member were told apart; `g.i = g.c++` was undefined,
+because the increment's pending byte write clashed with the store to
+`g.i`, and is now defined. In `g.i = (g.c = 1)` the semantics makes
+the store to `g.c` before that to `g.i` (it reduces the right operand
+first), so the result in the byte they share is always `g.i`'s; C17
+also allows the other order, so the semantics has fewer behaviours
+here, which only restricts the compiler. A flagged lvalue that in fact
+designates a declared byte member (`char *q = &g.c;`, then
+`((g.i = 2) != 0) + *q`) is still checked as a representation access:
+see *Known imprecisions*.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -5544,6 +5605,49 @@ checked for compatibility (*Type compatibility*).
   list order, can be seen through a pointer to that instance (*Compound
   literals and statement expressions*, *Order*). The queued
   initialiser-store-order pull request is the general fix.
+* **A byte member reached through a pointer.** `Touch.repr` is decided
+  by the lvalue's syntax (`lvRepr`; *Byte accesses through a member*),
+  and a pointer value does not record which member it was taken from. So
+  a character-typed (or, in the semantics, `_Bool`) access through a
+  pointer to a declared byte member of a union, or to an element of a
+  byte array member
+  (`unsigned char *q = g.b; ((g.i = 2) != 0) + *q`), conflicts with an
+  unsequenced access to an overlapping wider member, which the semantics
+  makes undefined; C17 (in the reading the semantics takes for `g.b[0]`)
+  defines it. It cannot be told apart from `*(unsigned char *)&g.i`, a
+  representation access. The intake accepts such programs with
+  character-typed members (it refuses `_Bool` members and arrays of
+  `_Bool`, `Slice.memberOk`), so this is a spurious undefined behaviour,
+  in the unsafe direction, in programs that are rare. The fix needs
+  pointer values to carry the declared object they designate, which the
+  memory model does not have.
+* **A member array indexed out of its bounds.** `lvRepr` does not flag
+  an element of a member array, whatever the index, and the semantics
+  checks pointer arithmetic against the whole object, not the member
+  (*Pointer arithmetic within a structure*). So with `struct S { unsigned char a[1];
+  unsigned b; } s;`, `((s.b = 2) != 0) + s.a[4]` reads a byte of `s.b`
+  through `s.a` without a conflict, and is defined here; C17 makes the
+  subscript undefined (6.5.6p8). More defined than C, the safe direction
+  (before byte accesses through a member were told apart, the conflict
+  made it undefined). The fix, queued as its own PR, is for pointer
+  arithmetic to check the bounds of the array it points into.
+* **Assignment from an overlapping object** (C17 6.5.16.1p3). The
+  semantics does not check that a stored value read from an object that
+  overlaps the destination overlaps it exactly with a compatible type, so
+  `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
+  defined here. More defined than C, the safe direction. The check is
+  queued as its own PR.
+* **Union members of the same size at the same offset.** `Touch.Same`
+  treats two accesses to the same bytes with the same size as accesses
+  to one scalar object (*Unsequenced accesses*), whatever lvalues they
+  come from. Two distinct members of a union that coincide
+  (`union { unsigned char a; signed char b; } g;`, `(g.a = 1) + g.b`,
+  or `int` and `unsigned`) are distinct member objects in C17 (6.2.5p20),
+  and 6.5p2 does not clearly make such an expression undefined; the
+  semantics does, which may be a spurious undefined behaviour (the unsafe
+  direction). Telling the members apart would need the touch to record
+  which member it went through. Model choice, kept for now.
+
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any

@@ -49,6 +49,63 @@ open CFrontend CFrontend.Ast
 
 /-! ### Footprints -/
 
+/-- A pointer conversion from `src` to `dst` between pointers to the
+same integer type that changes only its qualifiers: the result points
+to the same object as the operand, with the same type (6.3.2.3p2). Only
+integer pointees are recognised, which covers the byte types, the only
+ones `Touch.repr` matters for; any other conversion is treated as
+possibly changing the type. -/
+def qualOnlyPtrConv (src dst : QualType) : Bool :=
+  match src.ty, dst.ty with
+  | .pointer (.mk (.int a) _ _), .pointer (.mk (.int b) _ _) => decide (a = b)
+  | _, _ => false
+
+mutual
+/-- Whether an access through the lvalue `e` may be an access to the
+representation of an object of another type (`Touch.repr`): it is not
+known, from the syntax, to designate a declared object. A variable
+designates its object (6.5.1p2), a member access (`.`, `->`) that member
+(C17 6.5.2.3p3, p4), and an element of an array one of these designates
+(`u.b[1]`, `*u.b`) that element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), and
+`*&e` what `e` designates (6.5.3.2p3). Such an
+object is a declared object of its own type, distinct from any other
+member of a union it overlaps (6.2.5p20, 6.7.2.1p6). Any other lvalue
+may be such an access: a dereferenced pointer (`*(unsigned char *)&x`,
+6.3.2.3p7, 6.5p7), and the rest, conservatively. -/
+def lvRepr : Ast.Expr → Bool
+  | .mk (.var _) .. | .mk (.member ..) .. => false
+  | .mk (.deref q _) .. => elemRepr q
+  | _ => true
+/-- `lvRepr` of `*q`: false when `q` is the address of an lvalue that
+`lvRepr` does not flag (`*&g.c` designates `g.c`, 6.5.3.2p3), points into
+an array designated by such an lvalue (as for `arrRepr`), or is a conditional
+whose two arms are such pointers (6.5.15p5), or a conversion of such a
+pointer that changes only qualifiers (`*(const char *)&g.c`), or the
+such a pointer plus the constant 0 (`*(&g.c + 0)`, `*((&g.c + 0) + 0)`,
+6.5.6p7, p8). -/
+def elemRepr : Ast.Expr → Bool
+  | .mk (.addrOf a) .. => lvRepr a
+  | .mk (.cond _ t e) .. => elemRepr t || elemRepr e
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x
+  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
+  | .mk (.ptrAdd q _ _ _) .. => arrRepr q
+  | _ => true
+/-- False when the pointer `q` points into an array designated by an
+lvalue that `lvRepr` does not flag: its decay, plus an index, or the
+address of such an element (`&g.b[0] + 1`, `&*q` being `q`, 6.5.3.2p3),
+through conditionals and qualifier-only conversions. An index added to
+the address of a non-array (`&g.c + 1`) is flagged: the result does not
+point into `g.c` (6.5.6p7, p8). -/
+def arrRepr : Ast.Expr → Bool
+  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.ptrAdd q _ _ _) .. => arrRepr q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
+  | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x
+  | _ => true
+end
+
 /-- One access, by an evaluation, to `size` bytes at offset `off` of
 object `blk`: a read (value computation) or a write (side effect).
 `settled`: the access is sequenced before the value computation of the
@@ -63,7 +120,10 @@ or argument's access when the call returns (6.5.2.2p10: the sequence
 point before the actual call; `Footprint.settleCall`), and so it comes
 before the execution of that call's body. A later comma or other
 sequence point keeps the marker. Only the read of a compound assignment
-tells the two kinds of settling apart (`CompoundNoConflict`). -/
+tells the two kinds of settling apart (`CompoundNoConflict`).
+`repr`: the access is through an lvalue that may access the
+representation of another object (`lvRepr`); used only for a byte
+access (`Touch.Same`). -/
 structure Touch where
   write : Bool
   blk : BlockId
@@ -71,6 +131,7 @@ structure Touch where
   size : Nat
   settled : Bool := false
   byCall : Bool
+  repr : Bool
   deriving DecidableEq, Repr
 
 abbrev Footprint := List Touch
@@ -86,14 +147,18 @@ def Footprint.settleCall (fp : Footprint) : Footprint :=
 
 /-- Two accesses are to the same scalar object (C11 6.5p2): the same
 bytes of the same object, accessed with the same size, or one of them a
-byte access (through a character type, 6.5p7, or `_Bool`) to a byte of
-the scalar the other accesses: `(x = 1) + (*(unsigned char *)&x = 2)`
-modifies the representation of `x` twice, unsequenced. Accesses to
-different bytes, and to distinct elements of an array, which do not
-overlap, are to different objects. -/
+byte access (through a character type, 6.5p7, or `_Bool`) that may be to
+the representation of another object (`repr`) to a byte of the scalar
+the other accesses: `(x = 1) + (*(unsigned char *)&x = 2)` modifies the
+representation of `x` twice, unsequenced. A byte access through a
+declared member is to that member, another object than an overlapping
+member of a union (6.2.5p20): `((u.i = 2) != 0) + u.c` is defined.
+Accesses to different bytes, and to distinct elements of an array, which
+do not overlap, are to different objects. -/
 def Touch.Same (x y : Touch) : Prop :=
   x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
-    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
+    (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
+    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside
@@ -514,8 +579,8 @@ format has no rule). -/
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m'
+      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ →
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
@@ -740,8 +805,8 @@ format has no rule). -/
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false⟩])) m'
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. The read of `l` is a value computation of the left operand,
@@ -754,20 +819,20 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, lvRepr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -776,18 +841,18 @@ format has no rule). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false⟩ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₂
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₂
   /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
   same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, lvRepr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -970,12 +1035,12 @@ format has no rule). -/
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x →
       Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄
   /-- `++`/`--` on a floating lvalue (C11 6.5.2.4, 6.5.3.1): `l op= 1`
   (6.5.3.1p2, 6.5.2.4p2), computed in `l`'s own type, so in its format:
   the value plus or minus `1.0` (`fltOne`), by `FltArith`, and stored. A
@@ -991,9 +1056,9 @@ format has no rule). -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
       m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
-      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false⟩ →
+      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₂
+        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₂
   -- String literals (the strings slice).
   /-- A string literal designates its array object (C11 6.4.5p6: an
   array of static storage duration, in the startup memory,
@@ -1022,13 +1087,13 @@ format has no rule). -/
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →
       m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false⟩, ⟨true, b, off, c.size, false, false⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -1045,9 +1110,9 @@ format has no rule). -/
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false⟩])) m'
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -1056,9 +1121,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and

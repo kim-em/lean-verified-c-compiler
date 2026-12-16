@@ -1,0 +1,434 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsStructs
+import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsFltCompound
+
+/-!
+# Byte members of a union and unsequenced accesses (C17 6.5p2)
+
+A byte access is to the same scalar object as an overlapping wider access
+only if its lvalue may access the representation of another object
+(`Touch.repr`, `lvRepr`; docs/C-SEMANTICS.md, *Byte accesses through a
+member*). A member of a union designates that member, an object distinct
+from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
+`union u { unsigned i; unsigned char b[4]; char c; } g;`:
+
+* the frontend's lvalues: `g.c`, `g.b[1]`, `*g.b`, `p->c` and `*&g.c` are member
+  accesses (`lvRepr` false), `*(unsigned char *)&g.i` and `*q` are not
+  (`frontend_member_lvalues`, `frontend_pointer_lvalues`);
+* `((g.i = 2) != 0) + g.c`, `... + g.b[1]` and `(g.c = 1) + g.i` are
+  defined: the sum is computed (`member_byte_read_step`,
+  `member_byte_index_step`, `member_byte_write_step`), and so is
+  `g.i = (g.c = 1)` (`member_byte_no_clash`);
+* `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)` stays undefined
+  (`repr_byte_read_ub`), as does `g.i = (*q = 1)` with `q` pointing to
+  `g` (`repr_byte_clash`), and `(g.c = 1) + g.c`, the same byte through
+  the same member (`same_member_byte_ub`);
+* the load of `g.c` records a member access, that of `*q` one that may
+  be to a representation (`load_member_touch`, `load_deref_touch`), and
+  so does the store to `g.c` (`assign_member_touch`): `g.c = (g.i = 2)`
+  steps, `*q = (g.i = 2)` clashes (`assign_member_over_wide_ok`,
+  `assign_repr_over_wide_ub`), and `(*q)++` reads and writes as
+  representation accesses (`incdec_deref_touch`); `*q += (g.i = 2, 1)`
+  has no step, while the read of `g.c += (g.i = 2, 1)` does not conflict
+  (`compound_repr_over_wide_ub`, `compound_member_over_wide_ok`), also
+  for a volatile byte (`vol_compound_repr_over_wide_ub`); volatile and
+  floating byte accesses through `q` record the flag too
+  (`vol_deref_load_touch`, `vol_deref_store_touch`,
+  `fcompound_deref_touch`).
+-/
+
+namespace VerifiedCC.C.SemTestsCharMember
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+open VerifiedCC.C.SemTests (T intTy ctxA plusNode)
+open VerifiedCC.C.SemTestsFloatFrontend (parse)
+
+/-! ### The frontend's lvalues -/
+
+/-- The accesses of `e`, in evaluation order of each operand: `w` for a
+store, `r` for a read, marked `*` when `lvRepr` flags the lvalue. -/
+partial def accs (e : Ast.Expr) : List String :=
+  let kids := ((kidsOf e.node).getD []).flatMap accs
+  let mark (x : Ast.Expr) := if lvRepr x then "*" else ""
+  match e.node with
+  | .conv .lvalue x _ _ => kids ++ [s!"r{mark x}"]
+  | .assign l _ => kids ++ [s!"w{mark l}"]
+  | _ => kids
+
+def src : String :=
+  "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
+  "void f(union u *p, unsigned char *q, int k) {\n" ++
+  "  ((g.i = 2) != 0) + g.c;\n" ++
+  "  ((g.i = 2) != 0) + g.b[1];\n" ++
+  "  ((g.i = 2) != 0) + *g.b;\n" ++
+  "  ((p->i = 2) != 0) + p->c;\n" ++
+  "  (g.c = 1) + g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *q;\n" ++
+  "  ((g.i = 2) != 0) + q[1];\n" ++
+  "  ((g.i = 2) != 0) + *&g.c;\n" ++
+  "  ((g.i = 2) != 0) + *&*(unsigned char *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(k ? g.b : g.b + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(k ? g.b : q);\n" ++
+  "  ((g.i = 2) != 0) + *(&g.c + 1);\n" ++
+  "  ((g.i = 2) != 0) + *((k ? g.b : g.b) + 1);\n" ++
+  "  ((g.i = 2) != 0) + (g.b + 1)[1];\n" ++
+  "  ((g.i = 2) != 0) + *((k ? g.b : q) + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(&g.b[0] + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(const unsigned char *)&g.b[1];\n" ++
+  "  ((g.i = 2) != 0) + *((const unsigned char *)g.b + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(const char *)&g.b[1];\n" ++
+  "  ((g.i = 2) != 0) + *((const char *)g.b + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(&*(unsigned char *)&g.i + 1);\n" ++
+  "  ((g.i = 2) != 0) + *(&g.c + 0);\n" ++
+  "  ((g.i = 2) != 0) + *((&g.c + 0) + 0);\n" ++
+  "  ((g.i = 2) != 0) + *((&g.c + 1) + 0);\n" ++
+  "}\n"
+
+/-- The accesses of each expression statement of `f`. -/
+def stmtAccs : Except String (List (List String)) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun | .expr e => some (accs e) | _ => none)
+    | _ => .error "no function f with a block body"
+
+def expectStmt (i : Nat) (want : List String) : TacticM Unit :=
+  match stmtAccs with
+  | .ok ss => match ss[i]? with
+    | some got => unless got == want do throwError m!"statement {i}: got {got}, want {want}"
+    | none => throwError m!"no statement {i}"
+  | .error e => throwError m!"{e}"
+
+/-- `g.c`, `g.b[1]`, `*g.b`, `p->c` with `p` read, `*&g.c`, and
+`(g.b + 1)[1]`, and `*(k ? g.b : g.b + 1)` and `*((k ? g.b : g.b) + 1)`
+with `k` read, `*(&g.b[0] + 1)`, `*(const unsigned char *)&g.b[1]` and
+`*((const unsigned char *)g.b + 1)` (qualifiers only), `*(&g.c + 0)` and `*((&g.c + 0) + 0)`: member accesses, not flagged; nor
+are the stores to `g.i`, `p->i` and `g.c`. (`kidsOf` lists only the
+condition of `?:`, so its arms' reads are not shown.) -/
+theorem frontend_member_lvalues : True := by
+  run_tac do
+    expectStmt 0 ["w", "r"]
+    expectStmt 1 ["w", "r"]
+    expectStmt 2 ["w", "r"]
+    expectStmt 3 ["r", "w", "r", "r"]
+    expectStmt 4 ["w", "r"]
+    expectStmt 8 ["w", "r"]
+    expectStmt 10 ["w", "r", "r"]
+    expectStmt 13 ["w", "r", "r"]
+    expectStmt 14 ["w", "r"]
+    expectStmt 16 ["w", "r"]
+    expectStmt 17 ["w", "r"]
+    expectStmt 18 ["w", "r"]
+    expectStmt 22 ["w", "r"]
+    expectStmt 23 ["w", "r"]
+  trivial
+
+/-- `*(unsigned char *)&g.i`, `*q`, `q[1]`, `*&*(unsigned char *)&g.i`,
+`*(k ? g.b : q)`, `*((k ? g.b : q) + 1)`, `*(&g.c + 1)` (past `g.c`,
+6.5.6p8), `*(const char *)&g.b[1]` and `*((const char *)g.b + 1)` (another
+type), `*(&*(unsigned char *)&g.i + 1)` and `*((&g.c + 1) + 0)`: through a
+pointer, flagged (the reads of `q` and `k` are not). -/
+theorem frontend_pointer_lvalues : True := by
+  run_tac do
+    expectStmt 5 ["w", "r*"]
+    expectStmt 6 ["w", "r", "r*"]
+    expectStmt 7 ["w", "r", "r*"]
+    expectStmt 9 ["w", "r*"]
+    expectStmt 11 ["w", "r", "r*"]
+    expectStmt 12 ["w", "r*"]
+    expectStmt 15 ["w", "r", "r*"]
+    expectStmt 19 ["w", "r*"]
+    expectStmt 20 ["w", "r*"]
+    expectStmt 21 ["w", "r*"]
+    expectStmt 24 ["w", "r*"]
+  trivial
+
+/-! ### Unsequenced accesses -/
+
+/-- The store of `g.i` (4 bytes at offset 0) and the read of `g.c` (the
+byte at offset 0, through the member): different objects, the sum is
+computed. -/
+theorem member_byte_read_step (m : Mem) :
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 0, 1, false, false, false⟩]]) m
+      (.val (.int 3) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩]) m := by
+  refine .arith rfl ?_ (by decide)
+  intro i j f g hij hf hg hc
+  match i, j with
+  | 0, 1 | 1, 0 =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+    subst hf hg; revert hc; unfold Conflict Touch.Same; decide
+  | 0, 0 | 1, 1 => exact hij rfl
+  | _ + 2, _ | _, _ + 2 => simp at hf hg
+
+/-- The store of `g.i` and the read of `g.b[1]` (the byte at offset 1). -/
+theorem member_byte_index_step (m : Mem) :
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 1, 1, false, false, false⟩]]) m
+      (.val (.int 3) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 1, 1, false, false, false⟩]) m := by
+  refine .arith rfl ?_ (by decide)
+  intro i j f g hij hf hg hc
+  match i, j with
+  | 0, 1 | 1, 0 =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+    subst hf hg; revert hc; unfold Conflict Touch.Same; decide
+  | 0, 0 | 1, 1 => exact hij rfl
+  | _ + 2, _ | _, _ + 2 => simp at hf hg
+
+/-- `(g.c = 1) + g.i`: the store of the byte member and the read of the
+wider one. -/
+theorem member_byte_write_step (m : Mem) :
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 1, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m
+      (.val (.int 3) [⟨true, 0, 0, 1, false, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]) m := by
+  refine .arith rfl ?_ (by decide)
+  intro i j f g hij hf hg hc
+  match i, j with
+  | 0, 1 | 1, 0 =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+    subst hf hg; revert hc; unfold Conflict Touch.Same; decide
+  | 0, 0 | 1, 1 => exact hij rfl
+  | _ + 2, _ | _, _ + 2 => simp at hf hg
+
+/-- `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`: the byte read
+through a pointer (at offset 1) may be of the representation of `g.i`, so
+it conflicts with the store: no step, and the redex is in the slice, so
+it is undefined. -/
+theorem repr_byte_read_ub (m : Mem) :
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 1, 1, false, false, true⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 1, 1, false, false, true⟩]]) m r' m' := by
+  refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | farith hk => simp [arithFltOf] at hk
+
+/-- `(g.c = 1) + g.c`: the same byte through the same member, written
+and read unsequenced, is undefined. -/
+theorem same_member_byte_ub (m : Mem) :
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 1, false, false, false⟩],
+      .val (.int 2) [⟨false, 0, 0, 1, false, false, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | farith hk => simp [arithFltOf] at hk
+
+/-- `g.i = (g.c = 1)`: the store to `g.i` does not clash with the
+pending store to the byte member; `g.i = (*q = 1)`, with `q` pointing to
+`g`, does (`WriteClash`). -/
+theorem member_byte_no_clash :
+    ¬ WriteClash [⟨true, 0, 0, 1, false, false, false⟩] ⟨true, 0, 0, 4, false, false, false⟩ := by
+  unfold WriteClash Touch.Same; decide
+
+theorem repr_byte_clash :
+    WriteClash [⟨true, 0, 0, 1, false, false, true⟩] ⟨true, 0, 0, 4, false, false, false⟩ := by
+  unfold WriteClash Touch.Same; decide
+
+/-! ### The load records the lvalue's kind -/
+
+open VerifiedCC.C.SemTestsStructs (X ex unionObj union_pun_low_byte charTy uTy)
+
+def gMemberC : Ast.Expr := ex (.member (ex (.var (.global "g")) uTy) 3 1) charTy
+def derefQ : Ast.Expr := ex (.deref (.mk (.var (.local "q")) (.mk (.pointer charTy) {} none) .rvalue default) false) charTy
+
+/-- Reading `g.c` (after `g.i = 0x01020304`) records a read of the byte
+at offset 0 that is a member access. -/
+theorem load_member_touch :
+    Red X (.op (.conv .lvalue gMemberC false false) intTy [.loc (.blk 0 0) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, false⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte
+
+/-- Reading `*q` at the same place records one that may be of a
+representation. -/
+theorem load_deref_touch :
+    Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, true⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte
+
+theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
+  intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
+  match i, j with
+  | 0, _ => cases hf; simp at hx
+  | 1, 0 => cases hg; simp at hy
+  | 1, 1 => exact hij rfl
+  | _ + 2, _ => simp at hf
+  | 1, _ + 2 => simp at hg
+
+/-- Storing `5` to `g.c` records a store that is a member access. -/
+theorem assign_member_touch : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default)) charTy
+    [.loc (.blk 0 0) [], .val (.int 5) []]) unionObj (.val (.int 5) [⟨true, 0, 0, 1, false, false, false⟩]) m' :=
+  ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+/-- `g.c = (g.i = 2)`: the store to the byte member does not clash with
+the pending store to `g.i` in the right operand; the assignment steps. -/
+theorem assign_member_over_wide_ok : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default))
+    charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj
+    (.val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 1, false, false, false⟩]) m' :=
+  ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)⟩
+
+/-- `*q = (g.i = 2)` with `q` pointing to `g`: the byte store may be to
+the representation of `g.i`, unsequenced with the pending store to it,
+so there is no step. -/
+theorem assign_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default))
+      charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
+  intro h
+  cases h with
+  | assign _ hacc _ hs hcl =>
+    have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hs with
+    | mk hr _ _ _ =>
+      cases hr with
+      | blk => exact hcl (by unfold WriteClash Touch.Same; decide)
+  | assignNullptr _ hn => cases hn
+
+def kInt : ArithKind := .signed 32
+
+/-- `(*q)++`, `q` pointing to `g`: `Red.incDec` reads and writes the byte
+as accesses that may be to a representation, and so its footprint
+conflicts with a read of `g.i` unsequenced with it (`(*q)++ + g.i` is
+undefined, C17 6.5p2). -/
+theorem incdec_deref_touch : ∃ m', Red X (.op (.incDec false true derefQ kInt intTy false) charTy [.loc (.blk 0 0) []])
+    unionObj (.val (.int 4) [⟨false, 0, 0, 1, false, false, true⟩, ⟨true, 0, 0, 1, false, false, true⟩]) m' ∧
+    Conflict [⟨false, 0, 0, 1, false, false, true⟩, ⟨true, 0, 0, 1, false, false, true⟩]
+      [⟨false, 0, 0, 4, false, false, false⟩] :=
+  ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl union_pun_low_byte
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by simp [WriteClash]), by unfold Conflict Touch.Same; decide⟩
+
+/-- `*q += (g.i = 2, 1)`, `q` pointing to `g`: the implicit read of the
+byte may be of the representation of `g.i`, and is unsequenced with the
+write to it in the right operand (the comma orders it only within that
+operand, 6.5.16.2p3), so there is no step (`CompoundNoConflict`). -/
+theorem compound_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.compoundAssign .add kInt derefQ (.mk (.intConst 1) intTy .rvalue default) intTy .intPromotion
+      .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]]) unionObj r' m' := by
+  intro h
+  cases h with
+  | compound _ hacc hnc hl =>
+    have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hl with
+    | mk hr =>
+      cases hr with
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+  | fcompound _ _ _ _ _ hk => simp [kInt, arithFltOf] at hk
+
+/-- `g.c += (g.i = 2, 1)`: the implicit read through the member does not
+conflict with the write to `g.i`. -/
+theorem compound_member_over_wide_ok :
+    CompoundNoConflict [] ⟨false, 0, 0, 1, false, false, false⟩ [⟨true, 0, 0, 4, true, false, false⟩] :=
+  ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
+
+def vcharTy : QualType := .mk (.int .char) { volatile := true } none
+def derefQv : Ast.Expr :=
+  ex (.deref (.mk (.var (.local "q")) (.mk (.pointer vcharTy) {} none) .rvalue default) false) vcharTy
+
+/-- `*q += (g.i = 2, 1)` with `q` a `volatile char *` pointing to `g`:
+the volatile read-modify-write's implicit read of the byte conflicts
+with the write to `g.i` as for `compound_repr_over_wide_ub`, so
+`VolRMW.compound` has no step. -/
+theorem vol_compound_repr_over_wide_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
+    ¬ VolRMW X.L.target (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
+      .intPromotion .assign false) vcharTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]])
+      unionObj evs r' m' := by
+  intro h
+  cases h with
+  | compound _ hacc hnc hl =>
+    have : accessOf X.L.target derefQv.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hl with
+    | mk hr =>
+      cases hr with
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
+
+/-! ### Kernel-checked classification -/
+
+def cCharTy : QualType := .mk (.int .char) { const := true } none
+def ucCharTy : QualType := .mk (.int .uchar) { const := true } none
+def rv (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .rvalue default
+def ptrTo (t : QualType) : QualType := .mk (.pointer t) {} none
+/-- `*(T *)&g.c`, the conversion from `char *` to `T *`. -/
+def castMember (t : QualType) : Ast.Expr :=
+  ex (.deref (rv (.conv .pointerToPointer (rv (.addrOf gMemberC) (ptrTo charTy)) true false) (ptrTo t)) false) t
+
+/-- The classification reduces in the kernel: `*(const char *)&g.c`
+changes only qualifiers, a member access; `*(const unsigned char *)&g.c`
+changes the type, flagged. -/
+theorem qualconv_kernel : lvRepr (castMember cCharTy) = false ∧ lvRepr (castMember ucCharTy) = true := by
+  decide
+
+/-! ### Footprints of successful byte compound assignments -/
+
+/-- `g.c += 1` steps and records its read and write of the byte as
+member accesses; `*q += 1` as accesses that may be to a representation. -/
+theorem compound_member_touch : ∃ m', Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy) intTy
+    .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) []]) unionObj
+    (.val (.int 5) [⟨false, 0, 0, 1, false, false, false⟩, ⟨true, 0, 0, 1, false, false, false⟩]) m' :=
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
+    rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ union_pun_low_byte
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+theorem compound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add kInt derefQ (rv (.intConst 1) intTy) intTy
+    .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) []]) unionObj
+    (.val (.int 5) [⟨false, 0, 0, 1, false, false, true⟩, ⟨true, 0, 0, 1, false, false, true⟩]) m' :=
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
+    rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ union_pun_low_byte
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+/-! ### Footprints of volatile and floating byte accesses through a pointer -/
+
+/-- A volatile `char` read through `q` at offset 4 of the volatile
+tests' object (holding 7). -/
+def vqLoad : RExpr := .op (.conv .lvalue derefQv false false) intTy [.loc (.blk 0 4) []]
+def vqStore : RExpr := .op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy [.loc (.blk 0 4) [], .val (.int 5) []]
+
+/-- The volatile read `*q` records a read that may be of a
+representation. -/
+theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+    (.val (.int 7) [⟨false, 0, 4, 1, false, false, true⟩]) m' :=
+  ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
+
+/-- The volatile store `*q = 5` records a store that may be to a
+representation. -/
+theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+    (.val (.int 5) [⟨true, 0, 4, 1, false, false, true⟩]) m' :=
+  ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])
+    (.known rfl rfl rfl) (.int rfl)⟩
+
+def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
+def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5
+
+/-- `*q += 1.5` with `*q` the byte holding 4: computed in `double`
+(5.5) and truncated back to 5; the read and write are recorded as
+accesses that may be to a representation (`Red.fcompound`). -/
+theorem fcompound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add .double derefQ (SemTestsFltCompound.rvy SemTestsFltCompound.dQT)
+    SemTestsFltCompound.dQT .usualArith .assign false) charTy [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) []])
+    unionObj (.val (.int 5) [⟨false, 0, 0, 1, false, false, true⟩, ⟨true, 0, 0, 1, false, false, true⟩]) m' :=
+  ⟨_, .fcompound (c := .int 1 true) (al := 1) (a := .f64 fourD) (z := .f64 fiveHalfD) rfl rfl
+    ⟨noConflict_nil_left _, by simp [Conflict]⟩ union_pun_low_byte
+    (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
+    (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+end VerifiedCC.C.SemTestsCharMember
