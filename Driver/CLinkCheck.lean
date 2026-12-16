@@ -430,7 +430,7 @@ def enumProblem (L : Linked) : String :=
 declarations do not agree (`symOK`). -/
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
-    some "a unit was not elaborated for x86_64-linux"
+    some s!"a unit was not elaborated for {L.target.name}"
   else match L.syms.find? (!symOK L ·) with
     | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none => some "C.Linked.WF fails"

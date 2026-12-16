@@ -3505,3 +3505,15 @@ that `enum_units_once` counts the walks of the guard itself.
 |---|---|---|---|---|
 | `i111-problem-core-twice` | Driver/CLinkCheck | problem: symOK searched again when only the guard fails | tests/lean/DriverTests `problem_core_once` | not measured |
 | `i111-walks-bypass` | Driver/CLinkCheck | enumUnitsOK: walks without enumUnitsOKBy | tests/lean/DriverTests `enumUnitsOK_eq` | not measured |
+
+**Issue #121 (Codex round 1 on PR #120).** `coreProblem` names the
+link's target (`L.target.name`), and `enum_second_unit` puts the
+offending unit second, so that a guard walking the first unit only
+passes it. The C17 alignment gap is pinned with units in the slice
+(`link_align_c17_gap`), and `link_enum_signature_gap` matches the
+refusals' messages, not only their id.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i121-core-target-fixed` | Driver/CLinkCheck | coreProblem: a fixed target name | tests/lean/DriverTests `core_problem_target` | not measured |
+| `i121-walk-first-unit` | Driver/CLinkCheck | enumWalks: the first unit only | tests/lean/DriverTests `enum_second_unit` | not measured |
