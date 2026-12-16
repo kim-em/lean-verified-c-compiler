@@ -1361,7 +1361,13 @@ say) is reached through the section, not a symbol. So a definition with
 any symbol attribute is kept, and the slice then checks it (it refuses
 the attribute, `checkAttrs`) rather than leaving it out of the object
 silently (issue #132's follow-up, Codex's first and second reviews of
-PR #135). The frontend refuses `constructor` and `destructor` itself. -/
+PR #135). The frontend refuses `constructor` and `destructor` itself,
+and drops the attributes it does not keep (`retain`, `noinline`, `cold`,
+...): none of them makes an unreferenced definition reachable (GCC at
+`-O2` leaves such a `static inline` helper out too; `retain` only shields
+a section from the linker's garbage collection, and with no `section`
+the definition is reached through no name), so leaving it out is not
+observable. -/
 def funPrunable (sys : String → Bool) (f : FunctionDecl) : Bool :=
   f.body.isSome && f.linkage != .external && sys f.loc.file && f.attrs == {}
 
@@ -1384,7 +1390,8 @@ termination_by cs.length
 decreasing_by exact this
 
 /-- `p` without the definitions from system headers with internal (or no)
-linkage, not `used`, that no definition it keeps refers to, directly or
+linkage and no symbol attribute (empty `SymbolAttrs`: `funPrunable`,
+`globalPrunable`), that no definition it keeps refers to, directly or
 through other such definitions. -/
 def prune (sys : String → Bool) (p : Program) : Program :=
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++

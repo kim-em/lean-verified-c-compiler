@@ -1982,25 +1982,31 @@ def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
   finally
     IO.FS.removeDirAll d
 
-/-- The intake's refusal ids for a unit that includes a header marked as
-a system header with the text `hdr` and whose `main` returns 0. -/
-def headerIntakeIds (hdr : String) : IO (List String) := do
+/-- The intake's result for a unit that includes a header marked as a
+system header with the text `hdr` and whose `main` returns 0: `ok` and the
+names of the objects of the unit returned, or `refused` and the refusal
+ids among `slice.attribute` and `slice.type`. -/
+def headerIntake (hdr : String) : IO String := do
   let d ← scratchDir "hdri"
   try
     IO.FS.writeFile (d ++ "/h.h") s!"#pragma GCC system_header\n{hdr}\n"
     IO.FS.writeFile (d ++ "/m.c") "#include \"h.h\"\nint main(void) { return 0; }\n"
     match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
-    | .ok _ => return []
-    | .error e => return ["slice.attribute", "slice.type"].filter fun i => e.contains s!"[{i}]"
+    | .ok q => return s!"ok {q.globals.toList.map (·.name)}"
+    | .error e => return s!"refused {["slice.attribute", "slice.type"].filter fun i => e.contains s!"[{i}]"}"
   finally
     IO.FS.removeDirAll d
 
 /-- An unused static object of a system header, from C source (Codex's
 second review of PR #135): with `__attribute__((used))` it is kept by
-`Slice.prune` and refused for its attribute; without, it is pruned. -/
+`Slice.prune` and refused for its attribute; without, the unit is
+accepted and the object is not in the unit returned (Codex's third
+review). -/
 theorem vol_header_used_object : True := by
-  run_tac do expectEq (← headerIntakeIds "static int vo __attribute__((used));") ["slice.attribute"]
-  run_tac do expectEq (← headerIntakeIds "static int vo;") []
+  run_tac do expectEq (← headerIntake "static int vo __attribute__((used));") "refused [slice.attribute]"
+  run_tac do expectEq (← headerIntake "static int vo;") "ok []"
+  -- The control: referenced, the same object is kept.
+  run_tac do expectEq (← headerIntake "static int vo;\nint vget(void) { return vo; }") "ok [vo]"
   trivial
 
 /-- Issue #132 (Codex's first review of PR #131): the designator check

@@ -7040,8 +7040,9 @@ MUTATIONS += [
          test=(VOL_TESTS, "vol_mixed_first")),
 ]
 
-# --- Issue #132: the volatile-designator check is made of the pruned unit
-# and only directly inside a braced list (docs/design/MUTATIONS.md,
+# --- Issue #132: the volatile-designator check is made of the pruned unit,
+# which keeps the definitions with symbol attributes; the scan for a
+# designator is a conservative token scan (docs/design/MUTATIONS.md,
 # *Issue 132*).
 MUTATIONS += [
     dict(id="i132-voldesig-unpruned",

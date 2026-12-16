@@ -25,9 +25,12 @@ object or compound literal) whose type has a volatile part
 (`Slice.QualType.volatileHeld`: a volatile-qualified type, or an array
 of one), designators in order included: a restriction, not a semantic
 rule (docs/C-SEMANTICS.md, *Restrictions of the supported domain*). A
-designator is a `[` or `.` that starts an element of a braced list (after
-its `{` or a `,`); an expression starts with neither, so nothing else is
-taken for one. GNU's
+designator is taken to be a `[` or `.` after a `{` or a `,`: a
+conservative token scan, not exact designator recognition. No C17
+expression starts so, but the scan keeps no bracket depth, so such a
+token anywhere in the initialiser is taken for one (a C23 `[[deprecated]]`
+after the `{` of a structure declared in a `sizeof` there, say), and the
+object is refused. GNU's
 obsolete `name:` designator is not looked for: the pinned frontend does not
 accept it (`frontend_gnu_colon_designator`, DriverTests), and an
 identifier followed by `:` after a `,` can be the end of a conditional's
