@@ -71,6 +71,7 @@ partial def accs (e : Ast.Expr) : List String :=
 
 def src : String :=
   "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
+  "struct s { union u m; };\n" ++
   "void f(union u *p, unsigned char *q, int k) {\n" ++
   "  ((g.i = 2) != 0) + g.c;\n" ++
   "  ((g.i = 2) != 0) + g.b[1];\n" ++
@@ -100,6 +101,13 @@ def src : String :=
   "  ((g.i = 2) != 0) + *((void)0, &g.c);\n" ++
   "  ((g.i = 2) != 0) + *((void)0, (unsigned char *)&g.i);\n" ++
   "  ((g.i = 2) != 0) + *(((void)0, g.b) + 1);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&g.i)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&g.i)->b[1];\n" ++
+  "  ((g.i = 2) != 0) + (*(union u *)&g.i).c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&g.i + 0)->c;\n" ++
+  "  ((g.i = 2) != 0) + (k ? (union u *)&g.i : p)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((void)0, (union u *)&g.i)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((struct s *)&g)->m.c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -150,7 +158,12 @@ theorem frontend_member_lvalues : True := by
 6.5.6p8), `*(const char *)&g.b[1]` and `*((const char *)g.b + 1)` (another
 type), `*(&*(unsigned char *)&g.i + 1)`, `*((&g.c + 1) + 0)` and
 `*((void)0, (unsigned char *)&g.i)`: through a
-pointer, flagged (the reads of `q` and `k` are not). -/
+pointer, flagged (the reads of `q` and `k` are not); and so are a member
+of a union reached through a pointer converted from another type,
+`((union u *)&g.i)->c`, `->b[1]`, `(*(union u *)&g.i).c`, through `+ 0`,
+a conditional and a comma, and a member of a member of a converted
+pointer, `((struct s *)&g)->m.c` (`memberBaseCast`: there need be no
+such object there, 6.5p7). -/
 theorem frontend_pointer_lvalues : True := by
   run_tac do
     expectStmt 5 ["w", "r*"]
@@ -165,6 +178,13 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 21 ["w", "r*"]
     expectStmt 24 ["w", "r*"]
     expectStmt 26 ["w", "r*"]
+    expectStmt 28 ["w", "r*"]
+    expectStmt 29 ["w", "r*"]
+    expectStmt 30 ["w", "r*"]
+    expectStmt 31 ["w", "r*"]
+    expectStmt 32 ["w", "r", "r*"]
+    expectStmt 33 ["w", "r*"]
+    expectStmt 34 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -537,6 +557,36 @@ theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash]) (.int rfl),
     by unfold Conflict Touch.Same; decide⟩
 
+/-- A volatile byte member, `gv.c` of `volatile union u gv`. -/
+def gMemberV : Ast.Expr := ex (.member (ex (.var (.global "gv")) uTy) 3 1) vcharTy
+
+/-- A volatile `char` member read or stored with a pending store to a
+wider member at the same place: a distinct member, so no clash, and the
+access takes its step (`VolStep`'s `WriteClash`; through `q`,
+`vol_deref_clash_ub`). -/
+theorem vol_member_pending_wide_ok :
+    (∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue gMemberV false false) intTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+      (.val (.int 7) [⟨true, 0, 4, 4, false, false, false⟩, ⟨false, 0, 4, 1, false, false, false⟩]) m') ∧
+    (∃ ev m', VolStep SemTestsVolatile.L (.op (.assign gMemberV (rv (.intConst 5) vcharTy)) vcharTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩], .val (.int 5) []])
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev
+      (.val (.int 5) [⟨true, 0, 4, 4, false, false, false⟩, ⟨true, 0, 4, 1, false, false, false⟩]) m') :=
+  ⟨⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+        (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+      (by unfold WriteClash Touch.Same; decide) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩,
+   ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+      (by intro i j f g hij hf hg hc
+          match i, j with
+          | 0, 1 | 1, 0 =>
+            simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+            subst hf hg; obtain ⟨x, hx, y, hy, -⟩ := hc; simp at hx hy
+          | 0, 0 | 1, 1 => exact absurd rfl hij
+          | _ + 2, _ | _, _ + 2 => simp at hf hg)
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+      (by unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩⟩
+
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5
 
@@ -702,7 +752,7 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
         (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl))
       (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (by simpa [asmFootprints, asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, RExpr.touched, Chunk.size,
-      gMemberC, ex, lvRepr] using nc)
+      gMemberC, ex, lvRepr, memberBaseCast] using nc)
     (SemTestsAsm.disj_single _) (SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.addInfo, SemTestsAsm.mkInfo]))
     trivial, by simp⟩
 

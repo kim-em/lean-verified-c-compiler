@@ -2119,7 +2119,12 @@ byte-overlap reading.
 `C/SemTestsCharMember.lean`). Each access records whether its lvalue may
 access the representation of another object, from the lvalue's syntax
 (`lvRepr`): a variable designates its own object (6.5.1p2), a member
-access (`.` or `->`) the member (6.5.2.3p3, p4), and an element of an
+access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
+or union is reached through a pointer converted from another type
+(`((union u *)&x)->c`, through conditionals, comma expressions, pointer
+arithmetic and enclosing members: `memberBaseCast`, `ptrCast`; no such
+object need be there, so the access is to `x`'s representation, 6.5p7),
+and an element of an
 array one of these designates (`u.b[1]`, `*u.b`, `*(u.b + 1)`) that
 element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
 (6.5.3.2p3), and `*(k ? p₁ : p₂)` an object `*p₁` or `*p₂` designates
@@ -5658,6 +5663,8 @@ checked for compatibility (*Type compatibility*).
     C17 also allows 1, the read of `g.c` before the store to `g.i`
     (6.5.16p3, 6.5.16.2p3), because `Red.compound` loads once the right
     operand is a value;
+  * a simple assignment's store before its value is used, as for a
+    postfix update (`Red.assign`; 6.5.16p3);
   * a postfix update's store before the enclosing read. In `g.b[g.i++]`
     with `g.i` zero, the read of `g.b[0]` sees 1 (the increment's
     store). C17 also allows 0, the read before the store (6.5.2.4p2),
@@ -5678,6 +5685,10 @@ checked for compatibility (*Type compatibility*).
     the expression is defined (`order_postfix_member_defined`). Reading
     before the store gives 0, an increment of `a[0]` unsequenced with
     the read of `a[0]`, and so C17 makes the expression undefined;
+  * `a[g.b[(g.i = 1) - 1]]++ + a[0]`, likewise: `Red.assign` stores 1
+    before its value is used, so `g.b[0]` reads 1, where C17 also allows
+    the store after the read of `g.b[0]` (6.5.16p3), which reads 0 (the
+    load step is that of `order_postfix_member_defined`);
   * `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`:
     here `g.c` becomes 3, the increment is of `a[3]`, and the expression
     is defined (`order_compound_member_defined`). Reading `g.c` before
@@ -5690,9 +5701,10 @@ checked for compatibility (*Type compatibility*).
   Before byte accesses through a member were told apart, the read
   conflicted with the store and both were undefined, but so were the
   C17-defined `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. Making the
-  implicit read and the postfix commit nondeterministic restores the
-  undefined behaviour of both examples (their tests are to flip); that
-  change is queued as its own design task.
+  implicit read, the postfix commit and the assignment's store
+  nondeterministic restores the undefined behaviour of these examples
+  (their tests are to flip); that change is queued as its own design
+  task.
 * **The classification is syntactic and conservative.** `lvRepr` flags
   every pointer form it does not recognise, so some that designate a
   declared byte member are checked as representation accesses: a

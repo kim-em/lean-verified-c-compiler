@@ -60,12 +60,33 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
   | .pointer (.mk (.int a) _ _), .pointer (.mk (.int b) _ _) => decide (a = b)
   | _, _ => false
 
+/-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
+another type (`(union U *)&x`): a pointer-to-pointer conversion that
+changes more than qualifiers (`qualOnlyPtrConv`), through conditionals,
+comma expressions and pointer arithmetic. -/
+def ptrCast : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
+  | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
+  | .mk (.comma _ r) .. => ptrCast r
+  | .mk (.ptrAdd q _ _ _) .. => ptrCast q
+  | _ => false
+
+/-- Whether the structure or union a member access goes through is
+reached through such a conversion (`((union U *)&x)->c`): the object
+there need not have that member, so the access is one to whatever object
+the bytes belong to, `x`'s representation (6.5p7). -/
+def memberBaseCast : Ast.Expr → Bool
+  | .mk (.member e ..) .. => memberBaseCast e
+  | .mk (.deref q _) .. => ptrCast q
+  | _ => false
+
 mutual
 /-- Whether an access through the lvalue `e` may be an access to the
 representation of an object of another type (`Touch.repr`): it is not
 known, from the syntax, to designate a declared object. A variable
 designates its object (6.5.1p2), a member access (`.`, `->`) that member
-(C17 6.5.2.3p3, p4), and an element of an array one of these designates
+(C17 6.5.2.3p3, p4), unless its structure or union is reached through a
+pointer converted from another type (`memberBaseCast`), and an element of an array one of these designates
 (`u.b[1]`, `*u.b`) that element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), and
 `*&e` what `e` designates (6.5.3.2p3). Such an
 object is a declared object of its own type, distinct from any other
@@ -73,7 +94,8 @@ member of a union it overlaps (6.2.5p20, 6.7.2.1p6). Any other lvalue
 may be such an access: a dereferenced pointer (`*(unsigned char *)&x`,
 6.3.2.3p7, 6.5p7), and the rest, conservatively. -/
 def lvRepr : Ast.Expr → Bool
-  | .mk (.var _) .. | .mk (.member ..) .. => false
+  | .mk (.var _) .. => false
+  | .mk (.member e ..) .. => memberBaseCast e
   | .mk (.deref q _) .. => elemRepr q
   | _ => true
 /-- `lvRepr` of `*q`: false when `q` is the address of an lvalue that
