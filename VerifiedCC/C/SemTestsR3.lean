@@ -113,7 +113,7 @@ theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
 /-- The settled write of `i` that `i++` made in a comma's first operand. -/
-def wI : Touch := ⟨true, 0, 0, 4, true⟩
+def wI : Touch := ⟨true, 0, 0, 4, true, false⟩
 
 def callE : Ast.Expr := ex callNode
 

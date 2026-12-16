@@ -145,4 +145,30 @@ theorem frontend_static_negzero : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-- `int g(x) float x; { return 0; }`, the K&R definition of
+`SemTestsVolatile.knrDecl`: type `int ()` (no prototype, no parameter
+types, C17 6.7.6.3p14), an old-style body (`knr`) whose one parameter
+`x` is a `float` received as a `double` (6.9.1p10), aligned to 4, and the
+body `{ return 0; }`. `SemTestsVolatile.knr_float_bind_linked` binds it. -/
+theorem frontend_knr_float_def : True := by
+  run_tac do
+    match parse "int g(x) float x; { return 0; }" with
+    | .error e => throwError m!"rejected: {e}"
+    | .ok p =>
+      let some d := p.functions.toList.find? (fun (d : Ast.FunctionDecl) => d.name == "g")
+        | throwError "no g"
+      let .mk r ps v pr := d.type
+      unless r.ty == .int .int && ps.isEmpty && !v && !pr do throwError m!"type {repr d.type}"
+      let some b := d.body | throwError "no body"
+      unless b.knr && b.locals.isEmpty do throwError "not an old-style body"
+      match b.params.toList with
+      | [q] =>
+        unless q.var.name == "x" && q.var.type.ty == .float .float && q.incoming.ty == .float .double &&
+            q.var.align == 4 do throwError m!"param {repr q.var.type} {repr q.incoming}"
+      | _ => throwError "not one parameter"
+      match b.body with
+      | .block #[] #[.ret (some (.mk (.intConst 0) _ _ _))] => pure ()
+      | s => throwError m!"body {repr s}"
+  trivial
+
 end VerifiedCC.C.SemTestsFloatFrontend
