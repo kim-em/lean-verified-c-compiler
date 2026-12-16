@@ -318,10 +318,13 @@ not one: `AI *` and `int *` for `typedef int AI
 __attribute__((aligned(8)))`), or a structure with a flexible array
 member (whose flag `CompMatch` compares, though `char data[]` and `char
 data[1]` as last members are compatible, 6.7.6.2p6), or a structure or
-union with a member, not a bit-field, placed below its type's alignment
-by GCC's `packed` (whose recorded alignment `memberMatch` compares, as it
-stands for an alignment specifier, though `packed` is none: `union U {
-int x; int y; }` and the same with `x` packed). Unions, atomic,
+union with a member, not a bit-field, whose recorded alignment is not
+its type's alignment (`objAlign`), or whose type has none here (`long
+double`): `memberMatch` compares that alignment, as it stands for an
+alignment specifier, though GCC's `packed` is none (`union U { int x;
+int y; }` and the same with `x` packed). This also covers members whose
+alignment specifiers differ, which C makes incompatible: like the other
+cases, the fallback is coarse. Unions, atomic,
 complex and variable length array types are compared as C17 6.2.7p1
 asks (docs/C-SEMANTICS.md, *Type compatibility*), so they need no case
 here. -/
@@ -338,8 +341,8 @@ inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)
   | memberAligned {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.type.quals.align ≠ 0 →
       VaInexact L u (.composite c)
-  | memberPacked {c cs mem al} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.bitField = none →
-      objAlign L.target (L.comps u) mem.type.ty = some al → mem.align < al → VaInexact L u (.composite c)
+  | memberPacked {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.bitField = none →
+      objAlign L.target (L.comps u) mem.type.ty ≠ some mem.align → VaInexact L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):

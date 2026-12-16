@@ -1946,6 +1946,10 @@ theorem link_compat_c17 : True := by
   -- alignment (1) takes no part, the layout agrees, so the units link.
   run_tac expectEq (wfLinks? ["union U { int x; unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { unsigned b : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- Without `x`, packing `b` changes the union's size and alignment
+  -- (4 to 1), which are compared: the units do not link.
+  run_tac expectEq (wfLinks? ["union U { unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { unsigned b : 3 __attribute__((packed)); }; union U *get(void) { return 0; }"]) (some (false, false))
   -- The same with an unnamed bit-field, keyed by its layout
   -- (`scalarKey`), which leaves the alignment out.
   run_tac expectEq (wfLinks? ["union U { int x; unsigned : 3; long y; }; union U *get(void); int main(void) { return get() != 0; }",

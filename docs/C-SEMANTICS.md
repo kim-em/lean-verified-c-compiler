@@ -3051,8 +3051,10 @@ undefined or indeterminate, as GCC does on x86-64):
   naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`), or a
-  structure or union with a member, not a bit-field, that GCC's `packed`
-  places below its type's alignment (`ok_packed_member_ptr`),
+  structure or union with a member, not a bit-field, whose recorded
+  alignment is not its type's, as GCC's `packed` makes it, or whose type
+  has no alignment here (`long double`; `ok_packed_member_ptr`,
+  `ok_packed_ld_member_ptr`),
   also through the members of a structure or union and through atomic
   types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
@@ -4677,10 +4679,13 @@ x` both have 4): the driver refuses alignment specifiers on members
 before elaboration (*Structures and unions*), so a caller with
 elaborated units of its own must refuse them too. A bit-field's
 alignment is not compared: a bit-field can have no alignment specifier
-(6.7.5p2), and GCC's `packed` lowers its recorded alignment without
-changing the layout, which the bit-field data give (`compat_bf_align`;
-`union U { int x; unsigned b : 3; }` links with the same union with `b`
-packed, in another order). A member that is not a bit-field and has its
+(6.7.5p2), and its layout is compared through the bit-field data and
+the structure or union's size and alignment (`compat_bf_align`). Packing
+a bit-field can change that layout: `union U { unsigned b : 3; }` has
+size and alignment 4, and 1 with `b` packed, so those do not link. Where
+another member keeps the layout, it does not: `union U { int x;
+unsigned b : 3; }` links with the same union with `b` packed, in another
+order. A member that is not a bit-field and has its
 own `packed` attribute in one unit only is refused even where the layout
 agrees, as its alignment then differs.
 For recursive types (`struct node { struct node *next; }`) compatibility
