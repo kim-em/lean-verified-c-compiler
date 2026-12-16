@@ -846,13 +846,18 @@ operation and the conversion back in one step must not hide an
 undefined choice. In `int i = 1; i += sNaN;` the permitted results of
 `1.0 + sNaN` include `1.0`, which converts back, and NaNs, whose
 conversion back is undefined (4p2 with 6.3.1.4p1, section 5). As for
-placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*), a new
-case `RedUB.compoundFloat` makes the step undefined when **some**
-permitted result of the operation has no `fromCompute` result.
-`Red.compound` fires only when every permitted result converts back,
-and then may pick any of them. `incDec` gets the same case. Lowering may
-then take any choice. Checked in implementation (a semantics test of
-the example, and a mutation block).
+placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*),
+`RedUB.fcompoundBack` makes the redex undefined when **some** permitted
+result of the operation has no `fromCompute` result. `Red.fcompound`
+still steps with a result that converts back, and `Step.exprUBSome`
+adds an alternative step to `.wrong` beside those normal steps; it does
+not remove them. Because some source execution goes wrong there, the
+refinement guarantee may be relaxed after that trace prefix, and
+lowering may take any choice (implemented with the
+semantics of floating compound assignment: `fcompound_snan_ub`, the
+mutations `fc-back-ub` and `fc-back-slice`). A floating `++`/`--`
+computes in its operand's own type, with no conversion back, so it needs
+no such case.
 
 Note the distinction: the lvalue's *designation* (its address) is not
 ordered before or after the call; only its *read* is. And the rule

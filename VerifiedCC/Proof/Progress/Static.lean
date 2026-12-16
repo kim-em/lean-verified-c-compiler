@@ -378,7 +378,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target]
-        exact ⟨this.1, this.2, hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩)) rfl
+        exact ⟨this.1, this.2, .inl ⟨hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩⟩)) rfl
       (ge_lvalue hc x hx h₂.1 (refs_sub h₃).1) (ge_expr hc y hy h₂.2 (refs_sub h₃).2)
   | _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -396,7 +396,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice, hc.target]
-        exact ⟨this.1, this.2, hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩)) rfl
+        exact ⟨this.1, this.2, .inl ⟨hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩⟩)) rfl
       (ge_lvalue hc x hx h₂ (by simpa [nodeRefs] using h₃))
   | _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁

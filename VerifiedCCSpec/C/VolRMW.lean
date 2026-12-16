@@ -29,7 +29,8 @@ One with no step is undefined (`Step.volRMWUB`): so is one whose right
 operand is indeterminate, as for the ordinary forms (`Step.exprUB`). A
 compound assignment with a floating computation type, or a floating
 `++`/`--`, of a volatile lvalue is none: it is outside the semantics (no
-rule), as its ordinary form is. -/
+rule; `Red.fcompound` and `Red.fincDec` take only a non-volatile
+lvalue). -/
 def VolRMWRedex (T : Target) : RExpr → Prop
   | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _]
   | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
