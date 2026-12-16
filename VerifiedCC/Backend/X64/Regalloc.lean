@@ -238,14 +238,25 @@ register of a pair (all of them registers of the function, but the
 colouring does not need to know that). -/
 def order (f : Func) (ps : List (VReg × VReg)) : List VReg := f.vregs ++ ps.flatMap fun p => [p.1, p.2]
 
-/-- The colour of every register: register `v` becomes register `σ v`. -/
-def colour (f : Func) : VReg → VReg :=
-  let ps := funcPairs f (liveIn f)
-  let col := colourAll (adjOf ps) (prefOf f) (order f ps)
-  fun v => ⟨col.getD v.id 0⟩
+/-- The colouring: each register's id to its colour. -/
+def colouring (f : Func) : Std.HashMap Nat Nat :=
+  -- Solve once: `liveIn f` would solve again at every lookup.
+  let sol := liveSol f
+  let ps := funcPairs f fun l => sol.get l
+  colourAll (adjOf ps) (prefOf f) (order f ps)
 
-/-- **The allocator** for one function: its renaming by the colouring. -/
-def func (f : Func) : Func := f.rename (colour f)
+/-- The colour of every register: register `v` becomes register `σ v`. -/
+def colour (f : Func) : VReg → VReg := fun v => ⟨(colouring f).getD v.id 0⟩
+
+/-- **The allocator** for one function: its renaming by the colouring.
+(The colouring is computed once, here: the compiled `colour f v` takes
+both arguments at once, so `f.rename (colour f)` would colour the
+function again at every register.) -/
+def func (f : Func) : Func :=
+  let c := colouring f
+  f.rename fun v => ⟨c.getD v.id 0⟩
+
+theorem func_eq (f : Func) : func f = f.rename (colour f) := rfl
 
 /-- The allocator for a unit. -/
 def unit (m : Mx.Unit) : Mx.Unit := { m with funcs := m.funcs.map func }
@@ -280,6 +291,10 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
     simp only [List.cons_append, bodyScan]
     exact List.mem_append_right _ (mem_bodyScan hq pre)
 
+theorem colour_eq (f : Func) : colour f = fun v =>
+    ⟨(colourAll (adjOf (funcPairs f (liveIn f))) (prefOf f) (order f (funcPairs f (liveIn f)))).getD v.id 0⟩ :=
+  rfl
+
 theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f (liveIn f)) (hne : p.2 ≠ p.1) :
     colour f p.1 ≠ colour f p.2 := by
   have hs := adjOf_symm (funcPairs f (liveIn f))
@@ -293,7 +308,7 @@ theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f (liveIn
   obtain ⟨b, hb⟩ := c2
   have hid : p.1.id ≠ p.2.id := fun e => hne (VReg.eq_of_id e).symm
   have := hpr p.1 p.2 (adjOf_mem hp) hid a b ha hb
-  unfold colour
+  rw [colour_eq]
   simp only [Std.HashMap.getD_eq_getD_getElem?, ha, hb, Option.getD_some, ne_eq, VReg.mk.injEq]
   exact this
 

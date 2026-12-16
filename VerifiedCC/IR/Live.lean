@@ -16,13 +16,14 @@ proofs need only that the result is a **post-fixpoint**, never that it
 is the least one: a larger set is sound, and only makes more registers
 interfere.
 
-`solve ls U tr` iterates rounds over the blocks `ls`: each round adds
-to every block's set what its transfer `tr` gives (restricted to the
-finite universe `U`) and is not there yet. It stops after a round that
-adds nothing. Termination is by lattice height (PLAN.md, *No fuel*): the
-number of pairs (block, element of `U`) not yet in a set decreases on
-every round that adds something. The result is a post-fixpoint on `U`
-(`solve_fix`), and stays inside `U` (`solve_sub`).
+`solve ls U tr hc L hL` iterates rounds over the blocks `ls`: each
+round adds to every block's set what its transfer `tr` gives and is not
+there yet. It stops after a round that adds nothing. Termination is by
+lattice height (PLAN.md, *No fuel*): the transfer stays inside a finite
+universe `U` whenever the sets do (`Closed`, proved once by the caller
+and not evaluated), so the number of pairs (block, element of `U`) not
+yet in a set decreases on every round that adds something. The result is
+a post-fixpoint (`solve_fix`) and stays inside `U` (`solve_sub`).
 
 Sets are lists (membership is what the proofs use). A worklist and bit
 sets are compile-time improvements behind the same theorems.
@@ -38,18 +39,25 @@ abbrev Sol (α : Type) := List (Label × List α)
 /-- The set of block `l` (empty if `l` has none). -/
 def Sol.get (L : Sol α) (l : Label) : List α := (L.lookup l).getD []
 
-/-- What block `l`'s transfer adds to its set: the elements of `U` it
-computes that are not in the set yet. -/
-def extra (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α) (l : Label) : List α :=
-  ((tr L.get l).filter (· ∈ U)).filter (· ∉ L.get l)
+/-- What block `l`'s transfer adds to its set: what it computes that is
+not in the set yet. -/
+def extra (tr : (Label → List α) → Label → List α) (L : Sol α) (l : Label) : List α :=
+  (tr L.get l).filter (· ∉ L.get l)
 
 /-- One round: every block's set with its additions. -/
-def round (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α) : Sol α :=
-  ls.map fun l => (l, L.get l ++ extra U tr L l)
+def round (ls : List Label) (tr : (Label → List α) → Label → List α) (L : Sol α) : Sol α :=
+  ls.map fun l => (l, L.get l ++ extra tr L l)
 
 /-- Some block's transfer adds something. -/
-def changed (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α) : Bool :=
-  ls.any fun l => !(extra U tr L l).isEmpty
+def changed (ls : List Label) (tr : (Label → List α) → Label → List α) (L : Sol α) : Bool :=
+  ls.any fun l => !(extra tr L l).isEmpty
+
+/-- The sets of `L` lie inside `U`. -/
+def Within (U : List α) (L : Label → List α) : Prop := ∀ l, ∀ x ∈ L l, x ∈ U
+
+/-- The transfer stays inside `U` when the sets do. -/
+def Closed (U : List α) (tr : (Label → List α) → Label → List α) : Prop :=
+  ∀ L, Within U L → ∀ l, ∀ x ∈ tr L l, x ∈ U
 
 /-- The termination measure: for each block, the elements of `U` not in
 its set. -/
@@ -83,8 +91,8 @@ theorem length_filter_lt_of {U : List α} {p q : α → Bool} (h : ∀ x ∈ U, 
     · have ih' := ih h' hy'
       cases hqx : q x <;> cases hpx : p x <;> simp_all <;> omega
 
-theorem lookup_round {ls : List Label} {U : List α} {tr} {L : Sol α} {l : Label} (hl : l ∈ ls) :
-    (round ls U tr L).get l = L.get l ++ extra U tr L l := by
+theorem lookup_round {ls : List Label} {tr} {L : Sol α} {l : Label} (hl : l ∈ ls) :
+    (round ls tr L).get l = L.get l ++ extra tr L l := by
   unfold round Sol.get
   induction ls with
   | nil => simp at hl
@@ -96,9 +104,35 @@ theorem lookup_round {ls : List Label} {U : List α} {tr} {L : Sol α} {l : Labe
       rw [this]
       exact ih (by simpa [hk] using hl)
 
-theorem get_mono_round {ls : List Label} {U : List α} {tr} {L : Sol α} {l : Label} (hl : l ∈ ls) {x : α}
-    (hx : x ∈ L.get l) : x ∈ (round ls U tr L).get l := by
+theorem lookup_round_none {ls : List Label} {tr} {L : Sol α} {l : Label} (hl : l ∉ ls) :
+    (round ls tr L).lookup l = none := by
+  unfold round
+  induction ls with
+  | nil => rfl
+  | cons k ks ih =>
+    simp only [List.map_cons, List.lookup_cons]
+    have hk : (l == k) = false := by
+      simp only [beq_eq_false_iff_ne]; intro e; exact hl (e ▸ List.mem_cons_self)
+    rw [hk]
+    exact ih fun h' => hl (List.mem_cons_of_mem _ h')
+
+theorem get_mono_round {ls : List Label} {tr} {L : Sol α} {l : Label} (hl : l ∈ ls) {x : α}
+    (hx : x ∈ L.get l) : x ∈ (round ls tr L).get l := by
   rw [lookup_round hl]; exact List.mem_append_left _ hx
+
+theorem mem_extra {tr} {L : Sol α} {l : Label} {x : α} :
+    x ∈ extra tr L l ↔ x ∈ tr L.get l ∧ x ∉ L.get l := by
+  unfold extra; simp
+
+theorem within_round {ls : List Label} {U : List α} {tr} (hc : Closed U tr) {L : Sol α}
+    (h : Within U L.get) : Within U (round ls tr L).get := by
+  intro l x hx
+  by_cases hl : l ∈ ls
+  · rw [lookup_round hl] at hx
+    rcases List.mem_append.mp hx with hx | hx
+    · exact h l x hx
+    · exact hc _ h l x (mem_extra.mp hx).1
+  · simp [Sol.get, lookup_round_none hl] at hx
 
 theorem sum_map_le {ls : List Label} {f g : Label → Nat} (h : ∀ l ∈ ls, f l ≤ g l) :
     (ls.map f).sum ≤ (ls.map g).sum := by
@@ -123,81 +157,61 @@ theorem sum_map_lt {ls : List Label} {f g : Label → Nat} (h : ∀ l ∈ ls, f 
     · have := ih (fun l hl => h l (List.mem_cons_of_mem _ hl)) hk'
       omega
 
-theorem measure_lt {ls : List Label} {U : List α} {tr} {L : Sol α} (h : changed ls U tr L = true) :
-    measure ls U (round ls U tr L) < measure ls U L := by
+theorem measure_lt {ls : List Label} {U : List α} {tr} (hc : Closed U tr) {L : Sol α}
+    (hL : Within U L.get) (h : changed ls tr L = true) :
+    measure ls U (round ls tr L) < measure ls U L := by
   unfold changed at h
   obtain ⟨k, hk, hne⟩ := List.any_eq_true.mp h
-  have hle : ∀ l ∈ ls, (U.filter (· ∉ (round ls U tr L).get l)).length ≤ (U.filter (· ∉ L.get l)).length :=
+  have hle : ∀ l ∈ ls, (U.filter (· ∉ (round ls tr L).get l)).length ≤ (U.filter (· ∉ L.get l)).length :=
     fun l hl => length_filter_le_of fun x _ hx => by
       simp only [decide_eq_true_eq] at hx ⊢
       exact fun h' => hx (get_mono_round hl h')
-  obtain ⟨y, hy⟩ : ∃ y, y ∈ extra U tr L k := by
-    cases he : extra U tr L k with
+  obtain ⟨y, hy⟩ : ∃ y, y ∈ extra tr L k := by
+    cases he : extra tr L k with
     | nil => rw [he] at hne; simp at hne
     | cons y _ => exact ⟨y, List.mem_cons_self⟩
-  have hy' := hy
-  unfold extra at hy'
-  simp only [List.mem_filter, decide_eq_true_eq] at hy'
-  refine sum_map_lt hle hk (length_filter_lt_of (fun x _ hx => ?_) hy'.1.2 ?_ ?_)
+  have hy' := mem_extra.mp hy
+  refine sum_map_lt hle hk (length_filter_lt_of (fun x _ hx => ?_) (hc _ hL k y hy'.1) ?_ ?_)
   · simp only [decide_eq_true_eq] at hx ⊢
     exact fun h' => hx (get_mono_round hk h')
   · simpa using hy'.2
   · rw [lookup_round hk]; simp [hy]
 
-/-- **The solver**: rounds from `L` until a round adds nothing. -/
-def solve (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α) : Sol α :=
-  if h : changed ls U tr L = true then solve ls U tr (round ls U tr L) else L
+/-- **The solver**: rounds from `L` until a round adds nothing. `U`,
+`hc` and `hL` are only for termination. -/
+def solve (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr)
+    (L : Sol α) (hL : Within U L.get) : Sol α :=
+  if _h : changed ls tr L = true then solve ls U tr hc (round ls tr L) (within_round hc hL) else L
 termination_by measure ls U L
-decreasing_by exact measure_lt h
+decreasing_by exact measure_lt hc hL _h
 
 /-- The solver's result adds nothing in a further round. -/
-theorem solve_unchanged (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α) :
-    changed ls U tr (solve ls U tr L) = false := by
-  fun_induction solve ls U tr L with
-  | case1 L h ih => exact ih
-  | case2 L h => simpa using h
+theorem solve_unchanged (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
+    (hc : Closed U tr) (L : Sol α) (hL : Within U L.get) :
+    changed ls tr (solve ls U tr hc L hL) = false := by
+  fun_induction solve ls U tr hc L hL with
+  | case1 L hL h ih => exact ih
+  | case2 L hL h => simpa using h
 
-/-- **Post-fixpoint**: for every block of `ls`, every element of `U` that
-its transfer computes from the solution is in its set. -/
-theorem solve_fix (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α)
-    {l : Label} (hl : l ∈ ls) {x : α} (hx : x ∈ tr (solve ls U tr L).get l) (hu : x ∈ U) :
-    x ∈ (solve ls U tr L).get l := by
-  have h := solve_unchanged ls U tr L
+/-- **Post-fixpoint**: for every block of `ls`, everything its transfer
+computes from the solution is in its set. -/
+theorem solve_fix (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
+    (hc : Closed U tr) (L : Sol α) (hL : Within U L.get)
+    {l : Label} (hl : l ∈ ls) {x : α} (hx : x ∈ tr (solve ls U tr hc L hL).get l) :
+    x ∈ (solve ls U tr hc L hL).get l := by
+  have h := solve_unchanged ls U tr hc L hL
   unfold changed at h
   have he := List.any_eq_false.mp h l hl
   simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_eq_false_iff, ne_eq, Decidable.not_not] at he
   refine Classical.byContradiction fun hn => ?_
-  have : x ∈ extra U tr (solve ls U tr L) l := by
-    unfold extra; simp [hx, hu, hn]
+  have : x ∈ extra tr (solve ls U tr hc L hL) l := mem_extra.mpr ⟨hx, hn⟩
   rw [he] at this; simp at this
 
-theorem lookup_round_none {ls : List Label} {U : List α} {tr} {L : Sol α} {l : Label} (hl : l ∉ ls) :
-    (round ls U tr L).lookup l = none := by
-  unfold round
-  induction ls with
-  | nil => rfl
-  | cons k ks ih =>
-    simp only [List.map_cons, List.lookup_cons]
-    have hk : (l == k) = false := by
-      simp only [beq_eq_false_iff_ne]; intro e; exact hl (e ▸ List.mem_cons_self)
-    rw [hk]
-    exact ih fun h' => hl (List.mem_cons_of_mem _ h')
-
-theorem get_sub_round {ls : List Label} {U : List α} {tr} {L : Sol α}
-    (h : ∀ l, ∀ x ∈ L.get l, x ∈ U) : ∀ l, ∀ x ∈ (round ls U tr L).get l, x ∈ U := by
-  intro l x hx
-  by_cases hl : l ∈ ls
-  · rw [lookup_round hl] at hx
-    rcases List.mem_append.mp hx with hx | hx
-    · exact h l x hx
-    · unfold extra at hx; simp only [List.mem_filter, decide_eq_true_eq] at hx; exact hx.1.2
-  · simp [Sol.get, lookup_round_none hl] at hx
-
 /-- The solution stays inside `U`. -/
-theorem solve_sub (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (L : Sol α)
-    (h : ∀ l, ∀ x ∈ L.get l, x ∈ U) : ∀ l, ∀ x ∈ (solve ls U tr L).get l, x ∈ U := by
-  fun_induction solve ls U tr L with
-  | case1 L hc ih => exact ih (get_sub_round h)
-  | case2 L hc => exact h
+theorem solve_sub (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
+    (hc : Closed U tr) (L : Sol α) (hL : Within U L.get) : Within U (solve ls U tr hc L hL).get := by
+  fun_induction solve ls U tr hc L hL with
+  | case1 L hL hc' ih => exact ih
+  | case2 L hL hc' => exact hL
 
 end VerifiedCC.IR.Live

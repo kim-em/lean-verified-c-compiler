@@ -101,14 +101,6 @@ def transfer (f : Func) (L : IR.Label → List VReg) (l : IR.Label) : List VReg 
   | some b => liveBefore f L b.body b.term
   | none => []
 
-/-- The live-in sets, by the generic solver over the function's
-registers. -/
-def liveSol (f : Func) : Live.Sol VReg := Live.solve (f.blocks.map (·.1)) f.vregs (transfer f) []
-
-/-- The registers live at the start of block `l`'s body (after its
-parameters are assigned). -/
-def liveIn (f : Func) (l : IR.Label) : List VReg := (liveSol f).get l
-
 /-! ### The live-in sets are a post-fixpoint -/
 
 theorem Instr.uses_sub {i : Instr} {v : VReg} (h : v ∈ i.uses) : v ∈ i.vregs := by
@@ -152,18 +144,32 @@ theorem block_vregs_sub {f : Func} {l : IR.Label} {b : Block} (h : f.block l = s
   unfold Func.vregs
   exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨(l, b), Func.block_mem h, hv⟩)
 
-theorem liveIn_sub (f : Func) : ∀ l, ∀ v ∈ liveIn f l, v ∈ f.vregs :=
-  Live.solve_sub _ _ _ _ (fun l v hv => by simp [Live.Sol.get] at hv)
-
-theorem transfer_sub (f : Func) (l : IR.Label) : ∀ v ∈ transfer f (liveIn f) l, v ∈ f.vregs := by
-  unfold transfer
+theorem transfer_closed (f : Func) : Live.Closed f.vregs (transfer f) := by
+  intro L hL l v hv
+  unfold transfer at hv
   cases hb : f.block l with
-  | none => simp
+  | none => simp [hb] at hv
   | some b =>
+    rw [hb] at hv
     have hs := block_vregs_sub hb
-    refine liveBefore_sub (liveIn_sub f) (fun v hv => hs v ?_) (fun i hi v hv => hs v ?_)
+    refine liveBefore_sub hL (fun v hv => hs v ?_) (fun i hi v hv => hs v ?_) v hv
     · unfold Block.vregs; simp [hv]
     · unfold Block.vregs; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨i, hi, hv⟩))
+
+/-- The live-in sets, by the generic solver over the function's
+registers. -/
+def liveSol (f : Func) : Live.Sol VReg :=
+  Live.solve (f.blocks.map (·.1)) f.vregs (transfer f) (transfer_closed f) [] (fun l v hv => by simp [Live.Sol.get] at hv)
+
+/-- The registers live at the start of block `l`'s body (after its
+parameters are assigned). -/
+def liveIn (f : Func) (l : IR.Label) : List VReg := (liveSol f).get l
+
+theorem liveIn_sub (f : Func) : ∀ l, ∀ v ∈ liveIn f l, v ∈ f.vregs :=
+  Live.solve_sub _ _ _ _ _ _
+
+theorem transfer_sub (f : Func) (l : IR.Label) : ∀ v ∈ transfer f (liveIn f) l, v ∈ f.vregs :=
+  transfer_closed f _ (liveIn_sub f) l
 
 /-- **The live-in sets are a post-fixpoint** of the liveness equations:
 everything live at the start of a block's body is in its live-in set. -/
@@ -171,6 +177,6 @@ theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some 
     ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
   intro v hv
   have ht : v ∈ transfer f (liveIn f) l := by unfold transfer; rw [hb]; exact hv
-  exact Live.solve_fix _ _ _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩) ht (transfer_sub f l v ht)
+  exact Live.solve_fix _ _ _ _ _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩) ht
 
 end VerifiedCC.Backend.X64.Mx
