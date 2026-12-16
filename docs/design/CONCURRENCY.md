@@ -573,12 +573,19 @@ call into the units at `start` with argument `arg`. So:
   POSIX profile**: `pthread_cleanup_push` and `pthread_cleanup_pop`
   are macros that call `__pthread_register_cancel` and
   `__pthread_unregister_cancel` (with a `__sigsetjmp`), which have no
-  contract (D10), so a program that registers a handler is outside
-  the fragment; on the pinned glibc such a handler runs during
+  contract (D10). A missing contract alone would not keep them out,
+  since an unspecified external function gets `Contract.any`
+  (`VerifiedCCSpec/C/Env.lean`), so **`Intake` refuses them
+  explicitly**: a unit that references `__pthread_register_cancel`,
+  `__pthread_unregister_cancel`, `__pthread_unwind_next`,
+  `pthread_cancel`, `pthread_setcancelstate` or
+  `pthread_setcanceltype` is refused by the driver, and is outside the
+  fragment; on the pinned glibc such a handler runs during
   `pthread_exit`'s unwind and can still read a local of the frame that
   pushed it (observed), which the early unwind below would not allow. A
-  test checks that a unit using `pthread_cleanup_push` is refused for
-  want of a contract. `pthread_exit` first ends the
+  driver test checks that a unit using `pthread_cleanup_push` is
+  refused by that `Intake` rule, and another that one calling
+  `pthread_cancel` is. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -1066,7 +1073,11 @@ The contracts use them like this:
   acquires the completion before it returns: its contract is its
   `objAcc` update, a wait, then `syncAcq` on the flag's key, including
   the completion's release. **An initialiser that ends its thread** (by
-  `thrd_exit`) does not complete the flag: glibc resets it and wakes
+  `thrd_exit`) does not complete the flag, and the flag's initialiser
+  can then be called a second time, which is a **runtime departure**:
+  7.26.2.1p2 says `func` is called exactly once, and the completion
+  clause governs only the synchronisation. The contract follows the
+  pinned glibc, and `docs/TRUST.md` records the departure: glibc resets it and wakes
   the waiters **during `thrd_exit`'s unwind, before the TSS destructors
   run** (phase 1 of 2.1), so `thrd_exit` makes an `objAcc` update of the
   flag, and no `syncRel` on its key, before it calls in the
@@ -2731,6 +2742,20 @@ which is a trusted change:
 
 - **R9.** For race detection, the footprint of a bit-field access is the
   bytes holding its run of adjacent non-zero-width bit-fields (3.14).
+  **C3 records it from the struct layout, not from the access.** On
+  `origin/main`, `Mem.BFRead` and `Mem.BFWrite`
+  (`VerifiedCCSpec/C/BitField.lean`) touch only the bytes of the
+  field's own storage unit, so journalling those would miss a race
+  between adjacent fields in different storage units, which are one
+  memory location. C3 adds a layout function giving, for a bit-field
+  member, the byte range of its run (the maximal sequence of adjacent
+  non-zero-width bit-field members, ended by a zero-width bit-field or
+  a member that is not a bit-field), and the bit-field rules journal
+  that range (as a read for a read, and as a read and a write for a
+  store, which reads the unit first). A regression has two threads
+  write `a` and `b` of `struct { unsigned a : 30; unsigned b : 30; }`,
+  which the profile places in different 4-byte storage units, and
+  expects the race.
   It does not include the whole declared storage unit when that unit
   also covers other memory locations (3.14's example). The compiler must
   not widen a bit-field store over another memory location
@@ -3072,7 +3097,28 @@ Steps:
     16-byte atomic. Any larger object, or one that no aligned
     16-byte word contains, takes the **lock path** for every
     operation: the helper takes a lock with a locked instruction, so
-    the operation needs an empty buffer. While the process has a single
+    the operation needs an empty buffer. **The lock path takes several
+    hashed locks, and can block.** The pinned routine at `0x2fc0` takes,
+    from a table of 64 mutexes, one per 64-byte line of the object
+    (`min(n, 4096)` bytes, so at most 64), in circular order starting at
+    index `(addr >> 6) & 63`, and releases them after the copy. Two
+    objects whose lock arcs overlap at both ends (two disjoint 4096-byte
+    objects with different starting indices, say) can therefore
+    deadlock, each helper holding part of the other's arc. So the
+    contract does not make a lock-path call one indivisible step: the 64
+    lock owners are environment-private contract state (no channel, no
+    program-visible bytes), and the call takes its locks one per
+    environment step, in that order, **waiting** while another thread
+    holds the next one; once it holds all of them its operation list
+    runs as before, and it then releases them. A cycle leaves the calls
+    pending for ever, on both sides. C17 promises no progress for an
+    atomic object that is not lock-free, so this is the runtime's
+    behaviour, not a departure, but `docs/TRUST.md` records it with the
+    other `libatomic` facts. A fixed-schedule regression starts two
+    helpers on 4096-byte objects at lock indices 0 and 32, interleaves
+    their acquisitions until each holds 32 locks, and checks that
+    neither can step; another runs two 24-byte operations on objects in
+    one line and checks that they serialise. While the process has a single
     thread, glibc may take that lock with plain stores; the model still
     drains, which is unobservable then, since no other thread reads
     `mem`. **It also unlocks with one**,
@@ -3568,7 +3614,11 @@ but not `fsBase` or the TLS area, so without it even a single-threaded
 program could read through `%fs` a value other than the source's
 `Linked.mainTls` initialiser. It states that the initial thread's TLS
 area is mapped and writable, disjoint from the image, the stack and the
-guard, lies below `Mem.addrBound` as a spawned thread's does (2.4),
+guard, lies below `Mem.addrBound` and above the null page as a spawned
+thread's does (2.4, the same address-range check, so no thread-local
+object can be at address zero, which `Mem.ValidAddr` excludes for
+every source block and which neither `Open.LinkLoaded` nor
+`Tso.PageMapped` rules out),
 holds each thread-local symbol's initial image at its offset
 from `s₀`'s `fsBase`, at an address that satisfies the symbol's
 alignment, and is reserved for the thread's lifetime. **The TLS area
@@ -3580,8 +3630,10 @@ and to `Tso.init s₀ st tls`, which also receives the checked stack
 nor `s₀` holds the stack's and the guard's bounds. It is a
 loader assumption, listed in `docs/TRUST.md` with `Open.LinkLoaded`. A
 test checks that a TLS area with valid bytes and alignment that
-overlaps the supplied initial stack does not satisfy it, and another
-that one above `Mem.addrBound` does not either. A
+overlaps the supplied initial stack does not satisfy it, another that
+one above `Mem.addrBound` does not either, and another that a layout
+with an aligned thread-local symbol at address zero, in a mapped page
+zero, does not. A
 test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
@@ -3729,7 +3781,13 @@ once, which the per-thread proofs plug into:
    operations are environment operations, so a block that touches
    shared memory or fences states it with the `EnvOp`s of 2.2, `armw`
    or `afence` for a locked instruction or `mfence`, and those
-   operations are matched like an external call's) and every channel operation
+   operations are matched like an external call's; **this needs target
+   transitions for those events**, which `Open.Step` on `origin/main`
+   does not have yet: they are milestone 9's target support for inline
+   assembly, a prerequisite of C7a for units with inline assembly; until
+   it lands C7a covers units without it, and a two-thread test then
+   checks the matching events around an assembly block that does a
+   locked RMW on a shared object) and every channel operation
    (`syncRel`, `syncAcq`) is a *sync event* carrying its location,
    values and order. So the footprint obligation below is checked
    between consecutive such events, and moving a shared read from after
@@ -4001,7 +4059,7 @@ base. Arrows show what each depends on.
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`; statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4c, C5 |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`; statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules) |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
