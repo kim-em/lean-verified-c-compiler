@@ -229,6 +229,7 @@ theorem step_cmpInt {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType}
           rintro ⟨r', m'', hr⟩
           cases hr with
           | cmpInt _ hnc' => exact hnc hnc'
+          | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
       | _ => simp [IR.asInt] at he
     | _ => simp [IR.asInt] at he
 
@@ -259,6 +260,7 @@ theorem step_ptrEq {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExp
       cases hr with
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
+      | cmpFlt hf => simp [C.cmpFltOf] at hf
   | ptrRel hop' =>
     exfalso
     rcases hop with rfl | rfl <;> simp [cmpOf] at hop'
@@ -290,6 +292,7 @@ theorem step_ptrRel {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.REx
       cases hr with
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
+      | cmpFlt hf => simp [C.cmpFltOf] at hf
 
 /-! ### Integer to pointer -/
 
@@ -451,7 +454,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
   | localVar | globalVar | deref | member => exact .loc
-  | intConst | load | arrayDecay | funDecay | conv | unary | builtin | overflow | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | intConst | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow | memcpy | memcpyZero | logNot
+  | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back

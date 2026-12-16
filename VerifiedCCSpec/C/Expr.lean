@@ -153,12 +153,14 @@ def KidsConflict (kids : List RExpr) : Prop :=
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps and
 bit counts at this slice's widths, `bitWidthOk`; the overflow-checking
-builtins; `__builtin_unreachable`; and `__builtin_trap`, which has none:
-it unfolds so that `Step.trap` sees it). Another builtin's operands are
+builtins; `__builtin_memcpy`; `__builtin_unreachable`; and
+`__builtin_trap`, which has none: it unfolds so that `Step.trap` sees
+it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
 behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
+  | .memcpy, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -256,6 +258,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       Red X (.src (.mk (.var (.global s)) ty cat loc)) m (.loc (.blk b 0) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
+  /-- A floating constant (C11 6.4.4.2): the bit pattern the frontend
+  gives it, in its type's format (`fltConst`). -/
+  | floatConst {n ty cat loc m fk f} : ty.ty = .float fk → fltFmt X.L.target fk = some f →
+      Red X (.src (.mk (.floatConst n) ty cat loc)) m (.val (fltConst f n) []) m
   /-- Start evaluating a node: its operands become runtime expressions. -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
@@ -287,6 +293,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
+  /-- `-e` on a floating operand (C11 6.5.3.3p3, `fltNeg`): the sign bit
+  flipped, exactly; never undefined, except on an indeterminate operand. -/
+  | fneg {k e ty a fp m f r} : arithFltOf X.L.target k = some f → fltNeg f a = some r →
+      Red X (.op (.unary .neg k e) ty [.val a fp]) m (.val r fp) m
   /-- A byte swap or bit count (`bitBuiltin`, GCC's builtins), on an
   integer operand; undefined for `clz` and `ctz` of zero. GCC documents
   these as functions, so they are sequenced as calls are: the operand's
@@ -314,6 +324,50 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →
       Red X (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
         (.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'
+  /-- `__builtin_memcpy(d, s, n)` (C17 7.24.2.1; GCC's manual, *Library
+  Builtins*, which gives it the library function's meaning): the `n`
+  bytes at `s` are copied, as abstract bytes, to `d`, so pointer
+  fragments keep their provenance, indeterminate bytes stay indeterminate
+  and nothing is exposed; the value is `d`. Both pointers
+  must reach `n` bytes of a live object (`Mem.Resolve`, at alignment 1);
+  the destination is writable (6.7.3p6), and the two ranges do not
+  overlap (7.24.2.1p2). Anything else is undefined (`RedUB.placed`). Both
+  uses pick the block of an ambiguous pointer (`Mem.commit`), as an
+  access does. A copy of 0 bytes is `memcpyZero`. The operands are unsequenced with
+  each other, as a call's arguments are, and settled when the builtin
+  returns. As for `Red.overflow`, the copy is a callee's accesses,
+  indeterminately sequenced with every evaluation of the caller not
+  otherwise sequenced before or after it (6.5.2.2p10), and not in the
+  value's footprint. An object defined `volatile` is copied as ordinary
+  bytes: 6.7.3p6 makes this undefined (it is a non-volatile access to
+  it), and this semantics gives it a defined behaviour instead, a
+  strengthening, which refinement allows. This is a choice of the model,
+  not a guarantee of GCC's, whose manual promises nothing about such an
+  object. -/
+  | memcpy {args ty d s n fd fs fn m bd od bs os blkd blks} :
+      NoConflict [fd, fs, fn] → 0 < n.toNat →
+      Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
+      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      (bd ≠ bs ∨ od + n.toNat ≤ os ∨ os + n.toNat ≤ od) →
+      Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settle)
+        (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
+  /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
+  be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
+  pointer just past an object is not; `Mem.ZeroArg`), and the operands
+  are settled as for `memcpy`, but the memory is unchanged: no byte is
+  accessed, so an ambiguous pointer is valid if either of its blocks
+  makes it so, and keeps both (the first use that tells them apart picks
+  one, `Mem.commit`). The destination must still be writable: a pointer
+  to storage that cannot be modified is an invalid argument for the
+  builtin's `void *` destination (7.1.4p1), even when nothing is written;
+  an ambiguous one is valid when one of its blocks is writable. -/
+  | memcpyZero {args ty d s n fd fs fn m bd bs blkd} :
+      NoConflict [fd, fs, fn] → n.toNat = 0 →
+      Mem.ZeroArg m (m.norm d) bd → Mem.ZeroArg m (m.norm s) bs →
+      m.blocks bd = some blkd → blkd.isWritable →
+      Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -322,6 +376,19 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | arith {o k a b ty x y f₁ f₂ m s w r} : arithIntOf k = some (s, w) → NoConflict [f₁, f₂] →
       intArith o s w x y = some r →
       Red X (.op (.arith o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m (.val (.int r) (f₁ ++ f₂)) m
+  /-- Floating arithmetic (C11 6.5.5, 6.5.6, F.3, `FltArith`): the
+  result is chosen here, among those the C view permits, and is then an
+  ordinary value (PLAN.md, *Nondeterminism*). Never undefined, except on
+  an indeterminate operand: division by zero, overflow and invalid
+  operations have their IEEE 754 results. -/
+  | farith {o k a b ty x y f₁ f₂ m f r} : arithFltOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      FltArith f o x y r →
+      Red X (.op (.arith o k a b) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+  /-- Floating comparison (C11 6.5.8p6, 6.5.9p3, F.3, `fltCmp`): false for
+  every ordered comparison with a NaN, true for `!=`. -/
+  | cmpFlt {o k a b ty x y f₁ f₂ m f t} : cmpFltOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      fltCmp f o x y = some t →
+      Red X (.op (.cmp o k a b) ty [.val x f₁, .val y f₂]) m (.val (.int (if t then 1 else 0)) (f₁ ++ f₂)) m
   /-- Integer comparison (C11 6.5.8p6, 6.5.9p3). -/
   | cmpInt {o k a b ty x y f₁ f₂ m} : cmpIsInt k → NoConflict [f₁, f₂] →
       Red X (.op (.cmp o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m
@@ -459,9 +526,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
   | .conv .functionDecay _, _ | .conv .arrayDecay _, _ => True
-  | .conv k e, ty => ConvInSlice k e.ty.ty ty.ty
-  | .unary _ k _, _ | .arith _ k _ _, _ => (arithIntOf k).isSome
-  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
+  | .conv k e, ty => ConvInSlice T k e.ty.ty ty.ty
+  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome)
+  | .arith o k _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome)
+  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref _, _ | .addrOf _, _ => True
   -- The byte swap and bit counts at this slice's widths (`Red.builtin`,
@@ -469,6 +537,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- unfold it), and `__builtin_unreachable()`, which has no rule: reaching
   -- it is undefined.
   | .builtin .unreachable _, _ => True
+  -- `__builtin_memcpy` (`Red.memcpy`; with no step it is undefined).
+  | .builtin .memcpy _, _ => True
   -- An overflow-checking builtin storing to a non-volatile integer object
   -- (`Red.overflow`).
   | .builtin (.overflow _) args, _ =>

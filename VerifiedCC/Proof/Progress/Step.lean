@@ -52,7 +52,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
       by_cases hp : Passable m v
-      · obtain ⟨-, -, hfr⟩ := hs
+      · obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
         obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
         obtain ⟨e', hpe⟩ := hpl (.val v fp.settle)
@@ -62,16 +62,16 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         hi ⟨e, c, k', a', stk', h⟩
       by_cases hr : ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r
       · obtain ⟨m₁, r, hto⟩ := hr
-        obtain ⟨hm₁, -⟩ := MemOK.pres hs (toAbiRet_pres hto)
+        obtain ⟨hm₁, -⟩ := MemOK.pres hs.1 (toAbiRet_pres hto)
         obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
         obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
         exact ⟨_, _, .retOut hne hto hcl⟩
-      · exact ⟨_, _, .retOutUB hne hr⟩
+      · exact ⟨_, _, .retOutUB hne (.inl hs.2) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
-    | none => exact expr_step E he hh hd
+    | none => exact expr_step E (units_paramsNotFlt hU) he hh hd
     | some fp₀ =>
       cases e with
       | val v fp =>
