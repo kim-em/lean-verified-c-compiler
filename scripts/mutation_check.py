@@ -5644,18 +5644,23 @@ def copied_files(root, env=None):
     is one entry, not its files, so none is copied). The list is read as
     bytes and each path decoded as the file system does. ROOT is a
     checkout when Git names it as the top of its worktree (a .git there, or
-    GIT_DIR and GIT_WORK_TREE set to it). None if it is not and has no .git
-    (an extracted archive, also one inside another checkout). A .git that
-    Git does not take for ROOT's (an empty directory, a dangling link: Git
-    would list an enclosing checkout instead), and a checkout whose files
+    GIT_DIR and GIT_WORK_TREE set to it). None if it is not, has no .git
+    and neither variable is set (an extracted archive, also one inside
+    another checkout). A .git, or a GIT_DIR or GIT_WORK_TREE, that Git does
+    not take for ROOT's (an empty directory, a dangling link: Git would
+    list an enclosing checkout instead; a malformed external Git
+    directory), and a checkout whose files
     Git cannot list (a corrupt index, a malformed configuration, an owner
     Git distrusts), exit with Git's message."""
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
     out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
     if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
-        if not os.path.lexists(os.path.join(root, ".git")):
+        genv = os.environ if env is None else env
+        explicit = bool(genv.get("GIT_DIR") or genv.get("GIT_WORK_TREE"))
+        if not explicit and not os.path.lexists(os.path.join(root, ".git")):
             return None
-        sys.exit(f"mutation-check: {root} has a .git but Git does not take it for that checkout:\n"
+        sys.exit(f"mutation-check: {root} has a .git, or GIT_DIR or GIT_WORK_TREE is set, but Git does not "
+                 "take it for that checkout:\n"
                  + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
@@ -6060,7 +6065,10 @@ def pinned_source(pins, skipped, unpinned, copied=None):
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
-        git(gitdir, "rev-parse", "--git-dir")  # a broken .git fails here, without reading objects
+        # A broken .git, or ref metadata Git rejects (a corrupt packed-refs),
+        # fails here: resolving the full pinned hash reads the refs (to warn
+        # of a ref by that name) but no object.
+        git(gitdir, "rev-parse", "--verify", rev)
         if not fetch_safe:
             skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
             return ""

@@ -683,15 +683,25 @@ try:
         mc.git_no_fetch_ok = lambda: False
         osk = {}
         os.makedirs(os.path.join(pk, "E", ".git"))
+        # A checkout whose packed-refs Git rejects.
+        prc = os.path.join(pk, "PR")
+        subprocess.run(["git", "init", "-q", prc], check=True, env=genv)
+        g(prc, "commit", "-q", "--allow-empty", "-m", "pin")
+        prrev = g(prc, "rev-parse", "HEAD")
+        g(prc, "pack-refs", "--all")
+        with open(os.path.join(prc, ".git", "packed-refs"), "w", encoding="utf-8") as f:
+            f.write("garbage-line\n")
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
                                       pm("old-broken", ".lake/packages/E/X.lean"),
+                                      pm("old-refs", ".lake/packages/PR/X.lean"),
                                       pm("old-r", ".lake/packages/R/A.lean")],
-                               source=mc.pinned_source(dict(pins, E=rev), osk, set()))
+                               source=mc.pinned_source(dict(pins, E=rev, PR=prrev), osk, set()))
     finally:
         mc.git_no_fetch_ok = real_ok
-    check("pinned_source: with an old Git, no .git or a broken one still fails, a checkout is skipped",
+    check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
           and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
+          and any(e.startswith("old-refs:") and "packed-refs" in e for e in oerrs)
           and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
@@ -813,6 +823,15 @@ try:
     xenv = dict(genv, GIT_DIR=ext_gd, GIT_WORK_TREE=ext_wt)
     check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE is listed",
           mc.copied_files(ext_wt, env=xenv) == ["W.lean"])
+    with open(os.path.join(ext_gd, "config"), "w", encoding="utf-8") as f:
+        f.write("[core\n")
+    try:
+        mc.copied_files(ext_wt, env=xenv)
+        ext_stops = False
+    except SystemExit:
+        ext_stops = True
+    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE whose Git directory is malformed stops the check",
+          ext_stops)
     # A checkout whose directory name ends in a newline is a checkout.
     nl = os.path.join(work, "nl\n")
     subprocess.run(["git", "init", "-q", nl], check=True, env=genv)
