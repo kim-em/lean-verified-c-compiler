@@ -276,7 +276,7 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
   cases h with
-  | load _ _ hl hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | load _ _ hl _ hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T r m evs r' m') :
