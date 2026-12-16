@@ -373,7 +373,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | callInVol _ ht _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
-  | callInUB | callInFltUB => trivial
+  | callInUB => trivial
   | exit | abort => trivial
   | envIdle => exact hj
   | envStep =>

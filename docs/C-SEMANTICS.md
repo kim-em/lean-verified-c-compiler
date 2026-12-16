@@ -943,27 +943,50 @@ undefined:
   value is the bit pattern, at the object's full width (`VolAbi.f32`,
   `VolAbi.f64`, `vol_double_bits`; *Volatile accesses*).
 
+* **The boundary** (psABI §3.2.3): a `float` or `double` crosses it as
+  an SSE value of its bit pattern, `AbiVal.sse 32` or `AbiVal.sse 64`,
+  unchanged (a NaN keeps its sign and payload): `ToAbi.f32`,
+  `ToAbi.f64` for the arguments of a call of the environment's function
+  and a value returned to it, `OfAbi.f32`, `OfAbi.f64` for its result
+  and the arguments of its calls in, any bit pattern (`toAbi_flt`,
+  `ofAbi_flt`, `external_dbl`, `retOut_dbl`, `extRet_dbl`,
+  `callIn_dbl_readable`, `callIn_dbl`). An INTEGER value is no floating value, nor an
+  SSE value an integer or a pointer (`ofAbi_class_mismatch`), so a
+  callback passing a `double` in an integer register is the
+  environment's violation. A `double` function that reached its
+  closing `}` returns any SSE bits (`ToAbiRet.missingFlt`).
+
 Restrictions (later PRs of the slice): the intake refuses floating point
-(no program of the theorems' domain has a floating value yet); floating
-types have no ABI value yet (`abiWidth` is `none` for them), so a call
-of a function of the environment with a floating argument or result, and
-a return of a floating value to the environment, are outside the domain,
-as is a compatible call of a K&R definition with a `float` parameter,
-whose promoted `double` argument `entryVal` does not convert yet
-(6.9.1p10), and the environment's call of a function with a floating
-parameter (`EnvViolation.callIn` does not blame the environment for
-the floating arguments it cannot read, `ArgsReadable`, but still for
-the wrong number of arguments or an unreadable other one). Each is
-outside the domain only where it would otherwise be defined: returning
-an indeterminate floating value to the environment stays undefined, as
-does a floating call with an indeterminate or missing argument, and a
-callback with a floating parameter whose parameters, each with a size
-and an access (`ParamsLaidOut`), cannot be placed (`Step.callInFltUB`;
-a callback into `int f(long double x)` stays outside the domain,
-`callIn_ldouble_no_ub`). They have
-no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
-`Step.retOutUB` a floating result; `CallStep.external` makes no call
-with a floating result), so they are stuck, not undefined. A call of a
+(no program of the theorems' domain has a floating value yet); `long
+double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
+(PLAN.md), whatever its format: on the default target it is of class
+X87 (an argument passed in memory and a result returned in `%st(0)`,
+psABI §3.2.3, neither of which the slice models) and the frontend
+refuses its values; on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
+which passes it as SSE) it is still excluded, so a callback with a
+`long double` parameter there is outside the domain whether or not its
+parameters can be placed (`Step.callInUB` needs its arguments read).
+So a call of a function of the environment
+with a `long double` argument or result, a return of one to the
+environment, and the environment's call of a function with a `long
+double` parameter are outside the domain (`EnvViolation.callIn` does
+not blame the environment for the `long double` arguments it cannot
+read, `ArgsReadable`, but still for the wrong number of arguments or an
+unreadable other one), as is a compatible call, by the units or the
+environment, of a K&R definition with a `float` parameter, whose
+promoted `double` argument `entryVal` does not convert yet (6.9.1p10;
+`FltCallOut`, and the premise of `Step.callInUB`, `callIn_knr_float_no_ub`;
+as for a call from the units, only when some values can be placed in
+the parameters: otherwise the callback is undefined as any other,
+`callIn_knr_float_unplaceable_ub`).
+Each is outside the domain only where it would otherwise be defined:
+returning an indeterminate `long double` to the environment stays
+undefined, as does such a call with an indeterminate or missing
+argument (a callback into `int f(long double x)` stays outside the
+domain, `callIn_ldouble_no_ub`). They have no undefined behaviour rule
+(`Step.callUB` excludes `FltCallOut`, `Step.retOutUB` a `long double`
+result; `CallStep.external` makes no call with a `long double` result),
+so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
 6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and

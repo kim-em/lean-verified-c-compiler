@@ -449,7 +449,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
     exact enter_fun hU hdef (hm'.recordEv _) hbind
-  | callInUB | callInFltUB => trivial
+  | callInUB => trivial
   | exit => trivial
   | abort => trivial
   | envIdle => exact hs

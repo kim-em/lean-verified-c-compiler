@@ -554,13 +554,9 @@ its boundary assumes of the other code in the process:
   psABI's, as `lean-verified-asm`'s shared classifier computes it, is
   proved outside the trusted base (`classify_scalar_agrees`,
   `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
-  Until the C semantics gives floating values ABI values (the floats
-  slice's next PR), no successful call, return or call in of the C
-  semantics has an `AbiVal.sse`, so no such event with a floating
-  argument or result is in a source trace; an environment event the
-  units reject (`Step.envBad`) may carry one, and so may the event of a
-  callback that `Step.callInFltUB` makes undefined (it does not decode
-  the floating arguments, `ArgsReadable`).
+  The C semantics gives a `float` or `double` its bit pattern as an
+  `AbiVal.sse` (`C.ToAbi`, `C.OfAbi`); a `long double` has no ABI
+  value, and a call or return passing one is outside the domain.
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns

@@ -206,8 +206,8 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : Param
     (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, -, -, -, -, -, -, ⟨-, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩ |
     ⟨u, sym, d, body, -, hd, -, -, -, q, hq, h, -⟩⟩
-  · rw [ha x hx] at h; cases h
-  · rw [hr] at h; cases h
+  · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
+  · rw [CStep.noAbiTy_false hr] at h; cases h
   · rw [hP u sym d body hd q hq] at h; cases h
 
 /-- What a full expression that is not a value can do next. -/

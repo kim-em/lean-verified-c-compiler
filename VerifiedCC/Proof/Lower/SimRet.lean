@@ -47,7 +47,7 @@ theorem objPos_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, ObjPos m →
 
 theorem objPos_toAbi {T : Target} {m m' : C.Mem} {t v a} (h : C.ToAbi T m t v m' a) (hp : ObjPos m) : ObjPos m' := by
   cases h with
-  | int => exact hp
+  | int | f32 | f64 => exact hp
   | ptr _ h => exact objPos_ptrToInt h hp
 
 theorem objPos_toAbiRet {L : C.Linked} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L m t v m' r) (hp : ObjPos m) :
@@ -55,7 +55,7 @@ theorem objPos_toAbiRet {L : C.Linked} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L 
   cases h with
   | void => exact hp
   | val h => exact objPos_toAbi h hp
-  | missing => exact hp
+  | missing | missingFlt => exact hp
 
 /-! ### Hypotheses -/
 
@@ -159,7 +159,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl hinv.1.2) ?_, .inl rfl⟩
+    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     have := (toAbiRet_c hrt h).ext m'.extDefs
     rw [hm] at this
