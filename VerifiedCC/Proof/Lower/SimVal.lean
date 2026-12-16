@@ -167,7 +167,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
     · obtain ⟨w, s, rfl⟩ : ∃ w s, t = .int w s := by
         cases t with
         | int w s => exact ⟨w, s, rfl⟩
-        | ptr =>
+        | ptr | flt _ =>
           have : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
             cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs

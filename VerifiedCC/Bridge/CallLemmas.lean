@@ -365,19 +365,23 @@ theorem evalList_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat
 /-! ### The arguments of an external call -/
 
 /-- An argument the environment can receive: an integer at an integer
-type, or a live pointer at the pointer type. -/
+type, a live pointer at the pointer type, or a floating value at its
+format. -/
 def AbiShape (m : Mem) (tv : Sty × Val) : Prop :=
-  (∃ w s i, tv.1 = .int w s ∧ tv.2 = .int i) ∨ (tv.1 = .ptr ∧ ∃ p, tv.2 = .ptr p ∧ Mem.LivePtr m (m.norm p))
+  (∃ w s i, tv.1 = .int w s ∧ tv.2 = .int i) ∨ (tv.1 = .ptr ∧ ∃ p, tv.2 = .ptr p ∧ Mem.LivePtr m (m.norm p)) ∨
+    (∃ fm b, tv.1 = .flt fm ∧ tv.2 = fltVal fm b)
 
 theorem AbiShape.grow {m' : Mem} (hg : Grow m m') {tv : Sty × Val} (h : AbiShape m tv) : AbiShape m' tv := by
-  rcases h with h | ⟨h1, p, h2, h3⟩
+  rcases h with h | ⟨h1, p, h2, h3⟩ | h
   · exact .inl h
-  · exact .inr ⟨h1, p, h2, by rw [hg.norm, hg.livePtr_iff]; exact h3⟩
+  · exact .inr (.inl ⟨h1, p, h2, by rw [hg.norm, hg.livePtr_iff]; exact h3⟩)
+  · exact .inr (.inr h)
 
 theorem toAbi_grow {m' : Mem} {t : Sty} {v : Val} {a : AbiVal} (h : ToAbi m t v m' a) : Grow m m' := by
   cases h with
   | int => exact Grow.refl _
   | ptr _ hp => exact ptrToInt_grow hp
+  | f32 | f64 => exact Grow.refl _
 
 /-- The arguments of an external call, as the source passes them. -/
 theorem toAbiList_shape : ∀ {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {abis : List AbiVal},
@@ -388,12 +392,15 @@ theorem toAbiList_shape : ∀ {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {ab
     rcases List.mem_cons.1 htv with rfl | htv
     · cases ha with
       | int => exact .inl ⟨_, _, _, rfl, rfl⟩
-      | ptr hl _ => exact .inr ⟨rfl, _, rfl, hl⟩
+      | ptr hl _ => exact .inr (.inl ⟨rfl, _, rfl, hl⟩)
+      | f32 => exact .inr (.inr ⟨.f32, _, rfl, rfl⟩)
+      | f64 => exact .inr (.inr ⟨.f64, _, rfl, rfl⟩)
     · have := toAbiList_shape hs tv htv
-      rcases this with h | ⟨h1, p, h2, h3⟩
+      rcases this with h | ⟨h1, p, h2, h3⟩ | h
       · exact .inl h
       · have hg := toAbi_grow ha
-        exact .inr ⟨h1, p, h2, by rw [← hg.norm, ← hg.livePtr_iff]; exact h3⟩
+        exact .inr (.inl ⟨h1, p, h2, by rw [← hg.norm, ← hg.livePtr_iff]; exact h3⟩)
+      · exact .inr (.inr h)
 
 /-- The source can pass the arguments as the flat machine's ABI values. -/
 theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {fvs : List FVal},
@@ -403,7 +410,7 @@ theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {f
   | m, _, _, hI, .cons (a := tv) (as := tvs) (b := fv) (bs := fvs) hr hrs, hsh => by
     obtain ⟨x, rfl, hx⟩ := hr
     have hsh' : ∀ tv' ∈ tvs, AbiShape m tv' := fun tv' h => hsh tv' (List.mem_cons_of_mem _ h)
-    rcases hsh tv List.mem_cons_self with ⟨w, s, i, h1, h2⟩ | ⟨h1, p, h2, h3⟩
+    rcases hsh tv List.mem_cons_self with ⟨w, s, i, h1, h2⟩ | ⟨h1, p, h2, h3⟩ | ⟨fm, b, h1, h2⟩
     · obtain ⟨t, v⟩ := tv
       simp only at h1 h2; subst h1; subst h2
       have hx1 : x = BitVec.ofInt w.n i := hx.1
@@ -422,6 +429,18 @@ theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {f
       have e : FVal.abi ⟨Sty.ptr, x⟩ = .mk 64 (BitVec.ofNat 64 t') := by rw [hx1]; rfl
       simp only [List.map_cons, e]
       exact .cons (.ptr h3 hP) h'
+    · obtain ⟨t, v⟩ := tv
+      simp only at h1 h2; subst h1; subst h2
+      obtain ⟨m', h', hI', hg⟩ := toAbiList_exists hI hrs hsh'
+      refine ⟨m', ?_, hI', hg⟩
+      have h1 := hx.1
+      cases fm
+      · simp only [fltVal, ValRel] at h1
+        have e : FVal.abi ⟨Sty.flt .f32, x⟩ = .sse 32 b := by rw [h1]; simp [FVal.abi]
+        simp only [List.map_cons, e]; exact .cons .f32 h'
+      · simp only [fltVal, ValRel] at h1
+        have e : FVal.abi ⟨Sty.flt .f64, x⟩ = .sse 64 b := by rw [h1]; simp [FVal.abi]
+        simp only [List.map_cons, e]; exact .cons .f64 h'
 
 /-! ### Parameters -/
 

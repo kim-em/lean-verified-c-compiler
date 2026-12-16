@@ -79,6 +79,22 @@ theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : sty
   cases he'
   exact ⟨rfl, by rw [bitsOf_n hw, intWidth_of_ne hk hnb], rfl⟩
 
+/-- The lowering's scalar types are not floating. -/
+theorem styOf?_isFlt {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : t.isFlt = false := by
+  unfold styOf? at h
+  split at h
+  · split at h
+    · cases h; rfl
+    · cases h
+  · cases h
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨_, _, h⟩ := h; cases h; rfl
+  · cases h; rfl
+  · cases h
+
+theorem styOf_flt {T : Target} {c : CType} {f : C.FFmt} (h : styOf? T c = some (.flt f)) : False := by
+  have := styOf?_isFlt h; simp [Sty.isFlt] at this
+
 theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
   unfold styOf? at h
   split at h
@@ -138,6 +154,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
   | ptr h1 =>
     obtain ⟨q, rfl⟩ := styOf_ptr hs
     exact .inl (.ptr (hf q rfl) h1)
+  | f32 | f64 => exact (styOf_flt hs).elim
 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
@@ -151,6 +168,7 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
       rw [hsz] at hsz'; cases hsz'
       exact lc_ofAbi_int bv hw.symm
     | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
+    | flt => exact (styOf_flt hs).elim
   | @bool bv _ =>
     unfold styOf? at hs; split at hs
     · cases hs; exact lc_ofAbi_int bv rfl
@@ -159,6 +177,7 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     cases t with
     | ptr => exact .ptr h1
     | int => simp [styOf?] at hs
+    | flt => exact (styOf_flt hs).elim
   | funPtr hq _ => exact absurd hq (hf _ rfl _)
   | f32 | f64 => simp [styOf?] at hs
 
@@ -276,6 +295,7 @@ theorem toAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
   | ptr h1 h2 =>
     obtain ⟨q, rfl⟩ := styOf_ptr hs
     exact .ptr h1 h2
+  | f32 | f64 => exact (styOf_flt hs).elim
 
 theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {v a}
     (h : C.ToAbi T m c v m' a) : Cfg.ToAbi m t v m' a := by
@@ -288,10 +308,12 @@ theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
       rw [hsz] at hsz'; cases hsz'
       exact lc_toAbi_int hw.symm
     | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
+    | flt => exact (styOf_flt hs).elim
   | ptr h1 h2 =>
     cases t with
     | ptr => exact .ptr h1 h2
     | int => simp [styOf?] at hs
+    | flt => exact (styOf_flt hs).elim
   | f32 | f64 => simp [styOf?] at hs
 
 theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) :
@@ -308,14 +330,15 @@ theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) 
   | ptr =>
     obtain ⟨q, rfl⟩ := styOf_ptr hs
     rfl
+  | flt => exact (styOf_flt hs).elim
 
 theorem c_toAbiRet_missing {L : C.Linked} {m : C.Mem} {t : CType} {w N : Nat} (a : BitVec N) (hv : C.isVoid t = false)
     (hw : C.abiWidth L.target t = some w) (hN : N = w) : C.ToAbiRet L m t .void m (some (.mk N a)) := by
   subst hN; exact .missing hv hw
 
-theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (a : BitVec N) (hN : N = Cfg.abiBits t) :
-    Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
-  subst hN; exact .missing
+theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (ht : t.isFlt = false) (a : BitVec N)
+    (hN : N = Cfg.abiBits t) : Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
+  subst hN; exact .missing ht
 
 theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : Cfg.ToAbiRet m rt' v m' r) : C.ToAbiRet (srcL ps) m rt.ty v m' r := by
@@ -324,8 +347,8 @@ theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.
   · simp only [QualType.ty] at h1 ⊢; subst h1; cases h; exact .void
   · cases h with
     | val h => exact .val (toAbi_lc ht h)
-    | missing =>
-      rename_i a
+    | missingFlt => exact (styOf_flt ht.1).elim
+    | @missing _ a _ =>
       have hv : C.isVoid t₀ = false := by
         cases t₀ <;> first | rfl | (simp [AbiTyR, styOf?, QualType.ty] at ht)
       exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
@@ -345,7 +368,7 @@ theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x
     | missing hv hw =>
       rename_i a
       rw [abiWidth_of ht] at hw; cases hw
-      exact lc_toAbiRet_missing a rfl
+      exact lc_toAbiRet_missing (styOf?_isFlt ht.1) a rfl
     | missingFlt => simp [AbiTyR, styOf?, QualType.ty] at ht
 
 /-! ### Frames -/

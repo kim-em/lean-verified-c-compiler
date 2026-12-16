@@ -142,6 +142,7 @@ import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Proof.Select.Exec
 import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Proof.Select.OkTests
 import VerifiedCC.Proof.Select.Expr
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main

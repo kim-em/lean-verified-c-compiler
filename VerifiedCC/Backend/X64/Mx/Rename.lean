@@ -144,5 +144,6 @@ theorem Func.Ok.rename {f : Func} (h : f.Ok)
     obtain ⟨lb', hlb', rfl⟩ := hlb
     rw [Block.rename_slots] at hs
     exact h.slotRefs lb' hlb' s hs
+  sigNoFlt := h.sigNoFlt
 
 end VerifiedCC.Backend.X64.Mx
