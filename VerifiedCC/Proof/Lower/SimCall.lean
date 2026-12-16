@@ -60,9 +60,9 @@ def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : 
 /-- A call to the environment, as C makes it at the call's node. -/
 def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr)
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
-  ∃ p b blk sym t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
+  ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -88,7 +88,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
-    exact .inr ⟨_, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hpre, hta, hlen, hx⟩
+    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hpre, hta, hlen, hx⟩
 
 /-- The definition C calls, and its lowering, with their facts. -/
 theorem def_facts (hS : Setting ps us) {u sym d body} (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
@@ -145,7 +145,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
-    hbind⟩ | ⟨p, b, blk, sym, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
+    hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
@@ -222,7 +222,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, hncf, hn, hbk, hal', hk, hdef, hcomp, hargs, hpass,
-      -⟩ | ⟨p, b, blk, sym, t, knr, -, -, -, rfl, -, hn, hbk, -, hk, -⟩
+      -⟩ | ⟨p, b, blk, sym, -, t, knr, -, -, -, rfl, -, hn, hbk, -, hk, -⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
@@ -245,7 +245,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, -, hn, hbk, -, hk, -⟩ |
-      ⟨p, b, blk, sym, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, hpre, -, -, -⟩
+      ⟨p, b, blk, sym, hu, t, knr, -, -, -, rfl, hncf, hn, hbk, hal', hk, hext, hpre, -, -, -⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
@@ -256,7 +256,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
         (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
         hlen (hx.ext m₁.extDefs))
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
-        ((memEq_withExt _ _).bindExt _ _ _)⟩
+        ((memEq_withExt _ _).bindExt _ _ _ _)⟩
 
 /-- **`StmtFacts`, from the steps at statements**: the calls are
 `call_reach`, the progress `rel_progress`. -/

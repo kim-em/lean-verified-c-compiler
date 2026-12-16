@@ -304,21 +304,21 @@ def LG : Linked := { target := T, units := [unitG] }
 
 /-- The environment defines `int g(int (*)[])`. -/
 def gSpec : EnvSpec :=
-  { contract := fun f => if f = "g" then { type := some (.mk intTy [paInc] false true) } else Contract.any }
+  { contract := fun f => if f = "g" then { type := some (0, .mk intTy [paInc] false true) } else Contract.any }
 
 /-- `int g(int (*)[2]);` in the unit, and a call through
 `int (*)(int (*)[3])`: both are compatible with the definition, though
 not with each other (C11 6.2.7p2, 6.5.2.2p9), so the call matches. -/
 theorem ext_call_def_type_ok (p : Ptr) :
-    ExtCallOK LG gSpec Mem.empty 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] (.mk intTy [paInc] false true)
+    ExtCallOK LG gSpec Mem.empty 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] 0 (.mk intTy [paInc] false true)
       false ∧
       funCompat (.mk intTy [pa2] false true) (.mk intTy [pa3] false true) = false := by
-  refine ⟨⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+  refine ⟨⟨⟨by decide, rfl, by decide, fun h' t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩, by decide⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)
   · exact .cons (.inl (Linked.compatTy_none (by decide))) .nil
-  · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
+  · simp [gSpec] at ht; exact ⟨ht.1, ht.2, by simp [gSpec]⟩
   · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
       rfl
     rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)

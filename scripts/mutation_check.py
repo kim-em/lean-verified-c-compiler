@@ -15,7 +15,9 @@ test's module, and reports
   either not reached or still passes);
 * `SURVIVED` the build succeeds;
 * `NOPATCH`  the text to replace does not occur exactly once (the
-  definition has changed; update the mutation);
+  definition has changed; update the mutation; normally refused as a
+  setup error before the mutants run, see hunk_errors, which
+  tests/mutation_check_test.py also runs on every mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
@@ -1173,7 +1175,7 @@ MUTATIONS += [
          what="ExtCallOK: the declarations of the environment's function are not checked against its "
               "definition's type, so int f(int); called through int (*)(void) is defined",
          file=C_STEP,
-         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))\n",
+         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))\n",
                  "    True\n")],
          test=(C_TESTS_R1, "ext_call_type_ub")),
     dict(id="c-r1-ofabi-funptr",
@@ -1312,8 +1314,8 @@ MUTATIONS += [
          what="ExtCallOK: the call is checked against every declaration too, so a call compatible with the "
               "definition but not with a declaration is undefined",
          file=C_STEP,
-         hunks=[("ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr\n",
-                 "ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr ∧\n"
+         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
+                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr ∧\n"
                  "    ∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L u d.1 fty argTys vs d.2.type knr\n")],
          test=(C_TESTS_R2, "ext_call_def_type_ok")),
     dict(id="c-r2-callin-knr",
@@ -1660,12 +1662,12 @@ MUTATIONS += [
     dict(id="c-r4-ext-def-agree",
          what="ExtDefAgrees: each call picks a fresh definition, so f() and f(1) both complete",
          file=C_STEP,
-         hunks=[("  ∀ d, m.extDefs sym = some d → d = (t, knr)", "  True")],
+         hunks=[("  ∀ d, m.extDefs sym = some d → d = (h, t, knr)", "  True")],
          test=(C_TESTS_R4, "ext_def_fixed")),
     dict(id="c-r4-ext-def-bind",
          what="CallStep.external: the definition a call found is not recorded for later calls",
          file=C_STEP,
-         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr))",
+         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))",
                  "(.wait (.pending sym abis [] fty.ret e' c k a :: stk) m₂)")],
          test=(C_TESTS_R4, "ext_call_binds")),
     dict(id="c-r4-pre-log",
@@ -1779,6 +1781,14 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  v.source.isEmpty && v.name.startsWith \"__range.\"", "  v.name.startsWith \"__range.\"")],
          test=(INTAKE_TESTS, "user_range_name_accepted")),
+    dict(id="s1-range-replicated",
+         what="Slice.adjacentOffset?: a GNU range value that reads an object, stored once per element "
+              "without a temporary, is in the slice, so another initialiser's side effect may come "
+              "between its evaluations",
+         file=SLICE,
+         hunks=[("  | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)\n",
+                 "  | a :: b :: rest => if a.offset == b.offset then none else adjacentOffset? (b :: rest)\n")],
+         test=(INTAKE_TESTS, "range_replicated_rejected")),
     dict(id="s1-r1-fun-align",
          what="Slice.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined "
               "function",
@@ -5572,8 +5582,18 @@ def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
 
+def run_env(cmd):
+    """The environment of CMD. Lake runs without the shared artifact cache
+    (LAKE_ARTIFACT_CACHE=false): the baseline's and the mutants' outputs
+    stay in the scratch copy and go with it, instead of filling the
+    shared cache (~/.cache/lake) with outputs nothing else reuses."""
+    if cmd and os.path.basename(cmd[0]) == "lake":
+        return dict(os.environ, LAKE_ARTIFACT_CACHE="false")
+    return None
+
+
 def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
     return p.returncode, p.stdout
 
 
@@ -5625,16 +5645,47 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
+def copied_files(root, env=None):
+    """The working tree's files the scratch copy holds (`make_copy`): those
+    `git ls-files` lists (tracked, and untracked but not ignored) that are
+    regular files, links to them followed (a tracked link to a directory
+    is one entry, not its files, so none is copied). The list is read as
+    bytes and each path decoded as the file system does. ROOT is a
+    checkout when Git names it as the top of its worktree (a .git there, or
+    GIT_DIR and GIT_WORK_TREE set to it). None if it is not, has no .git
+    and neither variable is set (an extracted archive, also one inside
+    another checkout). A .git, or a GIT_DIR or GIT_WORK_TREE, that Git does
+    not take for ROOT's (an empty directory, a dangling link: Git would
+    list an enclosing checkout instead; a malformed external Git
+    directory), and a checkout whose files
+    Git cannot list (a corrupt index, a malformed configuration, an owner
+    Git distrusts), exit with Git's message."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
+        genv = os.environ if env is None else env
+        explicit = "GIT_DIR" in genv or "GIT_WORK_TREE" in genv  # set, even empty
+        if not explicit and not os.path.lexists(os.path.join(root, ".git")):
+            return None
+        sys.exit(f"mutation-check: {root} has a .git, or GIT_DIR or GIT_WORK_TREE is set, but Git does not "
+                 "take it for that checkout:\n"
+                 + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
+    r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
+                       env=env)
+    if r.returncode != 0:
+        sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
+    rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
+    return [rel for rel in rels if os.path.isfile(os.path.join(root, rel))]
+
+
 def make_copy(dest):
-    """Copy the working tree's files (tracked, and untracked but not
-    ignored) and `.lake` to `dest`, all as private files (copy_private:
-    symlinks are copied through, so no build output is shared)."""
-    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
-    if rc != 0:
-        sys.exit("mutation-check: git ls-files failed:\n" + out)
-    for rel in out.split("\0"):
-        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
-            continue
+    """Copy the working tree's files (`copied_files`) and `.lake` to
+    `dest`, all as private files (copy_private: symlinks are copied
+    through, so no build output is shared)."""
+    files = copied_files(ROOT)
+    if files is None:
+        sys.exit(f"mutation-check: {ROOT} is not the top of a Git checkout")
+    for rel in files:
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
         copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
@@ -5872,6 +5923,201 @@ def decl_span_lines(lines, name):
 def decl_span(path, name):
     """The 1-based line range [start, end) of top-level declaration `name`."""
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+
+
+def in_package(file):
+    """The mutation's file is a Lake package's source (under .lake/), which
+    Lake checks out at the manifest's pin when the tree is built."""
+    return file.startswith(".lake/")
+
+
+def package_root(file):
+    """The directory of the package holding FILE (.lake/packages/P), or
+    None."""
+    parts = file.split("/")
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+
+
+class SourceError(Exception):
+    """A mutation's file that cannot be checked (`hunk_errors` reports
+    it): no regular file, no UTF-8 text, a symbolic link at a package's
+    pin, or a Git lookup that failed."""
+
+
+def read_file(base, file):
+    """The text of FILE in the tree BASE, or None if it has none. Links
+    are followed, as the scratch copy follows them (`make_copy`). A target
+    that is no regular file (a directory, a FIFO) or no UTF-8 text is
+    refused (SourceError)."""
+    path = os.path.join(base, file)
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isfile(path):
+        raise SourceError(f"{file} is not a regular file")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise SourceError(f"{file} cannot be read: {e}")
+
+
+def hunk_errors(base, muts, require_packages=False, source=read_file):
+    """The mutations (in the tree BASE) whose hunks do not apply: as
+    `apply` does, each hunk in turn, its text occurring exactly once in
+    the file after the earlier hunks. A hunk the code has drifted from
+    (matching nowhere, or in several places) would otherwise surface
+    only as NOPATCH in the weekly run. A missing file is an error, except
+    (without `require_packages`) in a package the tree has not installed
+    (no .lake/packages/P, as in a checkout that was never built).
+    `source(base, file)` gives a file's text, or None if it is missing."""
+    bad = []
+    for m in muts:
+        try:
+            s = source(base, m["file"])
+        except SourceError as e:
+            bad.append(f"{m['id']}: {e}")
+            continue
+        if s is None:
+            pkg = package_root(m["file"])
+            uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
+            if require_packages or not uninstalled:
+                bad.append(f"{m['id']}: no file {m['file']}")
+            continue
+        for old, new in m["hunks"]:
+            n = s.count(old)
+            if n != 1:
+                bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
+                break
+            s = s.replace(old, new)
+    return bad
+
+
+# The repository-local variables Git takes from the environment
+# (`git rev-parse --local-env-vars`), which would make a command run in a
+# package's checkout act on another repository (a hook's GIT_DIR, say).
+GIT_LOCAL_ENV = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                 "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+                 "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+                 "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]
+
+
+def git_env():
+    """The environment for Git commands in a package's checkout: without
+    the repository-local variables, and never fetching
+    (GIT_NO_LAZY_FETCH, Git 2.45 or later: a clone may be partial, with
+    a promisor remote that a lookup of a missing object would fetch
+    from)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def git_no_fetch_ok():
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    m = re.search(r"(\d+)\.(\d+)", r.stdout)
+    return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
+
+
+def pinned_source(pins, skipped, unpinned, copied=None):
+    """A `source` for `hunk_errors` that reads a package's file as its Git
+    blob at the pin PINS gives the package (name to revision: the
+    manifest's), whatever revision the package's checkout is at, and the
+    repository's files as they are (`read_file`), or, given COPIED (the
+    files of `copied_files`), only those the scratch copy would hold, the
+    others missing (None). Git runs in the
+    package's own repository (its .git, never an enclosing one), without
+    replacement refs, and never fetches (`git_env`). A file of a package
+    with no checkout (never built), or that no Git can be kept from
+    fetching (`git_no_fetch_ok`), is added to SKIPPED (its path to the
+    reason) and read as empty; every other failure is reported (SourceError, with
+    Git's message): an unavailable object, a checkout that is not a Git
+    repository, a symbolic link in the pinned tree (which the scratch
+    copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
+    added to UNPINNED (a stale target); a file the pinned tree does not
+    have, or has as a directory or submodule, is missing (None). Blobs
+    are read as UTF-8 with universal newlines, as `read_file` reads the
+    tree."""
+    env = git_env()
+    fetch_safe = git_no_fetch_ok()
+
+    def git(gitdir, *args):
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
+        return r.stdout
+
+    copied = None if copied is None else set(copied)
+
+    def source(base, file):
+        if not in_package(file):
+            if copied is not None and file not in copied:
+                return None
+            return read_file(base, file)
+        parts = file.split("/")
+        name, rest = parts[2], "/".join(parts[3:])
+        rev = pins.get(name)
+        if rev is None:
+            unpinned.add(name)
+            return None
+        repo = os.path.join(base, ".lake", "packages", name)
+        try:
+            os.lstat(repo)
+        except FileNotFoundError:
+            skipped[file] = "no package checkout"
+            return ""
+        except OSError as e:
+            raise SourceError(f"{repo} cannot be reached: {e}")
+        if not os.path.isdir(repo):
+            raise SourceError(f"{repo} is not a directory")
+        gitdir = os.path.join(repo, ".git")
+        if not os.path.exists(gitdir):
+            raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        # The pin must be a full object ID in the checkout's object format
+        # (read from its configuration, no object): anything else could make
+        # Git resolve, and so fetch, objects, or name a ref that moves. A Git
+        # without --show-object-format (older than 2.25) echoes the option
+        # and is refused.
+        fmt = git(gitdir, "rev-parse", "--show-object-format").decode("utf-8", "replace").strip()
+        hexlen = {"sha1": 40, "sha256": 64}.get(fmt)
+        if hexlen is None:
+            raise SourceError(f"{repo}: Git reports no known object format ({fmt!r})")
+        if not isinstance(rev, str) or not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
+            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full {fmt} object ID")
+        # Some ref-store failures (a corrupt packed-refs) fail here, as they
+        # would fail ls-tree: resolving a full object ID looks up the refs
+        # that could collide with it (ambiguity warnings forced on), and no
+        # object. This is no general validation of the refs: a ref no
+        # lookup touches (a corrupt loose branch) goes unnoticed, as it does
+        # for ls-tree.
+        git(gitdir, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify", rev)
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
+        entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
+        if not entry:
+            return None
+        mode, kind, oid = entry.split("\t", 1)[0].split()
+        if mode == "120000":
+            raise SourceError(f"{file} is a symbolic link at the pin, which mutations may not name")
+        if kind != "blob":
+            return None
+        try:
+            text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return source
+
+
+def setup_errors(base, muts, built):
+    """The setup errors before the baseline build (`built` false: the
+    hunks outside packages, and the named tests' spans) or after it
+    (`built` true: the packages' hunks, at the pin the build checked
+    out, every target required: `check` opens it)."""
+    if built:
+        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
+    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
 
 
 def test_span_errors(base, muts):
@@ -6394,7 +6640,7 @@ def main(argv):
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
             return 2
-        bad = test_span_errors(base, muts)
+        bad = setup_errors(base, muts, built=False)
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
@@ -6404,6 +6650,11 @@ def main(argv):
             print(out[-4000:])
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
+        bad = setup_errors(base, muts, built=True)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
             results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
@@ -6754,31 +7005,31 @@ MUTATIONS += [
     dict(id="flt-fltout-ext",
          what="FltCallOut: the external-block check dropped, so a long double call to a unit's function is outside the domain too",
          file=C_STEP,
-         hunks=[("    ∃ sym t knr, blk.kind = .function none sym ∧", "    ∃ sym t knr, True ∧")],
+         hunks=[("    ∃ sym h t knr, blk.kind = .function none sym ∧", "    ∃ sym h t knr, True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_unit")),
     dict(id="flt-fltout-extok",
          what="FltCallOut: a call to the environment through an incompatible type is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧",
-                 "      (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre log vs m.envView ∧")],
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
+                 "      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre log vs m.envView ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_incompat")),
     dict(id="flt-fltout-pre",
          what="FltCallOut: a call to the environment whose precondition fails is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧",
-                 "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ True ∧")],
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
+                 "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_pre")),
     dict(id="flt-fltout-pass",
          what="FltCallOut: a floating call with an indeterminate argument is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym t knr,",
-                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, True ∧ v ≠ .void) ∧\n    ∃ sym t knr,")],
+         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym h t knr,",
+                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, True ∧ v ≠ .void) ∧\n    ∃ sym h t knr,")],
          test=(C_TESTS_FLT, "not_fltCallOut_indet")),
     dict(id="flt-fltout-void",
          what="FltCallOut: a floating call with a missing return value as an argument is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym t knr,",
-                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ True) ∧\n    ∃ sym t knr,")],
+         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym h t knr,",
+                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ True) ∧\n    ∃ sym h t knr,")],
          test=(C_TESTS_FLT, "not_fltCallOut_void")),
     dict(id="flt-fltout-nc",
          what="FltCallOut: a floating call with conflicting operands is outside the domain, not undefined",
@@ -6821,7 +7072,7 @@ MUTATIONS += [
     dict(id="flt-ext-ret",
          what="CallStep.external: a call to the environment with a long double result is made (and its return blamed on the environment)",
          file=C_STEP,
-         hunks=[("vs t knr → noAbiTy L.target fty.ret.ty = false →", "vs t knr → True →")],
+         hunks=[("vs h t knr → noAbiTy L.target fty.ret.ty = false →", "vs h t knr → True →")],
          test=(C_TESTS_FLT, "external_flt_no_call")),
     dict(id="flt-initzero-width",
          what="Step.initZeroVol: the width of the zero write is abiWidth's, none for a double",
@@ -9185,6 +9436,55 @@ MUTATIONS += [
          hunks=[("      bs.length = n → InitAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))",
                  "      bs.length = n → InitAgg m n al p bs b off (m.commit p true)")],
          test=(C_TESTS_SABI, "bind_agg_param")),
+]
+
+# The home unit of an external definition (docs/C-SEMANTICS.md, *External functions*).
+C_TESTS_EXTDEF = "VerifiedCC/C/SemTestsExtDef.lean"
+
+MUTATIONS += [
+    dict(id="extdef-decl-home",
+         what="ExtDefOK: each declaration is compared with the definition in its own unit's table, not the home's",
+         file=C_STEP,
+         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))",
+                 "    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))")],
+         test=(C_TESTS_EXTDEF, "ext_send_from_1")),
+    dict(id="extdef-call-home",
+         what="ExtCallOK: the call is checked against the definition in the caller's table, not the home's",
+         file=C_STEP,
+         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
+                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u u fty argTys vs t knr\n")],
+         test=(C_TESTS_EXTDEF, "ext_bind_second_ub")),
+    dict(id="extdef-agree-home",
+         what="ExtDefAgrees: a later call may read the fixed definition in another home",
+         file=C_STEP,
+         hunks=[("  ∀ d, m.extDefs sym = some d → d = (h, t, knr)", "  ∀ d, m.extDefs sym = some d → d.2 = (t, knr)")],
+         test=(C_TESTS_EXTDEF, "ext_bind_second_ub")),
+    dict(id="extdef-home-unit",
+         what="ExtDefOK: the home need not be a unit of the program",
+         file=C_STEP,
+         hunks=[("  h < L.units.length ∧ t.prototyped = true ∧", "  True ∧ t.prototyped = true ∧")],
+         test=(C_TESTS_EXTDEF, "ext_def_home_in_units")),
+    dict(id="extdef-contract-home",
+         what="ExtDefOK: a contract's type may be read in any unit's table, not its home's",
+         file=C_STEP,
+         hunks=[("→ h = h' ∧ t = t' ∧ knr = (E.contract sym).knr)", "→ t = t' ∧ knr = (E.contract sym).knr)")],
+         test=(C_TESTS_EXTDEF, "ext_contract_home")),
+    dict(id="extdef-byval-complete",
+         what="ExtDefOK: a definition's by-value parameters need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n", "    True ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_param")),
+    dict(id="extdef-ret-complete",
+         what="ExtDefOK: a definition's structure or union result need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n",
+                 "    t.params.all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_ret")),
+    dict(id="extdef-enum-complete",
+         what="byValComplete: an enumerated result or parameter need not be complete in the home's table",
+         file=C_STEP,
+         hunks=[("  | .enum e => es[e]?.any (·.complete)\n", "  | .enum _ => true\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_enum")),
 ]
 
 # Byte accesses through a member (docs/design/MUTATIONS.md, *Byte accesses
