@@ -121,8 +121,8 @@ theorem asm_start_any (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk
 evaluated, and the evaluation of `x` is kept with its footprint. -/
 theorem asm_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L E log (.expr (.loc (.blk 0 0) []) (.asmOp addInfo #[lv intTy] #[rv intTy] [none, none] 0) k a stk mem) none
-      (.expr (.src (rv intTy)) (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1)
-        k a stk mem) :=
+      (.expr (.src (rv intTy))
+        (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) :=
   .asmNext rfl rfl rfl
 
 /-- **The block starts**, every operand evaluated: it receives `x`'s
@@ -132,8 +132,9 @@ register output will be stored to `x`. The event is recorded for the
 pending external call below it. -/
 theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
-    Step L .any log (.expr (.val (.int 5) []) (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1)
-        k a [.pending f args [] rt e c k' a'] mem)
+    Step L .any log (.expr (.val (.int 5) [])
+        (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a
+        [.pending f args [] rt e c k' a'] mem)
       (some (.asm addInfo [some (.mk 32 7), some (.mk 32 5)]))
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
         .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] mem) :=
@@ -586,7 +587,7 @@ theorem asm_overlap_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Fr
     obtain rfl := hrs2 hrs
     exact hn ⟨_, _, _, _, _, _, _, _, _,
       .outW rfl rfl rfl rfl rfl resolveX rfl rfl (.outW rfl rfl rfl rfl rfl resolveX rfl rfl .nil),
-      nc_reads (by simp [asmFootprints, asmItems, ovInfo, mkInfo, oR, RExpr.touched]),
-      share_none (by simp [asmMemory, ovInfo, mkInfo]), trivial⟩
+      (nc_reads (by simp [asmFootprints, asmItems, ovInfo, mkInfo, oR, RExpr.touched])),
+      (share_none (by simp [asmMemory, ovInfo, mkInfo])), trivial⟩
 
 end VerifiedCC.C.SemTestsAsm
