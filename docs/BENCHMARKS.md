@@ -400,13 +400,16 @@ exception, but not a rendered diagnostic whose file name, set by
 like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
 limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 `[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`, or the
-parser's `[parse.too-deeply-nested]` or the elaborator's
-`[init.too-deep]`: a translation limit, not the slice) or an unreadable source
+parser's `[parse.too-deeply-nested]`, the elaborator's
+`[init.too-deep]`, or a size limit (`[unsupported.init-size]`,
+`[unsupported.json-depth]`, `[decl.array-too-large]`,
+`[decl.type-too-large]`, `[decl.array-size-overflow]`): a translation
+limit, not the slice) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
-its end, or that `ld -r` refuses (a malformed symbol or relocation
+its end, or that `ld -m elf_x86_64 -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
 running after `--timeout` seconds (default 600; the compiler's process
@@ -476,7 +479,9 @@ They depend on the host's GCC and on the include environment
 from `ok` to `rejected`. So a comparison reruns **both** compilers, the
 base's and the PR's, on the same host in the same environment, and
 compares those two runs. This table is the reference for the series'
-host, not a substitute for the base run elsewhere.
+host, not a substitute for the base run elsewhere. Relative entries of
+`CPATH` and `C_INCLUDE_PATH` are taken from where the script is
+started, although each compilation runs in its source's directory.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 

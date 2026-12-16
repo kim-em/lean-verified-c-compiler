@@ -145,6 +145,14 @@ trap 'cancel 143' TERM
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
 mkdir -p "$work/gen" "$work/tmp"
 export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
+# The include paths of the environment, made absolute from where the
+# script was started: each compilation runs in its source's directory.
+# An empty entry is the current directory, as for GCC.
+for v in CPATH C_INCLUDE_PATH; do
+  if [ -n "${!v-}" ]; then
+    export "$v=$(python3 -I -c 'import os, sys; print(":".join(os.path.abspath(e) if e else os.getcwd() for e in sys.argv[1].split(":")))' "${!v}")"
+  fi
+done
 
 # The corpus.
 list="$work/list"
@@ -224,18 +232,23 @@ with open(err, "w") as e:
     t = time.perf_counter_ns()
     procs.append(subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
                                   start_new_session=True))
-    if cancelled:  # interrupted during the launch, before `procs` held the compiler
+    # Whatever happens after the launch (the timer failing to start, say),
+    # the compiler's group is killed on the way out; and the driver's
+    # group may outlive it (a host gcc or assembler still running after a
+    # crash), so it is killed after a normal exit too: no work overlaps
+    # the next file.
+    try:
+        if cancelled:  # interrupted during the launch, before `procs` held the compiler
+            killgrp()
+            die(cancelled[0])
+        timer = threading.Timer(secs, expire)
+        timer.daemon = True
+        timer.start()
+        r = procs[0].wait()
+        ns = time.perf_counter_ns() - t
+        timer.cancel()
+    finally:
         killgrp()
-        die(cancelled[0])
-    timer = threading.Timer(secs, expire)
-    timer.daemon = True
-    timer.start()
-    r = procs[0].wait()
-    ns = time.perf_counter_ns() - t
-    timer.cancel()
-    # The driver's group may outlive it (a host gcc or assembler still
-    # running after a crash): killed, so no work overlaps the next file.
-    killgrp()
 print(ns)
 if timed.is_set():
     open(mark, "w").close()
@@ -316,7 +329,10 @@ rows="$work/rows"
 # identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
 # bug identifiers or one of the preprocessor's resource limits
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
-# `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`: a translation limit, C17 5.2.4.1, is not the slice
+# `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
+# frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
+# `decl.array-too-large`, `decl.type-too-large`,
+# `decl.array-size-overflow` (C17 5.2.4.1 bounds an object's size too): a translation limit, C17 5.2.4.1, is not the slice
 # refusing the program, so a source hitting one is a failure to look at,
 # not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
 # read a source the corpus lists: an unreadable file, not a rejection); a `lean-cc:` line ending in one of the driver's bug
@@ -324,7 +340,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large|array-size-overflow)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
@@ -399,7 +415,8 @@ while IFS= read -r f; do
       fi
       # The checks above are of what the size needs; ld checks the rest
       # (symbol and relocation tables, ...), so a malformed object fails.
-      if ! ld -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
+      # x86-64 explicitly: ld would otherwise follow LDEMULATION.
+      if ! ld -m elf_x86_64 -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
         fail "ld -r refuses the object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then

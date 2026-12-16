@@ -459,10 +459,13 @@ if [ -x "$cc" ]; then
   echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
   cp "$(ls tests/intake/reject/*.c | head -n 1)" "$rc_/tests/rej.c"
   printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
-  rc=0; bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # A header found through a CPATH relative to where the script starts.
+  mkdir -p "$rc_/inc"; echo 'int seven(void) { return 7; }' > "$rc_/inc/cpath-only.h"
+  printf '#include "cpath-only.h"\nint main(void) { return seven(); }\n' > "$rc_/tests/hdr.c"
+  rc=0; CPATH="$rel/codegen-real/inc" LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
-    && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), exit 1" \
+    && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
@@ -611,6 +614,8 @@ stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub reprej 'echo "lean-cc: $r: the time report is not written: permission denied" >&2; echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub typesize 'echo "x.c:1:8: error: type '"'"'struct big'"'"' is too large [decl.type-too-large]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub initsize 'echo "x.c:1:5: error: initializer too large [unsupported.init-size]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub initdepth 'echo "x.c:1:9000: error: initializer nested too deeply [init.too-deep]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub parsedepth 'echo "x.c:1:1600: error: expression nested too deeply [parse.too-deeply-nested]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
@@ -774,9 +779,12 @@ if mode == "group":
 else:
     os.kill(s.pid, signal.SIGTERM)   # the script alone
 try:
-    s.wait(timeout=20)
+    rc = s.wait(timeout=20)
 except subprocess.TimeoutExpired:
     os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
+want = 130 if mode == "group" else 143
+if rc != want:
+    sys.exit(f"the interrupted run exited {rc}, not {want}")
 def running(pid):  # a zombie (killed, not yet reaped) is not running
     try:
         with open(f"/proc/{pid}/stat") as f:
@@ -946,7 +954,7 @@ for k in reject refusal overflow forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \
