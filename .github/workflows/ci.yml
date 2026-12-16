@@ -1,8 +1,16 @@
 name: CI
 
+# Hosted CI runs only on main and on demand. PRs are merged on local gate
+# evidence (scripts and gate in the PR brief); per-push PR runs from many
+# parallel agents saturated the shared kim-em runner pool.
 on:
   push:
-  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:

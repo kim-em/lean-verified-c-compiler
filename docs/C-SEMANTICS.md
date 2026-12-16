@@ -3197,6 +3197,40 @@ A call node whose operands are all evaluated is either:
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
   `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`).
+  The environment's definition belongs to no unit, so `t`, whose
+  structure, union and enumerated types are indices into a unit's
+  tables, is read in the tables of a unit `h` of the linked program,
+  the definition's home (`ExtDefOK`: `h < L.units.length`). The first
+  call chooses it with `t` (a model choice; a contract that gives `t`
+  gives its home too, `Contract.type`, so a call cannot read a known
+  type in another table: `ext_contract_home`), and `Mem.extDefs`
+  records it with `t`, so later calls read `t` in the same tables
+  (`ext_call_records`). A structure, union or enumerated type that `t`
+  returns or takes by value is complete in the home's tables
+  (`byValComplete`; C17 6.9.1p3, 6.7.6.3p4; a `void` result and
+  pointers to incomplete types are allowed): with a home that only
+  declares `struct fwd`, neither `int f(struct fwd)` nor `struct fwd
+  f(void)` is a definition (`ext_def_incomplete_param`,
+  `ext_def_incomplete_ret`), nor, with a home that only declares `enum
+  e` (a GNU forward declaration), `enum e f(void)`
+  (`ext_def_incomplete_enum`). A call from a unit other than the home
+  is ready (`CallReady`) as from the home (`ext_cross_unit_ready`). Each declaration is compared
+  with `t` across its unit's tables and the home's
+  (`Linked.CompatTy d.1 h`), as the declarations of two units are
+  (6.2.7p1), and the call is checked against `t` across the caller's
+  and the home's (`ExtTypeOK L u h`). So two units that declare `void
+  send(struct pt);` with `struct pt` at different table indices can both
+  call it (`ext_def_struct_two_units`; with an enumerated type,
+  `ext_def_enum_two_units`), where a type read in each unit's own tables
+  matches neither both declarations
+  (`ext_def_struct_own_tables`, `ext_def_enum_own_tables`). And with
+  only `int f();` declared in two units whose composite 0 are `struct
+  pt` and `union u`, `f(s)` with unit 0's `struct pt s` and then `f(v)`
+  with unit 1's `union u v` cannot both be defined, though each would be
+  alone: the first call fixes home 0 (`ext_bind_first`), and the second's
+  argument, a union, is not compatible with unit 0's `struct pt`
+  (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
+  in `VerifiedCC/C/SemTestsExtDef.lean`.
   The contract's precondition, given the trace so far and the memory as
   the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
@@ -4135,12 +4169,14 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 Each external function is specified by a `Contract`:
 
-* `type : Option FunType`, the function's type as the environment
-  defines it, if known: a call through an incompatible type is undefined
-  (6.5.2.2p9), and so is a declaration in the units incompatible with it
-  (6.2.7p2; `ExtCallOK`). It has a prototype; for a K&R definition, give
-  the prototype of its promoted parameter types. A type without a
-  prototype makes every call undefined.
+* `type : Option (Nat × FunType)`, the function's type as the
+  environment defines it, if known, with the unit in whose tables its
+  structure, union and enumerated types are read (its home, *Calls*): a
+  call through an incompatible type is undefined (6.5.2.2p9), and so is
+  a declaration in the units incompatible with it (6.2.7p2;
+  `ExtCallOK`). It has a prototype; for a K&R definition, give the
+  prototype of its promoted parameter types. A type without a prototype
+  makes every call undefined.
 
 * `pre : List Event → List Val → Mem → Prop`, the units' obligation, on
   the trace of the execution before the call (as for `allowed`), the
@@ -6306,20 +6342,41 @@ checked for compatibility (*Type compatibility*).
   is to zero only the bytes no store step covers, in the semantics and
   the lowering. (A single expression for the whole object, `wholeInit`,
   is not zeroed first.)
-* An external function's definition type is read in each declaring
-  unit's own composite table (`ExtDefOK` compares it with every
-  declaration by `Linked.CompatTy d.1 d.1`): if two units declare the
-  same external function with a structure type (by value or through a
-  pointer) that has different table indices in the two, no single type
-  matches both, and every call of it is undefined (`Step.callUB`) where
-  C17 6.2.7 makes the declarations compatible. Conversely, the type
-  recorded by the first call (`Mem.bindExt`) is reinterpreted in each
-  later caller's table (`ExtDefAgrees`, `ExtTypeOK`), so with `extern int
-  f();` in two units whose composite 0 are different structures, both may
-  call `f` by value with their own composite 0 in one execution, where
-  6.5.2.2p6 makes one of the calls undefined (more defined than C). The
-  fix for both is to give the definition type a home unit and compare
-  across tables (the next PR).
+* The home of an external definition is a unit of the program
+  (`ExtDefOK`), so the definition's type can only name the structures,
+  unions and enumerations some unit's tables have. If two units declare
+  `int f();`, each completes `struct S` with different members, and each
+  calls `f` with a `struct S *`, the environment may define `f` with a
+  pointer to a `struct S` it only declares, which is compatible with
+  both (C17 6.2.7p1). Without a unit that only declares `struct S`, no
+  home has that type, and the second call is undefined (`Step.callUB`)
+  where C defines it. The converse holds too: the definitions the
+  environment may choose depend on the units' tables. If the first call
+  passes a pointer to a `struct S` its unit only declares, and a later
+  one a pointer to a complete `struct S`, adding a unit that completes
+  `struct S` with other members adds a definition (one C allows as
+  well) that the first call may fix and under which the later call is
+  undefined. The fix would
+  give the environment a table of its own; it is refused as an obscure
+  corner (two incompatible complete
+  `struct S` in one program, passed to one external function).
+  Programs the intake accepts rarely reach it: a structure or union
+  passed or returned by value is complete at the call (6.5.2.2p4,
+  6.7.6.3p4), so the caller's own unit is a home whose tables have the
+  definition's type, and a call through a pointer to a structure is
+  only left without a home if the program's units complete that tag in
+  mutually incompatible ways. The residual case is exactly that: two
+  or more calls of one external function, each passing (or receiving)
+  a pointer to a `struct S` or `union S` that its unit completes
+  differently from another caller's, with no unit in which `S` is only
+  declared and no unit whose `S` is compatible with every caller's.
+  Borrowing a unit's tables also borrows its type identities: within
+  one unit, `Linked.CompatTy` relates an entry only to itself. So in a
+  single unit declaring `void f(struct S *)` with a file-scope `struct
+  S`, a call through a cast to a pointer to a function taking a
+  block-scope `struct S` with the same tag and members is undefined,
+  where a definition in another translation unit may be compatible with
+  both (6.2.7p1).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
@@ -6370,7 +6427,12 @@ checked for compatibility (*Type compatibility*).
   (*Type compatibility*), but a union's members must be listed in the
   same order in both units (6.2.7p1 allows any order), and enumerated
   types must have the same compatible integer type, so some valid
-  multi-unit programs do not link.
+  multi-unit programs do not link. The same comparison checks calls to
+  the environment across the caller's and the definition's home tables
+  (`ExtTypeOK`): if two units declare `int f();` and pass pointers to a
+  `union U` whose members they list in different orders, one of the
+  two calls is undefined (`Step.callUB`), since the definition's home is
+  one of the two units.
 * A call whose callee has a parameter of an enumerated type or of type
   `nullptr_t`, and a call to the environment with a `nullptr_t`
   argument, is undefined (`Step.callUB`: neither type has a parameter
@@ -6393,18 +6455,6 @@ checked for compatibility (*Type compatibility*).
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
   model of the floating-point environment (docs/PROFILE.md) lifts it.
-* A call to a function the environment defines is checked against one
-  candidate type `t` read in every declaring unit's tables
-  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
-  names a structure, union or enumerated type at different table
-  indices in two declaring units, compatible across them, has no
-  candidate and the call is undefined (`Step.callUB`) where C defines it.
-  The structure and union case predates the cross-unit comparison of
-  enumerated types (PR #176); that comparison adds the enumerated case,
-  links that were refused before. The intake refuses enumerated types,
-  and pointers to structures in external signatures meet it only with
-  such a table shift. The queued cross-unit `ExtDefOK` follow-up, which
-  gives the candidate type a unit of its own, fixes both.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
