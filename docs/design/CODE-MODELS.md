@@ -154,12 +154,17 @@ has two cases:
   is weak in glibc, stays refused. Every other symbolic dynamic
   relocation stays refused in our pieces. In the non-PIE link the word
   is the copy's address, resolved by `ld`, and it links as today.
-* **The unit only takes its address.** Then `ld` makes no copy, in a PIE
-  or not (measured: `R_X86_64_64 optind` against the undefined symbol,
-  with `-no-pie` too). The object has no definition in the image, so
-  the model's link fails (`LinkError.undefinedRef`), as it does today
-  for the non-PIE link. This stays unsupported, and is tested as a
-  refusal.
+* **No input to the link refers to it in a way that needs a copy.** The
+  copy is the link's decision, not the unit's: one other unit whose
+  function returns `&optind` PC-relatively makes `ld` copy the object,
+  and the first unit's word becomes the copied object's `R_X86_64_64`
+  above. When the only references are address words, `ld` makes no
+  copy, in a PIE or not (measured: `R_X86_64_64 optind` against the
+  undefined symbol, with `-no-pie` too). The object then has no
+  definition in the image, so the model's link fails
+  (`LinkError.undefinedRef`), as it does today for the non-PIE link.
+  This stays unsupported, and is tested as a refusal, with a link whose
+  only input refers to `optind` by an address word.
 
 ## 3. The link model: placement at the load address
 
@@ -280,8 +285,13 @@ of these hold:
   `PT_GNU_RELRO` and the `.dynamic` placement.
 
 Everything else is refused with a reader error naming it. That covers
-`R_X86_64_IRELATIVE`, TLS, lazy binding, text relocations, and a PIE
-without `--emit-relocs`.
+`R_X86_64_IRELATIVE`, TLS, lazy binding and text relocations. The
+retained relocations (`--emit-relocs`) are not required, in a PIE as in
+a non-PIE: the check compares the image's bytes with the model, and uses
+the retained relocations it finds only to refuse unsupported static
+relocation types in our pieces (`ImageCheck.relocProblems`). The driver
+keeps them (`-Wl,--emit-relocs`), as it does today. A PIE without them
+passes the check (measured).
 
 ## 5. The linked-image check of a PIE
 
@@ -339,11 +349,15 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
   duplicate labels, the content and opacity rules and the modifiers do not
   depend on the addresses, so `wfErrors` holds at `β` given the
   canonical bound;
-* `InitMem` holds at `β`. A byte of ours outside a `RELATIVE` field is
-  the file's, unchanged, and so is its model value (constants,
-  differences, PC-relative words: rule 2 says no other field is there).
-  An absolute word's field is `β + addend`, which is its model value at
-  `β` by rule 2;
+* `InitMem` holds at `β`. A byte of ours outside every bias
+  relocation's field is the view's, unchanged, and so is its model value
+  (constants, differences, PC-relative words: rule 2 says no bias
+  relocation's field is there). An address word's field is that of its
+  one bias relocation, and holds `β + v`, with `v` the relocation's
+  link-time value: `r_addend` for a `RELATIVE`, `st_value + r_addend`
+  for a copied object's `R_X86_64_64` (`Elf.File.biasRelocs`). By rule 2,
+  `v` is the word's model value at link time, so `β + v` is its model
+  value at `β`;
 * the encodings of our instructions are unchanged (rule 1), and the code
   bytes are unchanged, since no dynamic relocation meets code;
 * the boundary's addresses, `Fetch` at the exports, the entry point, the
@@ -408,9 +422,12 @@ Each implementation PR links with GCC's toolchain and runs the result:
 * `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file;
   `Target/ImageTests.lean`: the four rules against the fixture, and
   `checkFile_nil_at` evaluated at two biases;
-* `tests/run.sh`: the two-unit fixtures in all four lean-cc/gcc
-  combinations, linked by the driver by default (PIE) and with
-  `-no-pie`, both under `-fvcc-require-image-check`, and run.
+* `tests/run.sh`: the two-unit fixtures linked by the driver by default
+  (PIE) and with `-no-pie`, and run. The three combinations with at
+  least one lean-cc unit are linked under `-fvcc-require-image-check`.
+  The all-gcc executable is the output reference: it has no unit for
+  the check, so the driver refuses that link under the flag
+  (`Driver.linkRefusal`).
 
 ## 8. The PR series
 
