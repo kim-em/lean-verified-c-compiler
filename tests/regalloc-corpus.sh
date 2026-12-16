@@ -46,13 +46,10 @@ def main (args : List String) : IO Unit := do
       ("tri", c17, "tests/regalloc/c17/trigraph.c"),
       ("tri2-gnu", load, "tests/regalloc/tri2.c"), ("tri2-c17", c17, "tests/regalloc/tri2.c")] do
     let prog ← mode path
-    match prog.bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
+    -- The checks on `use` are of the very unit emitted.
+    match prog.bind VerifiedCC.Backend.X64.RegallocTests.allocUseAsm with
     | .error e => throw (IO.userError s!"{path} ({name}): {e}")
     | .ok s => IO.FS.writeFile s!"{dir}/{name}.s" s
-    match prog.bind VerifiedCC.Backend.X64.RegallocTests.useLiveAcross with
-    | .ok true => pure ()
-    | .ok false => throw (IO.userError s!"{path} ({name}): no register of use is live across both calls")
-    | .error e => throw (IO.userError s!"{path} ({name}): {e}")
 EOF
 TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 # Allocated code from C, run: values live across external calls, the
@@ -68,7 +65,8 @@ diff -u "$work/call-ref.out" "$work/call.out"
 # The preprocessing cases, each in its mode, run against the expected
 # g(), __LINE__ (the presumed line number) and use(5) = 15 + g() +
 # line(), which keeps 3x in a register across both calls (checked on
-# the allocated code, `useLiveAcross`) (the values follow from
+# the allocated code that is assembled, `allocUseAsm`, which also checks
+# that the allocation reuses a register, and so a spill slot) (the values follow from
 # C17 and the frontend's documented choices, see each fixture), and
 # cross-checked against GCC in the same mode, named explicitly (the
 # driver's default is gnu17, and GCC's own default differs between
@@ -90,4 +88,11 @@ tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 32
 tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 18 35
 tri2-c17|-std=c17|tests/regalloc/tri2.c|1 18 34
 CASES
+# The ISO fixtures use no GNU extension: GCC in strict C17 refuses any
+# (`-std=c17` alone selects C17's preprocessing, not strictness).
+# pp-gnu.c, with its backslash-space-newline, is the deliberate
+# extension case and is not checked here.
+for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
+  gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
+done
 echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

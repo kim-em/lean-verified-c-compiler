@@ -33,7 +33,9 @@ Correctness needs only that the colouring separates every pair
 (`respects`): greedy colouring does, in any order, because each register
 avoids its already-coloured neighbours and the adjacency is symmetric.
 The order and the preferences only decide how many colours are used and
-which copies disappear. `Proof/Alloc/` proves that the renaming by a
+which copies become self-moves, eligible for removal later (destruction,
+docs/design/SSA.md section 4); this pass removes none, and emission
+executes them. `Proof/Alloc/` proves that the renaming by a
 colouring with `Respects` refines the input (`Alloc.correct`).
 
 The pass is not yet in `compileUnit`: wiring it in (before emission,

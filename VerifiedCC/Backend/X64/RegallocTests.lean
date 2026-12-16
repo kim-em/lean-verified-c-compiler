@@ -184,6 +184,39 @@ def edges : Mx.Func :=
 #guard σ edges (r 5) != σ edges (r 1)
 #guard σ edges (r 2) == σ edges (r 5)
 
+/-- The colouring without preferences (`prefOf` replaced by none), for
+the tests below in which the preference changes the choice. -/
+def unbiased (f : Mx.Func) : VReg → VReg :=
+  let sol := liveSol f
+  let ix := f.index
+  let bk : Mx.Blocks := fun l => ix[l]?
+  let g := Regalloc.funcIG f bk fun l => sol.get l
+  let c := Regalloc.colourAll g.adj {} (f.vregs ++ Regalloc.adjKeys g.adj)
+  fun v => ⟨c.getD v.id 0⟩
+
+/-- `r1 := 1; r2 := 2; r3 := r1 + r2; r4 := r2 (64-bit copy); r5 := r4 + r4`:
+`r1` takes colour 0 and `r2`, live with it, colour 1; `r4` meets no
+register of colour 0, so the first free colour is 0, but the copy
+prefers `r2`'s 1, which is free. -/
+def prefersCopy : Mx.Func :=
+  fn1 [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2), .alu .add .b64 (r 3) (r 1) (.reg (r 2)),
+    .mov .b64 (r 4) (.reg (r 2)), .alu .add .b64 (r 5) (r 4) (.reg (r 4))] (r 5)
+
+#guard σ prefersCopy (r 4) == σ prefersCopy (r 2)
+#guard unbiased prefersCopy (r 4) != unbiased prefersCopy (r 2)
+
+/-- As `prefersCopy`, with an edge argument and its parameter in place of
+the copy. -/
+def prefersEdge : Mx.Func :=
+  { name := { name := "pe" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2),
+        .alu .add .b64 (r 3) (r 1) (.reg (r 2))], term := .jmp ⟨1, [r 2]⟩ }),
+      (1, { params := [r 4], body := [.alu .add .b64 (r 5) (r 4) (.reg (r 4))], term := .ret (some (.b32, r 5)) })] }
+
+#guard σ prefersEdge (r 4) == σ prefersEdge (r 2)
+#guard unbiased prefersEdge (r 4) != unbiased prefersEdge (r 2)
+
 /-- `r3, r4 := r1 / r2, r1 % r2; ret r3`: the remainder is dead, but
 both destinations are written at once, so they must differ. -/
 def divBoth : Mx.Func :=
@@ -676,12 +709,21 @@ def twoCalls : Mx.Func where
 /-- For tests/regalloc-corpus.sh: the allocated `use` of a preprocessing
 fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
-def useLiveAcross (p : CFrontend.Ast.Program) : Except String Bool := do
+def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m := Regalloc.unit (select (Compile.linearise lc))
-  match m.funcs.find? (·.name.name == "use") with
-  | some f => return liveAcrossTwoCalls f
-  | none => throw "no function use"
+  let m0 := select (Compile.linearise lc)
+  let m := Regalloc.unit m0
+  -- Checked on the unit that is emitted below, not on a second allocation.
+  let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
+  let some f0 := m0.funcs.find? (·.name.name == "use") | throw "no function use before allocation"
+  unless liveAcrossTwoCalls f do throw "no register of use is live across both calls"
+  -- `spillAll` puts colour `k` in slot `k`: fewer registers, fewer slots.
+  unless regCount f < regCount f0 do
+    throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
+  unless m.check do throw "the allocated unit fails Mx.Unit.check"
+  match emit { unitTag := "ra" } m spillAll with
+  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  | .ok o => return o.asm.print
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
