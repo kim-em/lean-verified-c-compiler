@@ -160,7 +160,7 @@ st "changed binder info only" differs \
 # listing would not say which changed, so it refuses.
 printf '%s\n' 'def «#x.y» : Nat := 1' 'def «#x».y : Nat := 2' \
   'theorem probeThm : «#x.y» + «#x».y = 3 := rfl' > "$probe"
-lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 \
+LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 \
   && ! lake env lean --run scripts/StatementDeps.lean "$scratch/N" VerifiedCC.StatementDepsProbe probeThm 2>"$scratch/N.err" >/dev/null \
   && grep -q "two listed constants print as" "$scratch/N.err" \
   && echo "PASS statement-deps selftest: two constants printed alike are refused" \
