@@ -559,7 +559,19 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
       try
-        let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← pieLevelOf o } else pure o
+        let o ← if o.queries.isEmpty && o.needsPieLevel then
+            try pure { o with hostPieLevel := ← pieLevelOf o }
+            catch e =>
+              -- Nothing was read yet, but the time report the `finally`
+              -- writes must not land on a file the build would read:
+              -- the inputs and `-include`/`-imacros` files it names
+              -- (#187's ninth review).
+              let named := (o.inputs.filter (·.path != "-")).map (·.path) ++
+                (o.cppArgs.zip (o.cppArgs.extract 1 o.cppArgs.size)).filterMap fun (a, v) =>
+                  if a == "-include" || a == "-imacros" then some v else none
+              ref.modify fun t => { t with reads := t.reads ++ named }
+              throw e
+          else pure o
         driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.

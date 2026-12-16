@@ -506,10 +506,17 @@ Then:
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object of ours into a
-  PIE, or the other way round, works: our objects link into either kind
-  of executable. They are not identical: a source that branches on the
-  PIE macros compiles a different branch, and the unit record stores the
-  level, which the check replays (#187's sixth review).
+  PIE, or the other way round, links: the code-model flags never stop
+  our objects linking into either kind of executable. They are not
+  identical: a source that branches on the PIE macros compiles a
+  different branch, and the unit record stores the level, which the
+  check replays (#187's sixth review). The check of a PIE may still
+  refuse a link that passes with `-no-pie`: the PIE's relocation
+  restrictions (sections 2 and 3) refuse some address words of ours
+  that a non-PIE accepts, such as section 2's example, an initializer
+  `&environ` (a valid C17 address constant, 6.6p7 and p9) in a unit
+  that also reads `environ`. Such a program links checked with
+  `-no-pie` (#187's ninth review).
 
 ## 7. Tests
 

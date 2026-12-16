@@ -2015,18 +2015,21 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
-/-- Whether a `-D` or `-U` operand (`NAME`, `NAME=VALUE`,
-`NAME(PARAMS)=VALUE`, with any blanks around the name, as GCC's
-`#define` line reads it: `-D '__PIE__ =1'`; #187's eighth review) names
-one of the macros the PIE level predefines (`__pie__`, `__PIE__`,
-`__pic__`, `__PIC__`): the identifier characters after leading blanks. -/
+/-- Whether a `-D` or `-U` operand may name one of the macros the PIE
+level predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`): whether
+it contains one of those names anywhere. GCC reads the operand as a
+`#define` line's preprocessing tokens, so blanks, comments, form feeds
+or vertical tabs may come before the name (`-D '/**/__PIE__=1'`; #187's
+eighth and ninth reviews); a containment test needs none of those
+rules, and an operand it drops besides (`-DX=__PIE__`) defines nothing
+the probe reads. -/
 def pieMacroName (v : String) : Bool :=
-  let cs := (v.toList.dropWhile fun c => c == ' ' || c == '\t').takeWhile fun c => c.isAlphanum || c == '_' || c == '$'
-  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains (String.ofList cs)
+  ["__pie__", "__PIE__", "__pic__", "__PIC__"].any fun m => (v.splitOn m).length > 1
 
 /-- The arguments of the compile-default probe (`hostPieLevel`): those
-of the invocation's host preprocessing step (`hostCpp`: `hostBaseline`,
-the user's preprocessing flags and arguments, `-std=`), so that a
+of the invocation's host preprocessing step of C (`hostCpp`:
+`hostBaseline`, the profile's macros, `profileCppArgs`, #187's ninth
+review, the user's preprocessing flags and arguments, `-std=`), so that a
 `specs` file selecting the code model by one of them selects it for the
 probe too (#187's fifth review), but no dependency output, the files
 of `-include` and `-imacros` replaced by `/dev/null`, so that a `specs`
@@ -2060,7 +2063,7 @@ def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run d
       unless a.startsWith "-Wp," || ((a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString) do
         out := out.push a
       i := i + 1
-  return hostBaseline o ++ (if flags then o.cppFlags else #[]) ++ out ++ (match o.std with
+  return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with
       | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
       | none => #[s!"-std={s}"]
