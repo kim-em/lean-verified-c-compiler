@@ -2887,6 +2887,7 @@ not look at other declarations).
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
 | `la-alias-strings` | C/LinkAttrs | ResolveOK.aliasStrings: an alias's target may be the symbol of a string literal | C/SemTestsLinkAttrs `alias_string_refused` | not measured |
 | `la-main-override` | C/LinkAttrs | closedInitA: the environment may override main | C/SemTestsLinkAttrs `main_overridden_no_closed_start` | not measured |
+| `la-main-defined` | C/LinkAttrs | Linked.mainDefined: units none of which defines main may start | C/SemTestsLinkAttrs `foreign_main_no_closed_start` | not measured |
 | `la-null-tls` | C/LinkAttrs | ResolveOK.nullTls: an undefined weak thread-local reference may be null | C/SemTestsLinkAttrs `weak_tls_refused` | not measured |
 | `la-null-cast` | C/LinkAttrs | nullAddr: a pointer conversion of &xs is not the address of xs | C/SemTestsLinkAttrs `weak_array_cast_null` | not measured |
 | `la-env-bounds` | C/LinkAttrs | ResolveOK.envBounds: the environment may refer to the bounds of the units' sections | C/SemTestsLinkAttrs `env_bounds_refused` | not measured |

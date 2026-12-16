@@ -4908,9 +4908,12 @@ changes (`closed_step_carries`, `open_step_carries`, `mix_closed_steps`,
 start and boot, `mix_boots`), and `openInitA LE L`
 and `closedInitA LE L` start from the initial states of any resolution
 of `L`. `closedInitA` also requires that the environment does not
-override `main`. A foreign strong `main` prevailing over the units' weak
-one would be the program's entry, and the closed semantics boots a
-unit's `main` (`main_overridden_no_closed_start`). Every resolution is included, so the behaviours are those of all
+override `main`, and that a unit defines it (`Linked.mainDefined`, by a
+body). A foreign strong `main` prevailing over the units' weak one, or a
+shared library's `main` when no unit defines one (GCC 11 links and runs
+such a non-PIE executable), would be the program's entry, and the closed
+semantics boots a unit's `main` (`main_overridden_no_closed_start`,
+`foreign_main_no_closed_start`). Every resolution is included, so the behaviours are those of all
 the choices resolution leaves open (below). Take units with no common symbol, no
 inline-only definition, and no attribute other than (non-alias)
 attributes on declarations of no symbol of the link: nothing defines
@@ -4927,9 +4930,10 @@ semantics, provided no unit declares `main` `inline` or `_Noreturn`
 and the external `main` has the C name `main` (no assembler name such
 as `int entry(void) __asm__("main")`; `closedInitA_plain`,
 `Linked.noInlineMain`; the check sees the frontend's merged
-declarations, *Known imprecisions*). The existing closed
-semantics does not check that constraint (C17 6.7.4p4), and `closedInitA`
-does; the steps are `closedLTS L`'s. The intake (`Slice.check`)
+declarations, *Known imprecisions*), and a unit defines `main`
+(`Linked.mainDefined`). The existing closed semantics checks neither
+(C17 6.7.4p4; without a unit's `main` its start state has no step), and
+`closedInitA` checks both; the steps are `closedLTS L`'s. The intake (`Slice.check`)
 refuses attributes on definitions and on declarations that something
 refers to, and does not look at the others. It does so unit by unit,
 while `Linked.plain` is a property of the link. Units it accepts are
@@ -5582,7 +5586,7 @@ covers an inline-only `main`, which would leave startup to another
 unit's `main`, and `extern inline int main(void)`. The open semantics,
 whose units need not include the program's `main`, does not check it.
 `closedInitA_plain` states the difference: the semantics without
-attributes does not check that constraint.
+attributes checks neither that constraint nor `Linked.mainDefined`.
 
 An inline-only definition with a symbol attribute is refused
 (`ResolveOK.inlineAttrs`), and so is one without a prototype, or with a
@@ -5719,6 +5723,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a called inline-only function with no external definition | `weakRefs` | `inline_no_external_refused` |
 | an undefined strong reference kept only by a typed initialiser | `weakRefs` (`typedRefs`) | `typed_ref_undef_refused` |
 | an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
+| units none of which defines `main` (closed semantics: a shared library's `main` would be the entry) | `closedInitA` (`mainDefined`) | `foreign_main_no_closed_start` |
 | a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |

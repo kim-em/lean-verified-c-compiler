@@ -31,7 +31,9 @@ the environment that overrides and leaves undefined nothing
 with a function of C name `main` declared `inline` or `_Noreturn` (C17
 6.7.4p4), or with an external function of symbol `main` under another C
 name (`int entry(void) __asm__("main")`; `Linked.noInlineMain`), neither of
-which the semantics without attributes checks.
+which the semantics without attributes checks, nor for units none of
+which defines `main` (`Linked.mainDefined`: a shared library's `main`
+would be the entry).
 
 * `weak` (GCC manual, *Common Function Attributes*): a weak definition
   is dropped (becomes a declaration) when another unit has a strong one,
@@ -1253,12 +1255,20 @@ def Linked.noInlineMain (L : Linked) : Bool :=
     !((f.name == "main" && (f.isInline || f.noreturn)) ||
       (f.symbol == "main" && f.linkage == .external && f.name != "main"))
 
+/-- A unit defines the external function `main` (by a body: an alias
+does not count). -/
+def Linked.mainDefined (L : Linked) : Bool :=
+  L.units.any fun P => P.functions.toList.any fun f =>
+    f.linkage == .external && f.symbol == "main" && f.definition == .external
+
 /-- The initial states of the whole program: those of a resolution,
-when the environment does not override `main` (a foreign `main`
-prevailing over the units' weak one would be the program's entry, which
-the closed semantics, booting a unit's `main`, does not model). -/
+when the environment does not override `main` and a unit defines it (a
+foreign `main`, prevailing over the units' weak one or the only one, as
+a shared library's, would be the program's entry, which the closed
+semantics, booting a unit's `main`, does not model). -/
 def closedInitA (LE : LinkEnv) (L : Linked) (c : Linked × CState) : Prop :=
-  LE.overrides "main" = false ∧ L.noInlineMain = true ∧ L.Resolves LE c.1 ∧ closedInit c.1 c.2
+  LE.overrides "main" = false ∧ L.noInlineMain = true ∧ L.mainDefined = true ∧ L.Resolves LE c.1 ∧
+    closedInit c.1 c.2
 
 /-! ### Units without attributes -/
 
@@ -1454,10 +1464,11 @@ even without a specifier: a model restriction, since the frontend may
 have merged a `_Noreturn` declaration into it). The semantics without
 attributes checks neither. -/
 theorem closedInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × CState) :
-    closedInitA LinkEnv.plain L c ↔ L.noInlineMain = true ∧ c.1 = L ∧ closedInit L c.2 := by
+    closedInitA LinkEnv.plain L c ↔
+      L.noInlineMain = true ∧ L.mainDefined = true ∧ c.1 = L ∧ closedInit L c.2 := by
   unfold closedInitA; rw [resolves_plain h]
   constructor
-  · rintro ⟨-, hm, h1, h2⟩; exact ⟨hm, h1, h1 ▸ h2⟩
-  · rintro ⟨hm, h1, h2⟩; exact ⟨by first | rfl | trivial, hm, h1, h1 ▸ h2⟩
+  · rintro ⟨-, hm, hd, h1, h2⟩; exact ⟨hm, hd, h1, h1 ▸ h2⟩
+  · rintro ⟨hm, hd, h1, h2⟩; exact ⟨by first | rfl | trivial, hm, hd, h1, h1 ▸ h2⟩
 
 end VerifiedCC.C

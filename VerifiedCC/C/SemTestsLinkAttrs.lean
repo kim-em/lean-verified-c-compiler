@@ -59,7 +59,7 @@ reject their mutations. The frontend-parsed tests are in
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `weak_tls_refused`,
+  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
@@ -697,6 +697,14 @@ theorem typed_kept_refused : ¬ LTypedKept.ResolveOK LinkEnv.plain noInl := by
 has no initial state (the program's entry would be the environment's). -/
 theorem main_overridden_no_closed_start (L : Linked) (c : Linked × CState) : ¬ closedInitA (overEnv "main") L c :=
   fun h => absurd h.1 (by decide)
+
+/-- Units none of which defines `main`, here one weak `int w = 0;`, have
+no closed start: GCC 11 links and runs such a non-PIE executable with a
+shared library's `main`, the program's entry, which the closed semantics,
+booting a unit's `main`, does not model (`Linked.mainDefined`). -/
+theorem foreign_main_no_closed_start (c : Linked × CState) :
+    ¬ closedInitA LinkEnv.plain (LOf [unitOf #[{ wDef with attrs := weakA }] #[]]) c :=
+  fun h => absurd h.2.2.1 (by decide)
 
 /-- A component of the environment that refers to `__start_my_sec`, the
 start of a section of the units, is refused. -/
@@ -2633,7 +2641,7 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
     .mk .nil ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩
   have hs : StartupOK (LMix.resolveWith LinkEnv.plain ch) (argMem (LMix.resolveWith LinkEnv.plain ch)) :=
     ⟨fun s hs d hd => by simp [ho s hs] at hd, fun s hs d hd => by simp [ho s hs] at hd⟩
-  refine ⟨⟨rfl, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],
+  refine ⟨⟨rfl, by decide, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],
     startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega), by unfold ProgArgs.OK; decide,
     ⟨_, _, hm⟩, rfl⟩, ?_⟩
   rcases hch with rfl | rfl
