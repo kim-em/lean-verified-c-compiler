@@ -522,16 +522,23 @@ relocation for a `missing` such a body calls). -/
 def liveUsedSyms (P : Program) : List String :=
   usedSyms { P with functions := ⟨P.functions.toList.filter fun f => !(f.definition == .inlineOnly && usesVaPack f)⟩ }
 
-/-- An initialiser expression with no operation that may be undefined: a
-literal, the address of an object or function, or the decay of an array
-or function, possibly converted. -/
-def litInit : Ast.Expr → Bool
+/-- A literal, possibly converted (the conversion of an integer constant
+expression is a constant in range, C17 6.6p4). -/
+def litConst : Ast.Expr → Bool
   | .mk (.intConst _) _ _ _ | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => true
+  | .mk (.conv _ e _ _) _ _ _ => litConst e
+  | _ => false
+
+/-- An initialiser expression with no operation that may be undefined: a
+literal, possibly converted (`litConst`), or the address of an object or
+function or the decay of an array or function, not converted (a pointer
+conversion may be undefined, 6.3.2.3p7: `(int *)&c` for a `char c` not
+aligned for `int`). -/
+def litInit : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var _) _ _ _)) _ _ _ => true
   | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
   | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
-  | .mk (.conv _ e _ _) _ _ _ => litInit e
-  | _ => false
+  | e => litConst e
 
 /-- The internal copy of an inline-only definition of unit `u`, under its
 fresh name. -/
@@ -746,9 +753,10 @@ def asmTemplates (P : Program) : List String :=
       | none => []
 
 /-- A unit's body refers to `s` as its external identifier (not a
-`static` of that unit with the same name, another entity, 6.2.2). -/
+`static` of that unit with the same name, another entity, 6.2.2); the
+bodies no call may use do not count (`liveUsedSyms`). -/
 def Linked.usedExt (L : Linked) (s : String) : Bool :=
-  L.units.any fun Q => (usedSyms Q).contains s && declLinkage Q s == some .external
+  L.units.any fun Q => (liveUsedSyms Q).contains s && declLinkage Q s == some .external
 
 /-- A unit's typed initialiser refers to `s` as its external identifier. -/
 def Linked.typedRefExt (L : Linked) (s : String) : Bool :=
@@ -896,10 +904,11 @@ def ldProvided : List String :=
     "__rela_iplt_end", "__rela_iplt_start", "__tdata_start", "_etext", "edata", "end", "etext"]
 
 /-- The environment does not leave undefined a symbol GNU ld defines
-that a unit refers to (`usedExt`; a declaration alone does not make ld
+that a unit refers to and none defines (`usedExt`, `anyDef`: ld does not
+`PROVIDE` a symbol a unit defines; a declaration alone does not make ld
 `PROVIDE` it). -/
 def Linked.LdEnvOK (L : Linked) (LE : LinkEnv) : Prop :=
-  ∀ s ∈ ldAssigned ++ ldProvided, L.usedExt s = true → LE.undefined s = false
+  ∀ s ∈ ldAssigned ++ ldProvided, L.usedExt s = true → L.anyDef s = false → LE.undefined s = false
 
 /-- An external reference to `s` is to a definition the semantics has,
 not to a boundary GNU ld makes: never for `ldAssigned` (ld's value
@@ -1385,7 +1394,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP f hf' _ _ hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro hn; rw [h0] at hn; cases hn
   · intro hn; rw [h0] at hn; cases hn
-  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
+  · unfold Linked.LdEnvOK; intros; rfl
   · intro hn; rw [h0] at hn; cases hn
   · intro u P hP g hg' hd hdr
     simp [Linked.dropped, hgd P (hu u P hP) g hg' hd] at hdr

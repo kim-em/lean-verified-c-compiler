@@ -5168,7 +5168,8 @@ restriction**; a C program cannot otherwise declare these, 7.1.3p2
 makes it undefined). The environment may not leave undefined a symbol
 GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
 symbols such as `end`, `etext` and `__init_array_start`, and
-`__ehdr_start`) that a unit refers to (`Linked.usedExt`;
+`__ehdr_start`) that a unit refers to and none defines (`Linked.usedExt`,
+`anyDef`: ld provides none for `int end __attribute__((weak)) = 7;`;
 `ResolveOK.ldEnv`, `Linked.LdEnvOK`, `ld_env_refused`): a weak reference
 to `end` is not null with GNU ld. One that nothing refers to may be
 absent, declared or not: GNU ld emits no `end` for
@@ -5231,8 +5232,9 @@ The rest is refused (*Refusals*, below).
 
 A dropped weak object definition's typed initialiser may contain only
 operations that cannot be undefined (`ResolveOK.droppedInit`,
-`litInit`: a literal, the address of an object or function, or the
-decay of an array or function, possibly converted;
+`litInit`: a literal, possibly converted, or the address of an object
+or function or the decay of an array or function, not converted, since
+a pointer conversion may be undefined, 6.3.2.3p7;
 `dropped_init_refused`). Resolution removes the definition, so
 `InitExprsOK` no longer checks it, while C17 6.6p9 makes `int *w
 __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]` undefined
@@ -5420,7 +5422,8 @@ external definition (`inlineUsable`, `usesVaPack`). It gets no copy, and the
 symbols its body uses do not count as uses of its unit
 (`liveUsedSyms`, `weakRefs`, `pack_refs_not_live`): GCC 11 at `-O0`
 emits no relocation for a `missing` such a body calls, so the link needs
-no `missing`. This keeps those
+no `missing`. Nor do they count as the unit's external uses elsewhere
+(`Linked.usedExt`). This keeps those
 builtins outside the semantics. The frontend accepts them only in
 variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
 they stand for the variadic arguments of the call being inlined, which
@@ -5648,7 +5651,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a link that is not plain (any unit) | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `dot_link_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, `__GNU_EH_FRAME_HDR`), in a link that is not plain (any unit) | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused`, `ld_eh_frame_refused` |
-| a dropped weak definition whose typed initialiser has an operation that may be undefined (not a literal, an address or a decay, possibly converted) | `droppedInit` (`litInit`) | `dropped_init_refused` |
+| a dropped weak definition whose typed initialiser has an operation that may be undefined (not a literal, possibly converted, or an unconverted address or decay) | `droppedInit` (`litInit`) | `dropped_init_refused` |
 | an external declaration of a symbol GNU ld may make (`ldAssigned`; `ldProvided` or a section bound unless the units or the environment define it, or a bound of a unit's section), in a link that is not plain | `ldRefs` (`ldRefOK`) | `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |

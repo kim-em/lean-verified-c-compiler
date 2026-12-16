@@ -1234,7 +1234,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases mix_fun (mix_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
-  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
+  · unfold Linked.LdEnvOK; intros; rfl
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP g hg; exact (mix_glob (mix_unit' hP) hg).elim
 
@@ -1504,7 +1504,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
-    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by first | exact fun _ _ _ => rfl | exact fun _ _ => rfl,
+    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by unfold Linked.LdEnvOK; intros; rfl,
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
@@ -1676,7 +1676,7 @@ theorem noop_attrs_dropped :
   · intro u P hP f hf _ _ hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · intro _ P hP; obtain rfl := noop_unit hP; decide
-  · first | (intro _ _ _; rfl) | (intro _ _; rfl)
+  · unfold Linked.LdEnvOK; intros; rfl
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · intro u P hP g hg _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_glob hg; cases hdr
 
@@ -2064,12 +2064,15 @@ def LDroppedInit : Linked :=
 undefined** (`droppedInit`, `litInit`): resolution removes the
 definition and with it `InitExprsOK`'s check of `a + 3`, which C17 makes
 undefined whichever definition prevails. A literal and an address are
-such initialisers; `a + 3` is not. -/
+such initialisers; `a + 3` is not, nor is `(int *)&base`, whose
+conversion is undefined for a `char base` not aligned for `int`
+(6.3.2.3p7). -/
 theorem dropped_init_refused :
     (¬ ∃ ch, LDroppedInit.ResolveOK LinkEnv.plain ch) ∧
       litInit (ex (.intConst 1)) = true ∧ litInit (ex (.addrOf (ex (.var (.global "a"))))) = true ∧
-      litInit aPlus3 = false := by
-  refine ⟨?_, by decide, by decide, by decide⟩
+      litInit aPlus3 = false ∧
+      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false)) = false := by
+  refine ⟨?_, by decide, by decide, by decide, by decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.droppedInit 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) (by decide) _ rfl
     aPlus3 (by simp [staticScalars])) (by decide)
@@ -2087,7 +2090,8 @@ def sqPackMissing : FunctionDecl :=
 of it is made. -/
 theorem pack_refs_not_live :
     "missing" ∈ usedSyms (unitOf #[] #[sqPackMissing]) ∧ "missing" ∉ liveUsedSyms (unitOf #[] #[sqPackMissing]) ∧
-      ((LOf [unitOf #[] #[sqPackMissing]]).resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline" = none := by
+      ((LOf [unitOf #[] #[sqPackMissing]]).resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline" = none ∧
+      (LOf [unitOf #[gv "missing" .external .declaration] #[sqPackMissing]]).usedExt "missing" = false := by
   decide
 
 /-- `LSpaceSym` is refused (`symSpell`). -/
@@ -2125,11 +2129,15 @@ theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := b
 a unit refers to it: GNU ld defines it (`PROVIDE (end = .)`), so a weak
 reference to it is not null. With nothing referring to `end`, declared
 (`EXT int end __attribute__((weak));` alone) or not (`LP`), GNU ld
-emits none, and the environment may leave it undefined. -/
+emits none, and the environment may leave it undefined; so it may when
+a unit defines it (`int end __attribute__((weak)) = 7;`, which GNU ld
+keeps). -/
 theorem ld_env_refused :
     (¬ ∃ ch, (LWeakSym "end" true).ResolveOK (undefEnv "end") ch) ∧
-      (LWeakSym "end" false).LdEnvOK (undefEnv "end") ∧ LP.LdEnvOK (undefEnv "end") := by
-  refine ⟨?_, by unfold Linked.LdEnvOK; decide, by unfold Linked.LdEnvOK; decide⟩
+      (LWeakSym "end" false).LdEnvOK (undefEnv "end") ∧ LP.LdEnvOK (undefEnv "end") ∧
+      (LOf [unitOf #[{ gv "end" .external .definition with attrs := weakA }]
+        #[mainFd { mainRet0 with body := .expr (ex (.var (.global "end"))) }]]).LdEnvOK (undefEnv "end") := by
+  refine ⟨?_, by unfold Linked.LdEnvOK; decide, by unfold Linked.LdEnvOK; decide, by unfold Linked.LdEnvOK; decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.ldEnv "end" (by decide) (by decide)) (by decide)
 
