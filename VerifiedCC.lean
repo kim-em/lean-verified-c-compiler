@@ -82,6 +82,7 @@ import VerifiedCC.IR.Live
 import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
+import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare

@@ -1740,7 +1740,8 @@ end symbolTable
 
 /-- **`EmitResidual`, discharged**: on an `Mx.Ok` unit satisfying
 `NamesOk'`, the clauses of `CheckOk` that `NamesOk` alone does not give. -/
-theorem emitResidual {o : Opts} {m : Mx.Unit} (hok : Mx.Unit.Ok m) (hn : NamesOk' o m) : EmitResidual o m where
+theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok : Mx.Unit.Ok m) (hn : NamesOk' o m) :
+    EmitResidual o m al where
   text := emitUnit_text hok hn.toNamesOk
   labelsNodup := emitUnit_labelsNodup hok hn.toNamesOk
   labels := emitUnit_labelsOk hn.toNamesOk
@@ -1751,9 +1752,9 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} (hok : Mx.Unit.Ok m) (hn : NamesOk
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
 on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
 (`unitChecks`, owed). -/
-theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} :
-    Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m spillAll).sections = true →
-      ∃ obj, emit o m spillAll = .ok obj :=
+theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
+    Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true →
+      ∃ obj, emit o m al = .ok obj :=
   fun hok hn hc => Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc
 
 end VerifiedCC.Proof.Emit
