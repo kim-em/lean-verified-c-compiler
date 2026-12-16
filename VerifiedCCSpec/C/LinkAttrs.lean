@@ -442,9 +442,12 @@ Others (`.init_array`, `.ctors`, `.bss` with nonzero data, `.tdata`, ...)
 are interpreted by the linker or the runtime, and refused. -/
 def sectionOK (fn isConst : Bool) (n : String) : Bool :=
   let pre (p : String) : Bool := n.toList == p.toList || (p ++ ".").toList.isPrefixOf n.toList
+  -- GNU ld's RELRO input sections: `.data.rel.ro`, `.data.rel.ro.*` and
+  -- `.data.rel.ro.local*`, all of which this prefix covers.
+  let relro : Bool := ".data.rel.ro".toList.isPrefixOf n.toList
   (!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
   (if fn then pre ".text"
-   else (pre ".data" && !pre ".data.rel.ro") || (isConst && (pre ".rodata" || pre ".data.rel.ro")))
+   else (pre ".data" && !relro) || (isConst && (pre ".rodata" || relro)))
 
 /-- An object of type `t` that GCC places in read-only data: `const`
 and not `volatile`. -/
@@ -463,6 +466,12 @@ def sectionUses (P : Program) : List (String × Nat) :=
 
 /-- The section names that unit `Q` gives its definitions. -/
 def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
+
+/-- A unit's external definition of `s` survives resolution: a strong
+one, or a weak one that the environment does not override (the first
+is kept). -/
+def Linked.survives (LE : LinkEnv) (L : Linked) (s : String) : Bool :=
+  L.strongDef s || (L.anyDef s && !LE.overrides s)
 
 /-- A visibility other than the default. -/
 def nonDefaultVis (a : SymbolAttrs) : Bool :=
@@ -590,7 +599,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   would not compare the other units' declarations of it with its type
   (6.2.7p2), so whether the link is valid would depend on the choice. -/
   inlineEnvDecl : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    L.anyDef f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
+    L.survives LE f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
       declLinkage Q f.symbol ≠ some .external
   /-- A symbol that a unit defines (weakly) and the environment
   overrides is referred to by no typed initialiser. Every definition of
@@ -600,6 +609,12 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   initialiser could not be evaluated at startup. -/
   typedDropped : ∀ s, LE.overrides s = true → L.anyDef s = true → ∀ Q ∈ L.units, s ∈ typedRefs Q →
     declLinkage Q s ≠ some .external
+  /-- A null symbol (`Linked.nullSym`) is in a static initialiser only
+  with offset 0 (`&w`). With another offset the address would be
+  pointer arithmetic on a null pointer (6.5.6p8), whose undefinedness
+  the typed initialiser does not always reach. -/
+  nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, ∀ i, g.init = some i → ∀ s off,
+    DataItem.addr s off ∈ i.flat.toList → L.nullSym LE s = true → off = 0
   /-- No component of the environment refers to the bounds of a section
   of the units: it could reach the section's contents through them,
   which the semantics does not model. -/
@@ -661,11 +676,12 @@ def closedLTSA (E : EnvSpec) : LTS (Linked × CState) Event where
   ub c := (closedLTS c.1 E).ub c.2
   trap c := (closedLTS c.1 E).trap c.2
 
-/-- No unit declares `main` `inline`: C17 6.7.4p4 forbids a function
+/-- No unit declares `main` `inline` or `_Noreturn` (or GNU `noreturn`,
+which the frontend records the same way): C17 6.7.4p4 forbids a function
 specifier on `main` in a hosted environment. An inline-only `main` would
 also leave startup to another unit's `main`. -/
 def Linked.noInlineMain (L : Linked) : Bool :=
-  L.units.all fun P => P.functions.toList.all fun f => !(f.symbol == "main" && f.isInline)
+  L.units.all fun P => P.functions.toList.all fun f => !(f.symbol == "main" && (f.isInline || f.noreturn))
 
 /-- The initial states of the whole program: those of a resolution,
 when the environment does not override `main` (a foreign `main`
@@ -769,6 +785,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P _ g _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro s hs; exact absurd hs Bool.false_ne_true
+  · intro P _ g _ i _ s off _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr

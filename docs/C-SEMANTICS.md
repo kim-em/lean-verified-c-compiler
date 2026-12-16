@@ -4468,11 +4468,15 @@ the symbol, and nothing in the unit refers to it (`Linked.plain`;
 `Linked.inertObj`, `Linked.inertFun`; `inert_attrs_plain`). An unused
 weak declaration of a symbol that another unit defines is not of this
 kind: `Linked.WF` looks at every declaration of a symbol of the link,
-so resolution drops the attribute (`live_decl_attrs_stripped`). and the link environment
-that overrides nothing and leaves nothing undefined (`LinkEnv.plain`).
-Their only resolution is `L` itself (`resolves_plain`). The two
-semantics then coincide (`openInitA_plain`, `closedInitA_plain`; the
-steps are `openLTS L`'s and `closedLTS L`'s). The intake (`Slice.check`)
+so resolution drops the attribute (`live_decl_attrs_stripped`). In the
+link environment that overrides nothing and leaves nothing undefined
+(`LinkEnv.plain`), the only resolution of such units is `L` itself
+(`resolves_plain`). The open semantics then coincides with the existing
+one (`openInitA_plain`; the steps are `openLTS L`'s). So does the closed
+semantics, provided no unit declares `main` `inline` or `_Noreturn`
+(`closedInitA_plain`, `Linked.noInlineMain`). The existing closed
+semantics does not check that constraint (C17 6.7.4p4), and `closedInitA`
+does; the steps are `closedLTS L`'s. The intake (`Slice.check`)
 refuses attributes on definitions and on declarations that something
 refers to, and does not look at the others. It does so unit by unit,
 while `Linked.plain` is a property of the link. Units it accepts are
@@ -4548,9 +4552,12 @@ meets.
   (`weak_null_addr_false`). Reading `w`, or calling it, is undefined
   (6.5.3.2p4; `weak_null_call_ub`: a call through a null pointer is
   `Step.callUB`; `weak_call_resolved_ub`: the call `w()` of a resolved
-  unit goes wrong). `&w + 1` in a static initialiser is undefined from
-  startup (pointer arithmetic on a null pointer, 6.5.6p8), through the
-  typed initialiser (`InitExprsOK`). The symbol is then no symbol of the
+  unit goes wrong). `&w + 1` in a static initialiser is pointer
+  arithmetic on a null pointer (6.5.6p8). The typed initialiser does
+  not always reach that undefinedness (a cast in between has no
+  pointer rule), so such an initialiser is refused instead
+  (`ResolveOK.nullItems`: a null symbol only with offset 0;
+  `weak_null_offset_refused`). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
@@ -4558,8 +4565,8 @@ meets.
   **Restriction on the program**: only `&w` itself and the decay of `xs`
   are null. Any address arithmetic on them is pointer arithmetic on a
   null pointer, which is undefined (6.5.6p8), even with a zero offset:
-  `&xs[0]` (`&*(xs + 0)`), `&w.m`, or `xs + 0`, in code or in a static
-  initialiser. The ELF linker gives these the value null plus the
+  `&xs[0]` (`&*(xs + 0)`), `&w.m`, or `xs + 0`, in code (in a static
+  initialiser a nonzero offset is refused, above). The ELF linker gives these the value null plus the
   offset, so `int *p = &xs[0];` holds a null pointer with GCC, but it is
   undefined here. A program that relies on it is outside the semantics.
 
@@ -4628,9 +4635,11 @@ resolution drops them.
   interprets would change what the program does, so only allowed names
   are modelled (`sectionOK`):
   * for a function, `.text` or `.text.*`;
-  * for an object, `.data` or `.data.*` (not `.data.rel.ro` or
-    `.data.rel.ro.*`), and for a `const` object also `.rodata`,
-    `.rodata.*`, `.data.rel.ro` or `.data.rel.ro.*`;
+  * for an object, `.data` or `.data.*` (not a name starting with
+    `.data.rel.ro`, which covers GNU ld's RELRO inputs `.data.rel.ro`,
+    `.data.rel.ro.*` and `.data.rel.ro.local*`), and for a `const`
+    object also `.rodata`, `.rodata.*`, or a name starting with
+    `.data.rel.ro`;
   * for either, a name of letters, digits and underscores (a user
     section).
 
@@ -4682,8 +4691,11 @@ the function uses the inline definition or the external definition".
   or the external definition, as the choice `LinkChoice.inlineAt` says,
   per call position (`Linked.refMap`, `callee`).
 * An inline-only function whose external definition is the
-  environment's must not be declared in another unit
-  (`ResolveOK.inlineEnvDecl`; **model restriction**). If every call
+  environment's (no unit's definition survives resolution,
+  `Linked.survives`: none is strong, and the environment overrides any
+  weak one) must not be declared externally in another unit
+  (`ResolveOK.inlineEnvDecl`, `inline_env_decl_refused`,
+  `inline_env_weak_refused`; **model restriction**). If every call
   chose the copy, the function would be no symbol of the link, and
   `Linked.WF` would not compare the other units' declarations with its
   type (6.2.7p2). The link's validity would then depend on the choice.
@@ -4768,9 +4780,12 @@ link (`unitSyms` counts `usedSyms`). This holds even for a GNU `gnu_inline`,
 `always_inline` function whose every call GCC inlines, which links with
 GCC without an external definition (**model restriction**).
 
-A unit declaring `main` `inline` has no closed start (C17 6.7.4p4: "no
-function specifier(s) shall appear in a declaration of `main`";
-`Linked.noInlineMain` in `closedInitA`; `inline_main_refused`). This
+A unit declaring `main` `inline` or `_Noreturn` has no closed start
+(C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
+of `main`"; `Linked.noInlineMain` in `closedInitA`;
+`inline_main_refused`, `noreturn_main_refused`). The frontend records
+GNU's `noreturn` attribute as `_Noreturn`, so it is refused on `main`
+too. This
 covers an inline-only `main`, which would leave startup to another
 unit's `main`, and `extern inline int main(void)`. The open semantics,
 whose units need not include the program's `main`, does not check it.
@@ -4809,7 +4824,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an inline-only definition without a prototype, or with a K&R body | `inlineProto` | `inline_knr_refused` |
 | a called inline-only function with no external definition | `weakRefs` | `inline_no_external_refused` |
 | an undefined strong reference kept only by a typed initialiser | `weakRefs` (`typedRefs`) | `typed_ref_undef_refused` |
-| an `inline` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused` |
+| an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
+| a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
