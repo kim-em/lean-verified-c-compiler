@@ -10,8 +10,8 @@ import VerifiedCCSpec.C.Value
 The helper definitions of the string-literal slice (docs/C-SEMANTICS.md,
 *String literals*). A string literal is an array object of static storage
 duration (C11 6.4.5p6), which the frontend gives as an anonymous
-`StringData` of its unit: the element type (`char`, `unsigned char` for
-C23's `u8`, or the types of `wchar_t`, `char16_t` and `char32_t`) and its
+`StringData` of its unit: the element type (`char`, for a `u8` literal
+too in C17, or the types of `wchar_t`, `char16_t` and `char32_t`) and its
 code units, the terminating null included. Its startup block holds the
 code units, each little-endian in the element type's width, and is
 read-only (6.4.5p7: modifying the array is undefined). `Linked.strs`,

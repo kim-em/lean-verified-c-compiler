@@ -1,0 +1,520 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Regression tests of the C semantics: string literals
+
+Tests of docs/C-SEMANTICS.md, *String literals*; `scripts/mutation_check.py`
+checks that they reject their mutations.
+
+* **The frontend's literals**, on C source run through the pinned
+  frontend (the checks run in the interpreter when the file is
+  elaborated, `run_tac`): `frontend_ptr_init` (`const char *s = "hi";` is
+  an address of the anonymous object `.str.0` holding `h i \0`),
+  `frontend_local_inits` (the three `InitStep.string` cases of C11
+  6.7.9p14: all units, the null dropped, the zero fill),
+  `frontend_wide` (the element types of `L`, `u`, `U` and `u8` literals,
+  and a concatenation), `frontend_distinct` (each occurrence of a literal
+  is its own object), `frontend_too_long` (a literal longer than its
+  array is a constraint violation, refused), `frontend_sizeof_string`
+  (the literal of `sizeof "abc"` is still an object of the unit, which is
+  why the intake refuses any unit with one).
+* **Startup**: `str_resolves` and `str_ptr_init` (the address of a literal
+  in a static initialiser resolves to its block, after the symbols', so
+  the initialiser has bytes), `str_links` (`const char *s = "hi";` links),
+  `str_startup_witness` (a startup memory exists), `str_startup_block`
+  (in every startup memory the literal's block holds its code units and
+  is read-only), `str_exported_shared` (a literal an exported pointer
+  points to is shared with the environment), `wide_block`, `char16_block`
+  (the widths and alignments of wide literals), `distinct_blocks` (two
+  equal literals are two objects, never equal as pointers).
+* **Expressions**: `str_lit_designates` (`Red.stringLit`: the literal is
+  an lvalue of its block), `str_read` (`"hi"[1]` reads `i`),
+  `str_modify_ub` (a store into a literal is undefined, C11 6.4.5p7).
+* **Automatic arrays** (`Step.initString`, C11 6.7.9p14): `init_string_full`
+  (`char s[4] = "abc"`), `init_string_drop_null` (`char s[3] = "abc"`),
+  `init_string_zero_fill` (`char s[5] = "ab"`), `init_string_wide`
+  (`wchar_t w[3] = L"ab"`), `init_string_too_long_stuck` (no rule for a
+  literal longer than the array), `init_string_volatile_stuck` (no rule
+  for a volatile array, a refusal).
+-/
+
+namespace VerifiedCC.C.SemTestsStrings
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+abbrev T : Target := Target.x86_64_linux
+
+/-! ### The frontend's literals -/
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def parseOk (src : String) : TacticM Ast.Program :=
+  match parse src with
+  | .ok p => pure p
+  | .error ids => throwError m!"rejected: {ids}"
+
+/-- The element kinds and code units of a program's literals. -/
+def lits (p : Ast.Program) : List (IntKind × List Nat) := p.strings.toList.map fun d => (d.elem, d.units.toList)
+
+/-- The statements of the block body of `f`. -/
+def bodyOf (p : Ast.Program) : List Stmt :=
+  match p.functions.toList.find? (·.name == "f") with
+  | some { body := some { body := .block _ ss, .. }, .. } => ss.toList
+  | _ => []
+
+/-- A typed initialiser that is the literal `.str.0`, decayed, converted
+to another pointer type. -/
+def decayedLit : StaticInit → Bool
+  | StaticInit.scalar (Expr.mk (ExprNode.conv ConvKind.pointerToPointer
+      (Expr.mk (ExprNode.conv ConvKind.arrayDecay (Expr.mk (ExprNode.stringLit s) _ _ _) _ _) _ _ _) _ _) _ _ _) =>
+    s == ".str.0"
+  | _ => false
+
+/-- `const char *s = "hi";`: one literal, `.str.0`, of `char`, holding
+`h i \0`, and the initialiser of `s` is its address (with the typed
+initialiser the decayed literal). -/
+theorem frontend_ptr_init : True := by
+  run_tac do
+    let p ← parseOk "const char *s = \"hi\";"
+    unless lits p == [(.char, [104, 105, 0])] && p.strings.toList.map (·.symbol) == [".str.0"] do
+      throwError m!"strings: {repr (lits p)}"
+    match p.globals.toList with
+    | [g] =>
+      unless (g.init.map (·.flat)) == some #[.addr ".str.0" 0] do throwError "the flat initialiser"
+      unless (g.init.map (decayedLit ·.typed)) == some true do throwError "the typed initialiser"
+    | _ => throwError "globals"
+  trivial
+
+/-- `char s[] = "abc"; char t[3] = "abc"; char u[5] = "ab";`: one string
+step each, with all four units (C11 6.7.9p22: the array has four
+elements), with three of four (the null dropped, 6.7.9p14), and with three
+of three, the rest zero (6.7.9p21). No literal object is made. -/
+theorem frontend_local_inits : True := by
+  run_tac do
+    let p ← parseOk "void f(void) { char s[] = \"abc\"; char t[3] = \"abc\"; char u[5] = \"ab\"; }"
+    unless p.strings.isEmpty do throwError "a literal object"
+    unless bodyOf p == [.init "s" #[.string #[] #[97, 98, 99, 0] 4], .init "t" #[.string #[] #[97, 98, 99, 0] 3],
+        .init "u" #[.string #[] #[97, 98, 0] 3]] do
+      throwError m!"steps: {repr (bodyOf p)}"
+  trivial
+
+/-- `u"ab"`, `U"ab"`, `u8"ab"`, `"a" "b"` (C11 6.4.5p5 concatenation),
+`L"ab"`: the element types `char16_t` (`unsigned short`), `char32_t`
+(`unsigned int`), `char` (C17's `u8`), `char`, and `wchar_t` (`int`). -/
+theorem frontend_wide : True := by
+  run_tac do
+    let p ← parseOk ("const void *a = u\"ab\"; const void *b = U\"ab\"; const void *c = u8\"ab\";" ++
+      " const char *d = \"a\" \"b\"; const void *e = L\"ab\";")
+    unless lits p == [(.ushort, [97, 98, 0]), (.uint, [97, 98, 0]), (.char, [97, 98, 0]), (.char, [97, 98, 0]),
+        (.int, [97, 98, 0])] do
+      throwError m!"strings: {repr (lits p)}"
+  trivial
+
+/-- `"x" == "x"`: two occurrences, two objects of distinct symbols (the
+semantics gives each its own block, `distinct_blocks`). -/
+theorem frontend_distinct : True := by
+  run_tac do
+    let p ← parseOk "int f(void) { return \"x\" == \"x\"; }"
+    unless lits p == [(.char, [120, 0]), (.char, [120, 0])] && p.strings[0]!.symbol != p.strings[1]!.symbol do
+      throwError m!"strings: {repr (lits p)}"
+  trivial
+
+/-- `char s[2] = "abc"`: a constraint violation (C11 6.7.9p2), refused. -/
+theorem frontend_too_long : True := by
+  run_tac do
+    match parse "void f(void) { char s[2] = \"abc\"; }" with
+    | .error ids => unless ids == ["init.string-too-long"] do throwError m!"errors: {ids}"
+    | .ok _ => throwError "accepted"
+  trivial
+
+/-- `sizeof "abc"` evaluates no literal, but the literal is an object of
+the unit, which the startup memory holds (`InitMem.strs`). -/
+theorem frontend_sizeof_string : True := by
+  run_tac do
+    let p ← parseOk "int f(void) { return sizeof \"abc\"; }"
+    unless lits p == [(.char, [97, 98, 99, 0])] do throwError m!"strings: {repr (lits p)}"
+  trivial
+
+/-! ### Startup: `const char *p = "hi";`, as the frontend gives it -/
+
+def cTy : QualType := .mk (.int .char) {} none
+def ccTy : QualType := .mk (.int .char) { const := true } none
+def cpTy : QualType := .mk (.pointer ccTy) {} none
+def arrTy (n : Nat) (e : QualType := cTy) : QualType := .mk (.array e (.fixed n)) {} none
+
+/-- The literal `"hi"`. -/
+def sHi : StringData := { symbol := ".str.0", elem := .char, units := #[104, 105, 0] }
+
+/-- The literal as an expression: an lvalue of type `char[3]`. -/
+def litE : Ast.Expr := .mk (.stringLit ".str.0") (arrTy 3) .lvalue default
+
+/-- The typed initialiser the frontend gives `p`: the literal, decayed,
+converted to `const char *`. -/
+def pTyped : StaticInit :=
+  .scalar (.mk (.conv .pointerToPointer (.mk (.conv .arrayDecay litE false false) (.mk (.pointer cTy) {} none)
+    .rvalue default) false false) cpTy .rvalue default)
+
+/-- `const char *p = "hi";`, with linkage `l`. -/
+def gP (l : Linkage) : GlobalVar :=
+  { name := "p", symbol := "p", type := cpTy, linkage := l, status := .definition, threadLocal := false, align := 8,
+    loc := default, init := some { typed := pTyped, flat := #[.addr ".str.0" 0] } }
+
+def unitS (l : Linkage) : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[sHi], globals := #[gP l],
+    functions := #[] }
+
+/-- `static const char *p = "hi";` -/
+def LS : Linked := { target := T, units := [unitS .internal] }
+
+/-- `const char *p = "hi";` -/
+def LX : Linked := { target := T, units := [unitS .external] }
+
+/-- The eight fragments of a pointer to the start of block `b`. -/
+def fragsOf (b : BlockId) : List AByte := (List.range 8).map fun i => .frag (.blk b 0) i
+
+/-- The literal's block follows the one symbol's (`p`, block 0), and its
+address in a static initialiser resolves to it (`Linked.resolve` falls
+back to `Linked.strBlock`). -/
+theorem str_resolves : LS.syms = [⟨some 0, "p"⟩] ∧ LS.strs.length = 1 ∧ LS.strBlock 0 ".str.0" = some 1 ∧
+    LS.resolve 0 ".str.0" = some 1 ∧ LS.resolve 0 "q" = none := by
+  decide
+
+/-- So `p`'s initialiser has bytes: a whole pointer to the literal. -/
+theorem str_ptr_init : initBytes LS 0 (gP .internal) 8 = some (fragsOf 1) ∧
+    initBytes LX 0 (gP .external) 8 = some (fragsOf 1) := by
+  decide
+
+/-- `const char *p = "hi";` links (the audit's case: before the
+literals had blocks, its initialiser had no bytes). -/
+theorem str_links : LX.WF := by
+  have hs : LX.syms = [⟨none, "p"⟩] := by decide
+  have ho : LX.objDecls ⟨none, "p"⟩ = [(0, gP .external)] := rfl
+  have hod : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
+  have hf : LX.funDecls ⟨none, "p"⟩ = [] := rfl
+  have hfd : LX.funDefs ⟨none, "p"⟩ = [] := rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
+  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
+  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
+    implies_true, List.length_nil, List.length_singleton]
+  all_goals first | decide | trivial | exact ⟨trivial, Linked.compatTy_none (by decide)⟩ |
+    exact fun _ => .inl rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
+    (intro h; exact absurd h (by decide)) |
+    (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
+
+/-- `p`'s block: a writable pointer object holding the literal's address. -/
+def bP : Block :=
+  { size := 8, align := 8, contents := fun i => (fragsOf 1).getD i .undef, alive := true, addr := none,
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit }
+
+/-- The literal's block, read-only. -/
+def bS : Block :=
+  { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
+    addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
+
+def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1 }
+
+theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
+    (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
+  by_cases h0 : b = 0
+  · subst h0; exact .inl ⟨rfl, (Option.some.inj h).symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; exact .inr ⟨rfl, (Option.some.inj h).symm⟩
+    · simp [mS, h0, h1] at h
+
+/-- Nothing of `LS` is reachable by the environment: `p` is `static`. -/
+theorem mS_unreached (b : BlockId) : ¬ ExportReach LS mS b := by
+  intro h
+  induction h with
+  | sym hs hu =>
+    rename_i b s
+    have : LS.syms = [⟨some 0, "p"⟩] := by decide
+    rw [this] at hs
+    match b, hs with
+    | 0, hs => cases hs; cases hu
+  | env hb ho => rcases mS_cases _ _ hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> cases ho
+  | word _ _ _ _ ih => exact ih
+
+/-- **A startup memory of `static const char *p = "hi";`**: `p` at block
+0, the literal at block 1, neither reachable by the environment. -/
+theorem str_startup_witness : InitMem LS mS := by
+  have hs : LS.syms = [⟨some 0, "p"⟩] := by decide
+  have hst : LS.strs = [(0, sHi)] := rfl
+  have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
+  refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
+    fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl,
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩⟩
+  · rw [hs] at h
+    match b, h with
+    | 0, h =>
+      cases h
+      exact ⟨bP, rfl, .objUnit hd rfl (by decide) rfl rfl rfl rfl (fun i => rfl), rfl, rfl, rfl⟩
+    | _ + 1, h => cases h
+  · rw [hst] at h
+    match i, h with
+    | 0, h =>
+      cases h
+      exact ⟨bS, rfl, ⟨rfl, rfl, fun _ => rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+    | _ + 1, h => cases h
+  · rw [hs, hst] at h₁
+    have : mS.next = 2 := rfl
+    rw [this] at h₂; simp only [List.length_singleton] at h₁; omega
+  · have h' : 2 ≤ b := h
+    show (if b = 0 then _ else if b = 1 then _ else none) = none
+    have h0 : b ≠ 0 := fun e => by subst e; exact absurd h' (by decide)
+    have h1 : b ≠ 1 := fun e => by subst e; exact absurd h' (by decide)
+    simp [h0, h1]
+  · rcases mS_cases b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> cases ho
+  · rcases mS_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact ⟨fun h => absurd h (by decide), fun h => absurd h (mS_unreached _)⟩
+  · rcases mS_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mS_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · intro b blk hb
+    rcases mS_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
+    · exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · intro b b' blk blk' hne hb hb' _ _
+    rcases mS_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases mS_cases b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · left; decide
+    · right; decide
+    · exact absurd rfl hne
+
+/-- **In every startup memory, the literal's block holds its code units,
+null included, and is read-only** (C11 6.4.5p6, p7). -/
+theorem str_startup_block (m : Mem) (hm : InitMem LS m) :
+    ∃ blk, m.blocks 1 = some blk ∧ blk.isWritable = false ∧ blk.size = 3 ∧ blk.align = 1 ∧
+      blk.contents 0 = .int 104 ∧ blk.contents 1 = .int 105 ∧ blk.contents 2 = .int 0 ∧ blk.owner = .unit := by
+  obtain ⟨blk, hb, hS, -⟩ := hm.strs 0 (0, sHi) rfl
+  refine ⟨blk, hb, by simp [Block.isWritable, hS.kind], hS.size, hS.align, ?_, ?_, ?_, hS.owner⟩ <;>
+    (rw [hS.contents]; decide)
+
+/-- **An exported pointer to a literal shares it with the environment**:
+in every startup memory of `const char *p = "hi";`, the literal's block
+is reachable through `p`'s bytes (`ExportReach.word`), so shared,
+exposed and revealed. -/
+theorem str_exported_shared (m : Mem) (hm : InitMem LX m) :
+    ∃ blk, m.blocks 1 = some blk ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.addr.isSome := by
+  have hs : LX.syms = [⟨none, "p"⟩] := by decide
+  have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
+  obtain ⟨bp, hbp, hip, -⟩ := hm.blocks 0 ⟨none, "p"⟩ (by rw [hs]; rfl)
+  obtain ⟨blk, hb, -⟩ := hm.strs 0 (0, sHi) rfl
+  have hr : ExportReach LX m 1 := by
+    have h0 : ExportReach LX m 0 := .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+    cases hip with
+    | fnUnit h => cases h
+    | fnEnv h => exact absurd rfl h
+    | objEnv _ h => cases h
+    | objUnit h hn hbs hsz _ _ _ hc =>
+      rw [hd] at h; cases h
+      obtain rfl : _ = 8 := Option.some.inj (hn.symm.trans rfl)
+      have : initBytes LX 0 (gP .external) 8 = some (fragsOf 1) := by decide
+      rw [this] at hbs; cases hbs
+      refine .word (i := 0) h0 hbp (by rw [hsz]; decide) ?_
+      have hg : Mem.getBytes bp 0 8 = fragsOf 1 := by
+        simp only [Mem.getBytes, hc]; decide
+      rw [hg]
+      exact ⟨.blk 1 0, by decide, .inl ⟨0, rfl⟩⟩
+  have hsh := ((hm.sharedIff 1 blk hb).2 hr)
+  refine ⟨blk, hb, hsh, by rw [hm.exposedShared 1 blk hb, hsh], by rw [hm.revealed 1 blk hb, hsh]⟩
+
+/-- `L"ab"`: three `wchar_t` (`int`) units, 12 bytes, aligned to 4,
+little-endian (C11 6.4.5p6: each wide character initialises an element
+of `wchar_t`). -/
+theorem wide_block (blk : Block) (h : StrBlock T { symbol := ".str.0", elem := .int, units := #[97, 98, 0] } blk) :
+    blk.size = 12 ∧ blk.align = 4 ∧ blk.contents 0 = .int 97 ∧ blk.contents 1 = .int 0 ∧
+      blk.contents 4 = .int 98 ∧ blk.contents 8 = .int 0 ∧ blk.contents 12 = .undef := by
+  refine ⟨h.size, h.align, ?_, ?_, ?_, ?_, ?_⟩ <;> (rw [h.contents]; decide)
+
+/-- `u"é"` (U+00E9): `char16_t` (`unsigned short`) units, 4 bytes,
+aligned to 2, the code unit little-endian. -/
+theorem char16_block (blk : Block)
+    (h : StrBlock T { symbol := ".str.0", elem := .ushort, units := #[0xE9, 0] } blk) :
+    blk.size = 4 ∧ blk.align = 2 ∧ blk.contents 0 = .int 0xE9 ∧ blk.contents 1 = .int 0 := by
+  refine ⟨h.size, h.align, ?_, ?_⟩ <;> (rw [h.contents]; decide)
+
+/-! ### Two equal literals are two objects -/
+
+def sX0 : StringData := { symbol := ".str.0", elem := .char, units := #[120, 0] }
+def sX1 : StringData := { symbol := ".str.1", elem := .char, units := #[120, 0] }
+
+def unitD : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[sX0, sX1], globals := #[],
+    functions := #[] }
+
+def LD : Linked := { target := T, units := [unitD] }
+
+/-- The literal `"x"`, unrevealed. -/
+def bX : Block :=
+  { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
+    exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
+
+def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1 }
+
+/-- **`"x" == "x"` is 0** (the semantics' choice within C11 6.4.5p7, which
+leaves it unspecified whether such arrays are distinct): the two
+occurrences are two blocks, and two live objects of positive size are
+never at one address in any placement (`Mem.PtrEq.unknownNe`), so the
+comparison is false. -/
+theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".str.1" = some 1 ∧
+    mD.PtrEq (.blk 0 0) (.blk 1 0) false ∧ ¬ mD.PtrEq (.blk 0 0) (.blk 1 0) true := by
+  have hl0 : mD.LivePtr (.blk 0 0) := ⟨bX, rfl, rfl⟩
+  have hl1 : mD.LivePtr (.blk 1 0) := ⟨bX, rfl, rfl⟩
+  have hd : ∀ b o₁ o₂, ¬ ((.blk 0 0 : Ptr) = .blk b o₁ ∧ (.blk 1 0 : Ptr) = .blk b o₂) := by
+    intro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂
+  have hna : ¬ mD.MayAlias (.blk 0 0) (.blk 1 0) := by
+    rintro ⟨pl, hc, he⟩
+    have := hc.2.1 0 1 bX bX (by decide) rfl rfl trivial trivial
+    have he' : pl 0 + 0 = pl 1 + 0 := of_decide_eq_true he
+    have h2 : pl 0 + 2 ≤ pl 1 ∨ pl 1 + 2 ≤ pl 0 := this
+    omega
+  have hf : ∀ r, mD.PtrEq (.blk 0 0) (.blk 1 0) r → r = false := by
+    intro r h
+    cases h with
+    | known _ _ _ ha => simp [Mem.ptrAddr, mD, bX] at ha
+    | unknownNe => rfl
+    | unknownMay _ _ _ _ hm => exact absurd hm hna
+  exact ⟨by decide, by decide, .unknownNe hl0 hl1 hd (.inl rfl) hna, fun h => absurd (hf _ h) (by decide)⟩
+
+/-! ### Expressions -/
+
+/-- **A literal designates its block** (`Red.stringLit`): an lvalue, with
+no access. -/
+theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc (.blk 1 0) []) m :=
+  .stringLit (by decide)
+
+/-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
+theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
+    cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false⟩]) m' :=
+  ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl))⟩
+
+/-- `"hi"[0] = 'x'` (an assignment through the literal's element). -/
+def assignR : RExpr :=
+  .op (.assign (.mk (.var (.local "e")) cTy .lvalue default) (.mk (.intConst 120) cTy .rvalue default)) cTy
+    [.loc (.blk 1 0) [], .val (.int 120) []]
+
+/-- **Modifying a literal is undefined** (C11 6.4.5p7): in every startup
+memory, the assignment has no step (its block is read-only, `Mem.Store`),
+and it is a redex of the slice, so undefined (`RedWrong`). -/
+theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) assignR m := by
+  obtain ⟨blk, hb, hw, -⟩ := str_startup_block m hm
+  refine .inl ⟨⟨fun k hk => ?_, rfl, rfl⟩, fun ⟨r', m', h⟩ => ?_⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl <;> rfl
+  · cases h with
+    | assign _ _ _ hs =>
+      cases hs with
+      | mk hr hb' hw' =>
+        cases hr with
+        | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+
+/-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
+
+/-- An automatic object of 8 bytes at block 0, indeterminate. -/
+def blkL : Block :=
+  { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none }
+
+def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1 }
+
+/-- The state before the string step `st` of the object of type `ty`. -/
+def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
+  .stmt .null (.initRest 0 ty [st] k) a [] mL
+
+/-- The state after, with `bs` written at offset 0. -/
+def afterSt (ty : QualType) (bs : List AByte) (k : Cont) (a : Act) : State :=
+  .stmt .null (.initRest 0 ty [] k) a [] (mL.update 0 (Mem.setBytes blkL 0 bs))
+
+/-- `char s[4] = "abc"` (or `char s[] = "abc"`): all four units, the
+terminating null included (C11 6.7.9p14). -/
+theorem init_string_full (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
+    Step LS E log (initSt (arrTy 4) (.string #[] #[97, 98, 99, 0] 4) k a) none
+      (afterSt (arrTy 4) [.int 97, .int 98, .int 99, .int 0] k a) := by
+  have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 4 4 = [.int 97, .int 98, .int 99, .int 0] := by decide
+  unfold afterSt; rw [← hb]
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+
+/-- `char s[3] = "abc"`: the null is dropped, "if there is room" (C11
+6.7.9p14); the byte after the array is not written. -/
+theorem init_string_drop_null (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
+    Step LS E log (initSt (arrTy 3) (.string #[] #[97, 98, 99, 0] 3) k a) none
+      (afterSt (arrTy 3) [.int 97, .int 98, .int 99] k a) := by
+  have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 3 3 = [.int 97, .int 98, .int 99] := by decide
+  unfold afterSt; rw [← hb]
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+
+/-- `char s[5] = "ab"`: the units, then zeros to the end of the array
+(C11 6.7.9p21, 6.7.9p10). -/
+theorem init_string_zero_fill (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
+    Step LS E log (initSt (arrTy 5) (.string #[] #[97, 98, 0] 3) k a) none
+      (afterSt (arrTy 5) [.int 97, .int 98, .int 0, .int 0, .int 0] k a) := by
+  have hb : strInitBytes (unitSize T .char) #[97, 98, 0] 3 5 = [.int 97, .int 98, .int 0, .int 0, .int 0] := by
+    decide
+  unfold afterSt; rw [← hb]
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+
+def wTy : QualType := .mk (.int .int) {} (some "wchar_t")
+
+/-- `wchar_t w[2] = L"ab"` (the null dropped): each unit in four bytes. -/
+theorem init_string_wide (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
+    Step LS E log (initSt (arrTy 2 wTy) (.string #[] #[97, 98, 0] 2) k a) none
+      (afterSt (arrTy 2 wTy) [.int 97, .int 0, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] k a) := by
+  have hb : strInitBytes (unitSize T .int) #[97, 98, 0] 2 2 =
+      [.int 97, .int 0, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
+  unfold afterSt; rw [← hb]
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+
+/-- `char s[2] = "abc"` (were the frontend to give it): a constraint
+violation (C11 6.7.9p2), with no step. -/
+theorem init_string_too_long_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (l : Option Event)
+    (s : State) : ¬ Step LS E log (initSt (arrTy 2) (.string #[] #[97, 98, 99, 0] 2) k a) l s := by
+  intro h
+  cases h with
+  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ _ hle =>
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
+      obtain ⟨rfl, rfl, rfl⟩ := hi
+      cases hsub; cases hty; exact absurd hle (by decide)
+    · simp at hi
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+
+def vcTy : QualType := .mk (.int .char) { volatile := true } none
+
+/-- `volatile char s[3] = "ab"`: no rule (a refusal: the writes of a
+volatile array would be volatile accesses). -/
+theorem init_string_volatile_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (l : Option Event)
+    (s : State) : ¬ Step LS E log (initSt (arrTy 3 vcTy) (.string #[] #[97, 98, 0] 3) k a) l s := by
+  intro h
+  cases h with
+  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ hv =>
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
+      obtain ⟨rfl, rfl, rfl⟩ := hi
+      cases hsub; exact absurd hv (by decide)
+    · simp at hi
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+
+end VerifiedCC.C.SemTestsStrings

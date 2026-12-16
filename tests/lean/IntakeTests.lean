@@ -224,6 +224,20 @@ theorem other_builtins_rejected :
       (["slice.expr"], ["slice.expr"]) := by
   decide +kernel
 
+/-! String literals (the strings slice) are outside the slice: a unit
+with any is refused (`slice.string`), also when no definition it keeps
+evaluates one (the literal of `sizeof "abc"` is still an object of the
+unit, `Program.strings`), since the semantics gives each its startup
+block (`C.InitMem.strs`) and the compiler emits none yet. -/
+
+theorem string_unit_rejected :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
+      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+  decide +kernel
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
 `switch` one of whose labels is past the initialisation of an object in

@@ -2758,3 +2758,25 @@ selection and one inside an inner list, which are.
 |---|---|---|---|---|
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
+
+## The strings slice (string literals in the C semantics)
+
+One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
+killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
+refusal by the kernel-checked `string_unit_rejected` of
+tests/lean/IntakeTests).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `str-lit-offset` | C/Expr | Red.stringLit: a literal designates the second element of its array | `str_lit_designates` | |
+| `str-resolve-fallback` | C/Program | Linked.resolve: a static initialiser's address of a literal resolves to no block | `str_ptr_init` | `str_resolves`, `str_links` |
+| `str-block-symbol` | C/Program | Linked.strBlock: every literal of a unit is its first literal's block | `distinct_blocks` | `str_resolves` |
+| `str-block-writable` | C/Strings | StrBlock.kind: a literal's block is writable | `str_startup_block` | `str_modify_ub` |
+| `str-block-nonull` | C/Strings | StrBlock.size: no room for the terminating null | `str_startup_block` | `wide_block`, `char16_block` |
+| `str-block-reversed` | C/Strings | StrBlock.contents: the code units in reverse order | `str_startup_block` | `wide_block` |
+| `str-block-align` | C/Strings | StrBlock.align: a wide literal is byte-aligned | `wide_block` | `char16_block` |
+| `str-envstatic-bound` | C/Program | InitMem.envStatic: the environment's static storage starts over the literals' blocks | `str_startup_witness` | |
+| `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
+| `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
+| `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
+| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is in the slice | tests/lean/IntakeTests `string_unit_rejected` | |
