@@ -293,7 +293,14 @@ In the code the lowering produces today, a C local is a slot (memory),
 not a temporary (D2: every automatic object stays a block until the
 milestone-8 slot promotion). Temporaries hold the values of
 subexpressions, and only a few are assigned on more than one path: the
-results of `&&`, `||` and `?:`, assigned in both arms of an `ite`. So
+results of `&&`, `||` and `?:`, assigned in both arms of an `ite`, and
+the counter of the loop that zeroes the rest of a partly initialised
+aggregate (C17 6.7.9p21). `Lower.zeroLoop` sets it to zero, and
+`Lower.zeroBody` updates the same temporary on the back edge, so it is
+already loop-carried and gets a parameter at the loop's head. PR 5's
+SSA tests include such an aggregate (`int a[100] = {1};`), checking
+`Cfg.Ssa` and the run, whereas `lower_zero_run` checks only the
+lowering. So
 construction changes little before milestone 8's promotion of slots to
 temporaries, which turns every promotable local into a temporary
 assigned on many paths and relies on this construction to put it in SSA
@@ -629,8 +636,12 @@ totality would have to prove unreachable, which is the same proof again.
   point**, dead or not: in `a := 7; dead := 8; return a` only `a` is
   ever live, but the dead write clobbers its destination, so `dead`
   interferes with `a` and two colours are needed. The
-  allocator colours a slightly smaller graph: it omits the pair of a
-  64-bit copy's two sides (5.2, step 2), and that graph need not be
+  allocator colours a slightly smaller graph: at a 64-bit copy it does
+  not add the pair of the copy's two sides (5.2, step 2). That exception
+  is local to the copy: any other instruction still adds the pair. In
+  `a := 7; b := a; b := 8; return a` (before SSA), the second write to
+  `b`, with `a` live, makes them interfere, and merging them would
+  return 8. PR 2's direct tests include this case. That graph need not be
   chordal (`b := a` with `a` and `b` both live after it, `x` live across
   the copy and dying after it, `y` defined after `x` dies while `a` and
   `b` are live: the cycle `a–x–b–y–a` has no chord). So the optimality
@@ -780,19 +791,46 @@ structure Rule where
   name : String
   /-- The IR pattern: an `Expr`/`Instr` shape with typed holes. -/
   pat : Pat
-  /-- Side conditions on the holes' bindings, decidable (an immediate
-  fits 32 bits, a scale is 1, 2, 4 or 8, a constant is a power of two). -/
-  side : Binding → Bool
-  /-- The `Mx` code, over the holes' operands and scratch registers from
-  `k`, with the result: an expression rule's result operand (`Res.opnd`),
-  an instruction rule's write to its destination (`Res.dest d`, given),
-  or none (`Res.none`, an effect-only rule). -/
-  code : Binding → Dest → Nat → List Mx.Instr × Res × Nat
+  /-- Side conditions on the match, decidable (a constant fits 32 bits,
+  a scale is 1, 2, 4 or 8, a constant is a power of two). -/
+  side : Match → Bool
+  /-- The `Mx` code, over the match, the holes' lowered operands and
+  scratch registers from `k`, with the result: an expression rule's
+  result operand (`Res.opnd`), an instruction rule's write to its
+  destination (`Res.dest d`, given), or none (`Res.none`, an
+  effect-only rule). -/
+  code : Match → Operands → Dest → Nat → List Mx.Instr × Res × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
   /-- An instruction rule's code is never empty (below). -/
-  code_ne_nil : pat.isInstr → ∀ b d k, (code b d k).1 ≠ []
+  code_ne_nil : pat.isInstr → ∀ m o d k, (code m o d k).1 ≠ []
+  /-- The code names only the slots and symbols of the match (below). -/
+  refs_ok : RefsOk pat code
+  /-- Each scratch register is written once and read after (below). -/
+  scratch_ssa : Rule.ScratchSsa pat code
 ```
+
+**Two bindings.** A match (`Match`) is syntactic: what the pattern's
+holes bound in the IR, that is the subexpressions, the constants' bit
+patterns, the temporaries, the address holes' IR pointers and the
+metadata. The operands (`Operands`) are what tiling each subexpression
+hole returned. The tiler matches, tests `side` on the match, then tiles
+the holes and passes their operands to `code`. So a side condition can
+only be syntactic. A rule that depends on how a child was lowered (an
+immediate or a register, say) decides that inside `code`, and its proof
+covers both cases. It cannot do so in `side`, which runs before the
+child is tiled.
+
+**References** (`RefsOk`). The code of every instance names only slots
+and symbols that the match names: the slot of a `.slot s` address or
+metadata hole, the `SymRef` of a `.sym g`. It names nothing else, even
+on a path that the code reaches only when the source is undefined. Then
+the selected function's slot references are among the source's, and
+`Mx.Func.Ok.slotRefs` and the emission premises on symbols carry over
+from the IR. That holds even for code that never runs: a tile for `1 /
+0` that `lea`s an undeclared slot would be refused by `Mx.Func.Ok`.
+Like `ScratchSsa`, it is a property of the code's shape, proved once per
+rule.
 
 A rule's pattern decides what it produces. An **expression** rule
 returns its result as an `Mx` operand, as `Select.selExpr` does today,
@@ -820,11 +858,11 @@ own), `?c : const` (a constant, bound to its bit pattern), `?x :
 temp`, `?a : addr` (6.2), and **metadata holes** `?m : τ` that bind a
 constructor's fields other than its operands, each at its own type:
 the `SymRef` of `.sym g` (so the rule's `lea` names `g`), a slot's
-index, a `copy`'s length, an access's width and signedness. A binding
+index, a `copy`'s length, an access's width and signedness. A match
 carries every metadata field of the matched node, so a rule's code can
 tell a zero-byte copy from a 16-byte one with the same operands, and a
 rule covers a signature only if it lowers every legal instance whatever
-its metadata (PLAN.md's coverage requirement). `RuleSound` says: for every binding the pattern matches, that
+its metadata (PLAN.md's coverage requirement). `RuleSound` says: for every match of the pattern that
 the side condition accepts and that is **legal** (`Legal`, the IR
 facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff`
 scale that fits the tile, say (`ptrAdd` needs no bound: its tile
@@ -843,7 +881,7 @@ refuses a store by the machine unit's symbol metadata and heap
 `writable_select` (`Proof/Select/Syms.lean`) equates them on selected
 units, so a store or a copy that the flat semantics allows is allowed
 by `Mx.exec` and the rule's memory effect is the flat one) and
-in which each hole's bound **operand** evaluates to the hole's flat
+in which each hole's **operand** (any operands, as `code` receives them) evaluates to the hole's flat
 value at its IR width: a hole's operand is what its own tiling
 returned (`Res`), an immediate (`Opnd.imm`, which evaluates to its bit
 pattern in every state, so a child that returns the constant `1`
@@ -867,7 +905,13 @@ divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
 also allows. That is the backward simulation's own discipline: a source that
 goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination (if any) and
 the scratch registers in `[k, k')`, the destination not among them, so
-a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
+a sibling tiled from `k'` cannot overwrite it. An expression rule's
+result operand is an immediate, one of the holes' operands, or a
+scratch register in `[k, k')` that the code writes. This is a property
+of the code (part of `Rule.ScratchSsa`), so it also holds when the
+source is undefined: a rule cannot return `tmpReg k` with empty code
+and `k' = k`. A register the parent reads therefore has a definition in
+the tile, and no sibling reuses it; it touches memory exactly
 as the matched instruction does, and leaves the flags dead (D4).
 
 The destination **may be a hole's register**. Before SSA, `Cfg` is not
@@ -923,9 +967,9 @@ machine definitions, and would read a clobbered operand when the
 destination aliases it; a fresh `t` read by `mov .b64 t (.reg t)`
 before any write would be written once and change nothing, yet break
 machine SSA.) Machine SSA (6.3) needs it of every rule. A rule's
-code is a function of its binding, so this is a proof obligation of
+code is a function of its match and operands, so this is a proof obligation of
 each rule (a field of `Rule`), not a check of one instance. Where the
-code's shape does not depend on the binding, the proof unfolds it.
+code's shape does not depend on the match, the proof unfolds it.
 Where it depends on a metadata hole, the proof covers every value: the
 copy rule's chunk sequence depends on the length, so its `ScratchSsa`
 and `code_ne_nil` proofs go by induction on the length (the 8-byte
@@ -943,7 +987,7 @@ expression, but by `Select.selAddr`'s three cases, kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
-becomes the base `.reg r`. A rule's binding for `?a` is an `Mx.Addr`,
+becomes the base `.reg r`. A rule's operand for `?a` is an `Mx.Addr`,
 and `RuleSound`'s premise for it is that the address evaluates to the
 pointer's flat value. Tiling a direct symbol or slot as an expression
 would emit a `lea` into a register that today's code does not have, a
@@ -1011,7 +1055,14 @@ run, so `RuleSound` cannot state them), proved for every argument list
 (stated over `List`, as `Select.correct`'s are today). The baseline is
 `Rules.baseline` together with `Rules.fixed : List FixedRule`, and
 `fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
-checks the second kind as `coverage` checks the first. With `Sigs.all
+checks the second kind as `coverage` checks the first. The selector
+lowers these operations only through `Rules.fixedFor : FixedSig →
+FixedRule`, defined by exhaustive matching, with `fixedFor_mem :
+fixedFor s ∈ Rules.fixed` and `(fixedFor s).covers s`. These are the
+same checked link that `baselineFor` gives the table. A call, a
+terminator or a lifetime erasure is therefore lowered by the very
+proved entry that `fixed_coverage` counts, not by a separate
+function. With `Sigs.all
 = Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
 at every type a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
@@ -1026,7 +1077,7 @@ a rule's code with that rule's proof, `coverage` follows from
 `baselineFor`'s two lemmas (it is kept as the build-time check over
 the table that PLAN.md names), and there is no second, unchecked
 lowering that could bypass a proved rule or emit a different
-sequence. Selection's totality rests on `baselineFor` being total.
+sequence, for the table's operations or for the fixed ones. Selection's totality rests on `baselineFor` being total.
 
 ### 6.3 Tiling, termination and composition
 
