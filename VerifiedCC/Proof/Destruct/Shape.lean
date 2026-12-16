@@ -28,7 +28,7 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.
 def dB (f : Func) (l : IR.Label) (b : Block) : Block := dBlock f.block (scratch f) (splitBase f) l b
 
 /-- The destructed terminator of block `l`. -/
-def dT (f : Func) (l : IR.Label) (t : Term) : Term := dTerm f.block (scratch f) (splitBase f) l t
+def dT (f : Func) (l : IR.Label) (t : Term) : Term := dTerm f.block (splitBase f) l t
 
 /-- The moves at the end of a block. -/
 def tailF (f : Func) (t : Term) : List Mx.Instr := tailMoves f.block (scratch f) t
@@ -47,6 +47,18 @@ def splitsF (f : Func) : List (IR.Label × Block) := f.blocks.flatMap (splits f.
 
 theorem edgeMoves_eq (f : Func) (e : Edge) : edgeMoves f.block (scratch f) e = emF f e := rfl
 
+/-- An edge has no moves exactly when it has no copies left after
+coalescing. -/
+theorem edgeMoves_isEmpty (blk : IR.Label → Option Block) (t : VReg) (e : Edge) :
+    noMoves blk e = (edgeMoves blk t e).isEmpty := by
+  unfold noMoves edgeMoves moves
+  rw [List.isEmpty_map]
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.isEmpty_iff, seq_eq_nil]
+
+theorem noMoves_eq (f : Func) (e : Edge) : noMoves f.block e = (emF f e).isEmpty :=
+  edgeMoves_isEmpty f.block (scratch f) e
+
 theorem dB_eq (f : Func) (l : IR.Label) (b : Block) :
     dB f l b = { params := [], body := dropSelf b.body ++ tailF f b.term, term := dT f l b.term } := rfl
 
@@ -63,7 +75,8 @@ theorem dT_jmp (f : Func) (l : IR.Label) (e : Edge) : dT f l (.jmp e) = .jmp ⟨
 theorem dT_br (f : Func) (l : IR.Label) (w : Bits) (c : Cond) (x : VReg) (y : Opnd) (e₁ e₂ : Edge) :
     dT f l (.br w c x y e₁ e₂) = .br w c x y
       (if (emF f e₁).isEmpty then ⟨e₁.target, []⟩ else ⟨splitLabel (splitBase f) l 0, []⟩)
-      (if (emF f e₂).isEmpty then ⟨e₂.target, []⟩ else ⟨splitLabel (splitBase f) l 1, []⟩) := rfl
+      (if (emF f e₂).isEmpty then ⟨e₂.target, []⟩ else ⟨splitLabel (splitBase f) l 1, []⟩) := by
+  simp only [dT, dTerm, dEdge, edgeMoves_isEmpty f.block (scratch f), edgeMoves_eq]
 
 theorem dT_ret (f : Func) (l : IR.Label) (v : Option (Bits × VReg)) : dT f l (.ret v) = .ret v := rfl
 theorem dT_trap (f : Func) (l : IR.Label) : dT f l .trap = .trap := rfl
@@ -204,7 +217,7 @@ theorem mem_splitOf {f : Func} {l j : Nat} {e : Edge} {lb : IR.Label × Block}
   · simp at h
   · rename_i hne
     simp only [List.mem_singleton] at h
-    exact ⟨h, by simpa [edgeMoves_eq] using hne⟩
+    exact ⟨h, by simpa [noMoves_eq] using hne⟩
 
 theorem mem_splitsF {f : Func} {l' : IR.Label} {b' : Block} (h : (l', b') ∈ splitsF f) :
     ∃ l b w c x y e₁ e₂ j, (l, b) ∈ f.blocks ∧ b.term = .br w c x y e₁ e₂ ∧ j < 2 ∧
@@ -257,10 +270,10 @@ theorem block_split_some {f : Func} {l : IR.Label} {b : Block} {w : Bits} {c : C
     rcases (by omega : j = 0 ∨ j = 1) with rfl | rfl
     · refine List.mem_append_left _ ?_
       have hne0 : emF f e₁ ≠ [] := by simpa [brEdge] using hne
-      simp [splitOf, hne0, splitBlk, edgeMoves_eq, brEdge]
+      simp [splitOf, hne0, splitBlk, edgeMoves_eq, brEdge, noMoves_eq]
     · refine List.mem_append_right _ ?_
       have hne0 : emF f e₂ ≠ [] := by simpa [brEdge] using hne
-      simp [splitOf, hne0, splitBlk, edgeMoves_eq, brEdge]
+      simp [splitOf, hne0, splitBlk, edgeMoves_eq, brEdge, noMoves_eq]
   unfold Func.block
   rw [func_blocks, List.find?_append, find_map_dB]
   have hnone : f.blocks.find? (·.1 == splitLabel (splitBase f) l j) = none := by

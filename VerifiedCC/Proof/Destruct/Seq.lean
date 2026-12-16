@@ -229,11 +229,11 @@ theorem elem_ids (x : VReg) : ∀ ps : List (VReg × VReg), (ps.map (·.2.id)).c
       have h2 : ((⟨y⟩ : VReg) == ⟨x⟩) = false := beq_eq_false_iff_ne.mpr fun e => h (VReg.mk.inj e)
       rw [h1, h2]
 
-theorem free_eq (ps : List (VReg × VReg)) : free ps = fun p => !ps.any (·.2 == p.1) := by
+theorem free_eq (ps : List (VReg × VReg)) : free (srcs ps) = fun p => !ps.any (·.2 == p.1) := by
   funext p
-  simp only [free, Std.HashSet.contains_ofList, elem_ids]
+  simp only [free, srcs, Std.HashSet.contains_ofList, elem_ids]
 
-theorem find_none {ps : List (VReg × VReg)} (h : ps.find? (free ps) = none) :
+theorem find_none {ps : List (VReg × VReg)} (h : ps.find? (free (srcs ps)) = none) :
     ∀ p ∈ ps, p.1 ∈ ps.map (·.2) := by
   rw [free_eq] at h
   intro p hp
@@ -242,7 +242,7 @@ theorem find_none {ps : List (VReg × VReg)} (h : ps.find? (free ps) = none) :
   obtain ⟨q, hq, he⟩ := this
   exact List.mem_map.mpr ⟨q, hq, he⟩
 
-theorem find_some {ps : List (VReg × VReg)} {p : VReg × VReg} (h : ps.find? (free ps) = some p) :
+theorem find_some {ps : List (VReg × VReg)} {p : VReg × VReg} (h : ps.find? (free (srcs ps)) = some p) :
     p ∈ ps ∧ ∀ q ∈ ps, q.2 ≠ p.1 := by
   rw [free_eq] at h
   refine ⟨List.mem_of_find?_eq_some h, fun q hq he => ?_⟩
@@ -257,6 +257,7 @@ theorem seq_spec (t : VReg) (ps : List (VReg × VReg)) (ρ : Regs) (hn : (ps.map
     (ht : t ∉ ps.map (·.1)) : ∀ r, r ≠ t → runMoves ρ (seq t ps) r = par ρ ps r := by
   intro r hr
   rw [seq]
+  dsimp only
   split
   · rename_i p hf
     obtain ⟨hm, hread⟩ := find_some hf
@@ -269,7 +270,7 @@ theorem seq_spec (t : VReg) (ps : List (VReg × VReg)) (ρ : Regs) (hn : (ps.map
   · rename_i hf
     split
     · rfl
-    · rename_i a b rest _
+    · rename_i a b rest _ _
       have hall := srcs_dsts hn (find_none hf)
       have hs : ∀ q ∈ (a, b) :: rest, q.2 ≠ t := fun q hq he => ht (he ▸ hall q hq)
       have hat : a ≠ t := fun he => ht (he ▸ List.mem_cons_self)
@@ -287,6 +288,16 @@ decreasing_by
   all_goals first
     | (have := List.length_erase_of_mem hm; have := List.length_pos_of_mem hm; omega)
     | simp_all
+
+theorem seq_eq_nil (t : VReg) (ps : List (VReg × VReg)) : seq t ps = [] ↔ ps = [] := by
+  rw [seq]
+  dsimp only
+  split
+  · rename_i p hf
+    simp only [reduceCtorEq, false_iff]
+    rintro rfl
+    simp at hf
+  · split <;> simp
 
 /-! ### Edges -/
 

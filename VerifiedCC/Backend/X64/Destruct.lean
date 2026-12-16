@@ -68,12 +68,12 @@ those the colouring coalesced. -/
 def copies (ps : List VReg) (e : Edge) : List (VReg × VReg) :=
   (ps.zip e.args).filter fun p => p.1 != p.2
 
-/-- Whether copy `p` is free in the pending copies `ps`: no copy of `ps`
-reads its destination. The sources are collected in a set once per call,
-so a step's search is linear in the number of pending copies. -/
-def free (ps : List (VReg × VReg)) : VReg × VReg → Bool :=
-  let s := Std.HashSet.ofList (ps.map (·.2.id))
-  fun p => !s.contains p.1.id
+/-- The registers the pending copies `ps` read, as a set of ids. -/
+def srcs (ps : List (VReg × VReg)) : Std.HashSet Nat := Std.HashSet.ofList (ps.map (·.2.id))
+
+/-- Whether copy `p` is free: no pending copy reads its destination, given
+the set `s` of the registers they read (`srcs`). -/
+def free (s : Std.HashSet Nat) (p : VReg × VReg) : Bool := !s.contains p.1.id
 
 /-- **Sequentialisation of a parallel copy** (pairs `(destination,
 source)`, the destinations distinct), with the scratch register `t`:
@@ -83,7 +83,9 @@ pending copies that read `a` read `t`. Each step lowers the number of
 pending copies by one and is linear in it, so an edge of `n` copies
 takes time quadratic in `n`. -/
 def seq (t : VReg) (ps : List (VReg × VReg)) : List (VReg × VReg) :=
-  match _h : ps.find? (free ps) with
+  -- The sources are collected once per step, before the search.
+  let s := srcs ps
+  match _h : ps.find? (free s) with
   | some p => p :: seq t (ps.erase p)
   | none =>
     match ps with
@@ -110,15 +112,19 @@ def paramsAt (l : IR.Label) : List VReg := ((blk l).map (·.params)).getD []
 /-- The moves of edge `e`. -/
 def edgeMoves (e : Edge) : List Mx.Instr := moves t (paramsAt blk e.target) e
 
+/-- Whether edge `e` has no moves: all its copies were coalesced (which
+does not need the copies sequentialised, `Proof.Destruct.edgeMoves_isEmpty`). -/
+def noMoves (e : Edge) : Bool := (copies (paramsAt blk e.target) e).isEmpty
+
 /-- Edge `j` of the branch ending block `l`: to its own block when it has
 moves. -/
 def dEdge (l j : Nat) (e : Edge) : Edge :=
-  if (edgeMoves blk t e).isEmpty then ⟨e.target, []⟩ else ⟨splitLabel base l j, []⟩
+  if noMoves blk e then ⟨e.target, []⟩ else ⟨splitLabel base l j, []⟩
 
 /-- The terminator of block `l`, without edge arguments. -/
 def dTerm (l : IR.Label) : Term → Term
   | .jmp e => .jmp ⟨e.target, []⟩
-  | .br w c x y e₁ e₂ => .br w c x y (dEdge blk t base l 0 e₁) (dEdge blk t base l 1 e₂)
+  | .br w c x y e₁ e₂ => .br w c x y (dEdge blk base l 0 e₁) (dEdge blk base l 1 e₂)
   | .ret v => .ret v
   | .trap => .trap
 
@@ -129,12 +135,12 @@ def tailMoves : Term → List Mx.Instr
 
 /-- A block without parameters, self-moves and edge arguments. -/
 def dBlock (l : IR.Label) (b : Block) : Block :=
-  { params := [], body := dropSelf b.body ++ tailMoves blk t b.term, term := dTerm blk t base l b.term }
+  { params := [], body := dropSelf b.body ++ tailMoves blk t b.term, term := dTerm blk base l b.term }
 
 /-- The block on edge `j` of the branch ending block `l`, if that edge
 has moves. -/
 def splitOf (l j : Nat) (e : Edge) : List (IR.Label × Block) :=
-  if (edgeMoves blk t e).isEmpty then []
+  if noMoves blk e then []
   else [(splitLabel base l j, { params := [], body := edgeMoves blk t e, term := .jmp ⟨e.target, []⟩ })]
 
 /-- The blocks on the edges of block `lb`'s branch. -/

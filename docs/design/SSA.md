@@ -558,10 +558,12 @@ move sequences (neither edge is chosen yet, so it covers both); the
 output's branch into a split edge's copy block lowers it to that edge's
 `|ms|` (no move run yet, and by at least one), and each move lowers it
 by one, with no source step. The output's **last
-step of the edge**, the copy block's `jmp` for a split edge, the
-predecessor's own `jmp` for an edge that is not split (its moves at
-the end of the predecessor), is matched with the source's edge
-transfer: both arrive at the successor in the same step, so the pair
+step of the edge** is matched with the source's edge transfer: the
+copy block's `jmp` for a split `br` edge; the predecessor's own `jmp`
+for a `jmp` edge (its moves at the end of the predecessor); and, for a
+`br` edge that is not split (no moves: all its copies coalesced), the
+output's branch itself, which goes straight to the successor (`br_edge`
+in `Proof/Destruct/Back.lean`). In each case both arrive at the successor in the same step, so the pair
 after it is at corresponding ordinary program points, and no state
 has the output at the successor while the source is still at the
 branch. At that step the sequentialisation lemma closes the case: the whole of `ms`, run on
