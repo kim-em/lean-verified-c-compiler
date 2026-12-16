@@ -927,6 +927,10 @@ not `const` is ignored, since C lets the program modify that object
 (its block is writable, `C.objKind`), and placing it in `.rodata` would
 make the machine fault where C is defined. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- No object with a volatile part yet (milestone 4, volatile part (c)):
+  -- the intake refuses one (`Slice.checkObjTy`), and the open process's
+  -- volatile ranges (`Open.volsOf`) are then empty.
+  let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])

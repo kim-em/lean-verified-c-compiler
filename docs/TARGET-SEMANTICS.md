@@ -1053,8 +1053,92 @@ Final: `halted`; the permitted fault is `fault`.
 Tests: `Target/OpenTests.lean` (definitions only), with mutations in
 docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
+## Volatile accesses (milestone 4, `Target/X64/Open.lean`, `Lift.lean`, `Link.lean`)
+
+Every access to a volatile object is an event of the C semantics,
+`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*).
+An ordinary and a volatile access can use the same instruction, so the
+target cannot tell them apart from the bytes: the compiled program says
+which instructions make volatile accesses, and the semantics checks it.
+
+**The accesses of a step** (`Target.OutA`). Kraken's step asks for every
+data access before making it (`require_read_access`,
+`require_write_access`, with the span of the bytes). `OutA P e o accs` is
+`Out P e o` (*Lifting Kraken's effects*) that also lists the granted
+accesses on the way to `o`, in order (`DataAccess.read span`, `DataAccess.write
+span`); a refused access ends in a fault before it is made and is not
+listed, and nor is the fetch. `OutA.out` and `Out.outA` relate the two.
+
+**The table** (`Link.VolAcc`, `Link.Component.vols`, `Link.Linked.vols`,
+`Object.vols`, `Open.Image.vol`). A compiled unit lists, for each
+instruction that makes a volatile access, a label of the unit at the
+instruction (a zero-size label just before it) with the access's kind
+(write or read) and width in bytes. The link keeps our components'
+entries, in link order, and ignores a foreign component's. The open
+process's table maps an address to the entry whose label the layout puts
+there (`image`: the first such entry). Labels are resolved like every
+other, so the table follows the code through relocation; it is part of
+the program the linked-image check compares with the image (the labels
+are zero-size directives of our pieces), and an entry that is not at an
+instruction of ours making exactly the access it describes gives the
+program no step there (below).
+
+**The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
+`Open.Image.volRanges`). The interface lists the objects with static
+storage duration whose type has a volatile part (`C.hasVolatile`: a
+volatile-qualified type or an array of volatile elements; members of a
+structure or union are not looked at, as in the C semantics, and the
+slice has no volatile member) that a unit defines, or declares and uses,
+at their labels (the symbol for external linkage, `localLabel` of the
+unit's tag otherwise), with their sizes (`C.objSize`). The open process's
+volatile ranges are their extents at their labels' addresses; an array
+of unknown length takes its symbol's size in the symbol table. These are
+taken from the source and the link, not from the compiler.
+
+**The steps.**
+
+- **vol.** At an address the boundary does not intercept, whose
+  directives may be fetched, and which the table lists with entry `k`:
+  when Kraken's step reaches a successor state making exactly one data
+  access, and that access is the one `k` describes (a write if `k` is,
+  else a read, of `k.bytes` bytes, `VolMatch`), the step's event is
+  `vol k.write lo v`, `lo` the access's first address and `v` the
+  little-endian value of its `k.bytes` bytes (`loadLE`) as an ABI value
+  of `8 * k.bytes` bits: the bytes before the step for a read, after it
+  for a write. An instruction of the table that makes no access, or more
+  than one (a read-modify-write; an access that wraps around the address
+  space, which Kraken splits in two), has no such step.
+- **exec** now asks `Ordinary`: the address is not in the table, and no
+  outcome of the instruction (`OutA`, every choice) accesses a byte of a
+  volatile range (`NoVolTouch`).
+- **guard, trap, hwFault, unimpl** ask `Unlisted`: if the address is not
+  in the table, no outcome accesses a volatile range. An instruction of
+  the table may fault (a refused access is not made, so it is no event).
+
+So every access to the bytes of an object with a volatile part is made by
+an instruction of the table, and is its event; an instruction outside
+the table that would access them, on any of its outcomes, has no step,
+so a compiled program making an unlisted access to volatile storage has
+no behaviour the refinement theorem allows (it would not be stuck at the
+source). An instruction of the table is never a silent step.
+
+Until volatile part (c) the compiler lists no access (`emit_vols`) and
+lowers no object with a volatile part (`Lower.global`; the intake's
+`Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
+open process has an empty table and no volatile range (`NoVol`).
+
+Tests: `Target/OpenVolTests.lean`, with mutations in
+docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
+
 ## Known gaps
 
+- Volatile accesses (*Volatile accesses*): only objects with static
+  storage duration have volatile ranges. An automatic volatile object's
+  bytes are on the stack, which is reused, so an unlisted access to one
+  is not refused (its own accesses are the table's events). A volatile
+  member of a structure or union, and an access that is not one data
+  access of the declared width (a read-modify-write, a split access), are
+  outside the model.
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-verified-asm` milestone 3).
 - At most six integer arguments; no stack-passed arguments, no struct

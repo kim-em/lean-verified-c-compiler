@@ -189,6 +189,8 @@ theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Optio
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where
   good : ExeGood E.I.base
+  /-- The open process has no volatile access (milestone 4). -/
+  noVol : NoVol E.I
   /-- Each function's code at its entry index. -/
   func : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
     PlacedAt E.I.base (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f)))
@@ -279,7 +281,7 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
       have hidx : E.pl.entry u fi + (instrOff (E.opts u) fi f (spillAll f) l b k + m) = E.pl.body u fi l k + m := by
         rw [hP.body u un fi f l b k hu hf hb]; omega
       rw [hidx] at hat hext hfor
-      refine ⟨i, hdc, hat, ?_⟩
+      refine ⟨i, hdc, hat, ?_, hP.noVol⟩
       rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
       · exact hext g sig hg ha
       · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra

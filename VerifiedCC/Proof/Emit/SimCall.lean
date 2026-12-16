@@ -221,13 +221,13 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
   rw [← hstep] at hw
   have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
   refine ⟨fun l t' ht => ?_, fun s' ht => ?_, ?_⟩
-  · obtain ⟨hl, h'⟩ := open_steps_all hni hw l t' ht
+  · obtain ⟨hl, h'⟩ := open_steps_all hni (hk.noVol.1 _) hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd (hF f hf) hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni hw none _ ht
+  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni (hk.noVol.1 _) hw none _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
@@ -236,8 +236,8 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
     have := WpF.out hw ho
     match o, this with
-    | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
-    | .fault f, h' => exact ⟨_, .guard hni hsz ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
+    | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
+    | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.unlisted s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 variable {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
@@ -709,6 +709,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : Mac
     fun l t' hst => ?_⟩
   cases hst with
   | exec hn => exact absurd hint hn
+  | vol hn => exact absurd hint hn
   | guard hn => exact absurd hint hn
   | trap hn => exact absurd hint hn
   | hwFault hn => exact absurd hint hn

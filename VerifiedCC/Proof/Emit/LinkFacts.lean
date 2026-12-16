@@ -392,6 +392,18 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
     · cases h
   · cases h
 
+/-- An emitted unit lists no volatile access (milestone 4: until
+volatile part (c)). -/
+theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.vols = [] := by
+  unfold emit at h
+  simp only [] at h
+  split at h
+  · split at h
+    · cases h; rfl
+    · cases h
+  · cases h
+
 /-- **`StoreWritable` of a link's context**: the stack is not read-only
 (the loader), our modifiable objects are not (the link), and the
 environment's live allocations hold no read-only byte (`HeapRO`). -/

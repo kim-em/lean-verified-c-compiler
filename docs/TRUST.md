@@ -639,6 +639,17 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Volatile accesses at the target** (milestone 4, volatile part (b);
+  docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
+  table of volatile accesses says which instructions make them, and the
+  target semantics makes each such access its event, from the access
+  Kraken's step asks for (`Target.OutA`). The trust is that the hardware
+  makes exactly the data accesses Kraken's semantics asks for, each once
+  and as one access (an event does not say whether the bus splits a
+  misaligned access); the ranges of the objects with a volatile part come from the
+  source and the link, and an instruction outside the table that would
+  access them has no step, so no unlisted access to volatile storage is
+  allowed. Automatic volatile objects have no range (*Known gaps* there).
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the

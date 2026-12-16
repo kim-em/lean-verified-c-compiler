@@ -143,4 +143,105 @@ theorem Out.all_of {Data : Type} {post : MachineState Data → Prop} :
   | undefined ret a _ ih => exact ih (by simp [Effects.All] at he; exact he a)
   | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih => exact ih (by simpa [Effects.All] using he)
 
+/-! ## The data accesses of an outcome (milestone 4, volatile accesses)
+
+A volatile access is an event (docs/TARGET-SEMANTICS.md, *Volatile
+accesses*), and the same instruction makes an ordinary or a volatile
+access, so the target semantics needs to know which spans of memory an
+instruction reads and writes. Kraken's step asks for every data access
+before making it (`require_read_access`, `require_write_access`, with the
+span of the bytes; `MachineData.load`, `MachineData.store`), so the
+accesses on the way to an outcome are those the tree asks for and the
+permissions grant. `OutA` is `Out` that also lists them, in order. An
+access the permissions refuse ends the tree in a fault before it is
+made, so it is not listed; nor is the fetch of the instruction
+(`require_exec_access`). -/
+
+/-- A data access: a read or a write of the bytes `span`. -/
+inductive DataAccess where
+  | read (span : Std.Rco AddressBound)
+  | write (span : Std.Rco AddressBound)
+
+/-- The span of an access. -/
+def DataAccess.span : DataAccess → Std.Rco AddressBound
+  | .read s | .write s => s
+
+/-- `OutA P e o accs`: the effect tree `e` can end in `o` under
+permissions `P` (as `Out`), making the data accesses `accs` on the way. -/
+inductive OutA {Data : Type} (P : Perms) : Effects Data → Outcome Data → List DataAccess → Prop
+  | done (s : MachineState Data) : OutA P (.done s) (.next s) []
+  | unimplemented (msg : String) : OutA P (.unimplemented msg) (.unimplemented msg) []
+  | gpUnaligned (addr : BitVec 64) (w : Nat) :
+      OutA P (.gp_unaligned addr w) (.fault (.gpUnaligned addr w)) []
+  | divide : OutA P .divide_error (.fault .divide) []
+  | invalidOpcode : OutA P .invalid_opcode (.fault .invalidOpcode) []
+  | halt : OutA P .halt (.fault .halt) []
+  | unalignedSp (sp : BitVec 64) : OutA P (.unaligned_sp sp) (.fault (.unalignedSp sp)) []
+  | breakpoint (imm : BitVec 16) : OutA P (.breakpoint imm) (.fault (.breakpoint imm)) []
+  | pacFail : OutA P .pac_fail (.fault .pacFail) []
+  | nonmemLoad (dmem : DataMem) (addr : BitVec 64) (bits : Nat) (ret) :
+      OutA P (.nonmem_load dmem addr bits ret) (.fault (.unmappedLoad dmem addr bits)) []
+  | nonmemStore (dmem : DataMem) (addr : BitVec 64) {bits : Nat} (v : BitVec bits) (ret) :
+      OutA P (.nonmem_store dmem addr v ret) (.fault (.unmappedStore dmem addr bits)) []
+  | undefined {α : Type} [NondetSupportingType α] (ret : α → Effects Data) (a : α) {o accs} :
+      OutA P (ret a) o accs → OutA P (.undefined ret) o accs
+  | readOk {span ok o accs} : P.read span → OutA P (ok ()) o accs →
+      OutA P (.require_read_access span ok) o (.read span :: accs)
+  | readBad {span ok} : ¬ P.read span →
+      OutA P (.require_read_access span ok) (.fault (.noRead span)) []
+  | writeOk {span ok o accs} : P.write span → OutA P (ok ()) o accs →
+      OutA P (.require_write_access span ok) o (.write span :: accs)
+  | writeBad {span ok} : ¬ P.write span →
+      OutA P (.require_write_access span ok) (.fault (.noWrite span)) []
+  | execOk {span ok o accs} : P.exec span → OutA P (ok ()) o accs →
+      OutA P (.require_exec_access span ok) o accs
+  | execBad {span ok} : ¬ P.exec span →
+      OutA P (.require_exec_access span ok) (.fault (.noExec span)) []
+
+/-- `OutA` forgets to `Out`: the outcomes are the same. -/
+theorem OutA.out {Data : Type} {P : Perms} {e : Effects Data} {o : Outcome Data} {accs : List DataAccess}
+    (h : OutA P e o accs) : Out P e o := by
+  induction h with
+  | done s => exact .done s
+  | unimplemented m => exact .unimplemented m
+  | gpUnaligned a w => exact .gpUnaligned a w
+  | divide => exact .divide
+  | invalidOpcode => exact .invalidOpcode
+  | halt => exact .halt
+  | unalignedSp sp => exact .unalignedSp sp
+  | breakpoint imm => exact .breakpoint imm
+  | pacFail => exact .pacFail
+  | nonmemLoad d a b r => exact .nonmemLoad d a b r
+  | nonmemStore d a v r => exact .nonmemStore d a v r
+  | undefined ret a _ ih => exact .undefined ret a ih
+  | readOk hp _ ih => exact .readOk hp ih
+  | readBad hp => exact .readBad hp
+  | writeOk hp _ ih => exact .writeOk hp ih
+  | writeBad hp => exact .writeBad hp
+  | execOk hp _ ih => exact .execOk hp ih
+  | execBad hp => exact .execBad hp
+
+/-- Every outcome of `Out` is reached with some accesses. -/
+theorem Out.outA {Data : Type} {P : Perms} {e : Effects Data} {o : Outcome Data}
+    (h : Out P e o) : ∃ accs, OutA P e o accs := by
+  induction h with
+  | done s => exact ⟨_, .done s⟩
+  | unimplemented m => exact ⟨_, .unimplemented m⟩
+  | gpUnaligned a w => exact ⟨_, .gpUnaligned a w⟩
+  | divide => exact ⟨_, .divide⟩
+  | invalidOpcode => exact ⟨_, .invalidOpcode⟩
+  | halt => exact ⟨_, .halt⟩
+  | unalignedSp sp => exact ⟨_, .unalignedSp sp⟩
+  | breakpoint imm => exact ⟨_, .breakpoint imm⟩
+  | pacFail => exact ⟨_, .pacFail⟩
+  | nonmemLoad d a b r => exact ⟨_, .nonmemLoad d a b r⟩
+  | nonmemStore d a v r => exact ⟨_, .nonmemStore d a v r⟩
+  | undefined ret a _ ih => obtain ⟨accs, h⟩ := ih; exact ⟨_, .undefined ret a h⟩
+  | readOk hp _ ih => obtain ⟨accs, h⟩ := ih; exact ⟨_, .readOk hp h⟩
+  | readBad hp => exact ⟨_, .readBad hp⟩
+  | writeOk hp _ ih => obtain ⟨accs, h⟩ := ih; exact ⟨_, .writeOk hp h⟩
+  | writeBad hp => exact ⟨_, .writeBad hp⟩
+  | execOk hp _ ih => obtain ⟨accs, h⟩ := ih; exact ⟨_, .execOk hp h⟩
+  | execBad hp => exact ⟨_, .execBad hp⟩
+
 end VerifiedCC.Target

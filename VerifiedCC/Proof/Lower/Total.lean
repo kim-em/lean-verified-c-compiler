@@ -291,9 +291,38 @@ theorem option_any {α : Type} {o : Option α} {p : α → Bool} (h : o.any p = 
   | none => cases h
   | some a => exact ⟨a, rfl, h⟩
 
-/-- **`Lower.total` on units**: lowering a `Typed` unit succeeds, with
-a well-formed result. -/
-theorem unit_ok {p : Program} (h : Frontend.Typed p) :
+theorem foldl_append_size {α β : Type} (r : α → Array β) :
+    ∀ (l : List α) (init : Array β), (l.foldl (fun acc x => acc ++ r x) init).size = 0 →
+      init.size = 0 ∧ ∀ x ∈ l, (r x).size = 0
+  | [], _, h => ⟨h, by simp⟩
+  | x :: l, init, h => by
+    obtain ⟨h1, h2⟩ := foldl_append_size r l (init ++ r x) h
+    rw [Array.size_append] at h1
+    refine ⟨by omega, fun y hy => ?_⟩
+    rcases List.mem_cons.1 hy with rfl | hy
+    · omega
+    · exact h2 y hy
+
+/-- **`Bounds` keeps no object with a volatile part** (milestone 4,
+volatile part (b): `Bounds.checkGlobal`). -/
+theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) : C.hasVolatile g.type = false := by
+  unfold Frontend.Bounds Frontend.Bounds.check at h
+  rw [Array.isEmpty_iff_size_eq_zero, Array.size_append, Array.size_append] at h
+  have hsz : (p.globals.toList.foldl (fun acc g => acc ++ Frontend.Bounds.checkGlobal p g) #[]).size = 0 := by
+    omega
+  have h2 := (foldl_append_size (Frontend.Bounds.checkGlobal p) _ _ hsz).2 g hg
+  unfold Frontend.Bounds.checkGlobal at h2
+  rw [if_pos hk, Array.size_append, Array.size_append] at h2
+  cases hv : C.hasVolatile g.type
+  · rfl
+  · rw [hv] at h2; simp at h2
+
+/-- **`Lower.total` on units**: lowering a `Typed` unit with no kept
+object of a volatile part succeeds, with a well-formed result. -/
+theorem unit_ok {p : Program} (h : Frontend.Typed p)
+    (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      C.hasVolatile g.type = false) :
     ∃ q, Lower.unit Target.x86_64_linux p = .ok q ∧ Lc.Ok q := by
   have hnd := h.defsNodup
   have hg := h.globalSize
@@ -303,7 +332,8 @@ theorem unit_ok {p : Program} (h : Frontend.Typed p) :
   obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
-    exact ⟨_, by unfold Lower.global; rw [hsz]; rfl⟩
+    have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
+    exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)
     (k := fun f => if f.body.isSome then some f.symbol else none) (R := fun fn => fn.check = true)
@@ -330,7 +360,7 @@ theorem total {p : Program} (h1 : Slice.InSlice p) (h2 : Frontend.Bounds p) (hn 
     simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lower
   rw [sourceCheck_of he h3 h4]
-  exact unit_ok h3
+  exact unit_ok h3 fun g hg hk => bounds_noVol h2 hg hk
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} (h1 : Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)

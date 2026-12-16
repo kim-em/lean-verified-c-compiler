@@ -144,6 +144,14 @@ structure SymDef where
   arity : Option Nat := none
   deriving DecidableEq, Repr
 
+/-- A volatile access one of our instructions makes (milestone 4,
+docs/TARGET-SEMANTICS.md, *Volatile accesses*): whether it writes, and its
+width in bytes. -/
+structure VolAcc where
+  write : Bool
+  bytes : Nat
+  deriving DecidableEq, Repr
+
 /-- A component of the link: one of our compiled units (`foreign =
 false`), or a foreign object. -/
 structure Component where
@@ -154,6 +162,13 @@ structure Component where
   code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
   Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
   writable : List (Label × Nat) := []
+  /-- For one of our units, its table of volatile accesses: for each
+  instruction of its code that makes a volatile access, a label of the
+  unit at the instruction's address (a zero-size label directive just
+  before it), with the access's kind and width. The labels are resolved by
+  the layout like every other, so the table follows the code through
+  relocation. Ignored for a foreign component. -/
+  vols : List (Label × VolAcc) := []
 
 namespace Component
 
@@ -243,6 +258,9 @@ structure Linked where
   /-- The symbols of the symbol table (the winning global and weak
   definitions), checked against the produced image. -/
   symbols : List SymDef := []
+  /-- The table of our units' volatile accesses (`Component.vols`, in
+  link order): the open process's `Open.Image.vol`. -/
+  vols : List (Label × VolAcc) := []
 
 /-! ## Symbol resolution -/
 
@@ -608,7 +626,8 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       externs := wins.filterMap fun (f, d) => if f && d.func then d.arity.map (d.name, ·) else none
       exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
       envRet
-      symbols := wins.map (·.2) }
+      symbols := wins.map (·.2)
+      vols := (cs.filter (!·.foreign)).flatMap Component.vols }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>

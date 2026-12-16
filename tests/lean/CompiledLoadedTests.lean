@@ -82,7 +82,7 @@ def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", []⟩
+  | .error _ => ⟨[], [], [], "", [], []⟩
 
 /-- The interface: the import `void g(void)`, the entry `void f(void)`. -/
 def ccF : Open.Iface := { ext := [("g", ⟨[], none⟩)], entries := [⟨"f", "f", ⟨[], none⟩⟩] }
@@ -100,14 +100,14 @@ theorem cc_link : link [ccComp, ccEnv] envRetL = .ok ccL := by
 
 /-- The compiled unit's component is `ccComp`, when the compiler's output
 has `ccSec`, `ccDefs` and no writable object. -/
-theorem cc_component {o : Backend.X64.Object} (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) :
+theorem cc_component {o : Backend.X64.Object} (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
     o.component [0x401000] = ccComp := by
-  unfold Backend.X64.Object.component; rw [hs, hd, hw]; rfl
+  unfold Backend.X64.Object.component; rw [hs, hd, hw, hv]; rfl
 
 /-- **`Main.LinkedFrom` of the compiled link**, from the compiler's
 output (`cc_compiled` checks these facts by evaluation). -/
 theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) :
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL := by
   refine ⟨[o], ?_, rfl, ?_, ?_, ?_⟩
   · simp [List.mapM_cons, h]; rfl
@@ -123,7 +123,7 @@ theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : 
     | succ i => simp at ho
   · intro c hc; simp at hc; subst hc; rfl
   · show link [o.component [0x401000], ccEnv] envRetL = .ok ccL
-    rw [cc_component hs hd hw]; exact cc_link
+    rw [cc_component hs hd hw hv]; exact cc_link
 
 /-- The link, written out: its pieces, its calls out (`g`, no
 arguments), its exports, the environment's return label and its symbols. -/
@@ -131,14 +131,14 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }]⟩
+    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 /-- **The compiler's output and the units' interface** (by evaluation):
 `compileObj` gives `ccSec` (its kind, start label, alignment and
-directives), `ccDefs` and no writable object; its component, linked
+directives), `ccDefs`, no writable object and no volatile access; its component, linked
 with `ccEnv`, is `ccL'`, the link of the loaded program and its
 call/return trace (`ccL_eq`); and `Main.ifaceOf` of the unit is `ccF`. -/
 theorem cc_compiled : True := by
@@ -154,6 +154,7 @@ theorem cc_compiled : True := by
       expectEq (shape o.sections) (shape [ccSec])
       expectEq (reprStr o.defs) (reprStr ccDefs)
       expectEq o.writable []
+      expectEq o.vols []
       match link [o.component [0x401000], ccEnv] envRetL with
       | .error e => throw (.error .missing s!"the compiled object does not link: {reprStr e}")
       | .ok L =>
@@ -331,6 +332,11 @@ theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
 
 abbrev TI : Open.Image := Open.image ccL' ccSt ccF
 
+/-- The open process has no volatile access: the link lists none, and
+the interface has no volatile object. -/
+theorem ti_noVol : NoVol TI :=
+  ⟨fun _ => rfl, rfl⟩
+
 theorem ti_ext {g : Label} {sig : Open.AbiSig} (h : TI.ext g = some sig) : g = "g" ∧ sig = ⟨[], none⟩ := by
   change [("g", (⟨[], none⟩ : Open.AbiSig))].lookup g = some sig at h
   simp only [List.lookup_cons, List.lookup_nil] at h
@@ -403,7 +409,7 @@ theorem ostep {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap} {k : Nat} {
   obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
   have := WpF.out hw ho
   match o, this, ho with
-  | .next s', h', ho => exact ⟨s', h'.1 s' rfl, .exec (hpc ▸ hk.plain) (hpc ▸ fetch_at hG hk.at_) ho⟩
+  | .next s', h', ho => exact ⟨s', h'.1 s' rfl, .exec (hpc ▸ hk.plain) (hpc ▸ fetch_at hG hk.at_) (hk.noVol.ordinary s) ho⟩
   | .fault f, h', _ => exact (h'.2.1 f rfl).elim
   | .unimplemented m, h', _ => exact absurd rfl (h'.2.2 m)
 
@@ -437,7 +443,7 @@ theorem cc_oat {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.inst
     OInstrAt TI ctl0 k i := by
   have hb' := of_decide_eq_true hb
   refine ⟨cc_instrAt hc (decide_eq_true ⟨hb'.1, hb'.2.1, hb'.2.2.1, hb'.2.2.2.1, hb'.2.2.2.2.1, hb'.2.2.2.2.2.1,
-    hb'.2.2.2.2.2.2.1⟩), ti_plain hb'.2.2.2.2.2.2.1 hb'.2.2.2.2.2.2.2⟩
+    hb'.2.2.2.2.2.2.1⟩), ti_plain hb'.2.2.2.2.2.2.1 hb'.2.2.2.2.2.2.2, ti_noVol⟩
 
 theorem oat2 : OInstrAt TI ctl0 2 subRsp8 := cc_oat (n := 4) rfl (by decide +kernel)
 
@@ -608,12 +614,12 @@ satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
 theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hF : Main.ifaceOf [(opts, p)] = ccF) :
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
       Open.LinkLoaded ccL ccSt (Main.ifaceOf [(opts, p)]) ccState ∧
       ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))) (Open.init ccState)
         [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧
         (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))).final t :=
-  ⟨cc_linkedFrom h hs hd hw, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
+  ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 
 end VerifiedCC.Compile.CompiledLoadedTests

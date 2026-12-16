@@ -283,6 +283,7 @@ theorem addr_items_sym {cs : List Target.Link.Component} {envRet : Kraken.Label}
 theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y)
     (hst : g.status ≠ .declaration) : y.init = some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
   cases h
   have : (g.status == .declaration) = false := by revert hst; cases g.status <;> decide

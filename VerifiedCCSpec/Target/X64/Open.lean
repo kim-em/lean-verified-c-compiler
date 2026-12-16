@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Step
 
 /-!
 # The open target semantics with the C semantics' events (milestone 3)
@@ -149,6 +150,12 @@ structure Iface where
   (`C.InitBlock.objEnv`), the incomplete ones included
   (`LinkLoaded.declsFit`). -/
   objAligns : List (Label × Nat) := []
+  /-- The objects with static storage duration whose type has a volatile
+  part (`C.hasVolatile`) that our units define, or declare and use, by
+  label, with the size their type gives them (`none` for an array of
+  unknown length: the symbol table's size is taken). Their bytes are the
+  open process's volatile ranges (`Image.volRanges`). -/
+  vols : List (Label × Option Nat) := []
 
 /-- The open process: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -161,6 +168,13 @@ structure Image where
   entries : List Entry
   foreignCode : List (Nat × Nat)
   visible : List (Nat × Nat)
+  /-- The table of volatile accesses (milestone 4): at the address of an
+  instruction of our units that makes a volatile access, its kind and
+  width (`Step.vol`). -/
+  vol : Int64 → Option Link.VolAcc := fun _ => none
+  /-- The bytes of the objects with a volatile part, `[lo, hi)`: no
+  instruction outside the table may access them (`Ordinary`). -/
+  volRanges : List (Nat × Nat) := []
 
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
@@ -180,6 +194,16 @@ def objRanges (L : Link.Linked) (keep : Label → Bool) : List (Nat × Nat) :=
   L.symbols.filterMap fun d => if d.func || !keep d.name then none else
     (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
 
+/-- The size the symbol table records for `l` (`0` if none). -/
+def symSize (L : Link.Linked) (l : Label) : Nat := ((L.symbols.find? (·.name == l)).map (·.size)).getD 0
+
+/-- The volatile ranges of a linked program with interface `F`: the
+extent of each object of `F.vols` at its label's address (an object
+whose label has no address is not in the program). -/
+def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (Nat × Nat) :=
+  F.vols.filterMap fun (l, n) => ((L.toImage st).addr l).map fun a =>
+    (a.toBitVec.toNat, a.toBitVec.toNat + n.getD (symSize L l))
+
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; the foreign code is the foreign `.text` pieces;
 the units' objects may lie in our units' pieces and in the extent of
@@ -197,6 +221,8 @@ def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   entries := F.entries
   foreignCode := (L.pieces.filter fun p => p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
   visible := ourRanges L ++ objRanges L F.declares
+  vol pc := (L.vols.find? fun e => (L.toImage st).addr e.1 == some pc).map (·.2)
+  volRanges := volRangesOf L st F
 
 /-! ## ABI values -/
 
@@ -352,34 +378,90 @@ def Intercepted (I : Image) (ctl : List Ctl) (pc : Int64) : Prop :=
   (∃ g sig, I.ext g = some sig ∧ I.base.addr g = some pc) ∨
     ∃ sv ra w ctl', ctl = .env sv ra w :: ctl' ∧ pc.toBitVec = ra
 
+/-! ## Volatile accesses (milestone 4) -/
+
+/-- The access `a` touches a byte of a volatile range of `I`. -/
+def Touches (I : Image) (a : DataAccess) : Prop :=
+  ∃ r ∈ I.volRanges, r.1 < a.span.upper.val ∧ a.span.lower.val < r.2
+
+/-- The instruction at `s.pc` touches no volatile range, on any of its
+outcomes (`OutA`: the data accesses Kraken's step asks for). -/
+def NoVolTouch (I : Image) (s : MachineState) : Prop :=
+  ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs →
+    ∀ a ∈ accs, ¬ Touches I a
+
+/-- An ordinary instruction: not in the table of volatile accesses, and
+touching no volatile range. Every access to the bytes of an object with a
+volatile part is then an instruction of the table, whose step is the
+access's event (`Step.vol`): an instruction outside the table that would
+access them has no step, so a compiled program that makes an unlisted
+access to volatile storage has no behaviour the theorems allow. -/
+def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s
+
+/-- The premise of the fault rules: an instruction outside the table that
+faults touches no volatile range on any outcome either (a fault after an
+access is still after the access); one in the table may fault (a refused
+access is not made, so it is no event). -/
+def Unlisted (I : Image) (s : MachineState) : Prop := I.vol s.pc = none → NoVolTouch I s
+
+/-- The little-endian value of the `n` bytes at `a`, if mapped. -/
+def loadLE (m : DataMem) (a : Nat) : Nat → Option Nat
+  | 0 => some 0
+  | n + 1 => do
+    let b ← byte m a
+    let r ← loadLE m (a + 1) n
+    pure (b.toNat + 256 * r)
+
+/-- The access `a` is the one the table's entry `k` describes: a write
+if `k` is, else a read, of `k.bytes` bytes. -/
+def VolMatch (k : Link.VolAcc) : DataAccess → Prop
+  | .read span => k.write = false ∧ span.upper.val = span.lower.val + k.bytes
+  | .write span => k.write = true ∧ span.upper.val = span.lower.val + k.bytes
+
 /-! ## Steps -/
 
 inductive Step (I : Image) : OState → Option Event → OState → Prop
-  /-- One instruction of our units (as `X64.Step.exec`). -/
-  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  /-- One instruction of our units (as `X64.Step.exec`), an ordinary one
+  (`Ordinary`). -/
+  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Ordinary I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') →
       Step I (.run s ctl h) none (.run s' ctl h)
+  /-- **A volatile access** (milestone 4): the instruction at `pc` is in
+  the table (`Image.vol`) with entry `k`, and it makes exactly one data
+  access, the one `k` describes, to the span `[lo, lo + k.bytes)`. The
+  event is the access's kind, address and value: the bytes of the span
+  before the step for a read, after it for a write, as an ABI value of
+  `8 * k.bytes` bits (C17 5.1.2.3p6; `C.Event.vol`). An instruction of
+  the table that makes no data access, or more than one (a split access
+  that wraps around the address space, a read-modify-write), has no
+  step. -/
+  | vol {s ctl h s' k a n} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → I.vol s.pc = some k →
+      OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') [a] →
+      VolMatch k a →
+      loadLE (if k.write then s'.data.dmem else s.data.dmem) a.span.lower.val k.bytes = some n →
+      Step I (.run s ctl h) (some (.vol k.write a.span.lower.val (.mk (8 * k.bytes) (BitVec.ofNat _ n))))
+        (.run s' ctl h)
   /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`).
   The guard is fixed: Linux's main stack instead grows into the pages
   below its mapping, so a real execution is this semantics' only up to
   its first access below the initial mapping, where this step ends it
   (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
-  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
       Step I (.run s ctl h) none .fault
   /-- An invalid opcode (`#UD`, Kraken's `invalid_opcode`, which only
   `ud2` raises): the process traps (`SIGILL`). -/
-  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault .invalidOpcode) →
       Step I (.run s ctl h) none .trap
   /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
-  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) → f ≠ .invalidOpcode →
       Step I (.run s ctl h) none (.failHw s f)
   /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
-  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
       Step I (.run s ctl h) none (.unsupported s msg)
   /-- A call to the foreign function `g`, at its label, under the
@@ -665,9 +747,25 @@ def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
       some (g.symbol, g.align)
     else none
 
+/-- The objects of linked C units with a volatile part (`C.hasVolatile`:
+volatile-qualified, or an array of volatile elements; the slice has no
+volatile member, and a structure's members are not looked at, as in the C
+semantics) that a unit defines, or declares and uses (`C.usedSyms`, as
+the lowering keeps declarations), at their labels (as `entriesOf`: the
+symbol for external linkage, `localLabel` of the unit's tag otherwise),
+with their sizes (`C.objSize`, `none` for an array of unknown length).
+`tags` are the units' tags, in order. -/
+def volsOf (S : C.Linked) (tags : List String) : List (Label × Option Nat) :=
+  (S.units.zip tags).flatMap fun (P, tag) => P.globals.toList.filterMap fun g =>
+    if C.hasVolatile g.type && (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
+      some (if g.linkage == .external then g.symbol else localLabel tag g.symbol,
+        C.objSize S.target P.composites g.type.ty)
+    else none
+
 /-- The interface of linked C units with unit tags `tags`. -/
 def ifaceOf (S : C.Linked) (tags : List String) : Iface :=
-  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S }
+  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S,
+    vols := volsOf S tags }
 
 /-! ## The closed program -/
 

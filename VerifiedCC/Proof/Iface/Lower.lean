@@ -104,10 +104,22 @@ theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Gl
     y.name = refOf g.symbol g.linkage ∧ C.objSize T cs g.type.ty = some y.size ∧ y.align = g.align ∧
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
   cases h
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
+
+/-- A lowered object has no volatile part (milestone 4: `Lower.global`
+refuses one until volatile part (c)). -/
+theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) : C.hasVolatile g.type = false := by
+  unfold Lower.global at h
+  obtain ⟨_, hv, -⟩ := bind_ok h
+  have := liftOpt_ok hv
+  cases hc : C.hasVolatile g.type
+  · rfl
+  · rw [hc] at this; cases this
 
 /-- A global of a lowered unit is the lowering of a kept object. -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {y : Lc.Global}

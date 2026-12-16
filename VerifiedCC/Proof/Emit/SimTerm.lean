@@ -80,13 +80,13 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
   have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
   have hst (hs : StackInstr i) : StackAccessAt I.base s.pc := hpc ▸ stackAccess_at hG hk.at_ hs
   refine ⟨fun l t' ht => ?_, fun s' ht => ?_, ?_⟩
-  · obtain ⟨hl, h'⟩ := open_steps_all hni hw l t' ht
+  · obtain ⟨hl, h'⟩ := open_steps_all hni (hk.noVol.1 _) hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd ⟨(hF f hf).1, (hst (hF f hf).2).fault _ _⟩ hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni hw none _ ht
+  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni (hk.noVol.1 _) hw none _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
@@ -95,9 +95,9 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
     have := WpF.out hw ho
     match o, this with
-    | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
+    | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
     | .fault f, h' =>
-      exact ⟨_, .guard hni hsz ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
+      exact ⟨_, .guard hni hsz (hk.noVol.unlisted s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 section Ev
@@ -562,15 +562,16 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   have hsz : Fetch E.I.base s.pc := hpc' ▸ fetch_at hP.good hk.at_
   have hsrc : Plus E.src (.run a [] .trap stk m) [] .trapped := by
     simpa using Plus.step (L := E.src) (l := none) (show E.src.step _ none _ from Mx.Step.trap) (Star.refl _)
-  refine .inr ⟨1, fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨none, _, Open.Step.trap hni hsz hO⟩,
+  refine .inr ⟨1, fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨none, _, Open.Step.trap hni hsz (hP.noVol.unlisted s) hO⟩,
     fun l t' hst => ?_⟩
   change Open.Step E.I _ _ _ at hst
   cases hst with
-  | exec _ _ ho => cases hout _ ho
-  | guard _ _ ho hg => cases hout _ ho; simp [GuardFault] at hg
+  | exec _ _ _ ho => cases hout _ ho
+  | vol _ _ hk => rw [hP.noVol.1] at hk; cases hk
+  | guard _ _ _ ho hg => cases hout _ ho; simp [GuardFault] at hg
   | trap => exact .inl ⟨_, hsrc, trivial⟩
-  | hwFault _ _ ho _ hne => cases hout _ ho; exact absurd rfl hne
-  | unimpl _ _ ho => cases hout _ ho
+  | hwFault _ _ _ ho _ hne => cases hout _ ho; exact absurd rfl hne
+  | unimpl _ _ _ ho => cases hout _ ho
   | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hni
   | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hni
 

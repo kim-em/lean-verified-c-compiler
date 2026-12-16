@@ -67,6 +67,59 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) =
     obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
     exact .inl ⟨show (L.hull .text).1 ≤ x by omega, show x < (L.hull .text).2 by omega⟩
 
+/-- The table of volatile accesses of a link: our components'. -/
+theorem link_vols {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (h : Link.link cs envRet = .ok L) : L.vols = (cs.filter (!·.foreign)).flatMap Link.Component.vols := by
+  have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
+      (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
+    intro b _ x e h
+    by_cases hb : b
+    · simp only [hb, ite_true, Except.ok.injEq] at h; exact h.symm
+    · simp [hb] at h
+  unfold Link.link at h
+  rw [key _ _ _ h]
+
+/-- Each result of a `mapM` that succeeds is the image of an argument. -/
+private theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = .ok r → ∀ b ∈ r, ∃ a ∈ l, f a = .ok b
+  | [], r, h, b, hb => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; cases hb
+  | a :: l, r, h, b, hb => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | error e => rw [ha] at h; cases h
+    | ok x =>
+      rw [ha] at h
+      cases hl : l.mapM f with
+      | error e => rw [hl] at h; cases h
+      | ok xs =>
+        rw [hl] at h
+        simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rcases List.mem_cons.1 hb with rfl | hb
+        · exact ⟨a, List.mem_cons_self, ha⟩
+        · obtain ⟨a', ha', h'⟩ := mapM_ok_mem hl b hb
+          exact ⟨a', List.mem_cons_of_mem _ ha', h'⟩
+
+/-- A link of emitted units with foreign components has no volatile
+access: an emitted unit lists none (`emit_vols`). -/
+theorem noVol_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hI : IfaceMx os ms F) :
+    NoVol (Open.image L st F) := by
+  have hv : L.vols = [] := by
+    rw [link_vols hL, List.flatMap_eq_nil_iff]
+    intro c hc
+    obtain ⟨hc, hnf⟩ := List.mem_filter.1 hc
+    rcases List.mem_append.1 hc with hc | hc
+    · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.1 hc
+      obtain ⟨_, -, heo⟩ := mapM_ok_mem he o (List.of_mem_zip hob).1
+      exact emit_vols heo
+    · rw [hf c hc] at hnf; cases hnf
+  refine ⟨fun pc => ?_, ?_⟩
+  · simp [Open.image, hv]
+  · simp [Open.image, Open.volRangesOf, hI.noVol]
+
 /-- **`LinkGaps`** of a link of emitted units. -/
 theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
@@ -74,7 +127,7 @@ theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .o
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
     (hI : IfaceMx os ms F) : LinkGaps os ms objs bases L st F :=
-  ⟨symsCovered_of he hl hb hbs hf hL hld hI⟩
+  ⟨symsCovered_of he hl hb hbs hf hL hld hI, noVol_of he hf hL hI⟩
 
 /-- **`EmitGaps`** of a link's context, for a placement with the
 functions at their labels (`FuncLabels`). -/

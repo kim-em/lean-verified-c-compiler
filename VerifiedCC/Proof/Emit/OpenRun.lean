@@ -60,10 +60,22 @@ theorem OReach.trans {Q R : MachineState → Prop} :
     rw [show n + 1 + m = n + m + 1 by omega]
     exact .step h₁ (fun s' hs => (h₂ s' hs).trans hk) h₃
 
+/-- The open process has no volatile access (milestone 4): its table is
+empty and it has no volatile range, as for a link of emitted units (the
+lowering refuses an object with a volatile part, `IfaceMx.noVol`). -/
+def NoVol (I : Open.Image) : Prop := (∀ pc, I.vol pc = none) ∧ I.volRanges = []
+
+theorem NoVol.ordinary {I : Open.Image} (h : NoVol I) (s : MachineState) : Open.Ordinary I s :=
+  ⟨h.1 _, fun _ _ _ _ _ ⟨_, hr, _⟩ => by rw [h.2] at hr; cases hr⟩
+
+theorem NoVol.unlisted {I : Open.Image} (h : NoVol I) (s : MachineState) : Open.Unlisted I s :=
+  fun _ => (h.ordinary s).2
+
 /-- The open process's steps at an address that the boundary does not
-intercept are its machine steps (as `steps_all`). -/
+intercept and the table of volatile accesses does not list are its
+machine steps (as `steps_all`). -/
 theorem open_steps_all {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineState}
-    (hp : ¬ Open.Intercepted I ctl s.pc)
+    (hp : ¬ Open.Intercepted I ctl s.pc) (hv : I.vol s.pc = none)
     (hw : WpF I.base s.data.dmem F Q (Executable.step I.base.exe s .done)) :
     ∀ l t', Open.Step I (.run s ctl h) l t' → l = none ∧ (t' = .fault ∨
       (∃ f, F f ∧ ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) ∧
@@ -71,11 +83,12 @@ theorem open_steps_all {F : Fault → Prop} {Q : MachineState → Prop} {s : Mac
       ∃ s', t' = .run s' ctl h ∧ Q s') := by
   intro l t' hs
   cases hs with
-  | exec _ _ ho => exact ⟨rfl, Or.inr (Or.inr ⟨_, rfl, (WpF.out hw ho).1 _ rfl⟩)⟩
+  | exec _ _ _ ho => exact ⟨rfl, Or.inr (Or.inr ⟨_, rfl, (WpF.out hw ho).1 _ rfl⟩)⟩
+  | vol _ _ hk => rw [hv] at hk; cases hk
   | guard => exact ⟨rfl, Or.inl rfl⟩
-  | hwFault _ _ ho hn => exact ⟨rfl, Or.inr (Or.inl ⟨_, (WpF.out hw ho).2.1 _ rfl, hn, rfl⟩)⟩
-  | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
-  | trap _ _ ho => exact absurd rfl (WpF.ne_invalidOpcode hw ho)
+  | hwFault _ _ _ ho hn => exact ⟨rfl, Or.inr (Or.inl ⟨_, (WpF.out hw ho).2.1 _ rfl, hn, rfl⟩)⟩
+  | unimpl _ _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
+  | trap _ _ _ ho => exact absurd rfl (WpF.ne_invalidOpcode hw ho)
   | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hp
   | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hp
 
@@ -85,6 +98,7 @@ address under `ctl`. -/
 structure OInstrAt (I : Open.Image) (ctl : List Open.Ctl) (k : Nat) (i : Instr) : Prop where
   at_ : InstrAt I.base k i
   plain : ¬ Open.Intercepted I ctl (I.base.exe.addrOf k)
+  noVol : NoVol I
 
 /-- **One instruction of the open process**, through its effect tree:
 faults of the effect tree (`F`) must be guard faults of a stack
@@ -106,13 +120,13 @@ theorem OReach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
   have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
   have hst (hs : StackInstr i) : StackAccessAt I.base s.pc := hpc ▸ stackAccess_at hG hk.at_ hs
   refine .step (fun l t' ht => ?_) (fun s' ht => ?_) ?_
-  · obtain ⟨hl, h'⟩ := open_steps_all hni hw l t' ht
+  · obtain ⟨hl, h'⟩ := open_steps_all hni (hk.noVol.1 _) hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd ⟨(hF f hf).1, (hst (hF f hf).2).fault _ _⟩ hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni hw none _ ht
+  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni (hk.noVol.1 _) hw none _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
@@ -121,9 +135,9 @@ theorem OReach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
     have := WpF.out hw ho
     match o, this with
-    | .next s', _ => exact ⟨_, .exec hni hsz ho⟩
+    | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
     | .fault f, h' =>
-      exact ⟨_, .guard hni hsz ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
+      exact ⟨_, .guard hni hsz (hk.noVol.unlisted s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 /-- Every directive of the placed code is an instruction meeting

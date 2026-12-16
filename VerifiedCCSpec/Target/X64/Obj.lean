@@ -60,6 +60,10 @@ structure Object where
   (`Lc.Global.readOnly`), by label, with their sizes: the link keeps them
   out of the read-only data (`Link.Component.writable`). -/
   writable : List (String × Nat) := []
+  /-- The table of the unit's volatile accesses (`Link.Component.vols`):
+  the label at each instruction that makes one, with its kind and width
+  (milestone 4; the compiler lists none until volatile part (c)). -/
+  vols : List (String × Link.VolAcc) := []
 
 /-- The compiled unit as a link component, its sections placed at
 `bases` (one per section, in order). -/
@@ -69,5 +73,6 @@ def Object.component (o : Object) (bases : List Nat) : Link.Component where
     { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
   defs := o.defs
   writable := o.writable
+  vols := o.vols
 
 end VerifiedCC.Backend.X64
