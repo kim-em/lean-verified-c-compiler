@@ -206,20 +206,14 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
 
 /-! ### Progress -/
 
-/-- No definition of the units has a floating parameter. -/
-def ParamsNotFlt (L : Linked) : Prop :=
-  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = false
-
-/-- A call with no floating argument or result, in units with no
-floating parameter, is not outside the domain. -/
-theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem}
+/-- A call with no floating argument or result is not outside the
+domain. -/
+theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
     (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, ⟨-, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩ |
-    ⟨u, sym, d, body, -, hd, -, -, -, q, hq, h, -⟩⟩
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
   · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
   · rw [CStep.noAbiTy_false hr] at h; cases h
-  · rw [hP u sym d body hd q hq] at h; cases h
 
 -- Varargs.
 /-- Nor, in units with no variadic definition, a variadic call
@@ -291,8 +285,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hP : ParamsNotFlt L)
-    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) (he : GR L a e)
+    {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) (he : GR L a e)
     (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
@@ -312,7 +305,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) (not_vaCallOut hV) hall hc⟩
+      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

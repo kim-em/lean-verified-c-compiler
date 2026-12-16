@@ -359,6 +359,18 @@ theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param}
       · exact ((hnew.back hk₂).back ih.1) _ (List.mem_singleton_self _)
       · exact ih.2 b hb⟩
 
+  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ _ _ _ _ _ _ _ hin _ ih =>
+    have hk : FunBack m (m.alloc n p.var.align (localKind p.var.type)).1 := funBack_alloc m _ _ _ _
+    have hk₂ := funBack_initialise hin
+    have hnew : ScopeObjs (m.alloc n p.var.align (localKind p.var.type)).1
+        [(m.alloc n p.var.align (localKind p.var.type)).2] := by
+      intro b hb blk hblk
+      simp only [List.mem_singleton, alloc_snd] at hb; subst hb
+      rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
+    exact ⟨(hk.trans hk₂).trans ih.1, fun b hb => by
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact ((hnew.back hk₂).back ih.1) _ (List.mem_singleton_self _)
+      · exact ih.2 b hb⟩
 end
 
 /-- **Entering blocks by a jump**: their blocks are objects, on top of

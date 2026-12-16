@@ -394,6 +394,7 @@ theorem params_unplaceable_ub (E : EnvSpec) (s : List (BitVec 8)) (hs : s.length
   have ha : mainArgs (avBody) [s] 2 = [.int 1, .ptr (.blk 2 0)] := rfl
   rw [ha] at h
   cases h with
+  | consFlt _ _ _ _ hty => cases hty
   | cons hsz _ hpl =>
     rw [show sizeOf (LAV).target pArgc.var.type.ty = some 4 from rfl] at hsz
     cases hsz

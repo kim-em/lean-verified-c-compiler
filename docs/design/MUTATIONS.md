@@ -2669,21 +2669,16 @@ mutations cover them).
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
 | `flt-fltout-args` | C/Step | FltCallOut: a `long double` argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
 | `flt-fltout-ret` | C/Step | FltCallOut: a `long double` result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
-| `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
-| `flt-fltout-knr` | C/Step | FltCallOut: an old-style `float` parameter is undefined | C/SemTestsFloat `fltCallOut_knr` | not measured |
-| `flt-fltout-proto` | C/Step | FltCallOut: a prototyped `float` parameter is out | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
+| `flt-fltout-ext` | C/Step | FltCallOut: drops the external-block check, so a `long double` call to a unit's function (compatible, its precondition met) is out too | C/SemTestsFloat `not_fltCallOut_unit` | not measured |
 | `flt-fltout-extok` | C/Step | FltCallOut: an incompatible call to the environment is out | C/SemTestsFloat `not_fltCallOut_ext_incompat` | not measured |
 | `flt-fltout-pre` | C/Step | FltCallOut: a failed precondition is out | C/SemTestsFloat `not_fltCallOut_ext_pre` | not measured |
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
 | `flt-fltout-nc` | C/Step | FltCallOut: conflicting operands are out | C/SemTestsFloat `not_fltCallOut_conflict` | not measured |
 | `flt-fneg-fmt` | C/Expr | Red.fneg: always binary64 | C/SemTestsFloat `fneg_zero` | not measured |
-| `flt-fltout-compat` | C/Step | FltCallOut: an incompatible K&R `float` call is out | C/SemTestsFloat `not_fltCallOut_knr_incompat` | not measured |
-| `flt-fltout-argsok` | C/Step | FltCallOut: a K&R `float` call with disagreeing arguments is out | C/SemTestsFloat `not_fltCallOut_knr_args` | not measured |
 | `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
 | `flt-readable-flt` | C/Step | ArgsReadable: `long double` arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-readable-len` | C/Step | ArgsReadable: the argument count unchecked | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-fltout-void` | C/Step | FltCallOut: a missing return value as an argument is out | C/SemTestsFloat `not_fltCallOut_void` | not measured |
-| `flt-fltout-place` | C/Step | FltCallOut: unplaceable parameters are out | C/SemTestsFloat `not_fltCallOut_knr_place` | not measured |
 | `flt-decode-off` | C/Mem | Decode.flt: no decoding | C/SemTestsFloat `nan_round_trip` | not measured |
 | `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate `long double` return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
 | `flt-mul-add` | C/Float | fltBinOp: `*` is addition | C/SemTestsFloat `farith_float_mul` | not measured |
@@ -2977,8 +2972,6 @@ whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
 | `fcabi-ofabi-f64-int` | C/Value | OfAbi.f64: a `double` read from an INTEGER value | C/SemTestsFloat `ofAbi_flt` | not measured |
 | `fcabi-ofabi-f32-fmt` | C/Value | OfAbi.f32: any floating type reads 32 SSE bits | C/SemTestsFloat `ofAbi_class_mismatch` | not measured |
 | `fcabi-missingflt` | C/Step | ToAbiRet: no value for a `double` function that fell off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
-| `fcabi-callinub-knr` | C/Step | Step.callInUB: a callback into a K&R `float` parameter undefined | C/SemTestsFloat `callIn_knr_float_no_ub` | not measured |
-| `fcabi-callinub-knr-place` | C/Step | Step.callInUB: a callback into a K&R `float` parameter never undefined, even when no values can be placed | C/SemTestsFloat `callIn_knr_float_unplaceable_ub` | not measured |
 | `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
 | `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
 | `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
@@ -3100,6 +3093,35 @@ member `ptrAdd` commits the same way (`Instr.ptrAdd`'s `whole`).
 |---|---|---|---|---|
 | `mc-red-member-commit` | C/Expr | Red.member: an ambiguous base committed by the member's offset (nothing at offset 0) | C/SemTestsStructs `member_amb_sub_ub` | the Lower proofs (not measured) |
 | `mc-red-member-within` | C/Expr | Red.member: a member need not lie within its structure | C/SemTestsStructs `member_outside_struct_ub` | not measured |
+
+### Milestone 4, the floats slice: K&R `float` parameters
+
+The relational entry conversion of an old-style `float` parameter
+(`VerifiedCCSpec/C/Step.lean`: `BindParams.consFlt`; docs/C-SEMANTICS.md,
+*Floating point*). With it, `FltCallOut`'s second case and the K&R
+premise of `Step.callInUB` are gone, and with them the mutations
+`flt-fltout-knr`, `flt-fltout-proto`, `flt-fltout-compat`,
+`flt-fltout-argsok`, `flt-fltout-place`, `fcabi-callinub-knr` and
+`fcabi-callinub-knr-place`. `flt-fltout-ext`, `flt-fltout-extok` and
+`flt-fltout-pre` got new hunks (`flt-fltout-ext` a new test,
+`not_fltCallOut_unit`). Run once (`-j 8`, with those three and the ten
+older mutations whose tests changed: `c-r2-knr-entry`, `flt-fltout-args`,
+`flt-fltout-ret`, `flt-fltout-pass`, `flt-fltout-void`, `flt-fltout-nc`,
+`flt-readable-flt`, `flt-readable-len`, `flt-callub-out`,
+`fcabi-readable-flt`): all killed in their named tests. Codex's first
+review of PR #185 added `fknr-consflt-never`, killed by the
+constructive binding `knr_float_param_bind` (now through its
+general form `knr_float_bind_of`, which the fourth review added for the
+overflow and NaN entries); its third added
+`fknr-callinub-always`, killed by the linked callback with no step to
+undefined behaviour, `knr_float_callIn_linked_no_ub`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fknr-consflt-unconverted` | C/Step | BindParams.consFlt: the promoted `double` argument stored unconverted | C/SemTestsFloat `bindParams_knr_float` | not measured |
+| `fknr-consflt-any` | C/Step | BindParams.consFlt: the parameter holds any value, not a permitted rounding | C/SemTestsFloat `bindParams_knr_float` | not measured |
+| `fknr-consflt-never` | C/Step | BindParams.consFlt: only between equal floating types, so never for a K&R `float` parameter | C/SemTestsVolatile `knr_float_bind_of` | not measured |
+| `fknr-callinub-always` | C/Step | Step.callInUB: every callback undefined, a placeable one included | C/SemTestsVolatile `knr_float_callIn_linked_no_ub` | not measured |
 
 ## Compound assignment after a call
 

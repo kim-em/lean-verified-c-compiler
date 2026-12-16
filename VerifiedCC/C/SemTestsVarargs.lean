@@ -1316,6 +1316,7 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
   induction h with
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih => exact ih
+  | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- **A variadic definition is entered with its frame, and only it:**
 every call step into a function body gives the activation a frame
