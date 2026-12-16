@@ -462,16 +462,21 @@ Every name is made of letters, digits, underscores and dots only (GCC
 writes it unquoted in a `.section` directive, which GNU `as` rejects
 with, say, a space in it). Others (`.init_array`, `.ctors`, `.bss` with
 nonzero data, `.tdata`, ...) are interpreted by the linker or the
-runtime, and refused. -/
+runtime, and refused, and so are GCC's mergeable `.rodata.str*` and
+`.rodata.cst*`, which it fills with literals itself. -/
 def sectionOK (fn isConst : Bool) (n : String) : Bool :=
   let pre (p : String) : Bool := n.toList == p.toList || (p ++ ".").toList.isPrefixOf n.toList
   -- GNU ld's RELRO input sections: `.data.rel.ro`, `.data.rel.ro.*` and
   -- `.data.rel.ro.local*`, all of which this prefix covers.
   let relro : Bool := ".data.rel.ro".toList.isPrefixOf n.toList
+  -- GCC's mergeable sections for string literals and constants, which
+  -- it fills itself (`.rodata.str1.1`, `.rodata.cst8`): an object
+  -- placed there may meet them in a section type conflict.
+  let merge : Bool := ".rodata.str".toList.isPrefixOf n.toList || ".rodata.cst".toList.isPrefixOf n.toList
   (n.toList.all fun c => c.isAlphanum || c == '_' || c == '.') &&
   ((!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
   (if fn then pre ".text"
-   else (pre ".data" && !relro) || (isConst && (pre ".rodata" || relro))))
+   else (pre ".data" && !relro) || (isConst && ((pre ".rodata" && !merge) || relro))))
 
 /-- An object of type `t` that GCC places in read-only data: `const`
 and not `volatile`. -/
@@ -490,12 +495,6 @@ def sectionUses (P : Program) : List (String × Nat) :=
 
 /-- The section names that unit `Q` gives its definitions. -/
 def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
-
-/-- A unit's external definition of `s` survives resolution: a strong
-one, or a weak one that the environment does not override (the first
-is kept). -/
-def Linked.survives (LE : LinkEnv) (L : Linked) (s : String) : Bool :=
-  L.strongDef s || (L.anyDef s && !LE.overrides s)
 
 /-- A visibility other than the default. -/
 def nonDefaultVis (a : SymbolAttrs) : Bool :=
@@ -619,14 +618,6 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (`Linked.WF.noTls`), and an undefined weak one is not null with GCC. -/
   nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
     (⟨none, g.symbol⟩ ∈ L.syms ∨ ∃ Q ∈ L.units, g.symbol ∈ typedRefs Q) → L.nullSym LE g.symbol = false
-  /-- An inline-only function whose external definition is the
-  environment's is declared by no other unit. If every call chose the
-  copy, the function would be no symbol of the link, and `Linked.WF`
-  would not compare the other units' declarations of it with its type
-  (6.2.7p2), so whether the link is valid would depend on the choice. -/
-  inlineEnvDecl : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    L.survives LE f.symbol = false → LE.undefined f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
-      declLinkage Q f.symbol ≠ some .external
   /-- An alias's target is not the symbol of a string literal of any
   unit (`.str.0` as an assembler name): resolution renames the alias's
   declarations in every unit to the target, and a unit's relocation to
@@ -871,7 +862,6 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
     · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
   · intro P _ g _ _ _ _; simp [Linked.nullSym, LinkEnv.plain]
-  · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro P hP
     refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩
     · rcases (hg P hP g hg').1 with e | ⟨-, e⟩
@@ -929,9 +919,13 @@ theorem openInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × (State 
   · rintro ⟨h1, h2⟩; exact ⟨h1, h1 ▸ h2⟩
 
 /-- The same for the whole-program semantics (`closedInit`, `closedLTS`),
-except that a unit declaring `main` `inline` has no closed start here
-(C17 6.7.4p4, `Linked.noInlineMain`); the semantics without attributes
-does not check that constraint. -/
+except that there is no closed start here (`Linked.noInlineMain`) for
+units declaring a function with the C name `main` `inline` or
+`_Noreturn` (C17 6.7.4p4), or giving the external symbol `main` another
+C name through an assembler name (`int entry(void) __asm__("main")`,
+even without a specifier: a model restriction, since the frontend may
+have merged a `_Noreturn` declaration into it). The semantics without
+attributes checks neither. -/
 theorem closedInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × CState) :
     closedInitA LinkEnv.plain L c ↔ L.noInlineMain = true ∧ c.1 = L ∧ closedInit L c.2 := by
   unfold closedInitA; rw [resolves_plain h]

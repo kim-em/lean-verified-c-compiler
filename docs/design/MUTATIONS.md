@@ -2844,12 +2844,10 @@ not look at other declarations).
 | `la-alias-strings` | C/LinkAttrs | ResolveOK.aliasStrings: an alias's target may be the symbol of a string literal | C/SemTestsLinkAttrs `alias_string_refused` | not measured |
 | `la-main-override` | C/LinkAttrs | closedInitA: the environment may override main | C/SemTestsLinkAttrs `main_overridden_no_closed_start` | not measured |
 | `la-null-tls` | C/LinkAttrs | ResolveOK.nullTls: an undefined weak thread-local reference may be null | C/SemTestsLinkAttrs `weak_tls_refused` | not measured |
-| `la-inline-env-decl` | C/LinkAttrs | ResolveOK.inlineEnvDecl: another unit may declare an inline-only function the environment defines | C/SemTestsLinkAttrs `inline_env_decl_refused` | not measured |
 | `la-null-cast` | C/LinkAttrs | nullAddr: a pointer conversion of &xs is not the address of xs | C/SemTestsLinkAttrs `weak_array_cast_null` | not measured |
 | `la-env-bounds` | C/LinkAttrs | ResolveOK.envBounds: the environment may refer to the bounds of the units' sections | C/SemTestsLinkAttrs `env_bounds_refused` | not measured |
 | `la-weak-proto` | C/LinkAttrs | ResolveOK.weakProto: a dropped weak definition may be old-style | C/SemTestsLinkAttrs `weak_knr_dropped_refused` | not measured |
 | `la-null-items` | C/LinkAttrs | ResolveOK.nullItems: a null symbol may be in a static initialiser with a nonzero offset | C/SemTestsLinkAttrs `weak_null_offset_refused` | not measured |
-| `la-survives` | C/LinkAttrs | Linked.survives: a weak definition the environment overrides survives | C/SemTestsLinkAttrs `inline_env_weak_refused` | not measured |
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
 | `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
@@ -2870,6 +2868,7 @@ not look at other declarations).
 | `la-null-tls-any` | C/LinkAttrs | ResolveOK.nullTls: only a unit's own used thread-local declaration counts | C/SemTestsLinkAttrs `null_tls_other_refused` | not measured |
 | `la-main-cname` | C/LinkAttrs | Linked.noInlineMain: only the external symbol main counts for the specifiers | C/SemTestsLinkAttrs `static_inline_main_refused` | not measured |
 | `la-null-fun-decay` | C/LinkAttrs | nullInitOK: a weak function's decay is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_fun_decay_typed_ok` | not measured |
+| `la-section-merge` | C/LinkAttrs | sectionOK: an object may be placed in a mergeable .rodata.str or .rodata.cst section | C/SemTestsLinkAttrs `section_names` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

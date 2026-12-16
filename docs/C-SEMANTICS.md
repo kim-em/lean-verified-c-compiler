@@ -4696,7 +4696,10 @@ resolution drops them.
   Every name is made of letters, digits, underscores and dots only:
   GCC writes it unquoted in a `.section` directive, and GNU `as`
   rejects `.text.foo bar` (`section_names`; **model restriction**:
-  names with other characters that `as` would accept are refused too).
+  names with other characters that `as` would accept are refused too). GCC's mergeable sections `.rodata.str*` and `.rodata.cst*`,
+  which it fills with string literals and constants of the unit
+  itself (a section type conflict with an object placed there), are
+  refused too.
 
   `.data.rel.ro` is made read-only after relocation (RELRO), so a
   modifiable object there would fault on a write that C allows. The
@@ -4746,19 +4749,12 @@ the function uses the inline definition or the external definition".
   or the external definition, as the choice `LinkChoice.inlineAt` says,
   per call position (`Linked.refMap`, `callee`).
 * An inline-only function whose external definition is the
-  environment's (no unit's definition survives resolution,
-  `Linked.survives`: none is strong, and the environment overrides any
-  weak one; and the environment does not leave it undefined) must not
-  be declared externally in another unit
-  (`ResolveOK.inlineEnvDecl`, `inline_env_decl_refused`,
-  `inline_env_weak_refused`; **model restriction**). If every call
-  chose the copy, the function would be no symbol of the link, and
-  `Linked.WF` would not compare the other units' declarations with its
-  type (6.2.7p2). The link's validity would then depend on the choice.
-  When nothing defines the function (`LinkEnv.undefined`), no call may
-  use it (6.9p5, `weakRefs`), and the rule does not apply: an unused
-  inline-only definition in several units, from one header, links
-  (`inline_unused_shared_ok`).
+  environment's keeps a block only while some reference to it survives
+  (`extKept`). A choice of the copy at every call that leaves it
+  unreferenced is refused, so `Linked.WF` still compares the other units'
+  declarations with it (6.2.7p2; `inline_env_decl_refused`,
+  `inline_env_weak_refused`). When a call in another unit keeps it a
+  symbol, both choices stay.
 * Every choice that meets `ResolveOK` is a resolution, so the semantics
   has the behaviours of all of them, and a compiler may choose any of
   them for each call. Almost always that is every choice. The exception
@@ -4942,7 +4938,6 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
-| an inline-only function defined only by the environment and declared in another unit | `inlineEnvDecl` | `inline_env_decl_refused` |
 | an alias whose target is the symbol of a string literal of a unit | `aliasStrings` | `alias_string_refused` |
 | an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
 | an inline-only definition with an assembler name | `inlineAsm` | `inline_asm_refused` |

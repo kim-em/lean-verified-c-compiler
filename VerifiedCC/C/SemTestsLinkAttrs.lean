@@ -64,7 +64,7 @@ reject their mutations. The frontend-parsed tests are in
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
-  `weak_fun_decay_typed_ok`, `inline_unused_shared_ok`,
+  `weak_fun_decay_typed_ok`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
@@ -927,7 +927,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -939,9 +939,6 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
   · intro P hP g hg _ _ _; exact (mix_glob (mix_unit hP) hg).elim
-  · intro u P hP f hf hi hd; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl
-    · exact absurd hd (by decide)
-    all_goals cases hi
   · intro P hP
     exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => by
       rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht⟩
@@ -994,19 +991,22 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases mix_fun (mix_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
 
 /-- An inline-only function whose external definition is the
-environment's, declared in another unit, is refused. -/
+environment's, declared (unused) in another unit: the choice of the copy
+at every call leaves `sq` no symbol of the link, so the environment's
+`sq` would have no block, and `Linked.WF` would not compare the other
+unit's declaration with it: that choice is refused (`extKept`). -/
 theorem inline_env_decl_refused :
-    ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ fd "sq" .external .none none with type := mainTy }]]).ResolveOK
-      LinkEnv.plain ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) (by decide) 1 _ rfl (by decide)) (by decide)
+    ¬ (LOf [U0, unitOf #[] #[{ fd "sq" .external .none none with type := mainTy }]]).ResolveOK
+      LinkEnv.plain allInl := by
+  intro h
+  exact absurd (h.extKept "sq" (.inl (by decide)) (by decide) (by decide)) (by decide)
 
-/-- The same when the units' only definition is a weak one that the
-environment overrides: it does not survive resolution. -/
+/-- The same when the units' only external definition is a weak one that
+the environment overrides. -/
 theorem inline_env_weak_refused :
-    ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with attrs := weakA }]]).ResolveOK (overEnv "sq") ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) (by decide) 1 _ rfl (by decide)) (by decide)
+    ¬ (LOf [U0, unitOf #[] #[{ sqExt with attrs := weakA }]]).ResolveOK (overEnv "sq") allInl := by
+  intro h
+  exact absurd (h.extKept "sq" (.inl (by decide)) (by decide) (by decide)) (by decide)
 
 /-- An inline-only definition with an assembler name
 (`inline int sq(void) __asm__("sq2")`) is refused. -/
@@ -1014,18 +1014,6 @@ theorem inline_asm_refused :
     ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with symbol := "sq2" }, mainSq]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.inlineAsm _ List.mem_cons_self _ List.mem_cons_self rfl) (by decide)
-
-/-- Two units with the same inline-only `sq`, unused, and no external
-definition anywhere (`LinkEnv.undefined "sq"`; 6.9p5 asks for none):
-`inlineEnvDecl` does not apply, since the environment does not define
-`sq`. -/
-def LShared : Linked := LOf [unitOf #[] #[sqInl], unitOf #[] #[sqInl]]
-
-theorem inline_unused_shared_ok :
-    ∀ (u : Nat) P, LShared.units[u]? = some P → ∀ f ∈ P.functions.toList, (undefEnv "sq").undefined f.symbol = true := by
-  intro u P hP f hf
-  have : ∀ P ∈ LShared.units, ∀ f ∈ P.functions.toList, f.symbol = "sq" := by decide
-  rw [this P (List.mem_of_getElem? hP) f hf]; rfl
 
 /-- Both resolutions of `LMix` link (`Linked.WF`). -/
 theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.resolveWith LinkEnv.plain ch).WF := by
@@ -1134,13 +1122,14 @@ sections; not the sections the runtime interprets. -/
 theorem section_names :
     sectionOK true false ".text.hot" = true ∧ sectionOK true false ".data" = false ∧
       sectionOK false false ".data.rel" = true ∧ sectionOK false false ".rodata" = false ∧
-      sectionOK false true ".rodata.str" = true ∧ sectionOK false false "my_sec1" = true ∧
+      sectionOK false true ".rodata.foo" = true ∧ sectionOK false false "my_sec1" = true ∧
       sectionOK false false ".init_array" = false ∧ sectionOK true false ".init" = false ∧
       sectionOK false false "" = false ∧ sectionOK false false ".data.rel.ro" = false ∧
       sectionOK false false ".data.rel.ro.local" = false ∧ sectionOK false true ".data.rel.ro" = true ∧
       sectionOK false false ".data.relx" = true ∧ sectionOK false false ".data.rel.ro.localfoo" = false ∧
       sectionOK false true ".data.rel.ro.localfoo" = true ∧ sectionOK true false ".text.foo bar" = false ∧
-      sectionOK false false ".data.x-y" = false := by
+      sectionOK false false ".data.x-y" = false ∧ sectionOK false true ".rodata.str1.1" = false ∧
+      sectionOK false true ".rodata.cst8" = false ∧ sectionOK false true ".rodata.strong" = false := by
   decide
 
 /-- An object in `.init_array` is refused. -/
@@ -1194,7 +1183,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
     fun h => List.mem_of_getElem? h
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
-    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1208,7 +1197,6 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro u P hP
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
   · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
-  · intro u P hP f h; exact (hf (hu hP) h).elim
   · intro P hP
     exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
@@ -1303,7 +1291,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1319,7 +1307,6 @@ theorem noop_attrs_dropped :
     exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
       fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
   · intro P hP g hg _ _ _; simp [Linked.nullSym, LinkEnv.plain]
-  · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro P hP; obtain rfl := noop_unit hP
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
       fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
