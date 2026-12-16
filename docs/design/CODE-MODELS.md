@@ -107,23 +107,40 @@ When function pointers enter the intake, three cases arise:
   `@GOTPCREL`, `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls
   intercepted at addresses outside the image.
 
-The same holds for an address word in our data naming a shared
-library's function. An address word naming a shared library's
-**object** (`extern int optind; int *p = &optind;`, valid under C17
-6.6p7 and p9) is different, and must keep linking under the PIE
-default. In a PIE it is a symbolic dynamic `R_X86_64_64` against the
-object, alongside the object's `R_X86_64_COPY` (measured: `.quad optind`
-gives `R_X86_64_64 optind@GLIBC_2.2.5` at the word, and the symbol is
-defined in the executable's `.dynsym`, at its copy in `.bss`). The
-executable comes first in the loader's lookup scope, so the loader binds
-that relocation to the executable's own definition, the copy, and writes
-`β + st_value + r_addend` (measured: `p == &optind` at run time). The
-reader therefore treats an `R_X86_64_64` whose symbol is an object the
-executable defines exactly as a `RELATIVE` with addend
-`st_value + r_addend` (the *bias relocations*, section 3). Every other
-symbolic dynamic relocation stays refused in our pieces. In the non-PIE
-link the word is the copy's address, resolved by `ld`, and it links as
-today.
+An address word in our data naming a shared library's function
+(`int (*f)(int) = labs;`) is different from a PC-relative reference:
+`ld` links it into a PIE as a symbolic dynamic `R_X86_64_64` against
+the function. The check refuses it, as it refuses every symbolic
+relocation of our pieces, because the address it resolves to lies
+outside the image. That refusal is the checker's, not the linker's,
+and it waits for the PIC slice with the GOT.
+
+An address word naming a shared library's **object**
+(`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
+has two cases:
+
+* **The unit also refers to the object PC-relatively** (reads or writes
+  it). Then `ld` copies the object into the executable
+  (`R_X86_64_COPY`), and the word is a symbolic dynamic `R_X86_64_64`
+  against it. Measured: `.quad optind` gives
+  `R_X86_64_64 optind@GLIBC_2.2.5` at the word, and the symbol is
+  defined in the executable's `.dynsym`, at its copy in `.bss`. The
+  executable comes first in the loader's lookup scope, so the loader
+  binds that relocation to the executable's own definition, the copy,
+  and writes `β + st_value + r_addend` (measured: `p == &optind` at run
+  time). The reader therefore treats an `R_X86_64_64` whose symbol is an
+  object the executable defines in one of its sections exactly as a
+  `RELATIVE` with link-time value `st_value + r_addend`: a *bias
+  relocation* (section 3). An absolute symbol (`SHN_ABS`) is not one,
+  since glibc adds no bias to it. Every other symbolic dynamic
+  relocation stays refused in our pieces. In the non-PIE link the word
+  is the copy's address, resolved by `ld`, and it links as today.
+* **The unit only takes its address.** Then `ld` makes no copy, in a PIE
+  or not (measured: `R_X86_64_64 optind` against the undefined symbol,
+  with `-no-pie` too). The object has no definition in the image, so
+  the model's link fails (`LinkError.undefinedRef`), as it does today
+  for the non-PIE link. This stays unsupported, and is tested as a
+  refusal.
 
 ## 3. The link model: placement at the load address
 
@@ -187,13 +204,26 @@ checked:
   must be writable. The reader requires both (section 4). Those writes
   are to the loader's metadata, outside our pieces.
 * **The loader's memory.** The reader's loader view stays `toRawImage`,
-  read at the link addresses. At bias `β` the memory the loader makes
-  is `Elf.dataByteAt R (f.biasRelocs) β`: the byte at `a` is the view's
+  read at the link addresses. For a PIE it is the memory at bias 0: the
+  file's bytes, except that every bias relocation's field holds its
+  link-time value `v`. `ld` writes `S + A` there for a `RELATIVE`, which
+  the loader ignores, and 0 for the symbolic `R_X86_64_64` of a copied
+  object, so the reader writes `v` itself. The data check compares the
+  model with that view. A bias relocation's field in a `@nobits` section,
+  which has no bytes to write, is refused. At bias `β` the memory is
+  `Elf.dataByteAt R (f.biasRelocs) β`: the byte at `a` is the view's
   byte at `a − β`, except inside a bias relocation's field, which holds
-  the field's run-time value; and the code is `Elf.codeByteAt R β`, the
-  view's code byte at `a − β`. These definitions are trusted, as
-  `toRawImage` is today. For an `ET_EXEC` file the loader's memory stays
-  `R.dataByte` and `R.codeByte`.
+  `β + v`. The code is `Elf.codeByteAt R β`, the view's code byte at
+  `a − β`. These definitions are trusted, as `toRawImage` is today. For
+  an `ET_EXEC` file the loader's memory stays `R.dataByte` and
+  `R.codeByte`.
+
+  The claim is exact for the bytes of our pieces, which are what the
+  check models (`Link.InitMem`). The loader also writes foreign bytes
+  (`R_X86_64_COPY`, `GLOB_DAT` and `JUMP_SLOT` fields, the adjusted
+  `.dynamic`), at bias 0 as at any other. Those keep today's
+  assumptions: they are mapped, and their contents are the
+  environment's.
 
 The kernel is trusted to choose a `β` that keeps the image in the
 canonical lower half and apart from the stack. `Link.LinkLoaded.pieces`
@@ -337,7 +367,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
   rule 2 does), are linked by gcc with `-pie -Wl,-z,now,--emit-relocs`,
   checked, and run, also under `setarch -R` (no randomisation) and twice
   with randomisation (different biases). So is a unit holding the
-  address of a copied object (`int *p = &optind;`, section 2);
+  address of a copied object (`int *p = &optind;` with a direct use of
+  `optind`, section 2). A unit that only takes the address is refused;
 * corruptions, each refused for its reason: a `RELATIVE` addend changed,
   a `RELATIVE` removed or moved off our word, a `RELATIVE` added onto a
   constant of ours, a `DT_RELACOUNT` larger than the leading relative

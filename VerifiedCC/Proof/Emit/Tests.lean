@@ -372,10 +372,13 @@ theorem secAlign_cases :
 
 /-- **A read-only object holding an address goes to `.data`**, where a
 PIE's loader may relocate its address words (in `.rodata` they would be
-a text relocation); one holding none stays in `.rodata`, and a writable
-one of zeros in `.bss`. -/
+a text relocation), also when the address is not its first item; one
+holding none stays in `.rodata`, and a writable one of zeros in
+`.bss`. -/
 theorem globalKind_cases :
     globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.addr "x" 0] = .data ∧
+      globalKind { name := { name := "t" }, size := 24, align := 8, readOnly := true, init := none }
+        #[.int 8 1, .zeros 8, .addr "x" 0] = .data ∧
       globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.int 8 1] = .rodata ∧
       globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.zeros 8] = .rodata ∧
       globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := false, init := none } #[.addr "x" 0] = .data ∧
