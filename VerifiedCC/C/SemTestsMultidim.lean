@@ -681,4 +681,28 @@ theorem frontend_static : True := by
       expectEq (p.globals.toList.map fun (g : GlobalVar) => constObj g.type) [false, true, false]
   trivial
 
+/-- `&a[2]` and `&a[2][0]` as static initialisers of `int a[2][3]`. -/
+def src4 : String := "int a[2][3]; int (*p)[3] = &a[2]; int *q = &a[2][0];"
+
+/-- **One-past row addresses in static initialisers**: the frontend
+flattens `&a[2]` and `&a[2][0]` to the same relocation, `a + 24`, so the
+flattened items alone (`InitAddrsOK`) cannot tell them apart; the typed
+initialisers it keeps, which `InitExprsOK` evaluates (C17 6.6p9), differ
+as at block scope: `&*(a + 2)` with no row decay, defined
+(`row_addr_one_past`), and `&*(*(a + 2) + 0)`, which decays the row one
+past the end, undefined (`row_decay_one_past_ub`; the rules are the same
+in the static context, `staticCtx`, which has no activation). -/
+theorem frontend_static_one_past : True := by
+  run_tac do
+    match parse src4 with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      let gs := p.globals.toList.filter fun (g : GlobalVar) => g.init.isSome
+      unless (gs.map fun (g : GlobalVar) => g.init.map (·.flat.toList)) == [some [.addr "a" 24], some [.addr "a" 24]] do
+        throwError "the flattened items are not both a + 24"
+      expectEq (gs.map fun (g : GlobalVar) => (g.init.map fun i => (staticScalars i.typed).map shape).getD [])
+        [["&(*(add12(decay(a):ptr([3]int), 2)):[3]int)"],
+          ["&(*(add4(decay(*(add12(decay(a):ptr([3]int), 2)):[3]int):ptr(int), 0)):int)"]]
+  trivial
+
 end VerifiedCC.C.SemTestsMultidim

@@ -927,7 +927,10 @@ first three; the last two are more defined than C:
 A string literal initialises a row of an automatic array (`char a[2][4]
 = {"ab", "cd"};`, 6.7.9p14): the frontend gives one `InitStep.string`
 per row, and `Step.initString` writes each row through its path
-(`init_string_rows`); a static one is the frontend's flattened data,
+(`init_string_rows`), unless the rows are volatile (`volatile char
+a[2][4] = {"ab", "cd"};` has no step: `initString` asks `hasVolatile`
+false, a refusal of *String literals*, as for a one-dimensional
+volatile array); a static one is the frontend's flattened data,
 `initBytes`, as any static initialiser. The intake refuses the
 declaration with every array of arrays.
 
@@ -3085,8 +3088,12 @@ declaration's alignment is the one the frontend gives it, the ABI's 16
 for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
 another unit is unlinkable here too, although C17 6.7.5p7 asks no
-specifier of the declaration and GCC links it; a refusal, which the
-intake makes anyway (`Slice.checkAlign` refuses the explicit alignment);
+specifier of the declaration and GCC links it; a refusal. The intake
+refuses the matrix by its type (`Slice.checkObjTy`), but not the
+one-dimensional array: `Slice.checkAlign` admits an explicit alignment
+equal to the element's, so `_Alignas(4) int g[6]` with a plain
+declaration elsewhere is a unit the intake accepts and a program the
+link check refuses (unlinkable, not miscompiled);
 a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
