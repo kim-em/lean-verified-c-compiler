@@ -447,7 +447,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -848,7 +848,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -905,7 +905,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1073,21 +1073,22 @@ theorem asm_mem_rw_keeps (log : List Event) (k : Cont) (a : Act) :
     (nc_reads (by simp [asmFootprints, asmItems, memRWInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memRWInfo, mkInfo])) trivial, by decide⟩
 
-/-- **A bit-field operand is stuck**: an operand whose lvalue is a
-bit-field (`"=r"(p->a)`, or `"r"(p->a)`, whose lvalue conversion
-evaluates the bit-field first) has no evaluation step, as bit-field
-accesses are out of this step (`SemTestsAsmFrontend.frontend_bitfield_operand`
-gives both forms): `kidsOf` does not unfold a `.bitField`, no rule of
-`Red` takes it, and it is not a redex of the slice, so neither is it
-undefined (`Step.exprUB`). -/
-theorem asm_bitfield_operand_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
-    (cat : ValueCat) (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.bitField e c i) = none ∧ ¬ RedInSlice T (.src (.mk (.bitField e c i) ty cat loc)) ∧
-      ¬ Red X (.src (.mk (.bitField e c i) ty cat loc)) m r m' := by
-  refine ⟨rfl, fun h => h, ?_⟩
+/-- **A bit-field output operand is stuck**: an output whose lvalue is a
+bit-field (`"=r"(p->a)`; `SemTestsAsmFrontend.frontend_bitfield_operand`)
+evaluates its structure operand (`kidsOf`), to the designator `.op
+(.bitField e c i) ty [.loc p fp]`, which only the bit-field rules of its
+parent consume (docs/C-SEMANTICS.md, *Bit-fields*). An operand is no
+such parent: the designator has no step of its own, and it is not a
+redex of the slice, so neither is it undefined (`Step.exprUB`). An input
+`"r"(p->a)` is the lvalue conversion of the field, which reads it
+(`Red.bfLoad`). -/
+theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
+    (p : Ptr) (fp : Footprint) (m m' : Mem) (r : RExpr) :
+    kidsOf (.bitField e c i) = some [e] ∧ ¬ RedInSlice T (.op (.bitField e c i) ty [.loc p fp]) ∧
+      ¬ Red X (.op (.bitField e c i) ty [.loc p fp]) m r m' := by
+  refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
-  cases h with
-  | unfold hk => cases hk
+  cases h
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
@@ -1369,7 +1370,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1667,7 +1668,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp

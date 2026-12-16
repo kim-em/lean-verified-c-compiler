@@ -566,7 +566,7 @@ theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (
     cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-      (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl))⟩
+      (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])⟩
 
 /-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
 read through an lvalue of type `char`. -/
@@ -598,7 +598,7 @@ theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val 
     (.step (.kid (i := 0) rfl .here) .deref
     (.step .here (.load (c := .int 1 true) (al := 1) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-        (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl))) .refl)))))))))⟩
+        (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])) .refl)))))))))⟩
 
 /-- `"hi"[0] = 'x'` (an assignment through the literal's element). -/
 def assignR : RExpr :=
@@ -702,6 +702,8 @@ theorem init_string_too_long_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 def vcTy : QualType := .mk (.int .char) { volatile := true } none
 
@@ -721,6 +723,8 @@ theorem init_string_volatile_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 /-! ### A string member of a structure -/
 
@@ -780,6 +784,8 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 /-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
 (composite 0 of `LV`): the string step of `s` is volatile (`volStep`), so

@@ -70,6 +70,10 @@ inductive ExprCont where
   (`Step.asmS`, `Step.asmNext`), without a sequence point between them:
   their accesses must not conflict (`Step.asmConflictUB`). -/
   | asmOp (info : AsmInfo) (outs ins : Array Ast.Expr) (res : List (Option RExpr)) (i : Nat)
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- An initialiser of the bit-field `bf` of the structure or union at
+  offset `off` of the automatic object `b` (C17 6.7.9p11, 6.8p3). -/
+  | initBF (b : BlockId) (off : Nat) (bf : BitFieldLayout) (fromFloat : Bool)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -240,7 +244,7 @@ start), itself an array for an array of arrays (6.5.2.1p3: the path
 elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
-is a bit-field write, outside the slice. -/
+is a bit-field write (`bfSubobject`, `Step.initStoreBF`). -/
 def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
@@ -273,6 +277,40 @@ def Act.rangeTemp (a : Act) (t : String) : Bool :=
   match a.localVar t with
   | some v => isRangeTempVar v
   | none => false
+/-- The bit-field at the end of `path` in an object of type `ty`, as
+`subobject` finds subobjects (an element, a member, then a subobject of
+that), ending in a bit-field member: the offset of its structure or union
+in the object and its layout, for a non-volatile member of an integer type
+in a non-volatile object: none if the member, or any structure, union or
+array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
+*Bit-fields*; a volatile bit-field has no rule). -/
+def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
+  | .mk (.composite c) qc _, [.member c' i] =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some { bitField := some bf, type := .mk (.int _) q _, .. } => if q.volatile then none else some (0, bf)
+        | _ => none
+      else none
+  | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
+      if i < n ∧ qa.volatile = false then
+        match objSize T cs q.ty, bfSubobject T cs q rest with
+        | some sz, some (o, bf) => some (i * sz + o, bf)
+        | _, _ => none
+      else none
+  | .mk (.composite c) qc _, .member c' i :: rest =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some mb => if mb.bitField = none then
+            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
+        | none => none
+      else none
+  | _, _ => none
+
+/-- The storage unit of the bit-field `bf` of the structure or union at
+offset `off` of block `b` lies within a live object (the initialisation
+of an automatic object's bit-field, `Step.initBFV`). -/
+def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
 
 /-- Call-stack frames. -/
 inductive Frame where
@@ -877,7 +915,9 @@ trace; the object is not exposed by it), and the value as an ABI value.
 * `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
   does (`Mem.Load`: the value stored, with its provenance; the bytes do
   not change; dead, out of bounds, misaligned or empty provenance is
-  undefined, `Step.volUB`), and the event has the value as an ABI value
+  undefined, `Step.volUB`; so is an unsettled side effect on the object
+  in the designator's evaluation, `WriteClash`, C17 6.5p2), and the event
+  has the value as an ABI value
   (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
@@ -897,7 +937,8 @@ Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
-      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
+      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m₃
@@ -1067,6 +1108,43 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
           (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- The store step of a bit-field member (`bfSubobject`): evaluate its
+  initialiser, then write it to the field (`initBFV`). The object may be
+  `const`: initialisation is no modification (6.7.3p6). -/
+  | initStoreBF {b ty steps i path e k a stk m off bf} : steps[i]? = some (.store path e) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+  /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
+  not explicitly initialised): the field becomes zero. -/
+  | initZeroBF {b ty steps i path k a stk m off bf m'} : steps[i]? = some (.zero path) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      m.BFWrite bf b off 0 m' →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk m')
+  /-- A bit-field's initialiser, already converted to the field's declared
+  type, is written in the field's width (`Mem.BFWrite`, as by
+  assignment, `Red.bfAssign`); a floating initialiser (`fl`,
+  `bfFromFloat`) must fit the field's width (6.3.1.4p1). -/
+  | initBFV {x fp b off bf fl k a stk m m'} : BFInit m b off bf → (fl = true → bfWrap bf x = x) →
+      m.BFWrite bf b off x m' →
+      Step (.expr (.val (.int x) fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- An indeterminate initialiser of a bit-field (`bfIndetVal`), which
+  the frontend gives without a conversion when it has the field's
+  declared type: copied, as `Red.bfAssignIndet` does, the field's bits
+  taking an arbitrary value of its width (a model choice, more defined
+  than C). -/
+  | initBFIndet {v fp b off bf fl k a stk m x m'} : bfIndetVal v = true → BFInit m b off bf →
+      bfWrap bf x = x → m.BFWrite bf b off x m' →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- A bit-field initialiser that cannot be written is undefined: the
+  missing value of a call (6.9.1p12), a floating value that does not fit
+  the field's width (6.3.1.4p1), or a value with no store (`BFInit`). -/
+  | initBFUB {v fp b off bf fl k a stk m} :
+      (¬ ∃ x m', v = .int x ∧ BFInit m b off bf ∧ (fl = true → bfWrap bf x = x) ∧ m.BFWrite bf b off x m') →
+      (bfIndetVal v = true → ¬ ∃ x m', BFInit m b off bf ∧ bfWrap bf x = x ∧ m.BFWrite bf b off x m') →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none .wrong
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
