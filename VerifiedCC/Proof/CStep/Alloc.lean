@@ -182,6 +182,10 @@ theorem bindParams_facts {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs 
     exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs)
       ⟨p.var, hlv p (List.mem_cons_self ..), objSize_of_sizeOf hn⟩
       fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
+  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ hn _ hc _ _ _ _ _ _ hs _ ih =>
+    exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs)
+      ⟨p.var, hlv p (List.mem_cons_self ..), objSize_of_sizeOf hn⟩
+      fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
 
 /-- In a list with distinct names, an object is found by its name. -/
 theorem find_name {vs : List LocalVar} (hnd : (vs.map (·.name)).Nodup) {v : LocalVar} (hv : v ∈ vs) :

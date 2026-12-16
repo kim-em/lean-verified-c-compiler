@@ -977,13 +977,7 @@ environment, and the environment's call of a function with a `long
 double` parameter are outside the domain (`EnvViolation.callIn` does
 not blame the environment for the `long double` arguments it cannot
 read, `ArgsReadable`, but still for the wrong number of arguments or an
-unreadable other one), as is a compatible call, by the units or the
-environment, of a K&R definition with a `float` parameter, whose
-promoted `double` argument `entryVal` does not convert yet (6.9.1p10;
-`FltCallOut`, and the premise of `Step.callInUB`, `callIn_knr_float_no_ub`;
-as for a call from the units, only when some values can be placed in
-the parameters: otherwise the callback is undefined as any other,
-`callIn_knr_float_unplaceable_ub`).
+unreadable other one).
 Each is outside the domain only where it would otherwise be defined:
 returning an indeterminate `long double` to the environment stays
 undefined, as does such a call with an indeterminate or missing
@@ -994,7 +988,11 @@ result; `CallStep.external` makes no call with a `long double` result),
 so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
-6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and
+6.5.2.2p9; `not_fltCallOut_unit`). A K&R definition with a `float`
+parameter, called by the units or the environment, receives its
+argument promoted to `double` (6.5.2.2p6) and converts it on entry as
+if by assignment (6.9.1p10, 6.3.1.5): any rounding the C view permits
+(`BindParams.consFlt`, `bindParams_knr_float`, `callIn_knr_float`). Compound assignment and
 `++`/`--` with a floating computation type have their own section
 (*Floating compound assignment and `++`/`--`*). `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are
@@ -1478,9 +1476,10 @@ A call node whose operands are all evaluated is either:
   indeterminate, not a dangling pointer; restriction). Parameters are
   allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4),
   converted as if by assignment from the type the caller passes to the
-  declared type (`entryVal`): the two differ for a K&R definition, whose
-  arguments are promoted, so `int f(b) _Bool b;` called with 2 holds 1
-  (`knr_bool_entry`). The caller's expression waits with a `hole`. No
+  declared type (`entryVal`; for a K&R `float` parameter, whose
+  argument is a `double`, the relational `BindParams.consFlt`): the two
+  differ for a K&R definition, whose arguments are promoted, so `int
+  f(b) _Bool b;` called with 2 holds 1 (`knr_bool_entry`). The caller's expression waits with a `hole`. No
   event.
 * **external**: the callee is a function block of the environment. The
   call is checked against the type `t` of the function's definition

@@ -457,7 +457,9 @@ assignment to the parameter's declared type (6.5.16.1p2, `convInt`). The
 two types differ only for a K&R definition, whose arguments are promoted
 (6.5.2.2p6): `int f(b) _Bool b;` called with 2 holds 1 in `b`. For a
 prototyped definition the value is already of the declared type, which
-the conversion leaves unchanged. -/
+the conversion leaves unchanged. A K&R `float` parameter, whose argument
+is promoted to `double`, is converted relationally instead
+(`BindParams.consFlt`). -/
 def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
@@ -476,6 +478,23 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
         (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
         (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
+  /-- As `cons`, for a parameter whose declared floating type is not the
+  floating type its argument is passed as: a K&R `float` parameter, whose
+  argument is promoted to `double` (6.5.2.2p6). The argument is converted
+  as if by assignment (6.9.1p10, 6.5.16.1p2, 6.3.1.5): any result the C
+  view permits (`FltConv`, rounding to nearest). `cons` stores the
+  unconverted value, which a `float` object cannot hold (`Mem.encode`),
+  so it never applies to such a parameter. -/
+  | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
+      accessOf L.target p.var.type = some (c, al) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
+      p.incoming.ty = .float fk₁ → p.var.type.ty = .float fk₂ → fk₁ ≠ fk₂ →
+      fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
+      (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
+        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
+        v' (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
 
@@ -557,36 +576,27 @@ def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty
   ExtDefOK L E sym t knr ∧ ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr
 
 /-- The calls outside the domain because they pass a floating value
-where no rule can yet, so they have no undefined behaviour rule
+where no rule can, so they have no undefined behaviour rule
 (`Step.callUB`): the callee is a function of the environment and an
 argument or the result is a `long double` (`noAbiTy`: it has no ABI
-value), or it is a definition of the units with an old-style `float`
-parameter, whose promoted `double` argument `entryVal` does not convert
-yet (C11 6.9.1p10); in both cases, called from unit `u₀` as
-`CallStep.external` or `CallStep.internal` would call it but for the
-floating value (no conflicting operands, every argument passable and
-not the missing value of a non-`void` function that fell off its end,
-compatible types and agreeing arguments, for the environment's
-function its contract's precondition, and for a definition parameters
-that can be placed, for some arguments). A call that is undefined for one
-of those reasons is not one of them: `((int (*)(double))g)(1.0)` is
-undefined for `int g(int)` whoever defines `g` (6.5.2.2p9), and so is
-`((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. A `float` or
-`double` argument or result of the environment's function has an ABI
-value (`ToAbi`, `OfAbi`): such a call is `CallStep.external`'s. -/
+value), called from unit `u₀` as `CallStep.external` would call it but
+for the floating value (no conflicting operands, every argument
+passable and not the missing value of a non-`void` function that fell
+off its end, compatible types and agreeing arguments, and its
+contract's precondition). A call that is undefined for one of those
+reasons is not one of them: `((int (*)(long double))g)(1.0L)` is
+undefined for `int g(int)` (6.5.2.2p9). A `float` or `double` argument
+or result of the environment's function has an ABI value (`ToAbi`,
+`OfAbi`): such a call is `CallStep.external`'s; a call of a definition
+of the units, a K&R `float` parameter included (`BindParams.consFlt`),
+is `CallStep.internal`'s. -/
 def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
-    ((∃ sym t knr, blk.kind = .function none sym ∧
-        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
-        ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)) ∨
-      ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
-        L.CompatTy u u₀ (.function d.type) (.function fty) ∧
-        ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-          (body.params.toList.map (·.incoming.ty)) vs ∧
-        (∃ vs' a' m' bs, BindParams L (Act.start u d body) m body.params.toList vs' a' m' bs) ∧
-        ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true ∧ q.incoming.ty ≠ q.var.type.ty)
+    ∃ sym t knr, blk.kind = .function none sym ∧
+      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
+      ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
@@ -982,8 +992,8 @@ inductive Step : State → Option Event → State → Prop
   or a dangling pointer (explicit restriction), the contract's
   precondition fails (the library's clause), or the parameters cannot be
   placed (explicit restriction). A call that passes a `long double` to
-  or from the environment, or a value to an old-style `float` parameter,
-  is outside the domain (`FltCallOut`: no rule), not undefined. -/
+  or from the environment is outside the domain (`FltCallOut`: no rule),
+  not undefined. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
@@ -1120,19 +1130,10 @@ inductive Step : State → Option Event → State → Prop
   The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
-  prefix that a source execution reaching undefined behaviour has). A
-  callback into a definition with an old-style `float` parameter whose
-  parameters some values could be placed in is outside the domain, not
-  undefined, as `FltCallOut` has it for a call from the units: its
-  promoted `double` argument does not convert yet (`entryVal`), so the
-  missing conversion, not the placement, may be what fails. When no
-  values can be placed (a parameter with no size, say), the callback is
-  undefined as for any other definition. -/
+  prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
-      ((∃ vs' a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs' a' m₃ bs) →
-        ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = true → q.incoming.ty = q.var.type.ty) →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its

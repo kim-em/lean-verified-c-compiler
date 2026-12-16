@@ -1056,6 +1056,7 @@ theorem bindParams_body {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a 
   induction h with
   | nil => rfl
   | cons _ _ _ _ _ ih => exact ih
+  | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- **A call enters a function with volatile parameters at `volEntry`:**
 every internal call step is to the body, for a function with no volatile
