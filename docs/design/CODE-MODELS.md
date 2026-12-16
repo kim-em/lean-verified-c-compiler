@@ -499,13 +499,14 @@ landed, and reported before any implementation.
 Taken for milestone 6 (the coordinator, on #169), with what each leaves
 open:
 
-1. **PIE is to be the driver's default** (PR 3, pending), as GCC's is
-   on most distributions: hosted links become `-pie -Wl,-z,now
-   -Wl,--emit-relocs`, and `-no-pie` keeps today's `ET_EXEC` link, both
-   checked. Until then the driver links `-no-pie` and leaves an
-   explicit `-pie` link unchecked; this PR adds only the check, run by
-   hand with `lean-cc --check-image` (section 7). Freestanding links
-   stay static and non-PIE (section 6).
+1. **The driver's code model is to be the host gcc's default** (PR 3,
+   pending), "as GCC does": a hosted link becomes `-pie` where gcc links
+   PIEs by default and `-no-pie` elsewhere, as on this host, then
+   `-Wl,-z,now -Wl,--emit-relocs`, and a user's `-pie` or `-no-pie`
+   selects the other kind, both checked. Until then the driver links
+   `-no-pie` and leaves an explicit `-pie` link unchecked; this PR adds
+   only the check, run by hand with `lean-cc --check-image` (section 7).
+   Freestanding links stay static and non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
