@@ -55,7 +55,7 @@ semantics of the source units exists that matches the loaded image
 (`ImageStart`: `C.openInit`, a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
 startup if a static initialiser is undefined, `C.StartupOK`; and `m₀`
-has no block but the symbols' and the string literals', revealed at their link addresses, and the
+has no block but the symbols', revealed at their link addresses, and the
 foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`, the
 C semantics' events) is permitted by a behaviour of the linked C units
 (`C.openLTS`, whose states carry the trace so far, which the contracts
@@ -171,15 +171,11 @@ def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :
 
 /-- **A startup memory of the source that matches the loaded image**
 `s₀` of `L` (PR 21's second review): beyond `C.InitMem`,
-* its blocks are the symbols' and the string literals' (`next`): no
-  block of the environment's own static storage (`C.EnvStatic`), so a
-  block the image does not have (one filling the address space, say) is
-  not assumed;
+* its blocks are the symbols' (`next`): no block of the environment's
+  own static storage (`C.EnvStatic`), so a block the image does not have
+  (one filling the address space, say) is not assumed;
 * a revealed block of a symbol is at the address the link gives the
-  symbol's label (`imageLabel`, `Open.addrNat`), and a revealed block of
-  a string literal (`C.Linked.strs`, which has no linkage) at the
-  address of the label of its symbol in its unit, as for a symbol with
-  internal linkage;
+  symbol's label (`imageLabel`, `Open.addrNat`);
 * each byte of an object of the environment (an object the units declare
   and no unit defines) is the loaded byte at its address, as an integer
   (`C.EnvBytes` allows it).
@@ -191,11 +187,9 @@ no block: dereferencing such a pointer in our units is undefined in the
 source, and outside the slice-1 guarantee (docs/TRUST.md;
 docs/C-SEMANTICS.md, known restrictions). -/
 def ImageMem (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
-  m.next = (srcOf units).syms.length + (srcOf units).strs.length ∧
+  m.next = (srcOf units).syms.length ∧
   (∀ b s blk a, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
-  (∀ i x blk a, (srcOf units).strs[i]? = some x → m.blocks ((srcOf units).syms.length + i) = some blk →
-    blk.addr = some a → ∃ l, imageLabel units ⟨some x.1, x.2.symbol⟩ = some l ∧ Open.addrNat L l = some a) ∧
   (∀ b s blk, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
@@ -205,21 +199,16 @@ def ImageMem (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : Mach
 *Known restrictions*): for each symbol of the source units whose label
 the link places, the recorded placement fact that its block starts at
 the label's address (a `C.PlaceCon` comparing the block's start with
-that address, equal), and likewise for each string literal whose label
-the link places (the label of its symbol in its unit, as `ImageMem`).
-A placement of the memory (`C.Mem.Consistent`)
+that address, equal). A placement of the memory (`C.Mem.Consistent`)
 respects every recorded comparison, so with these it puts every block
 at its address in the image, revealed or not: the unspecified
 comparisons of unrevealed addresses (`C.Mem.PtrEq.unknownMay`) and the
 addresses revealed later (`C.Mem.Reveal`) are the image's. Nothing is
 revealed or exposed. -/
 def pins (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
-  (srcOf units).syms.zipIdx.filterMap (fun (s, b) => do
+  (srcOf units).syms.zipIdx.filterMap fun (s, b) => do
     let a ← Open.addrNat L (← imageLabel units s)
-    pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩) ++
-  (srcOf units).strs.zipIdx.filterMap fun (x, i) => do
-    let a ← Open.addrNat L (← imageLabel units ⟨some x.1, x.2.symbol⟩)
-    pure ⟨.blk ((srcOf units).syms.length + i) 0, .addr (BitVec.ofNat 64 a), true⟩
+    pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`; groundwork, not used by the statements yet). -/

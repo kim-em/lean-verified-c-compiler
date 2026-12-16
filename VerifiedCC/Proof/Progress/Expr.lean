@@ -76,7 +76,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
-  | ptrIncDec | builtin | overflow | memcpy | memcpyZero => exact .val
+  | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -114,6 +114,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
+    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+  | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses

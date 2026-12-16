@@ -7,7 +7,6 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.ImageTests
 import Driver.CLinkCheck
-import VerifiedCC.C.SemTestsStrings
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -122,8 +121,7 @@ theorem addr_main : Target.Open.addrNat Target.LinkTests.fixtureL "main" = some 
   decide +kernel
 
 theorem mU_image (s₀ : MachineState) : Main.ImageMem unitsU Target.LinkTests.fixtureL s₀ mU := by
-  refine ⟨rfl, fun b s blk a hs hb ha => ?_, fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsU).strs = [] from rfl] at hx,
-    fun b s blk hs hb ho _ => ?_⟩
+  refine ⟨rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
     rw [syms_U] at hs; cases hs; cases ha
     exact ⟨"main", rfl, addr_main⟩
@@ -320,9 +318,7 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     by_cases h0 : b = 0
     · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
     · simp [mY, h0] at h
-  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_,
-    fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsY).strs = [] from rfl] at hx,
-    fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
+  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'; cases ha
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
     rw [syms_Y] at hs; cases hs
@@ -332,7 +328,7 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.1, rfl⟩
     · exact ⟨"y", 0x403100, _, rfl, addr_y, hb.2.2.2, rfl⟩
-  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  · obtain ⟨l, a, w, hl, ha, hw, hc⟩ := h.2.2 0 ⟨none, "y"⟩ (bY 6) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
     cases hl
     rw [addr_y] at ha; cases ha
     rw [hb.1] at hw; cases hw
@@ -434,9 +430,7 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
     Main.ImageMem unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
-  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_,
-    fun i x _ _ hx _ _ => by simp [show (Main.srcOf unitsY).strs = [] from rfl] at hx,
-    fun b s blk hs hb' ho _ i hi => ?_⟩
+  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
   · rw [syms_Y] at hs
     rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases hs; cases ha; exact ⟨"y", rfl, addr_y⟩
@@ -467,65 +461,10 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
   have hm5 : m = mYr 5 := by
     rcases hc with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; rfl
   subst hm5
-  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
   cases hl
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw
   simp [bYr, bY] at hc
-
-/-! ### String literals in the image's placement (`pins`, the strings slice)
-
-Two units tagged `u` and `v`, each `static const char *p = "..";`, whose
-literals have the same symbol `.str.0` (`SemTestsStrings.L2`), against a
-synthetic link placing `u.p`, `v.p`, `u..str.0` and `v..str.0` (the
-labels `Open.localLabel` gives the literals, as for internal symbols):
-the symbols' blocks 0 and 1 are pinned at their labels, and the
-literals' blocks 2 and 3, after them, each at its own unit's label. -/
-
-def unitsStr : List (Compile.Opts × CFrontend.Ast.Program) :=
-  [({ unitTag := "u" }, SemTestsStrings.unitS .internal),
-    ({ unitTag := "v" }, { (SemTestsStrings.unitS .internal) with strings := #[SemTestsStrings.sYo] })]
-
-def strL : Target.Link.Linked :=
-  { pieces := [Target.Link.Piece.mk false .rodata 0x402000 [⟨.label "u.p", 0⟩, ⟨.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩, ⟨.label "v.p", 0⟩, ⟨.byteArray ⟨#[0, 0, 0, 0, 0, 0, 0, 0]⟩, 8⟩,
-        ⟨.label "u..str.0", 0⟩, ⟨.byteArray ⟨#[104, 105, 0]⟩, 3⟩,
-        ⟨.label "v..str.0", 0⟩, ⟨.byteArray ⟨#[121, 111, 0]⟩, 3⟩]],
-    externs := [], exported := [], envRet := "" }
-
-theorem str_pins :
-    (Main.pins unitsStr strL).map (fun c => (c.p, c.q, c.eq)) =
-      [(.blk 0 0, .addr 0x402000, true), (.blk 1 0, .addr 0x402008, true),
-        (.blk 2 0, .addr 0x402010, true), (.blk 3 0, .addr 0x402013, true)] := by
-  decide
-
-/-- A memory whose only block is `u`'s literal (block 2), revealed at `a`. -/
-def mStrAt (a : Nat) : Mem :=
-  { blocks := fun b => if b = 2 then some { SemTestsStrings.bS with addr := some a } else none, next := 4, clock := 1 }
-
-theorem srcOf_unitsStr_syms : (Main.srcOf unitsStr).syms.length = 2 := by decide
-
-theorem srcOf_unitsStr_strs : (Main.srcOf unitsStr).strs = [(0, SemTestsStrings.sHi), (1, SemTestsStrings.sYo)] :=
-  rfl
-
-/-- **`ImageMem`'s clause on revealed literals**: `u`'s literal revealed
-at its own unit's label `u..str.0` (`0x402010`) satisfies it; revealed at
-`v..str.0` (`0x402013`, the other unit's `.str.0`), it matches no image
-`strL` loads, whatever the loaded state. -/
-theorem str_image_mem (s₀ : MachineState) :
-    (∀ i x blk a, (Main.srcOf unitsStr).strs[i]? = some x →
-      (mStrAt 0x402010).blocks ((Main.srcOf unitsStr).syms.length + i) = some blk → blk.addr = some a →
-      ∃ l, Main.imageLabel unitsStr ⟨some x.1, x.2.symbol⟩ = some l ∧ Target.Open.addrNat strL l = some a) ∧
-    ¬ Main.ImageMem unitsStr strL s₀ (mStrAt 0x402013) := by
-  refine ⟨fun i x blk a hx hb ha => ?_, fun h => ?_⟩
-  · rw [srcOf_unitsStr_strs] at hx; rw [srcOf_unitsStr_syms] at hb
-    match i, hx with
-    | 0, hx =>
-      cases hx; cases hb; cases ha
-      exact ⟨"u..str.0", rfl, by decide⟩
-    | 1, hx => cases hb
-  · obtain ⟨l, hl, ha⟩ := h.2.2.1 0 (0, SemTestsStrings.sHi) _ 0x402013 (by rw [srcOf_unitsStr_strs]; rfl)
-      (by rw [srcOf_unitsStr_syms]; rfl) rfl
-    cases hl
-    exact absurd ha (by decide)
 
 end ImageStartTests

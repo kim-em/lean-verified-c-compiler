@@ -147,10 +147,7 @@ theorem imageMem_of_shape {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
     (hp : Pipeline units lcs objs) {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
     (hsh : StartShape (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀) :
     ImageMem units L s₀ m₀ := by
-  -- The units lower, so they have no string literals (`Proof.Lower.strs_nil_of_lower`).
-  have hst : (srcOf units).strs = [] := Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1)
-  refine ⟨by rw [hsh.next, hst]; rfl, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha),
-    fun i x _ _ hx => by simp [hst] at hx, ?_⟩
+  refine ⟨hsh.next, fun b s blk a hs hb ha => symAddr_label hp (hsh.revealed b s blk a hs hb ha), ?_⟩
   intro b s blk hs hb ho hob i hi
   obtain ⟨a, w, ha, hw, hc⟩ := hsh.envBytes b s blk hs hb ho hob i hi
   obtain ⟨l, hl, hla⟩ := symAddr_label hp ha
