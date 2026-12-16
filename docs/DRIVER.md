@@ -518,7 +518,10 @@ finaliser, suppresses the report, with a diagnostic, and does not fail
 the build, which has already succeeded or failed on its own; the report
 is appended through the file it opens, and not at all if that file is
 the output or one the build reads, or if whether it is cannot be told,
-`Driver.writeTiming`, issue #82 and Codex round 1 on PR #143), which would change it
+as for a name of those files with a newline in it, `Driver.writeTiming`,
+issue #82 and Codex rounds 1 and 2 on PR #143; each report line is
+appended in one write, so that invocations sharing a report do not
+split one another's lines), which would change it
 outside the check: such a build is refused before anything runs, and an
 existing output is left as it was (PR 21's sixth review). Two names are
 compared with their symbolic links resolved (`samePath`): a dangling

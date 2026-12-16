@@ -81,59 +81,77 @@ opens the report once, appending (`>>`, which creates a file that does
 not exist, also through a dangling symbolic link: a report through a
 dangling link elsewhere is written there, PR 21's eighth review), reads
 the identity of the file it opened (`stat -L` of `/dev/fd/3`), and
-copies the line, its standard input, through that descriptor only if
-the file is none of the files named (status 3 if it is one, 2 if the
-report cannot be opened). A report that does not exist yet is first
-compared by its resolved path (`readlink -m`, as `samePath` compares
-names) with those files, so that one of them that does not exist (the
-output of a failed build) is not created by opening the report. A named
-file is passed over only if it does not exist (`stat` says so); when its
+writes the line, its standard input of `$3` bytes, through that
+descriptor, in one write (`dd`: a record is not split among those of
+other invocations appending to the same report; Codex round 2 on PR
+#143), only if the file is none of the files listed, one per line, in
+the file `$2` (status 3 if it is one, 2 if the report cannot be
+opened). A report that does not exist yet is first compared by its
+resolved path (`readlink -m`, as `samePath` compares names, a name's
+trailing newlines kept) with those files, so that one of them that does
+not exist (the output of a failed build) is not created by opening the
+report. A listed file is passed over only if `stat` says it does not
+exist (its message's last words, after the quoted name); when its
 identity, or a resolved path, cannot be read, the line is not written
-(status 4; Codex round 1 on PR #143). Every exit reads the line first,
-so that its writer is not left with a closed pipe. -/
+(status 4; Codex rounds 1 and 2 on PR #143). Every exit reads the line
+first, so that its writer is not left with a closed pipe. -/
 def timingScript : String :=
-  "f=$1; shift\n" ++
+  "f=$1; list=$2; len=$3\n" ++
   "out() { cat >/dev/null; exit \"$1\"; }\n" ++
   "if [ ! -e \"$f\" ]; then\n" ++
-  "  t=$(readlink -m -- \"$f\") || out 2\n" ++
-  "  for g in \"$@\"; do tg=$(readlink -m -- \"$g\") || out 4; [ \"$tg\" = \"$t\" ] && out 3; done\n" ++
+  "  t=$(readlink -m -- \"$f\" && printf x) || out 2; t=${t%?x}\n" ++
+  "  while IFS= read -r g <&4; do\n" ++
+  "    tg=$(readlink -m -- \"$g\" && printf x) || out 4; tg=${tg%?x}; [ \"$tg\" = \"$t\" ] && out 3\n" ++
+  "  done 4<\"$list\"\n" ++
   "fi\n" ++
   "exec 3>>\"$f\" || out 2\n" ++
   "id=$(stat -L -c '%d:%i' /dev/fd/3) || out 2\n" ++
-  "for g in \"$@\"; do\n" ++
-  "  if gid=$(stat -L -c '%d:%i' -- \"$g\" 2>&1); then [ \"$gid\" = \"$id\" ] && out 3\n" ++
-  "  else case $gid in *'No such file or directory'*|*'Not a directory'*) ;; *) out 4 ;; esac; fi\n" ++
-  "done\n" ++
-  "cat >&3\n"
+  "while IFS= read -r g <&4; do\n" ++
+  "  if gid=$(stat -L -c '%d:%i' -- \"$g\" 2>/dev/null); then [ \"$gid\" = \"$id\" ] && out 3\n" ++
+  "  else e=$(stat -L -c '%d:%i' -- \"$g\" 2>&1 >/dev/null)\n" ++
+  "    case $e in *\": No such file or directory\"|*\": Not a directory\") ;; *) out 4 ;; esac; fi\n" ++
+  "done 4<\"$list\"\n" ++
+  "dd bs=\"$len\" count=1 iflag=fullblock status=none >&3 || exit 2\n"
 
 /-- One JSON line per invocation. Passes named `host:…` are stages
 delegated to the host toolchain (wall time of the child process); the peak
 memory is this process's own and excludes children. The line is appended
 through the file opened (`timingScript`), given on its standard input,
-which has no limit on its length as an argument has (Codex round 1 on PR
-#143: a long command line), and only if that file is none of `forbidden`
-(the build's output and the files it reads; issue #82: the path is not
-opened again after it was checked). Why it was not written, if it was
-not. -/
+and `forbidden` (the build's output and the files it reads, each once)
+in a file, so that neither has a limit on its length as the arguments
+of a process have (Codex rounds 1 and 2 on PR #143: a long command
+line, a link of many archive members); the line only if that file is
+none of `forbidden` (issue #82: the path is not opened again after it
+was checked). Why it was not written, if it was not: a forbidden name
+with a newline, which the list cannot hold, is not compared, and the
+report is not written. -/
 def writeTiming (file : String) (args : List String) (t : Timing) (forbidden : List String := []) :
     IO (Option String) := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
   let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
-  let argsSh : Array String := #["-c", timingScript, "sh", file] ++ forbidden.toArray
-  let child ← IO.Process.spawn
-    { cmd := "sh", args := argsSh, env := #[("LC_ALL", some "C")], stdin := .piped, stdout := .null, stderr := .piped }
-  let (stdin, child) ← child.takeStdin
-  -- A script that stops early still reads the line (`out`); a failure to
-  -- write it is the script's to report, by its status.
-  try stdin.putStr line; stdin.flush catch _ => pure ()
-  let err ← child.stderr.readToEnd
-  match ← child.wait with
-  | 0 => return none
-  | 3 => return some "the file opened is the output or one the build reads"
-  | 4 => return some "whether the file opened is the output or one the build reads cannot be told"
-  | _ => throw (IO.userError s!"lean-cc: {file}: the time report cannot be written: {err.trimAscii}")
+  let forbidden := forbidden.eraseDups
+  if forbidden.any (·.contains '\n') then
+    return some "a file the build reads or writes has a newline in its name, so the file opened cannot be compared with it"
+  let (h, list) ← IO.FS.createTempFile
+  try
+    h.putStr (String.join (forbidden.map (· ++ "\n"))); h.flush
+    let argsSh : Array String := #["-c", timingScript, "sh", file, list.toString, toString line.utf8ByteSize]
+    let child ← IO.Process.spawn
+      { cmd := "sh", args := argsSh, env := #[("LC_ALL", some "C")], stdin := .piped, stdout := .null, stderr := .piped }
+    let (stdin, child) ← child.takeStdin
+    -- A script that stops early still reads the line (`out`); a failure to
+    -- write it is the script's to report, by its status.
+    try stdin.putStr line; stdin.flush catch _ => pure ()
+    let err ← child.stderr.readToEnd
+    match ← child.wait with
+    | 0 => return none
+    | 3 => return some "the file opened is the output or one the build reads"
+    | 4 => return some "whether the file opened is the output or one the build reads cannot be told"
+    | _ => throw (IO.userError s!"lean-cc: {file}: the time report cannot be written: {err.trimAscii}")
+  finally
+    try IO.FS.removeFile list catch _ => pure ()
 
 /-- Base name without directory and suffix. -/
 def stem (p : String) : String :=
