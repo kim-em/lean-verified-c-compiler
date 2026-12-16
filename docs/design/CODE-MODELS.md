@@ -512,8 +512,12 @@ Each implementation PR links with GCC's toolchain and runs the result:
   (the host gcc's kind) and with the opposite flag, both checked, and
   run. A gcc wrapper first on `PATH` fakes each default in the plan the
   driver reads (`gcc -###`), and the macros, the host preprocessor's and
-  the frontend's, and the checked link follow it both ways. The three combinations with at
-  least one lean-cc unit are linked under `-fvcc-require-image-check`.
+  the frontend's, and the checked link follow it both ways. The
+  driver links each fixture's lean-cc unit with the other unit's gcc
+  `-fPIE` object, both ways round, under `-fvcc-require-image-check`,
+  as the host's kind; `gcc -pie` links the three combinations of
+  lean-cc and gcc `-fPIE` objects, unchecked, and checks that none has a
+  text relocation.
   The all-gcc executable is the output reference: it has no unit for
   the check, so the driver refuses that link under the flag
   (`Driver.linkRefusal`).

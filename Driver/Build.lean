@@ -616,9 +616,12 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
 as on Debian, Ubuntu and Arch; not on Amazon Linux or RHEL): its link
 command for a C file given neither `-pie` nor `-no-pie`, as it plans it
 (`gcc -###`, which runs nothing), passes `-pie` to the linker. The link
-command is the last one gcc prints. -/
-def hostPieDefault : IO Bool := do
-  let out ← IO.Process.output { cmd := "gcc", args := #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"] }
+command is the last one gcc prints. `tools` are the invocation's tool
+selectors (`hostQueryArgs`: `-B`, `--sysroot`, `-fuse-ld=`), with which
+gcc may read another `specs` file and so another default (#187's second
+review). -/
+def hostPieDefault (tools : Array String := #[]) : IO Bool := do
+  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"] }
   if out.exitCode != 0 then
     die s!"lean-cc: cannot read the host gcc's code-model default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
   let cmds := (out.stderr.splitOn "\n").filter (·.startsWith " ")

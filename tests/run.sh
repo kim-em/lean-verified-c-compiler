@@ -117,8 +117,16 @@ for dir in "$root"/tests/fixtures/*/; do
   if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-z,lazy -o "$o/driver-lazy2" 2>"$o/req.err"; then fail "$name: -fvcc-require-image-check must refuse -z lazy"
   else grep -q "fvcc-require-image-check: -z lazy" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -z lazy link" \
     || fail "$name: -fvcc-require-image-check -z lazy: $(head -3 "$o/req.err")"; fi
-  "$cc" "$fx/a.c" "$o/gcc-b.o" -o "$o/driver-mixed" 2>/dev/null || fail "$name: driver mixed link"
-  check_run "$name: lean-cc links its unit with a gcc object" "$o/driver-mixed"
+  # A lean-cc unit with a gcc -fPIE object, either way round, linked by
+  # the driver as the host's default kind and checked (#187's second
+  # review).
+  for combo in "$fx/a.c $o/gcc-pie-b.o" "$o/gcc-pie-a.o $fx/b.c"; do
+    # shellcheck disable=SC2086
+    if "$cc" -fvcc-require-image-check $combo -o "$o/driver-mixed" 2>"$o/mixed.err" && [ ! -s "$o/mixed.err" ] \
+       && LC_ALL=C readelf -h "$o/driver-mixed" > "$o/mixed.h" && has "Type: *$host_kind" < "$o/mixed.h"; then
+      check_run "$name: lean-cc links $(basename "${combo%% *}") with $(basename "${combo##* }"), checked ($host_kind)" "$o/driver-mixed"
+    else fail "$name: the driver's checked mixed link of $combo: $(head -3 "$o/mixed.err")"; fi
+  done
   # Freestanding, by the driver: the check runs and must pass.
   rm -f "$o/time.jsonl"
   "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$o/free" \
@@ -150,7 +158,7 @@ exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 #     passes every other run through. The frontend's macros and the host
 #     preprocessor's agree with it, and the link is of that kind, checked.
 mkdir -p "$out/fakepie"
-printf '#!/bin/sh\ncase "$1" in -###) exec %s "$@" $FAKE_PIE ;; esac\nexec %s "$@"\n' "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
+printf '#!/bin/sh\ncase "$*" in *"-### -x c /dev/null -o /dev/null") exec %s "$@" $FAKE_PIE ;; esac\nexec %s "$@"\n' "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
 printf '#if defined __PIE__ || defined __pic__\n#error PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/nopie.c"
@@ -190,6 +198,27 @@ for m in -pie -no-pie; do
     pass "code model: a __PIE__-dependent unit compiled under a $m default is replayed at its level (records, --c-unit, --emit-c-unit)"
   else fail "code model: the replay of a unit compiled under a $m default: $(head -3 "$out/fakepie/err")"; fi
 done
+#     A -B prefix whose specs file flips gcc's default (#187's second
+#     review): the probe reads the invocation's tool selectors, so a link
+#     of a recorded object under -B is of the flipped kind, checked.
+mkdir -p "$out/fakepie/B"
+gcc -dumpspecs > "$out/fakepie/B/specs"
+if [ "$host_pie" = 1 ]; then flip=EXEC; else flip=DYN; fi
+if python3 -I -c '
+import sys
+p, pie = sys.argv[1], sys.argv[2] == "1"
+s = open(p).read()
+a, b = "%{static|shared|r:;pie:-pie}", "%{static|shared|r|no-pie:;:-pie}"
+if pie: a, b = "%{static|shared|r:;!no-pie:-pie}", a
+if s.count(a) != 1: sys.exit(1)
+open(p, "w").write(s.replace(a, b))' "$out/fakepie/B/specs" "$host_pie"; then
+  printf 'int main(void) { return 0; }\n' > "$out/fakepie/q.c"
+  if "$cc" -c "$out/fakepie/q.c" -o "$out/fakepie/q.o" 2>"$out/fakepie/err" \
+     && "$cc" -B"$out/fakepie/B/" -fvcc-require-image-check "$out/fakepie/q.o" -o "$out/fakepie/q" 2>>"$out/fakepie/err" \
+     && LC_ALL=C readelf -h "$out/fakepie/q" > "$out/fakepie/q.h" && grep -q "Type: *$flip" "$out/fakepie/q.h" && "$out/fakepie/q"; then
+    pass "code model: a -B prefix's specs that flip the default give a checked $flip link"
+  else fail "code model: a -B prefix's flipped default: $(head -3 "$out/fakepie/err")"; fi
+else echo "SKIP: code model under -B: this gcc's link spec has no known PIE clause"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
 else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
@@ -505,7 +534,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-2", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-3", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):

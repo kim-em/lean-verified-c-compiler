@@ -536,14 +536,14 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir hostPieDefault args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir (hostPieDefault) args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       -- The host gcc's code-model default, which lean-cc follows; not
       -- read for informational queries, which lean-cc answers itself
       -- (#187's first review).
-      let o ← if o.queries.isEmpty then pure { o with hostPie := ← hostPieDefault } else pure o
+      let o ← if o.queries.isEmpty then pure { o with hostPie := ← hostPieDefault (hostQueryArgs o) } else pure o
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:

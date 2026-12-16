@@ -101,9 +101,13 @@ def decode (s : String) : Except String Record := do
   -- Every field is terminated, so the last piece is empty.
   let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
     | throw "a unit record that does not end with a NUL byte"
+  -- The format word first, whatever the layout after it (#187's second
+  -- review): a record of an older lean-cc is named as one.
+  if let some v := fs.head? then
+    if v != version then
+      throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | v :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
-    if v != version then throw s!"a unit record of an unknown format '{v}'"
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"

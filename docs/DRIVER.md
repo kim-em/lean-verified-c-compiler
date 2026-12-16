@@ -254,7 +254,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | produce PIE-compatible code when `some true` (milestone 6) |
+| `pie` | nothing: the level (`some 0`, `1` or `2`, from `-fno-pie`, `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects only the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, as the backend's code is position-independent at every level (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -343,6 +343,15 @@ otherwise `lean-cc` fails listing every problem:
   linked executables* in `docs/design/LINKING.md`; the environment's
   return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
   `-pie` or `-no-pie` comes later and wins, and that kind is checked too.
+  The probe gets the invocation's tool selectors (`-B`, `--sysroot`,
+  `-fuse-ld=`), whose `specs` may set another default. A PIE is checked
+  under stricter rules than a non-PIE executable for symbolic
+  relocations into our data (`docs/design/CODE-MODELS.md`, section 2):
+  an address word naming an object that the C library defines weak,
+  such as `char ***p = &environ;` in a unit that also reads `environ`,
+  is refused in a PIE, where the loader would bind it at run time, and
+  passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
+  PIE-default host such a program links checked with `-no-pie`.
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
@@ -719,7 +728,9 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-3`);
+* a format word (`vcc-unit-3`; a record of another format, such as an
+  older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
+  archives holding it must be rebuilt: there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
   `-I` directory, an `-include` file, or a directory of `CPATH` or
