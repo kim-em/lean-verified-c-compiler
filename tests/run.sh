@@ -1418,6 +1418,18 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
+# The frontend's profile (Driver.Frontend.frontendProfile) has no Annex F,
+# VLAs, atomics or complex types, and says so (C17 6.10.8.3): a program
+# selects its fallbacks; the host preprocessing pass that writes the
+# dependency file and the .i sees the same macros (profileCppArgs), so the
+# dependency file names the header that is compiled.
+mkdir -p "$out/prof"
+printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
+printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n#ifdef __STDC_NO_VLA__\nint f(int n) { return n; }\n#else\nint f(int n) { int a[n]; a[0] = n; return a[0]; }\n#endif\n#if defined(__STDC_NO_ATOMICS__) && defined(__STDC_NO_COMPLEX__)\nint main(void) { return f(noiec); }\n#endif\n' > "$out/prof/m.c"
+if (cd "$out/prof" && "$cc" -MMD -save-temps -c m.c -o m.o 2>"$out/s1.err") \
+   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "noiec" "$out/prof/m.i"; then
+  pass "intake: the profile's feature macros select the fallbacks, and the dependency file and .i follow them"
+else fail "intake: profile macros: $(head -3 "$out/s1.err") $(cat "$out/prof/m.d" 2>/dev/null)"; fi
 s1="$root/tests/intake"
 # The frontend's own rejections are reported as such.
 printf 'int f(void) { return 1 +; }\n' > "$out/bad.c"
@@ -1491,13 +1503,14 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
   && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
-# quotient (C17 6.5.5p6), which its fold does not check: refused, also
-# under -w (Driver/FoldedRem.lean); remainders evaluated at run time, and
-# '%=', are compiled and run.
-printf 'long a[1 + ((-9223372036854775807L - 1L) %% -1L)];\nint main(void) { return 0; }\n' > "$out/frem1.c"
-printf 'long g = 1 + ((-9223372036854775807L - 1L) %% -1L);\nint main(void) { return 0; }\n' > "$out/frem2.c"
-printf 'enum { E = 1 + ((-2147483647 - 1) %% -1) };\nint main(void) { return E; }\n' > "$out/frem3.c"
-printf 'int main(void) { long a[1 + ((-9223372036854775807L - 1L) %% -1L)]; a[0] = 0; return (int)a[0]; }\n' > "$out/frem4.c"
+# quotient (C17 6.5.5p6): every folded '%' is refused, also when its value
+# is defined and also under -w (Driver/FoldedRem.lean); remainders
+# evaluated at run time, and '%=', are compiled and run. The pinned
+# frontend itself now refuses the overflowing ones (LLONG_MIN % -1).
+printf 'long a[1 + (7L %% 3L)];\nint main(void) { return 0; }\n' > "$out/frem1.c"
+printf 'long g = 1 + (7L %% 3L);\nint main(void) { return 0; }\n' > "$out/frem2.c"
+printf 'enum { E = 1 + (7 %% 3) };\nint main(void) { return E; }\n' > "$out/frem3.c"
+printf 'int main(void) { long a[1 + (7L %% 3L)]; a[0] = 0; return (int)a[0]; }\n' > "$out/frem4.c"
 for f in frem1 frem2 frem3 frem4; do
   for w in "" "-w"; do
     if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "intake: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
@@ -1505,11 +1518,20 @@ for f in frem1 frem2 frem3 frem4; do
       && pass "intake: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "intake: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
   done
 done
+printf 'long a[1 + ((-9223372036854775807L - 1L) %% -1L)];\nint main(void) { return 0; }\n' > "$out/fremo1.c"
+printf 'long g = 1 + ((-9223372036854775807L - 1L) %% -1L);\nint main(void) { return 0; }\n' > "$out/fremo2.c"
+printf 'enum { E = 1 + ((-2147483647 - 1) %% -1) };\nint main(void) { return E; }\n' > "$out/fremo3.c"
+for f in fremo1 fremo2 fremo3; do
+  case $f in fremo1) why="decl.array-size-overflow" ;; *) why="a constant expression overflows" ;; esac
+  if "$cc" -fsyntax-only -w "$out/$f.c" 2>"$out/s1.err"; then fail "intake: an overflowing folded remainder ($f.c) must be refused"
+  else grep -q -- "$why" "$out/s1.err" \
+    && pass "intake: an overflowing folded remainder ($f.c) refused ($why)" || fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
+done
 # PR #53, review 1: a system header's macro expanded into user code (GCC
 # flags those tokens as in a system header) is checked like the user's own
 # text (tests/lean/DriverTests folded_rems_sys_macro: a '%' written in a
 # system header itself is not).
-printf '#pragma GCC system_header\n#define FREM_N (1 + ((-2147483647 - 1) %% -1))\n' > "$out/fremh.h"
+printf '#pragma GCC system_header\n#define FREM_N (1 + (7 %% 3))\n' > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
 if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "intake: a folded remainder from a system-header macro (frem5.c) must be refused"
 else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
@@ -1519,7 +1541,7 @@ else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program 
 # initialiser that expands <stdbool.h>'s true (flagged as a system-header
 # token) is still refused (Driver/Overflow.lean).
 : > "$out/frem-empty.h"
-printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + ((-2147483647 - 1) %% -1)];\n' > "$out/fremh2.h"
+printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + (7 %% 3)];\n' > "$out/fremh2.h"
 printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
 if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "intake: a folded remainder after a nested include (frem6.c) must be refused"
 else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
@@ -1540,14 +1562,16 @@ for f in ovfline ovfmark; do
   else grep -q "a constant expression overflows" "$out/s1.err" \
     && pass "intake: an overflow in user code passing for a system header ($f.c) refused" || fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
 done
-# PR #53, review 4: without the system headers' leniency the second pass
-# may stop before an overflow (strict C17, sizeof (void) in a header marked
-# as a system header): the check fails closed.
+# PR #53, review 4: the overflow check fails closed if its second pass
+# stops at an error the first did not report (tests/lean/DriverTests
+# overflow_fail_closed). The pinned frontend has no system-header leniency
+# under strict C17 that could cause that: sizeof (void) in a header marked
+# as a system header is refused by its first pass.
 printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
 printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
-if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: an overflow behind system-header leniency (sysvoid.c, -std=c17) must be refused"
-else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency" "$out/s1.err" \
-  && pass "intake: an overflow check that system-header leniency stops is refused (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: sizeof (void) in a system header (sysvoid.c, -std=c17) must be refused"
+else grep -q "rejected by lean-c-frontend" "$out/s1.err" \
+  && pass "intake: sizeof (void) in a system header is refused by the frontend (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
 { for h in stdio.h stdlib.h string.h limits.h stdint.h stddef.h stdbool.h inttypes.h ctype.h errno.h assert.h; do printf '#include <%s>\n' "$h"; done
   printf 'int main(void) { return 0; }\n'; } > "$out/allhdr.c"
 for std in "" "-std=c17"; do

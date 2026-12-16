@@ -1013,6 +1013,25 @@ def CType.boolHeld : CType → Bool
   | .array (.mk t _ _) _ => CType.boolHeld t
   | _ => false
 
+mutual
+/-- The type holds a type the semantics does not model at any depth
+through pointers, arrays and function types: a complex or atomic type
+(`C.tyCompatIn` compares neither, so two units declaring the same
+structure with such a member would not link). -/
+def CType.unmodelled : CType → Bool
+  | .complex _ | .atomic .. => true
+  | .pointer q | .array q _ => QualType.unmodelled q
+  | .function (.mk r ps _ _) => QualType.unmodelled r || QualType.unmodelledList ps
+  | _ => false
+
+def QualType.unmodelled : QualType → Bool
+  | .mk t _ _ => CType.unmodelled t
+
+def QualType.unmodelledList : List QualType → Bool
+  | [] => false
+  | q :: qs => QualType.unmodelled q || QualType.unmodelledList qs
+end
+
 /-- The walk of `deepAll`: the entries `todo` still to visit, `seen` those
 visited. Each entry is visited once, so the walk takes time linear in
 the table (`fuel`, one step per entry pushed, bounds it; running out, on
@@ -1134,14 +1153,16 @@ not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
 static initialisers of members have not been checked against `_Bool`'s
-two values, so the slice keeps them out until that step); and, unless it is a bit-field, placed at its type's own alignment (no
+two values, so the slice keeps them out until that step); holding no
+complex or atomic type, also through a pointer, an array or a function
+type (`CType.unmodelled`); and, unless it is a bit-field, placed at its type's own alignment (no
 `_Alignas` or `aligned` raising it, no `packed` lowering it: the
 frontend's `Member.align`), at an offset that alignment divides, in a
 structure or union whose alignment it divides: never misaligned for its
 type, so that its accesses meet `C.Mem.Load`'s alignment. -/
 def memberOk (cs : Array Composite) (d : Composite) (m : Member) : Bool :=
   !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
-    !CType.boolHeld m.type.ty &&
+    !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty &&
     (m.bitField.isSome ||
       match memberAlign cs m.type.ty with
       | some a => decide (0 < a) && m.align == a && m.offset % a == 0 && d.align % a == 0

@@ -119,19 +119,23 @@ describe what this compiler targets. A user's `-mtune=` comes later and
 wins; any other `-march=` is rejected by the parser. -/
 def hostBaseline : Array String := #["-march=x86-64", "-mtune=generic"]
 
+/-- The user's arguments of every host preprocessing step. -/
+def cppUser (o : Options) : Array String :=
+  o.cppFlags ++ o.cppArgs ++ o.depArgs ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+
 /-- Arguments common to every host preprocessing step. -/
-def cppCommon (o : Options) : Array String :=
-  hostBaseline ++ o.cppFlags ++ o.cppArgs ++ o.depArgs ++
-    (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+def cppCommon (o : Options) : Array String := hostBaseline ++ cppUser o
 
 /-- How C input is preprocessed: given the options, the input and the
 extra arguments of this step (output, dependency-file names, `-E` output
 options), the command and its arguments. -/
 abbrev CppCommand := Options → Input → Array String → String × Array String
 
-/-- The host `gcc` as the C preprocessor. -/
+/-- The host `gcc` as the C preprocessor; for C, with the frontend's
+profile macros (`profileCppArgs`). -/
 def hostCpp : CppCommand := fun o i extra =>
-  ("gcc", #["-E"] ++ cppCommon o ++ extra ++ #["-x", langFlag i.lang, i.path])
+  ("gcc", #["-E"] ++ hostBaseline ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
+    #["-x", langFlag i.lang, i.path])
 
 /-- One step of a build. -/
 inductive Step where

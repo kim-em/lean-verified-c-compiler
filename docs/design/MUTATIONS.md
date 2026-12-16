@@ -2523,7 +2523,8 @@ new refusals that a node or flag of the slice could otherwise pass, each
 have a mutation. The other new nodes (variable length arrays, complex and
 atomic operations, `asm`, `#pragma` in a body) are refused by their
 constructor alone; `tests/lean/IntakeTests.lean` checks each refusal on
-source text.
+source text, and the variable length array expressions each alone on an
+AST (`vla_nodes_rejected`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2537,3 +2538,4 @@ source text.
 | `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
 | `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
 | `cfr-slice-identity-cast` | Frontend/Slice | checkConv: an identity pointer cast is accepted | tests/lean/IntakeTests `identity_cast_rejected` | not measured |
+| `cfr-slice-unmodelled-member` | Frontend/Slice | memberOk: a complex or atomic member is accepted | tests/lean/StructsTests `comp_unmodelled_member` | not measured |

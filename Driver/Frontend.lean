@@ -144,6 +144,17 @@ command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
 def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
   if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
 
+/-- lean-c-frontend's profile for C input. Without Annex F (no
+`__STDC_IEC_559__`, and `__GCC_IEC_559` 0): the C semantics is not IEC
+60559's (an out-of-range floating-to-integer conversion is undefined, C17
+6.3.1.4p1, not unspecified with `FE_INVALID`, F.4), so the program is not
+told that it is. Without variable length arrays, atomics and complex
+types, which the verified slice refuses: the frontend defines
+`__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_COMPLEX__` (C17
+6.10.8.3), so a program can select a fallback, and refuses a use. The
+host preprocessing pass predefines the same (`profileCppArgs`). -/
+def frontendProfile : CFrontend.Profile := .ofList [.annexF, .vla, .atomics, .complex]
+
 /-- The frontend's options for the C inputs of `o`. -/
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
@@ -187,12 +198,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  -- The profile without Annex F (no `__STDC_IEC_559__`, and
-  -- `__GCC_IEC_559` 0): the C semantics is not IEC 60559's (an
-  -- out-of-range floating-to-integer conversion is undefined, C17
-  -- 6.3.1.4p1, not unspecified with `FE_INVALID`, F.4), so the program is
-  -- not told that it is.
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := .ofList [.annexF] }
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under

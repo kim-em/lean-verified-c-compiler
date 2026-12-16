@@ -556,7 +556,8 @@ private def has (id : String) (src : String) : Bool :=
 -- `sizeof` of one and pointer arithmetic on a pointer to one.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
-#guard has "slice.vla" "int f(int n) { int (*p)[n] = 0; return (int)(p + 1 - p); }"
+-- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
+-- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
 #guard has "slice.complex" "int f(void) { return (int)__real__ 1.0i; }"
 #guard has "slice.complex" "int f(void) { return __builtin_complex(1.0, 2.0) != 0; }"
@@ -640,4 +641,16 @@ slice type, though it has no C qualifier. -/
 theorem aligned_type_rejected :
     idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { align := 16 } none) with align := 16 }] #[])) =
       ["slice.type"] := by
+  decide +kernel
+
+/-- The variable length array expression nodes, each alone in a body of
+the slice (operands an `int *` and integer constants), each refused for
+itself: `sizeof` of a VLA, and pointer addition and subtraction on a
+pointer to one. -/
+theorem vla_nodes_rejected :
+    (idsOf (check (inBody #[.expr (ex (.vlaSizeof intQ (ex (.intConst 4) ulQ)) ulQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) true) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
+      (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
   decide +kernel

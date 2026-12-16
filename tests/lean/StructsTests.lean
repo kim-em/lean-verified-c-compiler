@@ -257,6 +257,20 @@ theorem comp_bool_member :
         = true := by
   decide +kernel
 
+/-- A complex or atomic member, or a pointer to one, is refused
+(`Slice.memberOk`, `CType.unmodelled`): `C.tyCompatIn` compares neither,
+so two units declaring the structure would not link. A pointer to `int`
+is accepted. -/
+def atomicInt : CType := .atomic (.int .int) 4 4
+def memOf (t : CType) (al : Nat) : Member := { name := some "x", type := .mk t {} none, offset := 0, align := al }
+
+theorem comp_unmodelled_member :
+    Slice.compOk #[comp #[memOf atomicInt 4] 4 4] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.complex .float) 4] 8 4] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.pointer (.mk atomicInt {} none)) 8] 8 8] 0 = false ∧
+      Slice.compOk #[comp #[memOf (.pointer (.mk (.int .int) {} none)) 8] 8 8] 0 = true := by
+  decide +kernel
+
 -- From source: a `_Bool` member, in a structure and in a union.
 #guard ids? "struct s { _Bool b; int x; } g;" == some ["slice.type"]
 #guard ids? "union u { _Bool b; char c; } g;" == some ["slice.type"]

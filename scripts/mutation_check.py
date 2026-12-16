@@ -5285,7 +5285,7 @@ MUTATIONS += [
     dict(id="m4s-rb53-bool-member",
          what="Slice.memberOk: a _Bool member is admitted",
          file=SLICE,
-         hunks=[("    !CType.boolHeld m.type.ty &&\n", "")],
+         hunks=[("    !CType.boolHeld m.type.ty && !CType.unmodelled", "    !CType.unmodelled")],
          test=(STRUCTS_TESTS, "comp_bool_member")),
     dict(id="m4s-rb53-bool-member-array",
          what="Slice.CType.boolHeld: an array of _Bool is not seen",
@@ -5433,6 +5433,11 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("    if intToIntConv src dst then ok\n", "    if intToIntConv src dst || identityConv src dst then ok\n")],
          test=(INTAKE_TESTS, "identity_cast_rejected")),
+    dict(id="cfr-slice-unmodelled-member",
+         what="Slice.memberOk: a complex or atomic member (or a pointer to one) is accepted",
+         file=SLICE,
+         hunks=[("    !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty &&\n", "    !CType.boolHeld m.type.ty &&\n")],
+         test=(STRUCTS_TESTS, "comp_unmodelled_member")),
 ]
 
 if __name__ == "__main__":

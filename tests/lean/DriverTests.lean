@@ -1146,17 +1146,23 @@ def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } 
 /-- `sizeof (void)` and an overflow in a header marked as a system header. -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
-/-- PR #53, review 4: the second pass, without the leniency with system
-headers, stops at the bound before the overflowing initialiser, and the
-check fails closed. The frontend's first pass now refuses `sizeof (void)`
-under strict C17 even in a header marked `#pragma GCC system_header`, so
-the driver rejects the unit already there, and the second pass finds no
-error the first did not report (this input no longer reaches the
-fail-closed case). -/
+/-- `sizeof (void)` and an overflow in user code. -/
+def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
+
+/-- PR #53, review 4: the check fails closed. An error of the second pass
+that the first did not report (here, given no first-pass diagnostics) makes
+the check incomplete; one the first pass reported does not. The pinned
+frontend's first pass has no leniency with system headers that the second
+lacks under strict C17 (it refuses `sizeof (void)` in a header marked as a
+system header too; its only system-header exemptions are those of profile
+classes the driver does not reject), so a real unit no longer reaches the
+incomplete case, and the check is kept as a guard. -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
-  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 0
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
+    | .incomplete _ => true | _ => false) true
+  run_tac expectEq (ovf strictC17 userVoidSrc) 0
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
