@@ -2774,6 +2774,9 @@ still refuses both.
 |---|---|---|---|---|
 | `cl-start-comp` | C/Expr | Red.litStart: a structure literal starts without its zeroing | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
 | `cl-start-agg-zero` | C/Expr | Red.litStartAgg: a structure literal's bytes are left indeterminate, not zeroed | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-start-volpart` | C/Expr | Red.litStartAgg: a structure literal with a volatile member starts (silently) | VerifiedCC/C/SemTestsCompLit `lit_volatile_member_stuck` | not measured |
+| `cl-zero-bytes` | C/Expr | byteWrites: a zeroing is one write of the whole range, which a smaller scalar access does not meet | VerifiedCC/C/SemTestsCompLit `lit_zero_conflicts_alias` | not measured |
+| `cl-pick-aligned` | C/Expr | Red.litPick: a misaligned (packed) member's store is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_packed_stuck` | not measured |
 | `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
 | `cl-pick-order` | C/Expr | Red.litPick: only the first pending step may be evaluated | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
 | `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |

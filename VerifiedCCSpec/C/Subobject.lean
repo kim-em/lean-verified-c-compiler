@@ -58,4 +58,15 @@ def holdsComp : CType → Bool
   | .array (.mk (.composite _) _ _) _ => true
   | _ => false
 
+/-- The object type `t` has a volatile-qualified part at any depth, with
+the unit's composite table `cs`: it is volatile, or an array of elements
+with one, or a structure or union with a member with one (C17 6.7.3p6;
+`hasVolatile` does not look into members). A relation, as a structure's
+members are found through the table. A compound literal with such a
+part is outside the domain (`Red.litStart`, `Red.litStartAgg`). -/
+inductive VolPart (cs : Array Composite) : QualType → Prop
+  | qual {t q w} : q.volatile = true → VolPart cs (.mk t q w)
+  | elem {e n q w} : VolPart cs e → VolPart cs (.mk (.array e n) q w)
+  | member {c q w i mb} : memberOf cs c i = some mb → VolPart cs mb.type → VolPart cs (.mk (.composite c) q w)
+
 end VerifiedCC.C

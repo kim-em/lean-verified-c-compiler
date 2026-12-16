@@ -24,6 +24,8 @@ Compound literals:
   `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
 * `lit_any_order` (6.7.9p23: any pending store may go first);
+* `lit_goto_same_object` (6.5.2.5p16: a backward `goto` keeps the
+  object, which is initialised again);
 * `lit_agg_zeroes` (a structure literal is first zeroed whole, and only
   so), `lit_zero_step` (a zero step zeroes its subobject);
 * `lit_const_init` (a `const` literal is initialised, its block
@@ -32,6 +34,11 @@ Compound literals:
   unsequenced with the other operand, 6.8p4, 6.5p2),
   `lit_inits_no_conflict` (`(int[2]){i++, i++}`: the initialisers are
   indeterminately sequenced, 6.7.9p23, so defined);
+* `lit_zero_conflicts_alias` (the zeroing's writes conflict with an
+  unsequenced read of a member through a pointer to the literal's
+  earlier instance);
+* `lit_volatile_member_stuck`, `lit_packed_stuck` (a volatile member at
+  any depth, a misaligned packed member: outside the domain);
 * `lit_void_store_ub` (a value that cannot be stored is undefined),
   `lit_volatile_stuck` (a volatile subobject is outside the domain:
   stuck, not undefined).
@@ -97,6 +104,26 @@ def ptrPtrTy : QualType := .mk (.pointer ptrTy) {} none
 
 theorem al4 (w : Bool) : Mem.Aligned (litMem w) (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 rfl (by cases w <;> decide) (by decide)
 
+/-- An `int` (or an array of them) has no volatile part. -/
+theorem noVol_int (cs : Array Composite) : ¬ VolPart cs intTy := by
+  intro h; cases h with | qual h => cases h
+
+theorem noVol_int2 (cs : Array Composite) : ¬ VolPart cs int2Ty := by
+  intro h; cases h with
+  | qual h => cases h
+  | elem h => exact noVol_int cs h
+
+/-- The literal's `int` subobject at offset `off` of block 0 is aligned
+for its access (`Red.litPick`). -/
+theorem pickAligned (ty : QualType) (off : Nat) (h : 4 ∣ off) :
+    ∀ b c al, (XL ty).act.locals litName = some b → accessOf (XL ty).L.target intTy = some (c, al) →
+      Mem.Aligned (litMem) (.blk b off) al := by
+  intro b c al hb ha
+  simp [XL, actOf] at hb; subst hb
+  have e : accessOf (XL ty).L.target intTy = some (.int 4 true, 4) := rfl
+  rw [e] at ha; cases ha
+  exact aligned_of _ 0 _ off 4 rfl (by decide) h
+
 /-- **A run**: `(int){7}` starts with its one step pending, evaluates the
 store's value (here already `7`), stores it into the literal's object
 (an initialisation, with the write in the footprint), and then
@@ -110,7 +137,7 @@ theorem lit_int_runs :
         (.val .void [⟨true, 0, 0, 4, true⟩]) m') ∧
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m :=
-  ⟨.litStart rfl rfl rfl, .litPick (i := 0) rfl rfl rfl rfl,
+  ⟨.litStart rfl rfl rfl (noVol_int _), .litPick (i := 0) rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
     fun _ => .litDone rfl⟩
@@ -164,7 +191,7 @@ theorem lit_any_order (a b : Ast.Expr) :
     Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void []]) (litMem)
       (.op (litN ⟨[.store #[.element 0] a]⟩) int2Ty
         [.seqd (litN ⟨[.store #[.element 1] b]⟩) int2Ty [] (.src b)]) (litMem) :=
-  .litPick (i := 1) rfl rfl rfl rfl
+  .litPick (i := 1) rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl
 
 def ptTy : QualType := SemTestsStructs.ptTy
 
@@ -174,11 +201,11 @@ unspecified values, 6.2.6.1p6, zero is the model's choice), a write of
 the whole object: its only start. -/
 theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
     (h : Red (XL ptTy) (litSrc ptTy steps) (litMem) r' m') :
-    r' = .op (litN steps) ptTy [.val .void [⟨true, 0, 0, 16, true⟩]] ∧
+    r' = .op (litN steps) ptTy [.val .void (byteWrites 0 0 16)] ∧
       m' = (litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0))) := by
   cases h with
   | unfold hk => cases hk
-  | litStart _ hl hc =>
+  | litStart _ hl hc _ =>
     have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [e] at hl; cases hl; cases hc
   | litStartAgg hb hl _ _ hn hblk _ _ =>
@@ -195,9 +222,108 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
 7), with the write in the footprint. -/
 theorem lit_zero_step :
     Red (XL int2Ty) (.op (litN #[.zero #[.element 1]]) int2Ty [.val .void []]) (litMem)
-      (.op (litN ⟨[]⟩) int2Ty [.val .void [⟨true, 0, 4, 4, true⟩]])
+      (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 4 4)])
       ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
-  .litZero (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide)
+  .litZero (i := 0) (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide)
+
+/-- `(struct pt){.y = 1} + p->x`, with `p` pointing to the literal's
+earlier instance (a backward `goto`): the zeroing of the literal writes
+`x` (bytes 4 to 7), unsequenced with the read of `p->x` in the other
+operand, so the expression is undefined (6.5p2). The zeroing's writes are
+per byte (`byteWrites`), so they meet a scalar of any size. -/
+theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (m : Mem) (st : InitStep) :
+    Step LS E log (.expr (.op plusNode intTy [.op (litN #[st]) ptTy [.val .void (byteWrites 0 0 16)],
+        .val (.int 0) [⟨false, 0, 4, 4, false⟩]]) c k (actOf ptTy) stk m) none .wrong :=
+  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+    ⟨⟨true, 0, 4, 1, true⟩, by simp [RExpr.touched, touchedList, byteWrites], _, List.mem_singleton_self _,
+      ⟨rfl, .inr (.inl ⟨rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
+
+/-- A structure with a volatile member, `struct { volatile int v; }`, and
+a packed structure, `struct __attribute__((packed)) { char c; int x; }`
+(`x` at offset 1). -/
+def vmComp : Composite :=
+  { tag := some "vm", isUnion := false,
+    members := #[{ name := some "v", type := volIntTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def pkComp : Composite :=
+  { tag := some "pk", isUnion := false,
+    members := #[{ name := some "c", type := SemTestsStructs.charTy, offset := 0, align := 1 },
+      { name := some "x", type := intTy, offset := 1, align := 1 }],
+    size := 5, align := 1, complete := true, hasFlexibleArray := false, packed := true }
+
+def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp] }] }
+def vmTy : QualType := .mk (.composite 0) {} none
+def pkTy : QualType := .mk (.composite 1) {} none
+
+def XV (ty : QualType) : Ctx :=
+  { L := LV, act := { actOf ty with body := { params := #[], locals := #[{ lvOf ty with align := 1 }], body := .null } } }
+
+/-- A literal with a volatile member (at any depth: `hasVolatile` alone
+does not look into members) has no start: outside the domain, stuck. -/
+theorem lit_volatile_member_stuck (steps : Array InitStep) (m : Mem) :
+    ¬ RedInSlice T (litSrc vmTy steps) ∧ ¬ ∃ r' m', Red (XV vmTy) (litSrc vmTy steps) m r' m' := by
+  refine ⟨by simp [RedInSlice, litSrc], ?_⟩
+  rintro ⟨r', m', h⟩
+  have e : (XV vmTy).act.localVar litName = some { lvOf vmTy with align := 1 } := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ hl hc _ => rw [e] at hl; cases hl; cases hc
+  | litStartAgg _ hl _ hv =>
+    rw [e] at hl; cases hl
+    exact hv (.member (i := 0) rfl (.qual rfl))
+
+/-- The packed literal's block, one byte aligned. -/
+def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
+
+/-- The store to `x`, at offset 1 of a packed literal, is never picked:
+the `int` access there is misaligned in a placement of the block (at 8),
+so `Red.litStore` could not make it. Packed layouts are outside the
+domain, so the literal is stuck, not undefined. -/
+theorem lit_packed_stuck (e : Ast.Expr) :
+    ¬ RedInSlice T (.op (litN #[.store #[.member 1 1] e]) pkTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV pkTy) (.op (litN #[.store #[.member 1 1] e]) pkTy [.val .void []]) pkMem r' m' := by
+  refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
+  rintro ⟨r', m', h⟩
+  have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
+  cases h with
+  | @litPick x steps ty fp m lv i path e' off sty hl hs hal hsub hv =>
+    rw [el] at hl; cases hl
+    rcases i with _ | i
+    · simp at hs
+      obtain ⟨h1, h2⟩ := hs
+      subst h1 h2
+      have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) pkTy [.member 1 1] =
+          some (1, intTy) := rfl
+      simp only [lvOf] at hsub
+      rw [es] at hsub; cases hsub
+      have ha := hal 0 (.int 4 true) 4 rfl rfl (fun _ => 8)
+        (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      simp [Mem.locOf] at ha
+    · simp at hs
+  | @litZero x steps ty fp m b lv i path off sty n blk _ _ hs => rcases i with _ | i <;> simp at hs
+
+/-- C17 6.5.2.5p16, `{ int *p; B: p = &(int){i}; ... goto B; }` with the
+literal `x` in block 0 of the activation `actF`: the backward `goto` keeps
+block 0 (`SemTestsJump.goto_back_keeps`), so evaluating the literal again
+stores its new value (here `2`, over the earlier `1`) into the same
+object and designates the same block. -/
+theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame) (m : Mem) (e : Ast.Expr) :
+    Step SemTestsR1.LU E log (.stmt (.goto "B") kOuter actF stk m) none
+      (.stmt (.label "B" sx) (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk m) ∧
+    (∃ m', Red ⟨SemTestsR1.LU, actF⟩ (.seqd (.compoundLit "x" ⟨[.store #[] e]⟩) intTy [] (.val (.int 2) [])) init1
+        (.val .void [⟨true, 0, 0, 4, true⟩]) m' ∧
+      (m'.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 2).map .int)) ∧
+    ∀ fp m, Red ⟨SemTestsR1.LU, actF⟩ (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void fp]) m (.loc (.blk 0 0) fp) m := by
+  have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
+    simp [init1, Mem.update, Mem.commit]
+  refine ⟨SemTestsJump.goto_back_keeps log E stk m,
+    ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
+      (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl), ?_⟩,
+    fun _ _ => .litDone rfl⟩
+  simp [Mem.update, Mem.commit]
+  decide
 
 /-- The memory after initialising the `const int` literal with `7`. -/
 def constInit : Mem :=
@@ -282,7 +408,7 @@ theorem lit_volatile_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
-  | @litPick x steps ty fp m lv i path e off sty hl hs hsub hv =>
+  | @litPick x steps ty fp m lv i path e off sty hl hs _ hsub hv =>
     have e : (XL volIntTy).act.localVar litName = some (lvOf volIntTy) := rfl
     rw [e] at hl; cases hl
     rcases i with _ | i

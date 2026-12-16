@@ -1338,7 +1338,11 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   the redex is in the slice and has no step (`lit_void_store_ub`). A zero
   step zeroes its subobject (6.7.9p10, p21; `lit_zero_step`). A literal
   of structure or union type, or an array of them, is first zeroed whole
-  (`Red.litStartAgg`), as `Step.initAgg` does for a declared object. The
+  (`Red.litStartAgg`), as `Step.initAgg` does for a declared object.
+  A zeroing's writes are recorded byte by byte (`byteWrites`), so that
+  they meet an access to any scalar they cover: `(struct pt){.y = 1} +
+  p->x`, with `p` pointing to the literal's earlier instance, is
+  undefined (`lit_zero_conflicts_alias`). The
   padding and the other members' bytes take unspecified values
   (6.2.6.1p6, p7), and zero is the model's choice (`lit_agg_zeroes`).
 * **Sequencing with the enclosing expression.** A literal's initialisers
@@ -1367,16 +1371,18 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   to a VLA, the frontend makes the literal `(T **){&*q}`
   (`frontend_lit_vla_incr`), which these rules run (`lit_ptr_runs`).
 * **Refused (stuck, outside the domain):**
-  * A literal with a volatile subobject (`hasVolatile`). Its stores are
-    never picked (`lit_volatile_stuck`): its writes would be volatile
-    accesses with events (*Volatile accesses*), which these rules do not
-    make. The refusal is to be lifted once blocks carry a per-byte
-    volatile mask.
+  * A literal with a volatile part at any depth (`VolPart`, which also
+    looks into members): it has no start (`lit_volatile_member_stuck`),
+    and a volatile subobject's store is never picked
+    (`lit_volatile_stuck`). Its writes would be volatile accesses with
+    events (*Volatile accesses*), which these rules do not make. The
+    refusal is to be lifted once blocks carry a per-byte volatile mask.
+  * A store to a subobject not aligned for its access in every
+    placement (a member of a packed structure off its alignment): it is
+    never picked (`lit_packed_stuck`), since `Mem.Initialise` could not
+    make it, and packed layouts are outside the domain.
   * A `.string` step (a character array initialised by a string
     literal), which has no rule, as for `init`.
-  * A structure with volatile members is zeroed whole like any other,
-    because `hasVolatile` does not look into members (the slice has no
-    volatile member; *Volatile accesses*).
 * **Re-evaluation of an aggregate literal.** The whole-object zeroing
   comes before every store, so an initialiser that reads the literal's
   previous value (a backward `goto` that reaches the literal again)
@@ -1419,9 +1425,11 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   `Step.stmtExprVoid`). Only a discarding use accepts that value, like
   the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
   frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
-  `stmt_expr_void_comma` runs that comma for any statements, while the
-  VLA statements and nodes themselves (`vlaBound`, `vlaSizeof`) have
-  their rules in the VLA semantics, not here.
+  `stmt_expr_void_comma` runs that comma for any statements. The VLA
+  statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
+  this branch (their semantics is the VLA pull request's, #157), so the
+  `sizeof(int[n])` example itself stays outside the modelled domain
+  here.
 * **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
   `goto` to a label outside leave the statement expression. Its objects
   end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,

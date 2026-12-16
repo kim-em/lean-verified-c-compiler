@@ -247,6 +247,14 @@ def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
   | .array (.mk t _ _) _ => ((elemSize T cs t).getD 1, (elemAlign T cs t).getD 1)
   | _ => (0, 1)
 
+/-- The writes of `n` bytes of block `b` from `off`, one byte each,
+settled: a compound literal's zeroing (`Red.litStartAgg`,
+`Red.litZero`), which writes every scalar subobject it covers, so that
+an access to any of them conflicts with it (`Touch.Same` matches a byte
+with the scalar holding it). -/
+def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range n).map fun j => ⟨true, b, off + j, 1, true⟩
+
 /-! ### Redexes -/
 
 /-- One step of a redex. Silent; it may change memory. -/
@@ -554,25 +562,30 @@ format has no rule). -/
   /-- Start evaluating a compound literal of a type that is not a
   structure or union (or an array of them): its steps are all pending. -/
   | litStart {x steps ty cat loc m b lv} : X.act.locals x = some b → X.act.localVar x = some lv →
-      holdsComp lv.type.ty = false →
+      holdsComp lv.type.ty = false → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []]) m
   /-- Start evaluating a compound literal of a structure or union type (or
   an array of them): first every byte of the object is set to zero, as
   `Step.initAgg` does for a declared object (the padding and the bytes of
   other members of a union take unspecified values, 6.2.6.1p6, p7, and
-  zero is this semantics' choice), a write of the whole object. -/
+  zero is this semantics' choice), a write of every byte of the object.
+  A literal with a volatile part at any depth (`VolPart`) has no start. -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
-      holdsComp lv.type.ty = true → hasVolatile lv.type = false →
+      holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
       n ≤ blk.size →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m
-        (.op (.compoundLit x steps) ty [.val .void [⟨true, b, 0, n, true⟩]])
+        (.op (.compoundLit x steps) ty [.val .void (byteWrites b 0 n)])
         (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0))))
   /-- Choose any pending store and evaluate its value (6.7.9p23: the
   initialisers are indeterminately sequenced, so in any order, one at a
-  time). Its subobject has no volatile part. -/
+  time). Its subobject has no volatile part, and is aligned for its
+  access: a member of a packed structure placed off its alignment cannot
+  be stored by `Red.litStore`, and is outside the domain (stuck), not
+  undefined. -/
   | litPick {x steps ty fp m lv i path e off sty} : X.act.localVar x = some lv →
       steps.toList[i]? = some (.store path e) →
+      (∀ b c al, X.act.locals x = some b → accessOf X.L.target sty = some (c, al) → m.Aligned (.blk b off) al) →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
         (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.src e)]) m
@@ -598,7 +611,7 @@ format has no rule). -/
       objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.val .void (fp ++ [⟨true, b, off, n, true⟩])])
+        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.val .void (fp ++ byteWrites b off n)])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/
