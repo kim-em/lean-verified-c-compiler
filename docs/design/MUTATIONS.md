@@ -2052,7 +2052,7 @@ already compiles.
 |---|---|---|---|---|
 | `m4s-compsize-complete` | C/Value | compSize: an incomplete structure has a size | C/SemTestsStructs `incomplete_no_size` | not measured |
 | `m4s-objsize-array` | C/Value | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
-| `m4s-elemsize-comp` | C/Value | elemSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-elemsize-comp` | C/Value | objSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-memberof-index` | C/Value | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-subobject-member-offset` | C/Step | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
 | `m4s-subobject-elem-rest` | C/Step | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
@@ -3066,3 +3066,19 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 | `cc-ovf-bycall` | C/Expr | Red.overflow: the return settles the operands as a sequence point, not as a call's | C/SemTestsOverflow `ovf_add_step` | not measured |
 | `cc-mc-bycall` | C/Expr | Red.memcpy: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
 | `cc-mczero-bycall` | C/Expr | Red.memcpyZero: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+
+## Arrays of arrays in the C semantics (semantics first)
+
+`objSize`, `objAlign` (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
+`subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
+(`C/Program.lean`) through arrays of arrays at any depth, checked by
+`C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `md-objsize-depth` | C/Value | objSize: an array of arrays has no size | C/SemTestsMultidim `block_enters` | |
+| `md-objalign-depth` | C/Value | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
+| `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
+| `md-subobject-elem` | C/Step | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
+| `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
+| `md-holdscomp-depth` | C/Step | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |

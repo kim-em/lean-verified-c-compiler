@@ -1250,9 +1250,9 @@ def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
 
 /-- The alignment a member of type `t` needs: its element type's,
-through arrays of arrays at any depth (`C.objAlign` sees through one
-level, and has none for `int a[1][1]`, which would leave such a member's
-alignment unchecked). -/
+through arrays of arrays at any depth, of any length (`C.objAlign` sees
+through arrays of fixed length only, and has none for a flexible array
+member, which would leave its alignment unchecked). -/
 def memberAlign (cs : Array Composite) : CType → Option Nat
   | .array (.mk t _ _) _ => memberAlign cs t
   | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t

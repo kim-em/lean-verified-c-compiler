@@ -1,0 +1,457 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsR3
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Semantics tests of arrays of arrays
+
+Arrays whose elements are arrays, to any depth (C11 6.7.6.2p3,
+6.5.2.1p3; docs/C-SEMANTICS.md, *Arrays of arrays*): their sizes and
+alignments (`objSize`, `objAlign`), the extent of a row's decay
+(`arrayExtent`), the paths of initialisers into them (`subobject`),
+`const` at any depth (`constObj`) and the zeroing of arrays of arrays of
+structures (`holdsComp`); entering the block of a local `int a[2][3]`
+(`block_enters`); indexing, row decay, pointer arithmetic and
+subtraction on row pointers, with each undefined case; the model's
+choice of the whole object as the bound of `a[0] + j`
+(`row_overrun_whole_object`); and, at the frontend boundary, the nodes
+the frontend gives for indexing and `sizeof` (`frontend_index`), the
+paths of nested initialisers with designators (`frontend_init_paths`) and
+the sizes and bytes of static arrays of arrays (`frontend_static`). The
+driver's link check of such globals is in `tests/lean/DriverTests.lean`
+(`link_check_multidim`). The intake still refuses arrays of arrays
+(`Slice.QualType.object?`).
+-/
+
+namespace VerifiedCC.C.SemTestsMultidim
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
+
+-- The trace before a step: the tests hold after any.
+variable (log : List Event)
+
+/-! ### Types: `int a[2][3]` and its rows -/
+
+/-- `int [3]`, a row. -/
+def row3 : QualType := .mk (.array intTy (.fixed 3)) {} none
+/-- `int [2][3]`: an array of two rows (C11 6.7.6.2p3, 6.5.2.1p4). -/
+def mat : QualType := .mk (.array row3 (.fixed 2)) {} none
+/-- `int [2][2][2]`. -/
+def cube : QualType :=
+  .mk (.array (.mk (.array (.mk (.array intTy (.fixed 2)) {} none) (.fixed 2)) {} none) (.fixed 2)) {} none
+def longTy : QualType := .mk (.int .long) {} none
+/-- `long [2][3]`. -/
+def lmat : QualType := .mk (.array (.mk (.array longTy (.fixed 3)) {} none) (.fixed 2)) {} none
+/-- `int (*)[3]`, the type `a` decays to. -/
+def rowPtrTy : QualType := .mk (.pointer row3) {} none
+/-- `const int [2][3]`: the frontend keeps the qualifier on `int`. -/
+def cmat : QualType :=
+  .mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.fixed 3)) {} none) (.fixed 2)) {} none
+/-- `int [][3]`, an incomplete array of rows. -/
+def incMat : QualType := .mk (.array row3 .incomplete) {} none
+/-- `int [2][]`: not an object type (C11 6.7.6.2p1: the element type must be complete). -/
+def badMat : QualType := .mk (.array (.mk (.array intTy .incomplete) {} none) (.fixed 2)) {} none
+
+/-- `struct S { char c; int x; }`, entry 0 of the table `cs`. -/
+def charTy : QualType := .mk (.int .char) {} none
+def sComp : Composite :=
+  { (default : Composite) with
+    members := #[{ name := some "c", type := charTy, offset := 0, align := 1 },
+      { name := some "x", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true }
+def cs : Array Composite := #[sComp]
+/-- `struct S [2][2]`. -/
+def smat : QualType :=
+  .mk (.array (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none) (.fixed 2)) {} none
+
+/-- **Sizes and alignments through every dimension** (C11 6.2.5p20,
+6.5.3.4p7; System V AMD64 ABI §3.1.2: an array has its element's
+alignment): `int [2][3]` is 24 bytes aligned to 4, `int [2][2][2]` 32,
+`long [2][3]` 48 aligned to 8, `struct S [2][2]` 32 aligned to 4. An
+array of rows of unknown length (`int [2][]`) and an incomplete array of
+rows have no size. -/
+theorem layout :
+    objSize T #[] mat.ty = some 24 ∧ objAlign T #[] mat.ty = some 4 ∧ objSize T #[] row3.ty = some 12 ∧
+      objSize T #[] cube.ty = some 32 ∧ objAlign T #[] cube.ty = some 4 ∧
+      objSize T #[] lmat.ty = some 48 ∧ objAlign T #[] lmat.ty = some 8 ∧
+      objSize T cs smat.ty = some 32 ∧ objAlign T cs smat.ty = some 4 ∧
+      objSize T #[] incMat.ty = none ∧ objSize T #[] badMat.ty = none ∧ objAlign T #[] badMat.ty = none := by
+  decide
+
+/-- **The extent an array designator's decay checks** (`arrayExtent`):
+the whole of `int [2][3]`, one row of `int [3]` (`a[i]`), and one row for
+an array of rows of unknown length (`*p` for `int (*p)[][3]`). -/
+theorem extent :
+    arrayExtent T #[] mat.ty = (24, 4) ∧ arrayExtent T #[] row3.ty = (12, 4) ∧
+      arrayExtent T #[] incMat.ty = (12, 4) ∧ arrayExtent T cs smat.ty = (32, 4) := by
+  decide
+
+/-- **Subobjects through arrays of arrays** (C11 6.5.2.1p3: `a[i][j]` is
+element `j` of row `i`, `3 * i + j` elements in): the path `[1][2]` of
+`int a[2][3]` is the `int` at 20, `[1]` the row at 12; `[0][3]` and `[2]`
+name nothing. The path `[1][1][0]` of `int [2][2][2]` is at 24, and
+`[1][0].x` of `struct S [2][2]` at 20. -/
+theorem paths :
+    subobject T #[] mat [.element 1, .element 2] = some (20, intTy) ∧
+      subobject T #[] mat [.element 1] = some (12, row3) ∧
+      subobject T #[] mat [.element 0, .element 3] = none ∧ subobject T #[] mat [.element 2] = none ∧
+      subobject T #[] mat [.element 1, .element 2, .element 0] = none ∧
+      subobject T #[] cube [.element 1, .element 1, .element 0] = some (24, intTy) ∧
+      subobject T cs smat [.element 1, .element 0, .member 0 1] = some (20, intTy) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **`const` at any depth** (C11 6.7.3p9: an array's qualifiers are its
+elements'): an object of `const int [2][3]` is read-only, local or
+static (`localKind`, `objKind`); one of `int [2][3]` is not. -/
+theorem const_any_depth :
+    constObj cmat = true ∧ localKind cmat = .object false ∧ objKind cmat = .object false ∧
+      constObj mat = false ∧ localKind mat = .object true := by
+  decide
+
+/-- An array of arrays of structures is zeroed whole before its
+initialiser runs (`holdsComp`, `Step.initAgg`), as a one-dimensional one
+is; an array of arrays of `int` is not. -/
+theorem holdsComp_any_depth : holdsComp smat.ty = true ∧ holdsComp mat.ty = false := by decide
+
+/-! ### Entering the block of `int a[2][3]` -/
+
+def lvA : LocalVar := { name := "a", type := mat, align := 4, loc := default }
+def bodyM : FunctionBody := { params := #[], locals := #[lvA], body := .null }
+def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
+
+/-- The 24-byte block of `a`, at least 16-aligned (System V AMD64 ABI
+§3.1.2: a local array of at least 16 bytes). -/
+theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
+
+/-- The memory after `a`'s allocation. -/
+def mA : Mem := (Mem.empty.alloc 24 16 (localKind mat)).1
+
+theorem mA_consistent : mA.Consistent (fun _ => 16) := by
+  refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩
+  · by_cases hb : b = 0
+    · subst hb
+      simp only [mA, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at h
+      subst h; exact ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩
+    · simp [mA, Mem.alloc, Mem.update, Mem.empty, hb] at h
+  · by_cases hb : b = 0
+    · by_cases hb' : b' = 0
+      · exact absurd (hb.trans hb'.symm) hne
+      · simp [mA, Mem.alloc, Mem.update, Mem.empty, hb'] at h'
+    · simp [mA, Mem.alloc, Mem.update, Mem.empty, hb] at h
+
+/-- **The block of a local `int a[2][3]` is entered** (C11 6.2.4p6): it
+allocates `a`'s 24 bytes, 16-aligned. Before arrays of arrays had a size,
+no rule applied here (neither `Step.block` nor `Step.blockUB`, which
+needs a size): the execution was stuck. -/
+theorem block_enters (E : EnvSpec) (k : Cont) :
+    Step L2 E log (.stmt (.block #["a"] #[]) k actM [] Mem.empty) none
+      (.stmt .null (.seq [] (.endBlock [0] k)) (actM.bind "a" 0) [] mA) :=
+  .block (.cons (lv := lvA) rfl rfl ⟨_, mA_consistent⟩ .nil)
+
+/-! ### Indexing: `a[i][j]`, rows, row pointers
+
+The frontend gives `a[i][j]` as `*(*(a + i) + j)` (C11 6.5.2.1p2): `a`
+decays to an `int (*)[3]` (6.3.2.1p3), `+ i` scales by the row's 12
+bytes, `*` designates the row, an `int [3]`, which decays to an `int *`
+(6.5.2.1p3), and `+ j` scales by 4 (`frontend_index`). The steps below
+run on `a`, a live 24-byte block 0, 16-aligned. -/
+
+def matObj : Mem := mem1 (blk0 24 16 (.object true) .unit none false)
+
+theorem noConflict_nil2 : NoConflict [[], []] := by
+  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+def aVarM : Ast.Expr := .mk (.var (.local "a")) mat .lvalue default
+def decayM : Ast.Expr := .mk (.conv .arrayDecay aVarM false false) rowPtrTy .rvalue default
+/-- `a + i`, scaled by the row's size. -/
+def rowAdd : ExprNode := .ptrAdd decayM (ex (.intConst 0)) 12 false
+/-- `*(a + i)`, a row. -/
+def rowLv : Ast.Expr := .mk (.deref (.mk rowAdd rowPtrTy .rvalue default) true) row3 .lvalue default
+/-- The row's decay, to `int *`. -/
+def rowDecay : ExprNode := .conv .arrayDecay rowLv false false
+/-- `a[i] + j`, scaled by an `int`'s size. -/
+def elemAdd : ExprNode := .ptrAdd (.mk rowDecay ptrTy .rvalue default) (ex (.intConst 0)) 4 false
+
+def rowR (n : Int) (p : Ptr := .blk 0 0) : RExpr := .op rowAdd rowPtrTy [.val (.ptr p) [], .val (.int n) []]
+def decayR (p : Ptr) : RExpr := .op rowDecay ptrTy [.loc p []]
+def elemR (p : Ptr) (n : Int) : RExpr := .op elemAdd ptrTy [.val (.ptr p) [], .val (.int n) []]
+
+theorem aligned_mat (off : Nat) (h : 4 ∣ off) : Mem.Aligned matObj (.blk 0 off) 4 :=
+  aligned_of _ 0 _ off 4 rfl (by decide) h
+
+/-- **`a + 1` is the second row**, 12 bytes in, and `a + 2` one past the
+last (C11 6.5.6p8). -/
+theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj ∧
+    Red ctxA (rowR 2) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
+  ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
+
+/-- **`a + 3` is undefined**: 36 bytes in, beyond one past the end. -/
+theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
+  intro h
+  cases h with
+  | ptrAdd _ hp => cases hp with
+    | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- **`a[1]` decays to `&a[1][0]`**: the row `*(a + 1)` is in bounds for
+its 12 bytes and aligned for `int`, so it designates an array, and its
+pointer has its address. -/
+theorem row_decay : Red ctxA (decayR (.blk 0 12)) matObj (.val (.ptr (.blk 0 12)) []) matObj :=
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_mat 12 (by decide)))
+
+/-- **`a[2]`, one past the last row, does not decay**: no row is there
+(C11 6.5.6p8: the result of `a + 2` is not the operand of an evaluated
+`*`; 6.5.3.2p4), so `a[2][0]` is undefined even as `&a[2][0]`. A
+designator 16 bytes in has no whole row either. -/
+theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
+    ¬ Red ctxA (decayR (.blk 0 24)) matObj r' m' ∧ ¬ Red ctxA (decayR (.blk 0 16)) matObj r' m' := by
+  constructor <;> intro h <;> cases h with
+  | arrayDecay hext hr =>
+    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) rowLv.ty.ty = (12, 4) := rfl
+    rw [this] at hext; cases hext
+    cases hr with
+    | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- **`a[1][2]`** is the `int` 20 bytes in: the row's pointer plus 2
+`int`s. -/
+theorem elem_add : Red ctxA (elemR (.blk 0 12) 2) matObj (.val (.ptr (.blk 0 20)) []) matObj :=
+  .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+
+/-- **Model choice: the bound of `a[0] + j` is the whole of `a`**
+(docs/C-SEMANTICS.md, *Arrays of arrays*). `a[0][3]` is undefined in C17
+(6.5.6p8 bounds `a[0] + 3` by the row; J.2: "an array subscript is out of
+range, even if an object is apparently accessible with the given
+subscript (as in the lvalue expression `a[1][7]` given the declaration
+`int a[4][5]`)"), but the pointer carries the block's provenance only, so
+here `a[0] + 3` is `&a[1][0]`, and `a[1] + 3` one past the end of `a`;
+`a[1] + 4` is undefined. More defined than C: it restricts only the
+compiler. -/
+theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
+    Red ctxA (elemR (.blk 0 0) 3) matObj (.val (.ptr (.blk 0 12)) []) matObj ∧
+      Red ctxA (elemR (.blk 0 12) 3) matObj (.val (.ptr (.blk 0 24)) []) matObj ∧
+      ¬ Red ctxA (elemR (.blk 0 12) 4) matObj r' m' := by
+  refine ⟨.ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
+    .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
+  cases h with
+  | ptrAdd _ hp => cases hp with
+    | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- `r - a` for `int (*r)[3] = a + 1`: in rows of 12 bytes, of type `long`. -/
+def diffNode : ExprNode := .ptrDiff (.mk (.var (.local "r")) rowPtrTy .rvalue default) decayM 12
+def diffR (p q : Ptr) : RExpr := .op diffNode longTy [.val (.ptr p) [], .val (.ptr q) []]
+
+theorem matObj_live : matObj.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
+
+/-- **Row pointers subtract in rows** (C11 6.5.6p9): `(a + 1) - a` is 1;
+two pointers 4 bytes apart are no whole number of rows apart, which is
+undefined. -/
+theorem row_diff (r' : RExpr) (m' : Mem) :
+    Red ctxA (diffR (.blk 0 12) (.blk 0 0)) matObj (.val (.int 1) []) matObj ∧
+      ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
+  refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
+  cases h with
+  | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
+
+/-! ### Initialisation -/
+
+/-- An activation in which `a` is block 0. -/
+def actA0 : Act := actM.bind "a" 0
+
+/-- **A store at `[1][2]` of `int a[2][3]`** evaluates its initialiser
+into the `int` 20 bytes in (`Step.initStore`, `subobject`). -/
+theorem init_store_path (E : EnvSpec) (e : Ast.Expr) (k : Cont) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest 0 mat [.store #[.element 1, .element 2] e] k) actA0 [] m) none
+      (.expr (.src e) (.init 0 20 intTy) (.initRest 0 mat [] k) actA0 [] m) :=
+  .initStore (i := 0) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
+
+/-- **A zero step of the row `[1]`** zeroes its 12 bytes, 12 to 23
+(`Step.initZero`, C11 6.7.9p10, p21). -/
+theorem init_zero_row (E : EnvSpec) (k : Cont) :
+    Step L2 E log (.stmt .null (.initRest 0 mat [.zero #[.element 1]] k) actA0 [] matObj) none
+      (.stmt .null (.initRest 0 mat [] k) actA0 []
+        (matObj.update 0 (Mem.setBytes (blk0 24 16 (.object true) .unit none false) 12 (List.replicate 12 (.int 0))))) :=
+  .initZero (i := 0) rfl rfl rfl rfl rfl rfl (by decide)
+
+
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+mutual
+def tyStr : CType → String
+  | .int .int => "int"
+  | .int .long => "long"
+  | .int .char => "char"
+  | .int .ulong => "ulong"
+  | .composite c => s!"struct{c}"
+  | .array e (.fixed n) => s!"[{n}]{qtStr e}"
+  | .array e _ => s!"[]{qtStr e}"
+  | .pointer p => s!"ptr({qtStr p})"
+  | _ => "?"
+def qtStr : QualType → String
+  | .mk t q _ => (if q.const then "const " else "") ++ tyStr t
+end
+
+partial def shape (e : Ast.Expr) : String :=
+  match e.node with
+  | .var (.local x) | .var (.global x) => x
+  | .intConst v => s!"{v}"
+  | .sizeofType _ v => s!"sizeof={v}"
+  | .conv .lvalue x _ _ => s!"lv({shape x})"
+  | .conv .arrayDecay x _ _ => s!"decay({shape x}):{tyStr e.ty.ty}"
+  | .conv k x _ _ => s!"{(reprStr k).splitOn "." |>.getLast!}({shape x}):{tyStr e.ty.ty}"
+  | .deref x _ => s!"*({shape x}):{tyStr e.ty.ty}"
+  | .addrOf x => s!"&({shape x})"
+  | .ptrAdd a i sz sub => s!"{if sub then "sub" else "add"}{sz}({shape a}, {shape i})"
+  | .ptrDiff a b sz => s!"diff{sz}({shape a}, {shape b})"
+  | .arith _ _ a b _ => s!"arith({shape a}, {shape b})"
+  | _ => "?"
+
+def pathStr (p : Array SubobjectStep) : String :=
+  String.join (p.toList.map fun | .element i => s!"[{i}]" | .member _ i => s!".m{i}")
+
+def stepStr : InitStep → String
+  | .store p v => s!"{pathStr p}={shape v}"
+  | .zero p => s!"{pathStr p}=0"
+  | .string p _ _ => s!"{pathStr p}=str"
+
+partial def inits : Stmt → List (String × List InitStep)
+  | .init x st => [(x, st.toList)]
+  | .block _ ss => ss.toList.flatMap inits
+  | _ => []
+
+partial def exprs : Stmt → List Ast.Expr
+  | .ret (some e) => [e]
+  | .expr e => [e]
+  | .block _ ss => ss.toList.flatMap exprs
+  | .init _ st => st.toList.filterMap fun | .store _ v => some v | _ => none
+  | _ => []
+
+/-! ### At the frontend boundary
+
+These tests run the pinned frontend on C source; the checks run in the
+interpreter when the file is elaborated (`run_tac`), so a failure is an
+error inside the test. -/
+
+/-- The body of the function `f` of a C source. -/
+def fBody (src : String) : Except String FunctionBody :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "f") with
+    | some d => match d.body with
+      | some b => .ok b
+      | none => .error "no body"
+    | none => .error "no f"
+
+/-- `a[1][2]`, `(*r)[0]`, `sizeof a`, `sizeof a[0]` and `r - a` for
+`int a[2][3]; int (*r)[3] = a + 1;`. -/
+def src1 : String :=
+  "int f(void) { int a[2][3]; int (*r)[3] = a + 1; int x = a[1][2]; int y = (*r)[0]; " ++
+  "long s = sizeof a; long t = sizeof a[0]; long d = r - a; return 0; }"
+
+def expectEq {α} [BEq α] [ToString α] (got want : α) : TacticM Unit :=
+  unless got == want do throwError m!"got {got}, want {want}"
+
+/-- **Indexing, decay, row pointers and `sizeof` as the frontend gives
+them**: `a` decays to `int (*)[3]` and `a + 1` scales by 12; `a[1][2]`
+is `*(*(a + 1) + 2)`, the row `*(a + 1)` an `int [3]` that decays to
+`int *` and `+ 2` scaled by 4 (C11 6.5.2.1p2, p3); `(*r)[0]` decays the
+row `*r`; `sizeof a` is 24 and `sizeof a[0]` 12, folded (6.5.3.4p2);
+`r - a` counts rows of 12 bytes (6.5.6p9). Each node is one the steps
+above take (`row_add`, `row_decay`, `elem_add`, `row_diff`). -/
+theorem frontend_index : True := by
+  run_tac do
+    let want := ["add12(decay(a):ptr([3]int), 1)",
+      "lv(*(add4(decay(*(add12(decay(a):ptr([3]int), 1)):[3]int):ptr(int), 2)):int)",
+      "lv(*(add4(decay(*(lv(r)):[3]int):ptr(int), 0)):int)", "assign(sizeof=24):long",
+      "assign(sizeof=12):long", "diff12(lv(r), decay(a):ptr([3]int))", "0"]
+    match fBody src1 with
+    | .ok b => expectEq ((exprs b.body).map shape) want
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-- Nested initialisers with designators (C11 6.7.9p17–p20, p6): `[1][2]`
+and `[0]` with a brace list of a row, `{{{1}}}` and `[1][1]` with a brace
+list in `int [2][2][2]`, `[1][0].x` and `[0][1]` in `struct S [2][2]`. -/
+def src2 : String :=
+  "int f(void) { int a[2][3] = {[1][2] = 5, [0] = {1, 2}}; int b[2][2][2] = {{{1}}, [1][1] = {7, 8}}; " ++
+  "struct S { char c; int x; } s[2][2] = {[1][0].x = 3, [0][1] = {4}}; return 0; }"
+
+/-- The steps of the local `x`'s initialiser in a source, each with the
+offset and type of the subobject its path names (`subobject`, with the
+unit's table). -/
+def initOffsets (src x : String) : Except String (List String) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "f") with
+    | some { body := some b, .. } =>
+      match b.locals.toList.find? (fun (l : LocalVar) => l.name == x), (inits b.body).find? (·.1 == x) with
+      | some lv, some (_, steps) => .ok (steps.map fun st =>
+          let path := match st with | .store p _ | .zero p | .string p _ _ => p
+          s!"{stepStr st}@" ++ match subobject T p.composites lv.type path.toList with
+            | some (o, t) => s!"{o}:{qtStr t}"
+            | none => "none")
+      | _, _ => .error s!"no {x}"
+    | _ => .error "no f"
+
+/-- **The frontend's paths through arrays of arrays all name subobjects**,
+at the offsets C gives them: the designators are resolved into one step
+per scalar or per zeroed aggregate (C11 6.7.9p19, p21), and `subobject`
+places each, through every dimension and into the structure's members
+(the frontend's table: `struct S` is entry 1, `x` at 4). Every step
+therefore has a rule (`Step.initStore`, `Step.initZero`). -/
+theorem frontend_init_paths : True := by
+  run_tac do
+    let check (x : String) (want : List String) : TacticM Unit :=
+      match initOffsets src2 x with
+      | .ok got => expectEq got want
+      | .error e => throwError m!"{e}"
+    check "a" ["[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=0@8:int", "[1][0]=0@12:int", "[1][1]=0@16:int",
+      "[1][2]=5@20:int"]
+    check "b" ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1][0]=0@16:[2]int",
+      "[1][1][0]=7@24:int", "[1][1][1]=8@28:int"]
+    check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
+      "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
+  trivial
+
+/-- Static objects of arrays of arrays: `g` with designators, a `const`
+one, and an `extern` declaration. -/
+def src3 : String :=
+  "int g[2][3] = {[1][2] = 5, [0] = {1, 2}}; const int c[2][2] = {{1, 2}, {3}}; extern int e[2][3]; " ++
+  "int f(void) { return e[1][1]; }"
+
+/-- **Static arrays of arrays have their size, bytes and writability**:
+`g` is 24 bytes (`objSize`, what `Linked.WF.defTypes` asks of a
+definition, and the size `InitBlock.objUnit` gives its block), and its
+flattened initialiser gives exactly 24 bytes (`initBytes`,
+`Linked.WF.initOK`): `1, 2`, twelve zeros, `5`; `c` is read-only
+(`objKind`: `const` on its elements, C11 6.7.3p9); `e` has the size of
+its type, which the environment's block must have
+(`InitBlock.objEnv`). -/
+theorem frontend_static : True := by
+  run_tac do
+    match parse src3 with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      let L : Linked := { target := T, units := [p] }
+      let sizes := p.globals.toList.map fun (g : GlobalVar) => (objSize T p.composites g.type.ty).getD 0
+      expectEq sizes [24, 16, 24]
+      let lens := p.globals.toList.map fun (g : GlobalVar) =>
+        ((initBytes L 0 g ((objSize T p.composites g.type.ty).getD 0)).map List.length).getD 0
+      expectEq lens [24, 16, 24]
+      let gBytes := p.globals.toList.head?.bind fun (g : GlobalVar) => initBytes L 0 g 24
+      expectEq (gBytes.map fun bs => bs.map fun | .int v => v.toNat | _ => 999)
+        (some ([1, 0, 0, 0, 2, 0, 0, 0] ++ List.replicate 12 0 ++ [5, 0, 0, 0]))
+      expectEq (p.globals.toList.map fun (g : GlobalVar) => constObj g.type) [false, true, false]
+  trivial
+
+end VerifiedCC.C.SemTestsMultidim

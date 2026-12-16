@@ -104,14 +104,8 @@ theorem zeroSize_size {T : Target} {cs : Array Composite} {q : QualType} {kk es 
     obtain ⟨t, qs, w⟩ := e
     rw [he] at hn
     simp only [C.objSize, QualType.ty] at hn hes
-    rw [CStep.elemSize_of_scalar hes] at hn; cases hn; rfl
-  | one hne hes =>
-    have he : C.objSize T cs q.ty = C.elemSize T cs q.ty := by
-      unfold C.objSize
-      split
-      · rename_i t _ _ k' h; exact absurd h (hne ⟨t, _, _⟩ k')
-      · rfl
-    rw [he, CStep.elemSize_of_scalar hes] at hn; cases hn; simp
+    rw [CStep.objSize_scalar hes] at hn; cases hn; rfl
+  | one _ hes => rw [CStep.objSize_scalar hes] at hn; cases hn; simp
   | bytes hs => rw [hs] at hn; cases hn; simp
 
 theorem offR_le {base : Expr .ptr} {off n co a n'} (h : OffR base off n co a n') : n ≤ n' := by

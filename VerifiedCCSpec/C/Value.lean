@@ -80,30 +80,28 @@ def memberOf (cs : Array Composite) (c : CompositeId) (i : Nat) : Option Member 
   | some d => d.members[i]?
   | none => none
 
-/-- The size of an element of an array object: a scalar, or a complete
-structure or union. -/
-def elemSize (T : Target) (cs : Array Composite) : CType → Option Nat
+/-- The size in bytes of an object type, with the unit's composite table
+`cs`: a scalar, a complete structure or union, or an array of a fixed
+number `n` of elements of an object type, which is `n` times the
+element's size (C11 6.2.5p20: `n` contiguous elements, with no padding
+between them, 6.5.3.4p7: `sizeof a / sizeof a[0]` is the number of
+elements). The element may itself be an array (6.7.6.2p3: `int a[2][3]`
+is an array of two arrays of three `int`s), to any depth. It is `sizeOf`
+on the types without structures and unions that `sizeOf` gives a size
+(`Proof.CStep.objSize_of_sizeOf`). -/
+def objSize (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (objSize T cs t).map (n * ·)
   | .composite c => compSize cs c
   | t => scalarSize T t
 
-/-- The alignment of an element of an array object. -/
-def elemAlign (T : Target) (cs : Array Composite) : CType → Option Nat
+/-- The alignment of an object type, with the unit's composite table: an
+array's is its element type's, to any depth (C11 6.2.5p20, 6.7.6.2p3;
+System V AMD64 ABI §3.1.2: "an array uses the same alignment as its
+elements"). -/
+def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed _) => objAlign T cs t
   | .composite c => compAlign cs c
   | t => scalarAlign T t
-
-/-- The size in bytes of an object type, with the unit's composite table
-`cs`: a scalar, a complete structure or union, or a one-dimensional
-array of a fixed number of either (C11 6.2.5p20). It is `sizeOf` on the
-types without structures and unions (`Proof.CStep.objSize_of_sizeOf`). -/
-def objSize (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed n) => (elemSize T cs t).map (n * ·)
-  | t => elemSize T cs t
-
-/-- The alignment of an object type, with the unit's composite table (an
-array's is its element type's). -/
-def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed _) => elemAlign T cs t
-  | t => elemAlign T cs t
 
 /-- The memory chunk an object of this type is accessed with. -/
 def chunkOf (T : Target) : CType → Option Chunk

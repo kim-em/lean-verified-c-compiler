@@ -391,10 +391,11 @@ structure Linked.WF (L : Linked) : Prop where
 /-! ### The startup state -/
 
 /-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array (of the slice: one-dimensional), its element type is (C11
-6.7.3p9: the qualifiers of an array type are those of its elements). -/
+for an array, its element type is, to any depth (C11 6.7.3p9: the
+qualifiers of an array type are those of its elements, so those of
+`const int a[2][3]` are on `int`, and the frontend keeps them there). -/
 def constObj : QualType → Bool
-  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
+  | .mk (.array q' _) q _ => q.const || constObj q'
   | .mk _ q _ => q.const
 
 /-- The kind of the block of an object of type `t`, of any storage

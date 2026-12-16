@@ -34,6 +34,7 @@ summarised here, not re-argued.
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -59,7 +60,8 @@ semantics.
 The slice is `int` (and the other integer types, which cost nothing
 extra), pointers, structures and unions (milestone 4: *Structures and
 unions*), one-dimensional fixed-size arrays of scalars and of structures
-and unions,
+and unions (the semantics also has arrays of arrays, which the intake
+refuses for now: *Arrays of arrays*),
 functions, `if`/`while` (and `do`, `for`, `break`, `continue`,
 `switch`, `case`, `default`), blocks, initialisations, `return`,
 globals, external calls and callbacks.
@@ -400,9 +402,10 @@ modification (`const_local_init_ok`).
   (6.3.2.1p3), must reach all of `a`; the pointer value carries no record
   of having been derived from `&a[0]` rather than `(unsigned char *)&a`,
   which is the same address with the same provenance (TS 6010: the
-  storage instance); and in the slice every object is a scalar or a
-  one-dimensional array of scalars, so the block is exactly the array
-  object 6.5.6p8 speaks of for element pointers. The narrower,
+  storage instance); and for an object that is a scalar or a
+  one-dimensional array of scalars the block is exactly the array
+  object 6.5.6p8 speaks of for element pointers (for a row of an array
+  of arrays it is not: *Arrays of arrays*). The narrower,
   element-bounded reading would be more undefined than the standard
   requires; this reading only restricts the compiler (it must not assume
   that a character pointer into `a[0]` never reaches `a[1]`).
@@ -685,7 +688,8 @@ members (name, type, byte offset, bit-field data), computed under the
 System V x86-64 rules; composite types name their entry by index. The
 semantics never recomputes a layout: `compSize`, `compAlign`,
 `memberOf`, and `objSize`/`objAlign` (an object of scalar, structure or
-union type, or a one-dimensional fixed array of either) read the table of
+union type, or a fixed array of any of these, arrays included: *Arrays
+of arrays*) read the table of
 the unit the code belongs to (`Linked.comps`, the activation's unit). The
 old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 (`objSize` agrees with them there, `Proof.CStep.objSize_of_sizeOf`).
@@ -697,7 +701,7 @@ old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 | the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
 | an ambiguous `e` (TS 6010: an integer converted to a pointer that is both one past the end of one object and the start of the next) is committed to the object after it: the access is defined only if a whole structure fits there from its address (one past the end of the object before holds none), and commits by the structure's size (`Mem.commitAdd`), so also for a member at offset 0 (the member's offset is at most that size, 6.7.2.1p15, p16), and `&p->f - 1` cannot reach back into the object before it (`member_amb_ok`, `member_amb_sub_ub`). Without the member access, `p - 1` may pick the object before, when one `struct` fits in it (`Mem.PtrAdd.ambDown`, `amb_sub_ok`) | 6.5.2.3p4, 6.5.6p8 | `Red.member` |
 | the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
-| arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
+| arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `objSize`, `arrayExtent`, `Mem.PtrAdd` |
 | a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
 | union type punning: a member read reinterprets the bytes last stored through another member | 6.5.2.3p3 (footnote 97), 6.2.6.1 | byte semantics (*Bytes*) |
 | initialisers: a store into a member of a member of an element, by the path of the frontend's step | 6.7.9p17–p20 | `subobject` (elements and members, recursively) |
@@ -822,6 +826,60 @@ integer object's is (`StaticInit.staticScalar`), so the driver refuses a
 cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
+
+## Arrays of arrays (`Value.lean`, `objSize`)
+
+An array's element type may itself be an array type, to any depth (C17
+6.7.6.2p3; 6.5.2.1p4's example `int x[3][5]` is "an array of three
+element objects, each of which is an array of five `int`s"). The frontend
+gives `int a[2][3]` as an array of 2 of an array of 3 of `int`, with the
+qualifiers on `int` (6.7.3p9). The semantics reads every such type
+structurally, through each dimension; nothing about it is
+one-dimensional. The intake (`Slice.QualType.object?`) still refuses
+arrays of arrays, so the compiler and its proofs are unchanged.
+
+| Rule | Clause | Where |
+|---|---|---|
+| size: `n` elements of the element type's size, to any depth (`int a[2][3]` is 24 bytes, `sizeof a[0]` 12) | 6.2.5p20, 6.5.3.4p7 | `objSize` |
+| alignment: the element type's, to any depth | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign` |
+| a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
+| `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
+| a row designator decays only if a whole row is there: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
+| `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
+| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
+| initialisers: the frontend resolves brace elision and designators (`[1][2] = 5`, `[0] = {1, 2}`, `[1][0].x = 3`) into one step per scalar or zeroed subobject, with its path; the path of `[i][j]` is `i` rows and `j` elements in | 6.7.9p6, p17–p21 | `subobject` (recursively through elements and members), `Step.initStore`, `Step.initZero` |
+| an automatic array of arrays of structures or unions is zeroed whole before its steps, as a one-dimensional one is | 6.7.9p21, 6.2.6.1p6, p7 | `holdsComp`, `Step.initAgg` |
+| a zero step over an array of arrays with volatile elements splits into one per element, recursively | 6.7.9p10 | `Step.initZeroSplit`, `hasVolatile` |
+| a static array of arrays: its block has the type's size, its bytes the frontend's flattened items; the link check asks the size of every definition and that the declarations' sizes agree | 6.9.2, 6.2.7p2, 6.7.6.2p6 | `Linked.WF.defTypes`, `sameSize`, `initOK`, `InitBlock.objUnit`, `Driver.CLinkCheck.wfCore` |
+
+**Model choice: a row is bounded by the whole object.** C17 bounds
+`a[0] + j` by the row `a[0]` (6.5.6p8: "the result points to an element
+of the array object" that the operand points into), and J.2 lists the
+case: "an array subscript is out of range, even if an object is
+apparently accessible with the given subscript (as in the lvalue
+expression `a[1][7]` given the declaration `int a[4][5]`)". Here a
+pointer carries the provenance of its block and an offset, not the
+subobject it was derived from, so `Mem.PtrAdd` bounds `a[0] + 3` by the
+whole of `a`, and `a[0][3]` is `a[1][0]` (`row_overrun_whole_object`).
+This is the reading the semantics already takes for a character view of
+an element and for an array member of a structure (*Pointer operations*,
+*Structures and unions*), and it is more defined than C: it only
+restricts the compiler, which must not assume that an index stays within
+its row. Modelling row bounds would need pointers that record the array
+they point into, a change to `Ptr` and `Mem.PtrAdd` that every pointer
+rule would have to follow (*Known imprecisions*).
+
+**Refused.** An incomplete array whose element is an array (`extern int
+m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
+scalar element of an incomplete array, as it does for structures; the
+environment's block is sized by `scalarSize` of the element,
+`InitBlock.objEnv`, `Target.Open.objAlignsOf`, `volsOf`); a declaration
+of it its unit uses fails the link check. Arrays of variable length are
+the VLA slice's.
+
+Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
+such globals: `link_check_multidim` (tests/lean/DriverTests).
 
 ## Conversions (`Conv`)
 
@@ -3139,6 +3197,12 @@ checked for compatibility (*Type compatibility*).
   call's or builtin's return to mark the `seqd` footprints on the path
   to its hole too. That is sound: a compound assignment whose right
   operand contains such a touch also contains the call.
+
+* Pointer arithmetic within a row of an array of arrays is bounded by the
+  whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
+  where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
+  More defined than C; the compiler must not use row bounds.
+
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
   indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
