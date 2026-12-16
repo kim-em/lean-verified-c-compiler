@@ -1369,7 +1369,16 @@ the operands of a byte swap, a bit count, an overflow-checking builtin or
 `__builtin_memcpy` when it returns (`Red.builtin`, `Red.overflow`,
 `Red.memcpy`, `Red.memcpyZero`, *Builtins*). Those settled by a call are
 marked so (`byCall`, `Footprint.settleCall`), which only the read of a
-compound assignment looks at (below).
+compound assignment looks at (below). A call's return also marks, as
+settled by it, the first operand of every sequenced operator on the path
+from the root of the full expression to the call (`PlugRet`, in
+`Step.retInternal` and `Step.extRet`). The call is evaluated in the
+operator's remaining operand, after the sequence point that follows the
+first operand, so the first operand's accesses come before the execution
+of the call's body (5.1.2.3p3: sequenced before is transitive), as the
+call's own arguments' do. An operand of an unsequenced node on the path
+is not marked. It is not ordered with the call: in `x += (x = 3) + f()`
+the store to `x` may come after the call.
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -1407,7 +1416,15 @@ accesses are checked as any operand's are. So `i += id(i++)`, `x += f(x = 4)`,
 `x += (f(x = 3), 4)` and `x += __builtin_popcount(x = 7)` are defined and
 read the new value (`incr_call_compound_ok`, `assign_call_compound_ok`,
 `comma_after_call_compound_ok`, `builtin_call_compound_ok`;
-`tests/intake/accept/compound-call.c`). The operands' own accesses are
+`tests/intake/accept/compound-call.c`). So are `x += (x = 3, f())`,
+`x += (x = 3) && f()`, `x += (x = 0) || f()` and `x += (x = 3) ? f() : 0`,
+whose write the sequence point orders before the call
+(`comma_before_call_compound_ok`, `and_before_call_compound_ok`,
+`or_before_call_compound_ok`, `cond_before_call_compound_ok`;
+`tests/intake/accept/compound-seq-call.c`). This is sound: a touch marked
+by a call's return is in the footprint of a compound assignment's right
+operand only if that operand contains the sequenced operator, and so the
+call. `x += (x = 3) + f()` stays undefined (`sibling_before_call_ub`). The operands' own accesses are
 still checked as for any unsequenced operands: in `a[i] += f(i++)` the
 read of `i` in the left operand is unsequenced with the increment
 (`lhs_read_call_write_ub`), and a write after the call is not exempt
@@ -3288,27 +3305,28 @@ checked for compatibility (*Type compatibility*).
   value.
 
 * A compound assignment whose right operand writes the left operand's
-  object before a sequence point that precedes a call or builtin in the
-  right operand (`x += (x = 3, f())`, `x += (x = 3) && f()`,
-  `x += (x = 3) ? f() : 0`, `x += (x = 3, __builtin_popcount(15u))`) is
-  undefined in the semantics. C17 defines it: the sequence point orders
-  the write before the call (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4),
-  and the compound assignment comes after the call (6.5.16.2p3), so its
-  read sees the write. A call's return marks as its own
-  (`Footprint.settleCall`) only the accesses of its designator and
-  arguments, not those of the enclosing `seqd` prefixes on the path to
-  it, so `CompoundNoConflict` does not exempt the write, in any of the
-  rules that use it (`Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
-  `VolRMW.compound`, `VolRMW.ptrCompound`;
-  `comma_before_call_compound_ub_pinned`). The intake accepts these
-  programs, and lean-cc compiles them as GCC does (each stores 7, or 4
-  for `&&`), so this is a spurious undefined behaviour. The theorems
-  still constrain the trace up to it (the events of `f`, for one), but
-  not the compound assignment's result or anything after it. The fix, queued as its own trusted PR, is for a
-  call's or builtin's return to mark the `seqd` footprints on the path
-  to its hole too. That is sound: a compound assignment whose right
-  operand contains such a touch also contains the call.
-
+  object before a sequence point that precedes a builtin in the right
+  operand is undefined in the semantics. The affected forms are
+  `x += (x = 3, __builtin_popcount(15u))` and the other byte swaps and bit
+  counts (`Red.builtin`), `x += (x = 3, __builtin_add_overflow(a, b, &y))`
+  and its `sub` and `mul` forms (`Red.overflow`), and
+  `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
+  `Red.memcpyZero` for `n` zero), with `&&`, `||` or `?:` in place of the
+  outer comma too. C17 defines them, because the builtins are sequenced as calls
+  are (*Builtins*): the sequence point orders the write before the
+  builtin (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound
+  assignment comes after it (6.5.16.2p3), so its read sees the write. A
+  builtin's value fills its position by `Plug` (`Step.exprStep`), not
+  `PlugRet` as a call's return does. So the first operands of the
+  sequenced operators on the path to the builtin are not marked, and
+  `CompoundNoConflict` does not exempt the write (`builtin_after_seq_pinned`,
+  `popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
+  `memcpy_after_seq_ub_pinned`). The intake accepts these programs, and
+  lean-cc compiles them as GCC does, so this is a spurious undefined
+  behaviour. The theorems still constrain the trace up to it, but not the
+  compound assignment's result or anything after it. The fix, queued as
+  its own trusted PR, is for `Step.exprStep` to fill a builtin's position
+  by `PlugRet`.
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
@@ -3499,8 +3517,9 @@ divergence, and contracts and observable I/O.
 `VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external
-and builtin, and after a comma that follows them, on integers and on
-pointers, while the left operand's own reads still conflict.
+and builtin, after a comma that follows them, and after the sequenced
+operators that precede a call (`PlugRet`), on integers and on pointers,
+while the left operand's own reads still conflict.
 `VerifiedCC/C/SemTestsR3.lean`
 covers the third review (*PR 10 review 3, C semantics*): the
 environment's state across calls, placements in the target's address

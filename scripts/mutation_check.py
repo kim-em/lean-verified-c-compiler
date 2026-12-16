@@ -1111,7 +1111,7 @@ MUTATIONS += [
          what="Step.retInternal: the call's sequence point does not settle its operands' accesses (i = f(i++) "
               "is undefined)",
          file=C_STEP,
-         hunks=[("Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e'", "Passable m v → Plug e (.hole fp) (.val v fp) e'")],
+         hunks=[("Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e'", "Passable m v → PlugRet e (.hole fp) (.val v fp) e'")],
          test=(C_TESTS_R1, "call_return_settles")),
     dict(id="c-r1-incdec-clash",
          what="Red.incDec: the update is not checked against side effects in the operand (a[a[0]++]++ is defined)",
@@ -3017,9 +3017,9 @@ MUTATIONS += [
          what="Step.extRet: the result is decoded in the memory before the environment's operations, so a "
               "pointer to the storage a foreign function announces has no provenance",
          file=C_STEP,
-         hunks=[("      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →\n"
+         hunks=[("      OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))",
-                 "      OfAbiRet L m rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →\n"
+                 "      OfAbiRet L m rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))")],
          test=("VerifiedCC/Target/ForeignStaticTests.lean", "announce_step")),
     dict(id="img-zero-piece",
@@ -6995,15 +6995,36 @@ MUTATIONS += [
          what="Step.retInternal: the return settles the operands as a sequence point, not as the call's "
               "(i += id(i++) is undefined)",
          file=C_STEP,
-         hunks=[("Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e'",
-                 "Passable m v → Plug e (.hole fp) (.val v fp.settle) e'")],
+         hunks=[("Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e'",
+                 "Passable m v → PlugRet e (.hole fp) (.val v fp.settle) e'")],
          test=(C_TESTS_CC, "incr_call_compound_ok")),
     dict(id="cc-extret-bycall",
          what="Step.extRet: an external call's return settles the operands as a sequence point, not as the call's",
          file=C_STEP,
-         hunks=[("OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →",
-                 "OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settle) e' →")],
+         hunks=[("OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →",
+                 "OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settle) e' →")],
          test=(C_TESTS_CC, "ext_call_settles_by_call")),
+    # A call's return settles the sequenced operators' first operands on the
+    # path to it (`PlugRet`).
+    dict(id="cc-plugret-seqd",
+         what="PlugRet: a call's return does not settle the first operand of a sequenced operator on the "
+              "path to it (x += (x = 3, f()) is undefined)",
+         file=C_EXPR,
+         hunks=[("PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')",
+                 "PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp e')")],
+         test=(C_TESTS_CC, "comma_before_call_compound_ok")),
+    dict(id="cc-retinternal-plugret",
+         what="Step.retInternal: the value fills the hole by Plug, settling no sequenced operator's first operand",
+         file=C_STEP,
+         hunks=[("Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e'",
+                 "Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e'")],
+         test=(C_TESTS_CC, "and_before_call_compound_ok")),
+    dict(id="cc-extret-plugret",
+         what="Step.extRet: the value fills the hole by Plug, settling no sequenced operator's first operand",
+         file=C_STEP,
+         hunks=[("OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →",
+                 "OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →")],
+         test=(C_TESTS_CC, "ext_comma_before_call_ok")),
     dict(id="cc-builtin-bycall",
          what="Red.builtin: the builtin's return settles its operand as a sequence point, not as a call's",
          file=C_EXPR,
