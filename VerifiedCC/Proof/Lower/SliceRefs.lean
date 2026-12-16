@@ -333,7 +333,7 @@ def declsOf (p : Program) : Result :=
 
 theorem check_parts {p : Program} (h : InSlice p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
-  unfold InSlice check at h
+  unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
   exact ⟨h.1.1.1.2, h.1.1.2⟩
 

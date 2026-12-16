@@ -62,11 +62,16 @@ or a floating value, and an integer in range of the type
 (`Sty.IntFits`); a pointer-typed one not an integer (the C semantics'
 operations, loads and conversions give an integer type integers of the
 type or indeterminate values, and a pointer type pointers or
-indeterminate values). -/
+indeterminate values; a floating type neither, nor a floating value of
+the other format: `ftruth` and the floating operators of the lowering
+check the format of their operand, so a `double` temporary must not hold
+a `float` value, as the bridge's `FltOk` says of the flat values). -/
 def TyOK : Sty → C.Val → Prop
   | .int w s, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v = .int z → Sty.IntFits w s z) ∧ (∀ x, v ≠ .f32 x) ∧
       ∀ x, v ≠ .f64 x
   | .ptr, v => ∀ z, v ≠ .int z
+  | .flt f, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v ≠ .int z) ∧ (∀ x, v = .f32 x → f = .f32) ∧
+      ∀ x, v = .f64 x → f = .f64
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
@@ -104,6 +109,17 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | ptrInts => cases hz
       | ptrIndet => cases hz
       | indet h₁ => exact absurd rfl h₁
+    | flt f =>
+      simp only [Cfg.chunkOf] at hd
+      cases hd with
+      | flt =>
+        unfold TyOK
+        cases f <;> exact ⟨fun _ h => by simp [C.fltOfBytes] at h, fun _ h => by simp [C.fltOfBytes] at h,
+          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢⟩
+      | indet =>
+        unfold TyOK
+        exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
+          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`

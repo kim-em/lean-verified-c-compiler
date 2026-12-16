@@ -40,6 +40,24 @@ def Linked.comps (L : Linked) (u : Nat) : Array Composite :=
   | some P => P.composites
   | none => #[]
 
+/-- The enum table of unit `u` (its enumerated types, which its types
+name by index). -/
+def Linked.enums (L : Linked) (u : Nat) : Array EnumInfo :=
+  match L.units[u]? with
+  | some P => P.enums
+  | none => #[]
+
+/-- The compatible enumerated types of unit `u₁` and unit `u₂` (C11
+6.2.7p1): within one unit, an entry only with itself (a unit's table has
+one entry per enumerated type, so two entries are two types, 6.7.2.2p4
+and 6.7.2.3p5); across units, entries with the same tag and constants
+(`enumMatch`). -/
+def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) (a b : Nat) : Bool :=
+  if u₁ = u₂ then a == b else
+    match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
+    | some e, some e' => enumMatch e e'
+    | _, _ => false
+
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
 6.2.2: the same identifier with internal linkage in two units denotes two
@@ -277,7 +295,8 @@ member (`compMatch`, C11 6.2.7p1), with `R` for the entries their members
 name: compatibility of recursive types (`struct node { struct node
 *next; }`) is the largest such relation, so any one shows it. -/
 def Linked.CompRel (L : Linked) (u₁ u₂ : Nat) (R : Nat → Nat → Bool) : Prop :=
-  ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧ compMatch R c c' = true
+  ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧
+    compMatch R (L.enumRel u₁ u₂) c c' = true
 
 /-- A compatibility check `P` of the types of unit `u₁` against those of
 unit `u₂` holds for a relation of their composite tables' entries
@@ -289,10 +308,11 @@ def Linked.CompatBy (L : Linked) (u₁ u₂ : Nat) (P : (Nat → Nat → Bool) �
 
 /-- `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it, are
 compatible types (C11 6.2.7p1; `tyCompatIn`): typedef spellings ignored,
-qualifiers of nested types compared, and structures and unions compared
-member by member through the units' tables (`CompatBy`). -/
+qualifiers of nested types compared, structures and unions compared
+member by member through the units' tables (`CompatBy`), and enumerated
+types by their constants (`enumRel`). -/
 def Linked.CompatTy (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
-  L.CompatBy u₁ u₂ (tyCompatIn · t₁ t₂)
+  L.CompatBy u₁ u₂ (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
 /-- A compatibility check that relates no entries (of types naming no
 structure or union) holds. -/
@@ -303,7 +323,7 @@ theorem Linked.compatBy_none {L : Linked} {u₁ u₂ : Nat} {P : (Nat → Nat �
 /-- Types naming no structure or union are compatible if they are with
 the empty relation (`decide` shows it). -/
 theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
-    (h : tyCompatIn (fun _ _ => false) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
+    (h : tyCompatIn (fun _ _ => false) (L.enumRel u₁ u₂) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
   Linked.compatBy_none h
 
 /-- A type an object may be declared with: one of the slice (with a
@@ -350,7 +370,7 @@ structure Linked.WF (L : Linked) : Prop where
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧
-        L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/
@@ -513,6 +533,12 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none
   placed : ∃ pl, Mem.Consistent m pl
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- No variadic argument slot and no initialised `va_list` yet: they come
+  only from a call to a variadic definition and from `va_start` or
+  `va_copy` (a `static va_list` starts uninitialised, C11 7.16.1.3p2). -/
+  vaSlots : ∀ b o, m.vaSlots b o = none
+  vaLive : ∀ b o, m.vaLive b o = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

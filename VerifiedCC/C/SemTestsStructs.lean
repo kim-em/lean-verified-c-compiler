@@ -115,7 +115,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 
@@ -166,7 +166,7 @@ of block 1), whose choice is not made yet. -/
 def ptBlk : Block := blk0 16 8 (.object true) .unit none false
 
 def ambMem : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def ambP : Ptr := .amb 0 1 0
 
@@ -248,7 +248,7 @@ def badComp : Composite :=
 
 def badX : Ctx :=
   { L := { target := T, units := [{ P with composites := #[badComp] }] },
-    act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+    act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- A member beyond the end of its structure designates nothing, even
 inside a larger object (`ptObj 16`): a member lies within its structure
@@ -276,7 +276,7 @@ def famComp : Composite :=
 
 def famX : Ctx :=
   { L := { target := T, units := [{ P with composites := #[famComp] }] },
-    act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+    act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- `s->a`, the flexible array member at the structure's size, in an
 object of 16 bytes (room for three elements) is defined: a member may
@@ -344,22 +344,30 @@ def uTy : QualType := .mk (.composite 3) {} none
 def uLv : LocalVar := { name := "u", type := uTy, align := 4, loc := default }
 def uAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[uLv], body := .null },
-    locals := fun x => if x = "u" then some 0 else none }
+    locals := fun x => if x = "u" then some 0 else none, va := none }
 def uMem : Mem := mem1 (blk0 4 4 (.object true) .unit none false .undef)
 
 /-- `union u v = { .c = 1 };` (steps `steps`): the initialisation first sets
 all four bytes of `v` to zero, the bytes of `i` that `c` does not cover
 included (C17 6.2.6.1p7 leaves them unspecified; this semantics chooses
 zero, `Step.initAgg`), so that reading `v.i` afterwards reads no
-indeterminate byte; it is the only step. -/
-theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitStep) (k : Cont) (stk : List Frame)
+indeterminate byte; it is the only step (with an initialiser, `steps ≠ #[]`:
+without one, `Step.initIndet` may also reset the bytes; and the initialiser
+being no single expression for the whole union, `wholeInit`). -/
+theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitStep) (hs : steps ≠ #[])
+    (hw : wholeInit steps = false) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step X.L E log (.stmt (.init "u" steps) k uAct stk uMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 uTy steps.toList k) uAct stk
       (uMem.update 0 (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0 (List.replicate 4 (.int 0)))) := by
   have hlv : uAct.localVar "u" = some uLv := rfl
   cases h with
-  | initS _ hl hco => rw [hlv] at hl; cases hl; cases hco
-  | initAgg hb hl _ hn hblk _ _ =>
+  | initS _ hl hco =>
+    rw [hlv] at hl; cases hl
+    rcases hco with hco | hco
+    · cases hco
+    · simp [hw] at hco
+  | initIndet => exact absurd rfl hs
+  | initAgg hb hl _ _ hn hblk _ _ =>
     rw [hlv] at hl; cases hl
     have e : objSize X.L.target (X.L.comps uAct.unit) uLv.type.ty = some 4 := rfl
     rw [e] at hn; cases hn

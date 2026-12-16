@@ -78,7 +78,7 @@ theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = t
   simp only [instBEqArrayLen.beq] at h
   simpa using h
 
-theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem scalarSize_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
@@ -86,8 +86,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType}
     obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
+  · rw [← hn, ← hn']
 
-theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
   cases t with
   | array e k =>
@@ -111,14 +112,14 @@ theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h 
     | _ => exact scalarSize_compat (T := T) h hn hn'
 
 /-- A type compatible with a scalar has its scalar size as an element. -/
-theorem objSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
+theorem objSize_compat {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R E t t' = true) {n : Nat}
     (hn : scalarSize T t = some n) : C.objSize T cs t' = scalarSize T t' := by
   cases t <;> cases t' <;> simp_all [C.objSize, scalarSize, tyCompatIn]
 
 /-- An incomplete array compatible with a type of a size: that size is a
 multiple of the element's. -/
-theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
-    (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem objSize_incomplete {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
+    (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.objSize T cs t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
@@ -136,7 +137,7 @@ theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array C
 
 /-- An incomplete array compatible with a complete type: the complete
 type's size is a multiple of the element's. -/
-theorem sizeOf_incomplete {T : Target} {R : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem sizeOf_incomplete {T : Target} {R E : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.sizeOf T t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
@@ -440,14 +441,14 @@ noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ 
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1 }
+  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per symbol, shared (and revealed at
 its address in the layout) if the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => (S.syms[b]?).map fun s => blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s,
-    next := S.syms.length, clock := 1 }
+    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
@@ -490,7 +491,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
-    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_⟩, ⟨rfl, ?_, ?_⟩⟩
+    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩

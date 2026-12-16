@@ -61,7 +61,7 @@ theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc m
 /-- The definitions of an accepted unit pass `checkFunction`. -/
 theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true := by
-  simp only [check, rej_append, isEmpty_append] at h
+  simp only [check, checkAt, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
   rw [← Array.foldl_toList] at hfs
   refine (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then (checkFunction f).rejections

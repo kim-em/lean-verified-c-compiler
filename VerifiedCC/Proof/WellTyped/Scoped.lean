@@ -355,7 +355,7 @@ end
 /-- **`Scoped` from `Typed` and the slice.** -/
 theorem scoped_of_typed {p : Program} (ht : Typed p) (hs : Slice.InSlice p) : Progress.Scoped p := by
   have ht' := ht
-  unfold Typed Typed.check at ht'
+  unfold Typed Typed.check Typed.checkAt at ht'
   simp only [Bool.and_eq_true, List.all_eq_true] at ht'
   have hfs := ht'.1.2
   unfold Progress.Scoped Progress.Scoped.check

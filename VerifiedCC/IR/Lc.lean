@@ -320,6 +320,9 @@ def _root_.VerifiedCC.IR.Expr.slotRefs : {t : Sty} → Expr t → List SlotId
   | _, .slot s => [s]
   | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => a.slotRefs ++ b.slotRefs
   | _, .un _ a | _, .lnot a | _, .conv a => a.slotRefs
+  | _, .fconst _ => []
+  | _, .fcmp _ a b => a.slotRefs ++ b.slotRefs
+  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => a.slotRefs
 
 /-- The temporaries an expression reads, with their types. -/
 def _root_.VerifiedCC.IR.Expr.temps : {t : Sty} → Expr t → List (Nat × Sty)
@@ -327,6 +330,9 @@ def _root_.VerifiedCC.IR.Expr.temps : {t : Sty} → Expr t → List (Nat × Sty)
   | _, .const _ | _, .sym _ | _, .null | _, .slot _ => []
   | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => a.temps ++ b.temps
   | _, .un _ a | _, .lnot a | _, .conv a => a.temps
+  | _, .fconst _ => []
+  | _, .fcmp _ a b => a.temps ++ b.temps
+  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => a.temps
 
 def _root_.VerifiedCC.IR.Callee.slotRefs : Callee → List SlotId
   | .direct _ => []
@@ -345,6 +351,8 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => p.slotRefs ++ q.slotRefs
   | .intToPtr _ e => e.slotRefs
   | .call _ f _ args => f.slotRefs ++ args.flatMap (·.2.slotRefs)
+  | .farith _ _ a b => a.slotRefs ++ b.slotRefs
+  | .fconv _ a => a.slotRefs
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -359,6 +367,8 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .ptrTruth x p => (x.idx, .cint) :: p.temps
   | .copy d s _ => d.temps ++ s.temps
   | .call dst f _ args => (dst.map fun d => (d.2.idx, d.1)).toList ++ f.temps ++ args.flatMap (·.2.temps)
+  | .farith (f := f) x _ a b => (x.idx, .flt f) :: a.temps ++ b.temps
+  | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/

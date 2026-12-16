@@ -43,6 +43,7 @@ theorem bindParams_same {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih => exact ih
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
+  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 end
 
@@ -103,6 +104,7 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (e
     rcases hg with rfl | hg
     · exact h (.pending f args hist rt e c k a) List.mem_cons_self
     · exact h g (List.mem_cons_of_mem _ hg)
+  | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : ∀ g ∈ stk, TypedF ps g) :
     ∀ g ∈ f :: stk, TypedF ps g := by
@@ -116,6 +118,11 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : �
 theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.Plug e r r' e') 
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
   h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc.notSrc (plug_notSrc hp hn), hk⟩
+
+/-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
+theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.PlugRet e r r' e')
+    (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _), hc.notSrc (plugRet_notSrc hp hn), hk⟩
 
 theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite c t e) = true) :
     Typed.expr Y c = true ∧ Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true := by
@@ -258,6 +265,7 @@ theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedK Y ret
   | loopWhile _ _ k ih => exact fun h => ih h.2.2.2
   | loopDo _ _ k ih | loopFor _ _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
   | endSwitch k ih => exact ih
+  | stmtExpr _ _ _ _ _ _ _ => exact fun h => h.elim
   | endBlock _ k ih =>
     cases k with
     | stop => exact fun _ => trivial
@@ -329,6 +337,20 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
+  | @initStoreBF b ty steps i path e k a stk m off bf hi hbf =>
+    -- No store step of the slice is to a bit-field (`Typed.initStep`).
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_of_getElem? hi)
+    simp only [Typed.initStep] at this
+    have hT' : (actY P a).T = Target.x86_64_linux := rfl
+    have hP' : (actY P a).P = P := rfl
+    rw [hT', hP'] at this
+    rw [comps_of_unit hP] at hbf
+    simp only [srcL] at hbf
+    rw [Progress.bfSubobject_subobject hbf] at this
+    cases this
+  | initZeroBF hi _ _ _ =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZero hi _ _ _ _ _ _ =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZeroVol =>
@@ -381,7 +403,27 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
       rw [hkp] at this
       exact (enter_typed hen this.2 this.1).symm) (enter_same hen), hs.2⟩
   | gotoUB | switchEnterUB | switchUB => trivial
+  | gotoInLeave hf _ _ | gotoInS hf _ _ _ =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hsi
+    replace hk := Progress.goodK_of hk (by rintro ⟨-, h⟩; cases h)
+    rw [Progress.goodK_seekIn hk] at hf; cases hf
+  | gotoInUB | stmtExprUB => trivial
+  | stmtExprS _ hp _ =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    cases (Progress.plug_GR hp he).1 with
+    | src he => cases he with
+      | node hk => simp [C.kidsOf] at hk
+  | stmtExprEnd | stmtExprVoid =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hsi
+    rcases hk with hk | ⟨h, -⟩
+    · exact hk.elim
+    · cases h
+  | stmtExprVal | stmtExprLoc =>
+    obtain ⟨_, _, P, B, _, _, _, _, hc, _⟩ := hsi
+    exact hc.elim
   | nullSwitch => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initIndet | pragmaS => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | switchSkip => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | switchV hsel hen =>
     exact ⟨ActT.congr (hs.1.mono fun _ _ ⟨_, hc, h⟩ => (enter_typed hen (selectCase_tpath hc hsel) h).symm)
@@ -406,12 +448,13 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hb =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [tinv_noVariadic hT hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
@@ -436,14 +479,20 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | condUB | retMissingUB | initUB | initVolUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initNullptr => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFIndet => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFUB => trivial
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
+  | initAggV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initAggUB | exprAggUB => trivial
   | retInternal _ hp =>
-    exact ⟨ExprT.plug (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
+    exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | retIndetUB | retOutUB => trivial
   | retOut => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
-    exact ⟨ExprT.plug (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
+    exact ⟨ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callInVol _ ht _ _ hv =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
@@ -454,6 +503,12 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmS | asmS0 => simp [Progress.SInv, Progress.GoodS, Typed.stmt] at hsi
+  | asmNext | asmEnter => simp [Progress.SInv, Progress.GoodC] at hsi
+  | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
+  | asmIdle => exact hs
+  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

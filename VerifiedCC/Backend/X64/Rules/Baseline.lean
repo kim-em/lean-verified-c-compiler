@@ -1,0 +1,427 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Select.Scratch
+
+/-!
+# The baseline rules and the fixed rules
+
+docs/design/SSA.md 6.2. One baseline rule per table signature (`TSig`):
+an expression constructor at its operand and result types, or a
+straight-line instruction at its types. Each has no side condition, a
+pattern that is its constructor with a hole in every operand position
+(so it covers its signature: `baselineFor_covers`), and today's tile as
+its code (`Backend/X64/Rules/Code.lean`); their proofs are in
+`Proof/Select/Sound.lean` and `Proof/Select/Scratch.lean`.
+
+`baselineFor s` is the rule of signature `s`, by exhaustive matching on
+`s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
+rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions and the
+terminators.
+
+Owner: lane D.
+-/
+
+namespace VerifiedCC.Backend.X64.Rules
+
+open VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx Select
+
+/-! ### Expression rules -/
+
+/-- `.temp x`: its register. -/
+def tempRule (t : Sty) : Rule where
+  name := "temp"
+  pat := .temp t
+  side := none
+  code := holeCode
+  sound := temp_sound t
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := holeCode_temp_ssa t
+
+/-- `.const v`: an immediate. -/
+def constRule (w : Bits) (s : Bool) : Rule where
+  name := "const"
+  pat := .const w s
+  side := none
+  code := holeCode
+  sound := const_sound w s
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := holeCode_const_ssa w s
+
+/-- An integer operator with an ALU operation. -/
+def aluRule (w : Bits) (s : Bool) (op : IntBin) (alu : Alu) (h : aluOf op = some alu) : Rule where
+  name := "bin"
+  pat := .bin w s op .reg .expr
+  side := none
+  code := aluCode alu w
+  sound := alu_sound w s op alu h
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, aluCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, aluCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := aluCode_ssa w s op alu
+
+/-- Division and remainder. -/
+def divRule (w : Bits) (s : Bool) (op : IntBin) (h : aluOf op = none) : Rule where
+  name := "div"
+  pat := .bin w s op .reg .reg
+  side := none
+  code := divCode s w op
+  sound := div_sound w s op h
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := divCode_ssa w s op h
+
+/-- An integer operator: by its ALU operation, if any. -/
+def binRule (w : Bits) (s : Bool) (op : IntBin) : Rule :=
+  match h : aluOf op with
+  | some alu => aluRule w s op alu h
+  | none => divRule w s op h
+
+/-- A shift. -/
+def shiftRule (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) (op : Shift) : Rule where
+  name := "shift"
+  pat := .shift w s w' s' op .reg .expr
+  side := none
+  code := shiftCode (shiftOp s op) w
+  sound := shift_sound w s w' s' op
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, shiftCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, shiftCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := shiftCode_ssa w s w' s' op _
+
+/-- Negation and complement. -/
+def unRule (w : Bits) (s : Bool) (op : IntUn) : Rule where
+  name := "un"
+  pat := .un w s op .reg
+  side := none
+  code := unCode op w
+  sound := un_sound w s op
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => by cases op <;> exact ⟨rfl, rfl⟩
+  scratch_ssa := unCode_ssa w s op
+
+/-- A comparison. -/
+def cmpRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
+  name := "cmp"
+  pat := .cmp w s op .reg .expr
+  side := none
+  code := cmpCode w (cmpCond s op)
+  sound := cmp_sound w s op
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, cmpCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, cmpCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := cmpCode_ssa w s op _
+
+/-- Logical negation. -/
+def lnotRule (w : Bits) (s : Bool) : Rule where
+  name := "lnot"
+  pat := .lnot w s .reg
+  side := none
+  code := lnotCode w
+  sound := lnot_sound w s
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := lnotCode_ssa w s
+
+/-- A conversion. -/
+def convRule (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) : Rule where
+  name := "conv"
+  pat := .conv w s w' s' .expr
+  side := none
+  code := convCode w s w'
+  sound := conv_sound w s w' s'
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_shaped fun _ _ _ _ h => by
+    simp only [convCode]; split <;> simp [slotsOf, symsOf, sx, Instr.slots, Instr.refSyms, opnd_slots h, opnd_refSyms h]
+  scratch_ssa := convCode_ssa w s w' s'
+
+/-- A symbol's address. -/
+def symRule : Rule where
+  name := "sym"
+  pat := .sym
+  side := none
+  code := symCode
+  sound := sym_sound
+  code_ne_nil := fun h => nomatch h
+  refs_ok := symCode_refs
+  scratch_ssa := symCode_ssa
+
+/-- A slot's address. -/
+def slotRule : Rule where
+  name := "slot"
+  pat := .slot
+  side := none
+  code := slotCode
+  sound := slot_sound
+  code_ne_nil := fun h => nomatch h
+  refs_ok := slotCode_refs
+  scratch_ssa := slotCode_ssa
+
+/-- The null pointer. -/
+def nullRule : Rule where
+  name := "null"
+  pat := .null
+  side := none
+  code := nullCode
+  sound := null_sound
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := nullCode_ssa
+
+/-! ### Instruction rules -/
+
+def setRule (t : Sty) : Rule where
+  name := "set"
+  pat := .set t .expr
+  side := none
+  code := setCode t
+  sound := set_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [setCode]
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, setCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, setCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := setCode_ssa t
+
+def loadRule (t : Sty) : Rule where
+  name := "load"
+  pat := .load t .addr
+  side := none
+  code := loadCode t
+  sound := load_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [loadCode]
+  refs_ok := loadCode_refs t
+  scratch_ssa := loadCode_ssa t
+
+def storeRule (t : Sty) : Rule where
+  name := "store"
+  pat := .store t .addr .expr
+  side := none
+  code := storeCode t
+  sound := store_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
+  refs_ok := storeCode_refs_of t rfl
+  scratch_ssa := storeCode_ssa_of t rfl rfl
+
+/-- An initialisation: a store in the compiled image (see `FAct.instr`). -/
+def initRule (t : Sty) : Rule where
+  name := "init"
+  pat := .init t .addr .expr
+  side := none
+  code := storeCode t
+  sound := init_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
+  refs_ok := storeCode_refs_of t rfl
+  scratch_ssa := storeCode_ssa_of t rfl rfl
+
+def ptrAddRule : Rule where
+  name := "ptrAdd"
+  pat := .ptrAdd .reg .reg
+  side := none
+  code := ptrAddCode
+  sound := ptrAdd_sound
+  code_ne_nil := fun _ _ _ _ _ => by simp [ptrAddCode]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := ptrAddCode_ssa
+
+def ptrCmpRule (op : Cmp) : Rule where
+  name := "ptrCmp"
+  pat := .ptrCmp op .reg .expr
+  side := none
+  code := ptrCmpCode op
+  sound := ptrCmp_sound op
+  code_ne_nil := fun _ _ _ _ _ => by simp [ptrCmpCode]
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, ptrCmpCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, ptrCmpCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := ptrCmpCode_ssa op
+
+def ptrDiffRule : Rule where
+  name := "ptrDiff"
+  pat := .ptrDiff .reg .reg
+  side := none
+  code := ptrDiffCode
+  sound := ptrDiff_sound
+  code_ne_nil := fun _ _ _ _ _ => by simp [ptrDiffCode]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := ptrDiffCode_ssa
+
+def ptrToIntRule (w : Bits) (s : Bool) : Rule where
+  name := "ptrToInt"
+  pat := .ptrToInt w s .expr
+  side := none
+  code := ptrToIntCode w
+  sound := ptrToInt_sound w s
+  code_ne_nil := fun _ _ _ _ _ => by simp [ptrToIntCode]
+  refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, ptrToIntCode, sx, Instr.slots, opnd_slots h],
+    by simp [symsOf, ptrToIntCode, sx, Instr.refSyms, opnd_refSyms h]⟩
+  scratch_ssa := ptrToIntCode_ssa w s
+
+def intToPtrRule (w : Bits) (s : Bool) : Rule where
+  name := "intToPtr"
+  pat := .intToPtr w s .expr
+  side := none
+  code := intToPtrCode w s
+  sound := intToPtr_sound w s
+  code_ne_nil := fun _ _ _ _ _ => by simp [intToPtrCode]
+  refs_ok := refs_shaped fun _ _ _ _ h => by
+    simp only [slotsOf, symsOf, intToPtrCode, intToPtrInstr]
+    constructor <;> split <;> simp [Instr.slots, Instr.refSyms, opnd_slots h, opnd_refSyms h]
+  scratch_ssa := intToPtrCode_ssa w s
+
+def ptrTruthRule : Rule where
+  name := "ptrTruth"
+  pat := .ptrTruth .reg
+  side := none
+  code := ptrTruthCode
+  sound := ptrTruth_sound
+  code_ne_nil := fun _ _ _ _ _ => by simp [ptrTruthCode]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := ptrTruthCode_ssa
+
+theorem copyPieces_refs (w : Bits) (rd rs : VReg) :
+    ∀ o j q, slotsOf (copyPieces w rd rs o j q) = [] ∧ symsOf (copyPieces w rd rs o j q) = []
+  | _, _, 0 => ⟨rfl, rfl⟩
+  | o, j, q + 1 => by
+    obtain ⟨h1, h2⟩ := copyPieces_refs w rd rs (o + w.bytes) (j + 1) q
+    simp only [slotsOf, symsOf] at h1 h2 ⊢
+    simp only [copyPieces, List.flatMap_cons, h1, h2]
+    exact ⟨rfl, rfl⟩
+
+def copyRule : Rule where
+  name := "copy"
+  pat := .copy .reg .reg
+  side := none
+  code := copyCode
+  sound := copy_sound
+  code_ne_nil := fun _ _ _ _ _ => copyTile_ne_nil _ _ _ _
+  refs_ok := refs_none fun m os _ k => by
+    simp only [copyCode, copyTile]
+    split
+    · exact ⟨rfl, rfl⟩
+    · have h1 := copyPieces_refs .b64 (os.reg 0) (os.reg 1) 0 k (m.nat 0 / 8)
+      have h2 := copyPieces_refs .b8 (os.reg 0) (os.reg 1) (8 * (m.nat 0 / 8)) (k + m.nat 0 / 8) (m.nat 0 % 8)
+      simp only [slotsOf, symsOf, List.flatMap_append] at h1 h2 ⊢
+      exact ⟨by rw [h1.1, h2.1]; rfl, by rw [h1.2, h2.2]; rfl⟩
+  scratch_ssa := copyCode_ssa
+
+/-! ### The table -/
+
+/-- The baseline rule of a table signature. -/
+def baselineFor : TSig → Rule
+  | .temp t => tempRule t
+  | .const w s => constRule w s
+  | .bin w s op => binRule w s op
+  | .shift w s w' s' op => shiftRule w s w' s' op
+  | .un w s op => unRule w s op
+  | .cmp w s op => cmpRule w s op
+  | .lnot w s => lnotRule w s
+  | .conv w s w' s' => convRule w s w' s'
+  | .sym => symRule
+  | .slot => slotRule
+  | .null => nullRule
+  | .set t => setRule t
+  | .load t => loadRule t
+  | .store t => storeRule t
+  | .init t => initRule t
+  | .ptrAdd => ptrAddRule
+  | .ptrCmp op => ptrCmpRule op
+  | .ptrDiff => ptrDiffRule
+  | .ptrToInt w s => ptrToIntRule w s
+  | .intToPtr w s => intToPtrRule w s
+  | .ptrTruth => ptrTruthRule
+  | .copy => copyRule
+
+/-- The baseline rules, in the order of `Sigs.table`. -/
+def baseline : List Rule := Sigs.table.map baselineFor
+
+theorem baselineFor_mem {s : TSig} (h : s ∈ Sigs.table) : baselineFor s ∈ baseline := List.mem_map_of_mem h
+
+/-- A baseline rule has no side condition. -/
+theorem baselineFor_side (s : TSig) : (baselineFor s).side = none := by
+  cases s <;> try rfl
+  case bin w s op => simp only [baselineFor, binRule]; split <;> rfl
+
+/-- A baseline rule covers its signature: it matches every node of it. -/
+theorem baselineFor_covers (s : TSig) : (baselineFor s).pat.covers s = true := by
+  cases s with
+  | bin w s op =>
+    simp only [baselineFor, binRule]
+    split <;> simp [aluRule, divRule, Pat.covers, Pat.anyAt]
+  | _ => simp [baselineFor, tempRule, constRule, shiftRule, unRule, cmpRule, lnotRule, convRule, symRule, slotRule,
+      nullRule, setRule, loadRule, storeRule, initRule, ptrAddRule, ptrCmpRule, ptrDiffRule, ptrToIntRule,
+      intToPtrRule, ptrTruthRule, copyRule, Pat.covers, Pat.anyAt]
+
+/-! ### Fixed rules -/
+
+/-- A direct call: the arguments into registers, then `call`. -/
+def callDirectRule (r : Option Sty) : FixedRule (.callDirect r) where
+  name := "call"
+  lower := fun T (dst, f, args) =>
+    let (ia, rs, _) := selArgs T args 0
+    ia ++ [.call f rs (selDst dst)]
+
+/-- An indirect call: the callee pointer into a register, then the
+arguments, then `callInd`. -/
+def callIndRule (r : Option Sty) : FixedRule (.callInd r) where
+  name := "callInd"
+  lower := fun T (dst, p, args) =>
+    let (ip, rp, k₁) := toReg (T _ p 0)
+    let (ia, rs, _) := selArgs T args k₁
+    ip ++ ia ++ [.callInd rp rs (selDst dst)]
+
+/-- Slot lifetimes have no code. -/
+def allocRule : FixedRule .alloc := { name := "alloc", lower := fun _ _ => [] }
+
+def freeRule : FixedRule .free := { name := "free", lower := fun _ _ => [] }
+
+/-- A jump: its arguments into registers first. -/
+def jumpRule : FixedRule .jump where
+  name := "jump"
+  lower := fun T e =>
+    let (is, e', _) := selEdge T e 0
+    (is, .jmp e')
+
+/-- A branch on an integer: the condition into a register, then each
+edge's arguments, then `br ne` against 0. -/
+def branchRule (w : Bits) (s : Bool) : FixedRule (.branch w s) where
+  name := "branch"
+  lower := fun T (c, t, f) =>
+    let (ic, rc, k₁) := toReg (T _ c 0)
+    let (it, et, k₂) := selEdge T t k₁
+    let (iF, ef, _) := selEdge T f k₂
+    (ic ++ it ++ iF, .br w .ne rc (.imm 0) et ef)
+
+def retNoneRule : FixedRule (.ret none) := { name := "ret", lower := fun _ _ => ([], .ret none) }
+
+/-- A return of a value: the value into a register. -/
+def retRule (t : Sty) : FixedRule (.ret (some t)) where
+  name := "ret"
+  lower := fun T e =>
+    let (is, r, _) := toReg (T t e 0)
+    (is, .ret (some (Mx.width t, r)))
+
+def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ => ([], .trap) }
+
+/-- The fixed rule of a signature. -/
+def fixedFor : (s : FSig) → FixedRule s
+  | .callDirect r => callDirectRule r
+  | .callInd r => callIndRule r
+  | .alloc => allocRule
+  | .free => freeRule
+  | .jump => jumpRule
+  | .branch w s => branchRule w s
+  | .ret none => retNoneRule
+  | .ret (some t) => retRule t
+  | .trap => trapRule
+
+/-- The fixed rules, in the order of `Sigs.fixed`. -/
+def fixed : List AFixed := Sigs.fixed.map fun s => ⟨s, fixedFor s⟩
+
+theorem fixedFor_mem {s : FSig} (h : s ∈ Sigs.fixed) : (⟨s, fixedFor s⟩ : AFixed) ∈ fixed :=
+  List.mem_map_of_mem (f := fun s => (⟨s, fixedFor s⟩ : AFixed)) h
+
+theorem fixedFor_covers (s : FSig) : AFixed.covers ⟨s, fixedFor s⟩ s = true := by
+  simp [AFixed.covers]
+
+end VerifiedCC.Backend.X64.Rules

@@ -95,8 +95,8 @@ def commaNode : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
 /-- `(i++, i)`: the comma's sequence point (C11 6.5.17p2) settles the
 accesses of its first operand. -/
 theorem seq_point_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op commaNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .seqd commaNode intTy [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩] (.src (ex (.intConst 0))) := by
+    Red ctxA (.op commaNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
+      r = .seqd commaNode intTy [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] (.src (ex (.intConst 0))) := by
   intro h
   cases h with
   | commaL hk => cases hk; rfl
@@ -105,7 +105,7 @@ theorem seq_point_settles (m m' : Mem) (r : RExpr) :
 settled before the right operand's value, so the store does not clash
 with it. -/
 theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
-    .val (.int 1) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩, ⟨false, 0, 0, 4, false, false⟩]]) intObj r' m' := by
+    .val (.int 1) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
   unfold WriteClash Touch.Same
@@ -115,8 +115,8 @@ theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.
 orders the increment only within the comma, not with the other operand
 of `+`. -/
 theorem seq_sibling_conflict_ub (m : Mem) :
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 0) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩],
-      .val (.int 2) [⟨false, 0, 0, 4, false, false⟩]]) m r' m' := by
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 0) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩],
+      .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | arith _ hnc _ =>
@@ -128,9 +128,9 @@ operands (the sequence point before the call, C11 6.5.2.2p10), so the
 store of the assignment no longer clashes with the increment. -/
 theorem call_return_settles (E : EnvSpec) :
     Step L2 E log (.ret (.int 3) .stop actA
-        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]])
+        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]])
           .discard .stop actA] intObj) none
-      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, true⟩, ⟨true, 0, 0, 4, true, true⟩]])
+      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩]])
         .discard .stop actA [] intObj) :=
   .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
 
@@ -141,8 +141,8 @@ def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "i"))]⟩
 /-- `__builtin_popcount(i++)` with `i` at 7: the builtin returns 3 like a
 call (C17 6.5.2.2p10), settling the read and write of the increment. -/
 theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op popNode intTy [.val (.int 7) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .val (.int 3) [⟨false, 0, 0, 4, true, true⟩, ⟨true, 0, 0, 4, true, true⟩] := by
+    Red ctxA (.op popNode intTy [.val (.int 7) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
+      r = .val (.int 3) [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩] := by
   intro h
   cases h with
   | builtin hb => rw [show bitBuiltin (.popcount 32) 7 = some 3 by decide] at hb; cases hb; rfl
@@ -151,7 +151,7 @@ theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
 the increment is settled when the builtin returns, so the store does not
 clash with it (GCC gives 3). -/
 theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
-    .val (.int 3) [⟨false, 0, 0, 4, true, true⟩, ⟨true, 0, 0, 4, true, true⟩]]) intObj r' m' := by
+    .val (.int 3) [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
   unfold WriteClash Touch.Same
@@ -164,7 +164,7 @@ def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 3
 /-- `a[a[0]++]++` (C11 6.5p2, 6.5.2.4p2): the outer update of `a[0]` is
 unsequenced with the inner one, in its operand. -/
 theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) intObj r' m' := by
   intro h
   cases h with
   | incDec _ hacc _ _ _ hl _ _ hcl =>
@@ -183,7 +183,7 @@ def ptrIncNode : ExprNode := .ptrIncDec false true (.mk (.var (.local "p")) ptrT
 /-- The same for a pointer: `*p[p[0]++ - q]++`-like updates of one
 pointer object in the operand and by the operator. -/
 theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]]) intObj
+    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]]) intObj
       r' m' := by
   intro h
   cases h with
@@ -276,7 +276,7 @@ theorem openInit_requires_WF (s : State × List Event) : ¬ openInit LX s := by
   have := hwf.sameObjType ⟨none, "x"⟩ (by decide) (0, gv "x" .external .declaration) (by rw [hd]; simp)
     (1, gx2) (by rw [hd]; simp)
   obtain ⟨R, -, -, h⟩ := this.2
-  change tyCompatIn R (.int .int) (.int .uint) = true at h
+  change tyCompatIn R _ (.int .int) (.int .uint) = true at h
   simp only [tyCompatIn] at h
   exact absurd h (by decide)
 
@@ -308,7 +308,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
     (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -330,7 +330,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       subst hb
       cases hk
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
-      obtain ⟨⟨hpr, -, hdecl⟩, -, hcall⟩ := hdecl
+      obtain ⟨⟨-, hpr, -, -, hdecl⟩, -, hcall⟩ := hdecl
       have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
       have h₂ := hcall.1
       try replace h₂ := h₂.1
@@ -359,7 +359,7 @@ def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) tru
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h
@@ -427,6 +427,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     ¬ Conv T intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
   | ptrToPtr hdst hal =>
     cases hdst
     rcases hal with hv | hal
@@ -455,7 +456,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2 }
+    next := 3, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy
 
@@ -468,7 +469,8 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
       stk dangMem l s' := by
   intro h
   cases h with
-  | internal hp hv _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ hpass =>
+  | internal hp hv _ _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ _ hpass
+  | internalVa hp hv _ _ _ _ _ _ _ _ _ _ hpass =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv
@@ -509,7 +511,14 @@ second may be evaluated first, and its value goes to `a[1]`. -/
 theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
-  .initStore (i := 1) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
+  .initStore (i := 1) rfl rfl (fun _ h => nomatch h) (fun _ st hst h => by
+    simp at hst; subst hst
+    rcases h with h | ⟨_, _, _, _, _, he, hs, hc, -⟩
+    · have h0 : volStep L2.target (L2.comps a.unit) tableTy st0 = false := rfl
+      rw [h0] at h; cases h
+    · cases he
+      have : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy) := rfl
+      rw [this] at hs; cases hs; cases hc) (fun _ _ => rfl)
 
 /-! ### Returning from `main` -/
 
@@ -582,7 +591,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1 }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -621,7 +630,7 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
   have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
+  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
@@ -667,7 +676,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1 }
+    next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -692,7 +701,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨plE, ?_, ?_, by simp [mE]⟩⟩
+    ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

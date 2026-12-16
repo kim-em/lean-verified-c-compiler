@@ -9,13 +9,17 @@ import VerifiedCC.IR.Lc.Sem
 
 These tests import only the definitions (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`, `IR/Lc.lean`, `IR/Lc/Sem.lean`), like
-`C/SemTests.lean` for the C semantics. `scripts/mutation-check.sh`
-checks that each rejects its mutation (docs/design/MUTATIONS.md,
-*Milestone 3, lane A*):
+`C/SemTests.lean` for the C semantics. They are ordinary regression
+tests: the compiler's IRs are outside the mutation scope, covered by the
+proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
+* floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_ftoi_f32_u64`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
+  `lc_itof`, `lc_itof_signedness`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
+  `lc_farith_sub`, `lc_farith_nan_choice` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_overflow`, `lc_fconv_same_exact`
+  (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
   `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
@@ -87,6 +91,156 @@ theorem lc_shift_count_type :
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
 
+/-! ### Floating expressions and instructions -/
+
+/-- A `double` constant by its bits. -/
+def cd (b : BitVec 64) : Expr (.flt .f64) := .fconst b
+
+/-- A conversion to `int` (`unsigned int`) truncates toward zero, and is
+undefined when the truncated value is out of range, or for a NaN
+(C11 6.3.1.4p1): `(int)1.75` is 1, `(int)-1.75` is -1, `(unsigned)-0.5`
+is 0, `(unsigned)-1.0`, `(int)1e10` and `(int)NaN` have no value. -/
+theorem lc_ftoi_truncates :
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x3FFC000000000000)).eval ctx ρ₀ = some (.int 1) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xBFFC000000000000)).eval ctx ρ₀ = some (.int (-1)) ∧
+    (Expr.ftoi (w := .b32) (s := false) (cd 0xBFE0000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.ftoi (w := .b32) (s := false) (cd 0xBFF0000000000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x4202A05F20000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x7FF8000000000000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
+/-- The range of a conversion to an integer type is the destination's
+(C11 6.3.1.4p1: the truncated value must be representable): at `int`,
+`2147483647.0` and `-2147483648.0` convert, `2147483648.0` and
+`-2147483649.0` do not; at `signed char`, `127.0` and `-128.5` (to -128)
+convert, `128.0` does not. -/
+theorem lc_ftoi_range :
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x41DFFFFFFFC00000)).eval ctx ρ₀ = some (.int 2147483647) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x41E0000000000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xC1E0000000000000)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xC1E0000000200000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0x405FC00000000000)).eval ctx ρ₀ = some (.int 127) ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0xC060100000000000)).eval ctx ρ₀ = some (.int (-128)) ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0x4060000000000000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
+/-- From `float`, at `unsigned long`: `0x1.fffffep63f` (the largest
+`float` below 2^64) converts, `0x1p64f` does not (C11 6.3.1.4p1). -/
+theorem lc_ftoi_f32_u64 :
+    (Expr.ftoi (w := .b64) (s := false) (Expr.fconst (f := .f32) 0x5F7FFFFF)).eval ctx ρ₀ =
+      some (.int 18446742974197923840) ∧
+    (Expr.ftoi (w := .b64) (s := false) (Expr.fconst (f := .f32) 0x5F800000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
+/-- Comparisons with a NaN are unordered (C11 7.12.14, IEEE 754 5.11):
+`NaN == NaN` and `NaN < NaN` are 0, `NaN != NaN` is 1; `-0.0 == +0.0`
+is 1. -/
+theorem lc_fcmp_nan :
+    (Expr.fcmp .eq (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.fcmp .lt (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.fcmp .ne (cd 0x7FF8000000000000) (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 1) ∧
+    (Expr.fcmp .eq (cd 0x8000000000000000) (cd 0)).eval ctx ρ₀ = some (.int 1) := by
+  decide +kernel
+
+/-- Unary minus flips the sign bit: `-(+0.0)` is `-0.0` (C11 6.5.3.3p3),
+never `0 - x`. A floating value is true when it compares unequal to 0
+(6.3.1.2p1, 6.5.3.3p5): `-0.0` is false, a NaN true. -/
+theorem lc_fneg_ftruth :
+    (Expr.fneg (cd 0)).eval ctx ρ₀ = some (.f64 0x8000000000000000) ∧
+    (Expr.ftruth (cd 0x8000000000000000)).eval ctx ρ₀ = some (.int 0) ∧
+    (Expr.ftruth (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 1) := by
+  decide +kernel
+
+/-- An integer converts exactly when it can (C11 6.3.1.4p2): `(double)3`
+is 3.0. An inexact conversion may give either adjacent value, chosen in
+an implementation-defined manner; this dialect rounds to nearest, so
+`(float)4294967295u` is `0x1p32f`. -/
+theorem lc_itof :
+    (Expr.itof (f := .f64) (ci 3)).eval ctx ρ₀ = some (.f64 0x4008000000000000) ∧
+    (Expr.itof (f := .f32) (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32))).eval ctx ρ₀ =
+      some (.f32 0x4F800000) := by
+  decide +kernel
+
+/-- The conversion reads the integer with its signedness: the 64 bits
+`0x8000000000000000` are `-2^63` signed and `2^63` unsigned (C11
+6.3.1.4p2; both exact in `double`). -/
+theorem lc_itof_signedness :
+    (Expr.itof (f := .f64) (Expr.const (s := true) (w := .b64) 0x8000000000000000)).eval ctx ρ₀ =
+      some (.f64 0xC3E0000000000000) ∧
+    (Expr.itof (f := .f64) (Expr.const (s := false) (w := .b64) 0x8000000000000000)).eval ctx ρ₀ =
+      some (.f64 0x43E0000000000000) := by
+  decide +kernel
+
+/-- A floating operation's operand must be of its format: a `float`
+temporary read at `double` has no value. -/
+theorem lc_flt_format :
+    (Expr.ftruth (f := .f64) (.temp ⟨0⟩)).eval ctx (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f32 0x3F800000)) = none := by
+  decide +kernel
+
+/-- `1.0 + 2.0` is `3.0` (`InstrStep.farith`, as `C.FltArith`). -/
+theorem lc_farith_add (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .add (cd 0x3FF0000000000000) (cd 0x4000000000000000)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x4008000000000000)) m :=
+  .farith rfl rfl (.f64 rfl (by decide +kernel))
+
+/-- `0.0 / 0.0` may give either of two different quiet NaNs, the x86
+default NaN `0xFFF8000000000000` and `0x7FF8000000000000`: the block
+semantics is the C view's relation, not one machine's result
+(`InstrStep.farith`, as `C.FltArith`; C11 F.2.1, FLOATS.md F3). -/
+theorem lc_farith_nan_choice (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .div (cd 0) (cd 0)) m (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0xFFF8000000000000)) m ∧
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .div (cd 0) (cd 0)) m (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF8000000000000)) m :=
+  ⟨.farith rfl rfl (.f64 rfl (by decide +kernel)), .farith rfl rfl (.f64 rfl (by decide +kernel))⟩
+
+/-- `1.0 - 2.0` is `-1.0`: the operands are taken in order
+(`InstrStep.farith`, as `C.FltArith`). -/
+theorem lc_farith_sub (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .sub (cd 0x3FF0000000000000) (cd 0x4000000000000000)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0xBFF0000000000000)) m :=
+  .farith rfl rfl (.f64 rfl (by decide +kernel))
+
+/-- `(float)0.1` is `0x3DCCCCCD`: C11 6.3.1.5p1 permits either adjacent
+`float` for an inexact demotion, chosen in an implementation-defined
+manner; this dialect rounds to nearest (`InstrStep.fconv`, as
+`C.FltConv`). -/
+theorem lc_fconv_demote (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x3FB999999999999A)) m
+      (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x3DCCCCCD)) m :=
+  .fconv rfl (.f64f32 (by decide +kernel))
+
+/-- A finite `double` beyond `float`'s range narrows to an infinity:
+`(float)1e300` is `+inf`. C11 6.3.1.5p1 leaves it undefined; Annex F
+(F.3: IEEE 754's conversion, overflow to infinity under rounding to
+nearest) defines it, and the dialect follows Annex F
+(`InstrStep.fconv`, as `C.FltConv`). -/
+theorem lc_fconv_overflow (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x7E37E43C8800759C)) m
+      (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x7F800000)) m :=
+  .fconv rfl (.f64f32 (by decide +kernel))
+
+/-- A conversion to the same format copies every bit, a signalling NaN's
+payload included. C17 does not require this (6.5.4p6 only removes excess
+range and precision); it is the dialect's guarantee (docs/PROFILE.md,
+*NaN results*; FLOATS.md F3, F9): `(double)x` of a signalling NaN is that
+NaN, not a quieted one (`InstrStep.fconv`, as `C.FltConv`). -/
+theorem lc_fconv_same_exact (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF4000000000001)) m ∧
+    ∀ ρ' m', InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m ρ' m' →
+      ρ' ⟨.flt .f64, ⟨0⟩⟩ = .f64 0x7FF4000000000001 :=
+  ⟨.fconv rfl (.f64f64 (by
+      unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy; simp only [↓reduceDIte]; rfl)),
+    fun ρ' m' h => by
+      cases h with
+      | fconv he hc =>
+        cases he
+        cases hc with
+        | f64f64 hp =>
+          unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy at hp
+          simp only [↓reduceDIte] at hp
+          subst hp
+          simp [Cfg.Temps.set]⟩
+
 /-! ### Instructions -/
 
 /-- A live, unrevealed 16-byte object (an `int[4]`), block 0, aligned to
@@ -95,7 +249,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1 }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -119,7 +273,7 @@ holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -144,7 +298,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -300,7 +454,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1 }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -487,7 +641,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1 }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -556,7 +710,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1 }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/

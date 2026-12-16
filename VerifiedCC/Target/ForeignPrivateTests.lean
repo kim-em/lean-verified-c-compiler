@@ -137,11 +137,12 @@ theorem unlisted_not_envBad :
       (some (.extRet (some (.mk 32 1)) [])) s') ∧
     ∀ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
       (some (.extRet (some (.mk 32 1)) [])) s' → s' ≠ .envWrong := by
-  have hof : OfAbiRet L2 Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
+  have hof : OfAbiRet L2 (L2.comps 0) Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
     .val (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl)
   refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
   cases h with
   | extRet => nofun
+  | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
   | envBad hv =>
     rcases hv with hb | ⟨m₁, hm, hv⟩
     · cases hb
@@ -150,5 +151,6 @@ theorem unlisted_not_envBad :
       · exact absurd rfl (hn _ _ _ _ _ _ _ _ _)
       · exact absurd trivial hn
       · cases hs; exact absurd ⟨_, _, hof⟩ hn
+  | asmBad hv => simp [AsmViolation] at hv
 
 end VerifiedCC.Target.ForeignPrivateTests

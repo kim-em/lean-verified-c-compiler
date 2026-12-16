@@ -1208,7 +1208,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             funCompat_of_erase hfc.2.2 hfc.1 (he.symm.trans hfe)⟩
           · simp only [Typed.funTypeOk, Bool.and_eq_true]
             simp only [Typed.sliceSig, Bool.and_eq_true] at hsig
-            exact ⟨⟨hpro, hsig.1⟩, hsig.2⟩
+            exact ⟨⟨⟨by simp [hvar], hpro⟩, hsig.1⟩, hsig.2⟩
           · simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq]
             exact ⟨slice_eq_of_erase hqr hv.quals hTe.symm, isVoidTy_eq_of_erase hqr hv.quals hTe.symm⟩
           · have hz : ∀ ap ∈ args.toList.zip fty.params, ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by

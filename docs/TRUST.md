@@ -254,6 +254,32 @@ one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
+**The floats slice's flag** (floats PR 3b-1). The intake's checks take
+a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
+Bool)`, with `Slice.InSliceAt` and `Frontend.TypedAt` (beside `Frontend.Typed`). With it they also
+admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
+3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
+`InSlice` and `Typed`, are the language the compiler accepts, defined as
+the `false` instances: the pin lives in the two definitions
+`Slice.check := checkAt false` and `Typed.check := checkAt false`, which
+are what to read to know whether floats are in the accepted language
+(they are not: no object of a floating type is admitted and no floating
+value is evaluated. A structure or union with a floating member is
+admitted as storage, as before. Its bytes may be copied, as by
+`__builtin_memcpy` of the whole object, since that copies the object
+representation without evaluating the member as a value). Both flip to `true` when floats join it. They are not
+redundant: flipping `Typed.check` alone leaves every floating unit
+refused by `Slice.check`, but flipping `Slice.check` alone admits
+floating objects that no typing fact sees, such as an unused
+`float g = 1.0f;` (`Typed` checks a global's size, not its type, and
+`Lower.unit` copies its flattened bytes); `Compile.sourceCheck` runs
+both. The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
+`IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` flips
+`Typed.check`, killed by `LowerTests.typed_check_pin`. The `true` arms are in the statements'
+dependencies (through `checkAt`), but `checkAt false` never takes them;
+floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
+`TypedAt true`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
@@ -1247,8 +1273,9 @@ system headers too, but for GCC's `max_align_t` exactly as printed
 program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
-so (`Driver.AlignHit`, issue #91). `C.Linked.WF` also compares enumerated types by table index, not
-by definition: the gate refuses any declaration of a linked symbol, used
+so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated types by their tags and
+constants (C17 6.2.7p1), but the semantics has no enumerated objects, so
+as a restriction of the slice the gate refuses any declaration of a linked symbol, used
 or not, whose type reaches a structure or union with an enumerated member
 (`Driver.CLinkCheck.enumUnitsOK`, one walk of each unit's table;
 `enumOK` names the symbol at fault; the intake refuses those of the

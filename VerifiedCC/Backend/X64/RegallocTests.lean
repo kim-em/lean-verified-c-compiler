@@ -615,6 +615,14 @@ def brArgs : Mx.Func where
     | _ => false
   | none => false
 
+/- Allocated, both edges' copies are coalesced: destruction removes the
+arguments and the parameters and adds no block. -/
+#guard let g := Regalloc.func brArgs
+  let d := prepareFunc brArgs
+  (g.blocks.all fun lb => lb.2.term.edges.all fun e => (Destruct.copies ((g.block e.target).map (·.params) |>.getD []) e).isEmpty) &&
+    d.blocks.map (·.1) == g.blocks.map (·.1) &&
+    d.blocks.all fun lb => lb.2.params.isEmpty && lb.2.term.edges.all (·.args.isEmpty)
+
 /-- Memory operands whose base and index are computed, under ids
 (`r 20` up) the colouring is sure to change: `ldIdx(p, i)` with
 `q = p + 8` and `j = i + 1` loads `v = [q + 8j]`, stores `v + 3` to
@@ -679,8 +687,9 @@ tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered, selected and allocated; the allocated unit must pass
-`Mx.Unit.check` and emit, no function may use more registers than
-before, and the allocator must save some. Returns the sources checked
+`Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
+which `compileUnit` emits), which must emit; no function may use more
+registers than before, and the allocator must save some. Returns the sources checked
 and each function's counts (`FuncCounts`).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
@@ -704,8 +713,12 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
           let m := select (Compile.linearise lc)
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1" } m' spillAll).isOk do
-            throw (IO.userError s!"{f.path}: the allocated unit does not emit")
+          -- What `compileUnit` emits: the allocated unit, destructed
+          -- (`prepare m`, by `prepare_eq`, without allocating again).
+          let m'' := Destruct.unit m'
+          unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
+          unless (emit { unitTag := "u1" } m'' place).isOk do
+            throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn
             let n' := regCount fn'
@@ -775,17 +788,17 @@ that the allocation preserves it. -/
 def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   let m0 := select (Compile.linearise lc)
-  let m := Regalloc.unit m0
+  let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
   let some f0 := m0.funcs.find? (·.name.name == "use") | throw "no function use before allocation"
   unless liveAcrossTwoCalls f do throw "no register of use is live across both calls"
-  -- `spillAll` puts colour `k` in slot `k`: fewer registers, fewer slots.
+  -- Fewer registers: fewer homes for `place` to fill.
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
-  unless m.check do throw "the allocated unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m spillAll with
-  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
+  match emit { unitTag := "ra" } m place with
+  | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
     unless (allocAsm p).toOption == some o.asm.print do
@@ -794,10 +807,10 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
 
 /-! ### The allocator in `compileUnit`
 
-`compileUnit`'s frames are those of the allocated unit: smaller than
-emission's frames for the selected unit itself (`spillAll` gives every
-register its own slot), which is what `compileUnit` would give if the
-back end did not allocate. -/
+`compileUnit`'s frames are those of the allocated unit placed by `place`:
+smaller than emission's frames for the selected unit itself under
+`spillAll` (every register its own slot), which is what `compileUnit`
+would give if the back end neither allocated nor placed. -/
 
 /-- A frame table as the proofs read it: each entry's symbol, size and
 the offsets of its function's declared slots (`slotOff`, which the
@@ -819,7 +832,7 @@ def frameTables (src : String) : Except String
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
   let m := select (Compile.linearise lc)
-  let r ← (emit o (Regalloc.unit m) spillAll).mapError reprStr
+  let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
 
@@ -844,12 +857,13 @@ def manyTemps : String :=
     | _, _ => false
   | _ => false
 
-/-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
+/-- `mxUnit` allocated and destructed (`prepare`, as `compileUnit` emits
+it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
-  let m := Regalloc.unit mxUnit
-  unless m.check do throw "the allocated unit fails Mx.Unit.check"
-  match emit { unitTag := "mx" } m spillAll with
-  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  let m := prepare mxUnit
+  unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
+  match emit { unitTag := "mx" } m place with
+  | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
 end VerifiedCC.Backend.X64.RegallocTests

@@ -320,8 +320,9 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   rcases hok.1 ρ' mC' s' hcs' with hw | ⟨h', hrs', hmr'⟩
   · exact .inl (.inl ((hw.ctx hK).pre hrs).bad)
   have hag := codeStep_agree hcs' (lo := n₀) (hi := n₀') fun x hx' => hwr x (by simp_all)
-  have hme := hmc ρ' mC' h' (flatS s' ++ rest) hmr' hag
-  rcases RStar.star (E := E) (c := c) (k := k) (stk := stk) (log := log) (hrs.trans (hrs'.ctx hK)) with
+  obtain ⟨e', hrs'', hse⟩ := hrs'.ctx hK
+  have hme := (hmc ρ' mC' h' (flatS s' ++ rest) hmr' hag).seqEq hse
+  rcases RStarB.star (E := E) (c := c) (k := k) (stk := stk) (log := log) (hrs''.pre hrs) with
     hstar | hbad
   rotate_left
   · exact .inl (.inl hbad)

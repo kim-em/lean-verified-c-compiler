@@ -26,7 +26,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
-  | .ptrTruth x _ => some x.idx
+  | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
   | .store .. | .init .. | .copy .. => none
   | .call d .. => d.map (·.2.idx)
 
@@ -323,6 +323,14 @@ theorem eval_agree {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
       eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
   | _, .un _ a, hr | _, .lnot a, hr | _, .conv a, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fconst _, _ => rfl
+  | _, .fcmp _ a b, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
+      eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fneg a, hr | _, .ftruth a, hr | _, .itof a, hr | _, .ftoi a, hr => by
     simp only [Expr.eval]
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
 
