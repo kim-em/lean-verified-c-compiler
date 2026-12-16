@@ -183,7 +183,7 @@ theorem chk_table :
     chkSpec? "__memcpy_chk" = some ⟨"memcpy", some (3, .arg 2), none⟩ ∧
       chkSpec? "__strcpy_chk" = some ⟨"strcpy", some (2, .content), none⟩ ∧
       chkSpec? "__snprintf_chk" = some ⟨"snprintf", some (3, .arg 1), some 2⟩ ∧
-      chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .content), some 1⟩ ∧
+      chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .format), some 1⟩ ∧
       chkSpec? "__printf_chk" = some ⟨"printf", none, some 0⟩ ∧ chkSpec? "memcpy" = none ∧
       -- Every checking function the frontend gives a prototype, in its
       -- alphabetical order, with its unchecked function and positions.
@@ -191,16 +191,16 @@ theorem chk_table :
         some ⟨"memcpy", some (3, .arg 2), none⟩, some ⟨"memmove", some (3, .arg 2), none⟩,
         some ⟨"mempcpy", some (3, .arg 2), none⟩, some ⟨"memset", some (3, .arg 2), none⟩,
         some ⟨"printf", none, some 0⟩, some ⟨"snprintf", some (3, .arg 1), some 2⟩,
-        some ⟨"sprintf", some (2, .content), some 1⟩, some ⟨"stpcpy", some (2, .content), none⟩,
+        some ⟨"sprintf", some (2, .format), some 1⟩, some ⟨"stpcpy", some (2, .content), none⟩,
         some ⟨"stpncpy", some (3, .arg 2), none⟩, some ⟨"strcat", some (2, .content), none⟩,
         some ⟨"strcpy", some (2, .content), none⟩, some ⟨"strncat", some (3, .content), none⟩,
         some ⟨"strncpy", some (3, .arg 2), none⟩, some ⟨"vprintf", none, some 0⟩,
-        some ⟨"vsnprintf", some (3, .arg 1), some 2⟩, some ⟨"vsprintf", some (2, .content), some 1⟩] := by
+        some ⟨"vsnprintf", some (3, .arg 1), some 2⟩, some ⟨"vsprintf", some (2, .format), some 1⟩] := by
   decide
 
 def memcpyK : ChkSpec := ⟨"memcpy", some (3, .arg 2), none⟩
 def strcpyK : ChkSpec := ⟨"strcpy", some (2, .content), none⟩
-def sprintfK : ChkSpec := ⟨"sprintf", some (2, .content), some 1⟩
+def sprintfK : ChkSpec := ⟨"sprintf", some (2, .format), some 1⟩
 def snprintfK : ChkSpec := ⟨"snprintf", some (3, .arg 1), some 2⟩
 
 /-- The unchecked function's arguments: without `os`, and without
@@ -218,7 +218,8 @@ def a32 (n : Nat) : AbiVal := .mk 32 (BitVec.ofNat 32 n)
 /-- **With the unknown size the check never fires**: the contract of
 `__memcpy_chk(d, s, n, (size_t)-1)`, of `__strcpy_chk(d, s, (size_t)-1)`
 and of `__sprintf_chk(s, 0, (size_t)-1, fmt)` is that of the unchecked
-function on its own arguments (GCC calls the unchecked function then). -/
+function on its own arguments (GCC calls the unchecked function then): its precondition, its responses
+and its divergence. -/
 theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (log hist : List Event) (ev : Event) (m : Mem)
     (d s n f : Nat) (hn64 : n < 2 ^ 64) :
     ((c.chk memcpyK ty).allowed log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
@@ -227,7 +228,9 @@ theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (log hist :
         c.pre (chkProjLog log) [.int d, .int s, .int n] m) ∧
       ((c.chk strcpyK ty).allowed log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed (chkProjLog log) [a64 d, a64 s] (chkProjLog hist) ev) ∧
       ((c.chk sprintfK ty).allowed log [a64 d, a32 0, a64 sizeUnknown, a64 f] hist ev ↔
-        c.allowed (chkProjLog log) [a64 d, a64 f] (chkProjLog hist) ev) := by
+        c.allowed (chkProjLog log) [a64 d, a64 f] (chkProjLog hist) ev) ∧
+      ((c.chk memcpyK ty).diverge log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ↔
+        c.diverge (chkProjLog log) [a64 d, a64 s, a64 n] (chkProjLog hist)) := by
   have ha (x : Nat) : abiNat (a64 x) = x % 2 ^ 64 := by simp [abiNat, a64]
   have h1 : abiNat (a64 n) ≤ sizeUnknown := by rw [ha]; unfold sizeUnknown; omega
   have h2 : ¬ sizeUnknown < abiNat (a64 n) := by omega
@@ -235,7 +238,7 @@ theorem chk_unknown_never_fires (c : Contract) (ty : Nat × FunType) (log hist :
   have h4 : abiNat (a64 sizeUnknown) = sizeUnknown := by rw [ha]; rfl
   have h5 : abiNat (a32 0) = 0 := rfl
   have h6 : sizeUnknown ≠ 0 := by unfold sizeUnknown; omega
-  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, ChkSpec.baseArgs, ChkSpec.extra, memcpyK,
       strcpyK, sprintfK, List.zipIdx, h1, h2, h3, h4, h5, h6]
 
@@ -289,19 +292,22 @@ theorem chk_content_known (ty : Nat × FunType) (log hist : List Event) (m : Mem
       ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkLate, sizeUnknown]
 
-/-- `__strcpy_chk(d, s, 0)` and `__sprintf_chk(d, 0, 0, fmt)`: each
-writes at least its terminating null character, so an `os` of 0 is
-decided by the argument. The call is defined, and may only abort early,
-not return. -/
+/-- An `os` of 0. `__sprintf_chk(d, 0, 0, fmt)` refuses it before it
+reads the format (`ChkNeed.format`): the call is defined, and may only
+abort early, not return nor abort after work. `__strcpy_chk(d, s, 0)`
+reads `s` before it compares (`ChkNeed.content`): the precondition stays
+`strcpy`'s, and an abort may come late, after work. -/
 theorem chk_content_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
-    (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 0] m ∧
-      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort []) ∧
-      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) ∧
-      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
-      (c.chk sprintfK ty).pre log [.int 16, .int 0, .int 0, .int 64] m ∧
-      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.extRet (some (a32 0)) []) := by
-  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, sprintfK, abiNat, a32, a64, ChkAbort]
+    (c.chk sprintfK ty).pre log [.int 16, .int 0, .int 0, .int 64] m ∧
+      (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.abort []) ∧
+      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.extRet (some (a32 0)) []) ∧
+      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.abort [.write 16 0]) ∧
+      ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 0] m ∧
+      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
+      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, sprintfK, abiNat, a32, a64, ChkAbort,
+    ChkLate, sizeUnknown]
 
 /-- `__snprintf_chk(d, n, flag, os, fmt)`: the size check and the flag
 check are separate. With `os` unknown and `flag` 1 the call may still

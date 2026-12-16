@@ -660,7 +660,9 @@ predicates have rules of their own (*Object sizes, overflow predicates
 and the checking functions*), and so do `__builtin_fabs` and
 `__builtin_sqrt` (*Floating builtins*). The other builtins
 (`__builtin_va_arg_pack`, `__builtin_complex` and the embedder's) are
-outside the slice (`Slice`, `slice.expr`), and outside the semantics
+outside the slice (`Slice`, `ExprNode.forbidden?`: `slice.builtin` for
+the varargs packs and the embedder's builtins, `slice.complex` for
+`__builtin_complex`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -821,13 +823,16 @@ or from the width of its bit-field. Nothing is stored.
   as GCC emits when it does not expand the builtin. The semantics gives
   them no rule of their own. A call is an `extCall` event, and its
   contract is part of the environment (*External contracts*), when the
-  external-call ABI covers its arguments. A call with a floating
-  variadic argument, such as `__builtin___printf_chk(0, "%f", 1.0)`, is
-  outside it, as for any external call with a floating argument
-  (`FltCallOut`, *Floating point*). `FltCallOut` still requires the
-  contract's precondition: a call that meets it is stuck, and its
-  responses are never consulted, while one that does not is undefined
-  (`Step.callUB`).
+  external-call ABI covers its arguments. A `double` or `float` variadic
+  argument, as in `__builtin___printf_chk(0, "%f", 1.0)`, is covered: it
+  is passed as an SSE value (`ToAbi`, `AbiVal.sse`). A `long double`
+  argument is not (`noAbiTy`). Such a call is outside the semantics, as
+  any external call with an argument of that type is (`FltCallOut`,
+  *Floating point*). `FltCallOut` still requires the contract's
+  precondition: a call that meets it is stuck, and its responses are
+  never consulted, while one that does not is undefined (`Step.callUB`).
+  The compiler's intake has restrictions of its own on floating types,
+  separate from these.
 - **The contract shape** is `Contract.chk c k ty`, built from the contract
   `c` of the unchecked function (`memcpy`, ...), the description `k` of
   the check (`chkSpec?`), and the prototype `ty` with the unit whose
@@ -855,14 +860,19 @@ or from the width of its bit-field. Nothing is stored.
 - **Model choice: a check decided by memory is not credited.** For
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
-  or of the formatted output (`ChkNeed.content`). A contract does not see
-  the memory when it judges a response.
-  - Each of them writes at least one byte, its terminating null
-    character (C17 7.24.2.3p2, 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
-    7.21.6.9p2). So an `os` of 0 is decided by the argument: the check
-    fires (`Fires`), the call is defined, and its only response is an
-    early abort, as for `os < n` above (`chk_content_zero`). glibc's
-    `__sprintf_chk` aborts on it before it reads the format.
+  or of the formatted output (`ChkNeed.content`, `ChkNeed.format`). A
+  contract does not see the memory when it judges a response.
+  - `sprintf` and `vsprintf` always write at least one byte, the
+    terminating null character (C17 7.21.6.6p2, 7.21.6.9p2), and glibc's
+    `__sprintf_chk` refuses an `os` of 0 before it reads the format. So
+    for them (`ChkNeed.format`) an `os` of 0 is decided by the argument:
+    the check fires (`Fires`), the call is defined, and its only response
+    is an early abort, as for `os < n` above (`chk_content_zero`).
+  - The string functions (`ChkNeed.content`) also always write a
+    terminating null character, but glibc's `__strcpy_chk` takes the
+    length of the source before it compares. For them, an `os` of 0 is
+    treated as any other known size: the precondition is the unchecked
+    function's, and the abort may come late (`chk_content_zero`).
   - Otherwise the precondition is the unchecked function's, so a call whose
     destination is too small is undefined if the unchecked call is.
   - The environment may respond as the unchecked function does. When

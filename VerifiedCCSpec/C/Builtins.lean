@@ -97,12 +97,17 @@ by an argument (`arg i`: the function writes at most the value of
 argument `i` bytes, and the check fires exactly when `os` is smaller:
 `memcpy`'s `n`, C17 7.24.2.1p2; `memset`'s `n`, 7.24.6.1p2; `strncpy`'s
 `n`, which it always writes, 7.24.2.4p2-3; `snprintf`'s `n`, 7.21.6.5p2),
-or by the contents of memory (`content`: the length of a string or of the
-formatted output, `strcpy`, `strcat`, `sprintf`; at least one byte, the
-terminating null character, so an `os` of 0 is decided by the argument). -/
+or by the contents of memory (`content`: the length of a string,
+`strcpy`, `strcat`), or by the formatted output (`format`: `sprintf`,
+`vsprintf`). The formatted output functions refuse an `os` of 0 before
+they read anything (glibc's `__sprintf_chk`), so that case is decided by
+the argument; the string functions read their operands before they
+compare (glibc's `__strcpy_chk` takes `strlen` of the source first), so
+for them even an `os` of 0 is decided only after memory is read. -/
 inductive ChkNeed where
   | arg (i : Nat)
   | content
+  | format
   deriving DecidableEq, Repr
 
 /-- A checking function: the unchecked function it checks (`base`), the
@@ -131,8 +136,8 @@ def chkSpec? : String → Option ChkSpec
   | "__strncpy_chk" => some ⟨"strncpy", some (3, .arg 2), none⟩
   | "__stpncpy_chk" => some ⟨"stpncpy", some (3, .arg 2), none⟩
   | "__strncat_chk" => some ⟨"strncat", some (3, .content), none⟩
-  | "__sprintf_chk" => some ⟨"sprintf", some (2, .content), some 1⟩
-  | "__vsprintf_chk" => some ⟨"vsprintf", some (2, .content), some 1⟩
+  | "__sprintf_chk" => some ⟨"sprintf", some (2, .format), some 1⟩
+  | "__vsprintf_chk" => some ⟨"vsprintf", some (2, .format), some 1⟩
   | "__snprintf_chk" => some ⟨"snprintf", some (3, .arg 1), some 2⟩
   | "__vsnprintf_chk" => some ⟨"vsnprintf", some (3, .arg 1), some 2⟩
   | "__printf_chk" => some ⟨"printf", none, some 0⟩
@@ -159,32 +164,34 @@ def abiNat : AbiVal → Nat
 def sizeUnknown : Nat := 2 ^ 64 - 1
 
 /-- The check fires for these ABI arguments: it is decided by an argument
-(`ChkNeed.arg`), and `os` is smaller than it; or it is decided by memory
-(`ChkNeed.content`) and `os` is 0, smaller than the one byte every such
-function writes, its terminating null character (C17 7.24.2.3p2,
-7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2, 7.21.6.9p2), whatever memory holds.
-Then the destination would overflow, and the function aborts instead. -/
+(`ChkNeed.arg`), and `os` is smaller than it; or it is decided by the
+formatted output (`ChkNeed.format`) and `os` is 0, smaller than the one
+byte `sprintf` always writes, its terminating null character (C17
+7.21.6.6p2, 7.21.6.9p2), whatever memory holds; the function refuses it
+before reading the format. Then the destination would overflow, and the
+function aborts instead. -/
 def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, args[i]? = some os ∧ args[j]? = some n ∧ abiNat os < abiNat n
-  | some (i, .content) => ∃ os, args[i]? = some os ∧ abiNat os = 0
+  | some (i, .format) => ∃ os, args[i]? = some os ∧ abiNat os = 0
   | _ => False
 
 /-- The same, for the units' arguments (`Contract.pre`). -/
 def ChkSpec.FiresV (k : ChkSpec) (vs : List Val) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, vs[i]? = some (.int os) ∧ vs[j]? = some (.int n) ∧ os < n
-  | some (i, .content) => vs[i]? = some (.int 0)
+  | some (i, .format) => vs[i]? = some (.int 0)
   | _ => False
 
 /-- The check may fire for these arguments, though it is not decided by
-them: one decided by memory (`ChkNeed.content`) with a known object size
+them: one decided by memory (`ChkNeed.content`, `ChkNeed.format`) with a
+known object size
 (not `(size_t)-1`), or a nonzero `flag`, which may ask for further checks
 (GCC's manual: "implementation specific flags", such as glibc's on `%n`
 in a writable format string). -/
 def ChkSpec.MayFire (k : ChkSpec) (args : List AbiVal) : Prop :=
   (match k.size with
-   | some (i, .content) => ∃ os, args[i]? = some os ∧ abiNat os ≠ sizeUnknown
+   | some (i, .content) | some (i, .format) => ∃ os, args[i]? = some os ∧ abiNat os ≠ sizeUnknown
    | _ => False) ∨
   (match k.flag with
    | some i => ∃ f, args[i]? = some f ∧ abiNat f ≠ 0
@@ -224,8 +231,11 @@ def chkProjLog (log : List Event) : List Event := log.map chkProjEv
 
 /-- **The contract of a checking function**, from the contract `c` of the
 unchecked function and its prototype `ty`, with the unit in whose tables
-it is read (`Contract.type`; GCC's prototypes have no composite or
-enumerated types, so any unit will do):
+it is read (`Contract.type`). Most of GCC's prototypes have no composite
+or enumerated type, but those of `__vsprintf_chk`, `__vsnprintf_chk` and
+`__vprintf_chk` have a `va_list` parameter, on x86-64 a pointer to the
+frontend's `struct __va_list_tag`: their home unit must be one whose
+table has that structure, so that the call's type is compatible:
 
 * the units' precondition: the check fires (`FiresV`: the call is
   defined, and aborts, whatever the unchecked function would have
