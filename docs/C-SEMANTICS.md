@@ -866,11 +866,30 @@ This is the reading the semantics already takes for a character view of
 an element and for an array member of a structure (*Pointer operations*,
 *Structures and unions*), and it is more defined than C: it only
 restricts the compiler, which must not assume that an index stays within
-its row. Modelling row bounds would need pointers that record the array
-they point into, a change to `Ptr` and `Mem.PtrAdd` that every pointer
-rule would have to follow (*Known imprecisions*).
+its row. The same holds for the other operations bounded by the object:
+`&a[1][0] - &a[0][0]` is `3` and `&a[0][0] < &a[1][0]` is `1`
+(`Red.ptrDiff`, `Red.ptrRel`: `Mem.SameObj` asks one block), where 6.5.6p9
+and 6.5.8p5 ask both pointers to be into, or one past, the same array
+(the row). Modelling row bounds would need pointers that record the
+array they point into, a change to `Ptr` and `Mem.PtrAdd` that every
+pointer rule would have to follow (*Known imprecisions*).
 
-**Refused.** An incomplete array whose element is an array (`extern int
+**Automatic arrays of arrays of structures without an initialiser.**
+`Step.initAgg` zeroes an object for which `holdsComp` holds whenever its
+declaration is reached, also with no steps (no initialiser): for `struct
+S a[2][3];` at block scope, as already for `struct S s;` and `struct S
+a[2];`, the semantics gives the members the value zero, where C17
+6.7.9p10 leaves them indeterminate. More defined than C; the intake
+refuses every such declaration (`Slice.checkCompInit`, *Structures and
+unions*), so no compiled program meets it (*Known imprecisions*).
+
+**Refused.** A string literal initialising a row (`char a[2][4] = {"ab",
+"cd"}`, 6.7.9p14): the frontend gives one `InitStep.string` per row, and
+no rule takes a string step (of any array, one-dimensional too), so the
+declaration has no step. An initialiser through an array of arrays is
+refused by the intake also where it is a member of a structure
+(`Slice.rowsOnPath`: `struct S { int m[2][3]; } s = {.m[1][2] = 7};`).
+An incomplete array whose element is an array (`extern int
 m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
 scalar element of an incomplete array, as it does for structures; the
 environment's block is sized by `scalarSize` of the element,
@@ -3201,7 +3220,15 @@ checked for compatibility (*Type compatibility*).
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
-  More defined than C; the compiler must not use row bounds.
+  The same for subtraction and relational comparison of pointers into
+  different rows. More defined than C; the compiler must not use row
+  bounds.
+* An automatic structure or union, or an array (of arrays) of them,
+  declared without an initialiser is zeroed when its declaration is
+  reached (`Step.initAgg` takes no account of the absence of steps),
+  where C17 6.7.9p10 leaves it indeterminate. The intake refuses such
+  declarations (`Slice.checkCompInit`). The fix is for `initAgg` to ask
+  for at least one step, and `initS` to take the others.
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value

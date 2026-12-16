@@ -3072,7 +3072,8 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `objSize`, `objAlign` (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
-`C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays.
+`C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays,
+also as members on an initialiser's path (`Slice.rowsOnPath`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3081,4 +3082,5 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 | `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
 | `md-subobject-elem` | C/Step | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
+| `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Step | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |

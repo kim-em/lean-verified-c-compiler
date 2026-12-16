@@ -336,6 +336,37 @@ partial def exprs : Stmt → List Ast.Expr
   | .init _ st => st.toList.filterMap fun | .store _ v => some v | _ => none
   | _ => []
 
+/-- `volatile int [2][2][2]`: the frontend keeps `volatile` on `int`. -/
+def vintTy : QualType := .mk (.int .int) { volatile := true } none
+def vcube : QualType :=
+  .mk (.array (.mk (.array (.mk (.array vintTy (.fixed 2)) {} none) (.fixed 2)) {} none) (.fixed 2)) {} none
+
+/-- **A zero step over a volatile plane splits, recursively** (C11
+6.7.9p10, `Step.initZeroSplit`): the zero step of `a[1]` of `volatile int
+a[2][2][2] = {{{1}}}` (the frontend's, `frontend_init_paths`) becomes one
+per row, and that of the row `a[1][0]` one per element, in order, so
+that each volatile `int` is then its own volatile write
+(`Step.initZeroVol`). -/
+theorem init_zero_split (E : EnvSpec) (k : Cont) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest 0 vcube [.zero #[.element 1]] k) actA0 [] m) none
+      (.stmt .null (.initRest 0 vcube [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] k)
+        actA0 [] m) ∧
+    Step L2 E log (.stmt .null (.initRest 0 vcube [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] k)
+        actA0 [] m) none
+      (.stmt .null (.initRest 0 vcube [.zero #[.element 1, .element 0, .element 0],
+        .zero #[.element 1, .element 0, .element 1], .zero #[.element 1, .element 1]] k) actA0 [] m) :=
+  ⟨.initZeroSplit (i := 0) (steps := [.zero #[.element 1]]) (path := #[.element 1]) (n := 2) rfl rfl rfl rfl,
+    .initZeroSplit (i := 0) (steps := [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]])
+      (path := #[.element 1, .element 0]) (n := 2) rfl rfl rfl rfl⟩
+
+/-- The elements the split reaches are the volatile `int`s at 16 and 20,
+each a volatile write (`volStep`), so the second waits for the first
+(`Step.initZeroVol`: no step before it writes anything volatile). -/
+theorem split_elements :
+    subobject T #[] vcube [.element 1, .element 0, .element 0] = some (16, vintTy) ∧
+      subobject T #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) ∧
+      volStep T #[] vcube (.zero #[.element 1, .element 0, .element 0]) = true := ⟨rfl, rfl, rfl⟩
+
 /-! ### At the frontend boundary
 
 These tests run the pinned frontend on C source; the checks run in the
@@ -419,26 +450,29 @@ theorem frontend_init_paths : True := by
       "[1][2]=5@20:int"]
     check "b" ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1][0]=0@16:[2]int",
       "[1][1][0]=7@24:int", "[1][1][1]=8@28:int"]
+    match initOffsets "int f(void) { volatile int v[2][2][2] = {{{1}}}; return 0; }" "v" with
+    | .ok got => expectEq got ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1]=0@16:[2][2]int"]
+    | .error e => throwError m!"{e}"
     check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
       "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
   trivial
 
-/-- Static objects of arrays of arrays (tests/link-units/md-static.c): `g`
-with designators, a `const` one `c`, and a declaration `e` that the unit
-does not define. -/
-def src3 : IO String := IO.FS.readFile "tests/link-units/md-static.c"
+/-- Static objects of arrays of arrays: `g` with designators, a `const`
+one `c`, and a tentative definition `e` (C17 6.9.2p2: zero). -/
+def src3 : String :=
+  "int g[2][3] = {[1][2] = 5, [0] = {1, 2}}; const int c[2][2] = {{1, 2}, {3}}; int e[2][3]; " ++
+  "int f(void) { return e[1][1]; }"
 
 /-- **Static arrays of arrays have their size, bytes and writability**:
 `g` is 24 bytes (`objSize`, what `Linked.WF.defTypes` asks of a
 definition, and the size `InitBlock.objUnit` gives its block), and its
 flattened initialiser gives exactly 24 bytes (`initBytes`,
 `Linked.WF.initOK`): `1, 2`, twelve zeros, `5`; `c` is read-only
-(`objKind`: `const` on its elements, C11 6.7.3p9); `e` has the size of
-its type, which the environment's block must have
-(`InitBlock.objEnv`). -/
+(`objKind`: `const` on its elements, C11 6.7.3p9); `e`, with no
+initialiser, is 24 zero bytes. -/
 theorem frontend_static : True := by
   run_tac do
-    match parse (← src3) with
+    match parse src3 with
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
       let L : Linked := { target := T, units := [p] }
