@@ -747,19 +747,13 @@ first PR and agreed with lane G before its proof starts.
 
 ## 6. Growth
 
-* **Milestone 7 (SSA, proved allocator, rule-based selection).** SSA
-  construction is a `Cfg → Cfg` pass establishing `Cfg.Ssa` (block
-  parameters already have the simultaneous-transfer semantics); there is
-  no separate destruction pass: selection keeps block parameters as
-  `Mx` block parameters, and the parallel moves on edges are emission's,
-  under the allocator's assignment. The allocator is an `Mx.Func →
-  Assignment` with `Assignment.Valid` proved, replacing `spillAll` inside
-  `Backend.x64.emit`; registers become `Loc.reg`, emission's proof is
-  already for every valid assignment. Selection's tiles become DSL rules,
-  each an IR pattern, the `Mx` sequence and side conditions, proved
-  against `Mx`'s semantics, whose instructions are proved against Kraken
-  in emission; tiling terminates structurally; coverage is a build-time
-  check.
+* **Milestone 7 (SSA, proved allocator, rule-based selection).** The
+  design is `docs/design/SSA.md`: SSA construction as a `Cfg → Cfg`
+  pass, the allocator as a proved renaming of `Mx` registers followed by
+  a placement that is `Assignment.Valid`, destruction as an `Mx → Mx`
+  pass after allocation, and selection from proved rules with a
+  build-time coverage check. SSA.md section 10 lists the PRs and what
+  each proves.
 * **Milestone 8 (optimisations).** Each is `Cfg → Cfg` (or `Mx → Mx` for
   back-end ones), returning `noChange` or a proved result, or a result
   checked by a proved validator, and is proved against `Cfg`'s semantics

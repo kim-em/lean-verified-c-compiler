@@ -58,8 +58,8 @@ def addN : ExprNode := .compoundAssign .add (.signed 32) (lv vintTy) (rv intTy) 
 
 def vadd (y : Int) (loc : Ptr := .blk 0 4) : RExpr := .op addN intTy [.loc loc [], .val (.int y) []]
 
-def rd : Touch := ⟨false, 0, 4, 4, false, .plain⟩
-def wr : Touch := ⟨true, 0, 4, 4, false, .plain⟩
+def rd : Touch := ⟨false, 0, 4, 4, false, false, .plain⟩
+def wr : Touch := ⟨true, 0, 4, 4, false, false, .plain⟩
 
 def rdEv : Event := .vol false 20 (.mk 32 7)
 
@@ -71,6 +71,26 @@ theorem noConflict_reads (fs : List Footprint) (h : ∀ f ∈ fs, ∀ t ∈ f, t
   rcases hw with hw | hw <;> simp_all
 
 theorem noConflict_rd : NoConflict [[rd], []] := noConflict_reads _ (by decide)
+
+/-- The conflict check of a compound assignment holds when its read,
+taken as part of the left operand, conflicts with nothing in the right
+one (`CompoundNoConflict` only also lets the read pass the accesses a
+call settled). -/
+theorem compoundNC_of {f₁ f₂ : Footprint} {t : Touch} (h : NoConflict [f₁ ++ [t], f₂]) :
+    CompoundNoConflict f₁ t f₂ := by
+  refine ⟨fun i j f g hij hf hg ⟨x, hx, y, hy, hs⟩ => ?_, ?_⟩
+  · match i, j, hf, hg with
+    | 0, 1, hf, hg =>
+      cases hf; cases hg; exact h 0 1 _ _ (by decide) rfl rfl ⟨x, List.mem_append_left _ hx, y, hy, hs⟩
+    | 1, 0, hf, hg =>
+      cases hf; cases hg; exact h 1 0 _ _ (by decide) rfl rfl ⟨x, hx, y, List.mem_append_left _ hy, hs⟩
+    | 0, 0, _, _ => exact hij rfl
+    | 1, 1, _, _ => exact hij rfl
+    | _ + 2, _, hf, _ => cases hf
+    | _, _ + 2, _, hg => cases hg
+  · rintro ⟨x, hx, y, hy, hs⟩
+    simp only [List.mem_singleton] at hx; subst hx
+    exact h 0 1 _ _ (by decide) rfl rfl ⟨_, by simp, y, (List.mem_filter.1 hy).1, hs⟩
 
 /-- The conversions of these tests, from `int` to `int`, keep the value. -/
 theorem conv_int_int {m m' : Mem} {k : ConvKind} {x : Int} {v : Val} (hk : k = .usualArith ∨ k = .assign)
@@ -136,7 +156,7 @@ not read again, and the object then holds 10. -/
 theorem vol_add_events :
     ∃ m', VolRMW T (vadd 3) (mem 8 seven) [rdEv, .vol true 20 (.mk 32 10)] (.val (.int 10) [rd, wr]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 10, .int 0, .int 0, .int 0] := by
-  refine ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl noConflict_rd
+  refine ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl (compoundNC_of noConflict_rd)
     (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
@@ -250,7 +270,7 @@ two events, and its value is the pointer read; `p` then holds the
 advanced pointer, with its provenance (a reload gives `x`'s block). -/
 theorem vol_ptr_postinc_events :
     ∃ m', VolRMW T pinc memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, .plain⟩, ⟨true, 0, 0, 8, false, .plain⟩]) m' ∧
+      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, .plain⟩]) m' ∧
       ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
@@ -262,14 +282,75 @@ theorem vol_ptr_postinc_events :
 reload of `p` gives. -/
 theorem vol_ptr_add_events :
     ∃ m', VolRMW T padd memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false, .plain⟩, ⟨true, 0, 0, 8, false, .plain⟩]) m' ∧
+      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, .plain⟩]) m' ∧
       ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
-    (noConflict_reads _ (by decide)) memP_load
+    (compoundNC_of (noConflict_reads _ (by decide))) memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
     _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩
+
+/-! ### After a call: `v += f(v = 7)`, `p += f(p = q)` -/
+
+/-- A write to `v` that a call's return settled (`Footprint.settleCall`). -/
+def wrCall : Touch := ⟨true, 0, 4, 4, true, true, .plain⟩
+
+/-- **`v += f(v = 7)` is defined** (C17 6.5.16.2p3, 6.5.2.2p10), with `f`
+returning 3: the argument's write comes before the call and the
+compound assignment after it, so its read does not conflict with the
+write (`CompoundNoConflict`); it reads 7 and writes 10. -/
+theorem vol_add_after_call_ok :
+    ∃ m', VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 3) [wrCall]]) (mem 8 seven)
+      [rdEv, .vol true 20 (.mk 32 10)] (.val (.int 10) [wrCall, rd, wr]) m' :=
+  ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
+    ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
+      by unfold Conflict Touch.Same; decide⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩
+
+/-- **`p += f(p = q)` likewise on a pointer**, with `f` returning 1. -/
+theorem vol_ptr_add_after_call_ok :
+    ∃ m', VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, .plain⟩]]) memP
+      [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
+      (.val (.ptr (.blk 1 4)) [⟨true, 0, 0, 8, true, true, .plain⟩, ⟨false, 0, 0, 8, false, false, .plain⟩,
+        ⟨true, 0, 0, 8, false, false, .plain⟩]) m' :=
+  ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
+    ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
+      by unfold Conflict Touch.Same; decide⟩ memP_load
+    (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
+
+/-- **`v += (v = 7, 3)` has no step**: the same redex as
+`vol_add_after_call_ok` with the write settled by the comma, not a call,
+so it is unsequenced with the read of `v` (C17 6.5p2). -/
+theorem vol_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
+    ¬ VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 3) [⟨true, 0, 4, 4, true, false, .plain⟩]]) (mem 8 seven) evs
+      r' m' := by
+  intro h
+  cases h with
+  | compound _ hacc hnc hl =>
+    cases hacc
+    cases hl with
+    | mk hres _ _ =>
+      cases hres
+      exact hnc.2 (by unfold Conflict Touch.Same; decide)
+
+/-- **`p += (p = q, 1)` has no step** likewise, on the memory where
+`vol_ptr_add_after_call_ok` steps. -/
+theorem vol_ptr_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
+    ¬ VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, .plain⟩]]) memP evs
+      r' m' := by
+  intro h
+  cases h with
+  | ptrCompound _ _ hnc hl =>
+    cases hl with
+    | mk hres _ _ =>
+      cases hres
+      exact hnc.2 (by unfold Conflict Touch.Same; decide)
 
 /-! ### Undefined behaviour: `Step.volRMWUB` -/
 
@@ -487,7 +568,7 @@ def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.b
 
 def vaddW : RExpr := .op addN intTy [.loc (.blk 0 4) [], wload]
 
-def rdW : Touch := ⟨false, 0, 0, 4, false, .plain⟩
+def rdW : Touch := ⟨false, 0, 0, 4, false, false, .plain⟩
 
 def wEv : Event := .vol false 16 (.mk 32 0)
 
@@ -514,7 +595,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
   have hv : ∃ m', VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) (mem 8 seven)
       [rdEv, .vol true 20 (.mk 32 7)] (.val (.int 7) [rdW, rd, wr]) m' :=
     ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-      (noConflict_reads _ (by decide)) (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+      (compoundNC_of (noConflict_reads _ (by decide))) (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
       (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
       (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_reads _ (by decide) _) (.int rfl)⟩
   obtain ⟨m', hv⟩ := hv
@@ -601,7 +682,7 @@ with the write (C11 6.5p2). The right increment's write is not made,
 although the same redex at the left position could be (`Plug2`: the
 check is at the position stepped). -/
 
-def wrS : Touch := ⟨true, 0, 4, 4, true, .plain⟩
+def wrS : Touch := ⟨true, 0, 4, 4, true, false, .plain⟩
 
 def sharedE : RExpr := .op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), vinc false true]
 
@@ -703,7 +784,7 @@ def derefN : ExprNode := .deref (rv ptrTy) false
 
 def onceE : RExpr := .op addN intTy [.op derefN vintTy [.op pincN0 ptrTy [.loc (.blk 0 0) []]], .val (.int 3) []]
 
-def pTouches : Footprint := [⟨false, 0, 0, 8, false, .plain⟩, ⟨true, 0, 0, 8, false, .plain⟩]
+def pTouches : Footprint := [⟨false, 0, 0, 8, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, .plain⟩]
 
 theorem kids_nil_right {k₁ k₂ : RExpr} (h : k₂.touched = []) : ¬ KidsConflict [k₁, k₂] := by
   rintro ⟨i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
@@ -761,7 +842,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) ∧
       Step L E log (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) none
         (.emit [.vol false 32 (.mk 32 0), .vol true 32 (.mk 32 3)]
-          (.expr (.val (.int 3) (pTouches ++ [⟨false, 1, 0, 4, false, .plain⟩, ⟨true, 1, 0, 4, false, .plain⟩])) .discard k a stk' m₃)) ∧
+          (.expr (.val (.int 3) (pTouches ++ [⟨false, 1, 0, 4, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, .plain⟩])) .discard k a stk' m₃)) ∧
       ∀ blk', m₂.blocks 0 = some blk' → blk'.contents 0 = .frag (.blk 1 4) 0 := by
   refine ⟨_, _, _, _, .exprStep
       (onceE_no_conflict _ (deref_no_conflict _ (by
@@ -779,7 +860,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
     .exprStep (onceE_no_conflict _ (deref_no_conflict _ (fun _ _ _ _ _ h => nomatch h)))
       (.kid (i := 0) rfl .here) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
-      (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (noConflict_nil_right _)
+      (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
         (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
           (.int (exposeInts _ [0, 0, 0, 0]) rfl))
         (.known rfl rfl rfl) (.int rfl)
@@ -822,10 +903,10 @@ value:** an 8-bit read of 100, an 8-bit write of 44; the value is 44,
 and the byte holds 44. -/
 theorem vol_uchar_add_events :
     ∃ m', VolRMW T cadd (mem 8 hundred) [.vol false 20 (.mk 8 100), .vol true 20 (.mk 8 44)]
-        (.val (.int 44) [⟨false, 0, 4, 1, false, .plain⟩, ⟨true, 0, 4, 1, false, .plain⟩]) m' ∧
+        (.val (.int 44) [⟨false, 0, 4, 1, false, false, .plain⟩, ⟨true, 0, 4, 1, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 44] := by
   refine ⟨_, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-    (noConflict_reads _ (by decide)) (.mk resolveC rfl decode100) (reveal16 (off := 4)) (.int rfl)
+    (compoundNC_of (noConflict_reads _ (by decide))) (.mk resolveC rfl decode100) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk resolveC rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
   intro blk' h
@@ -856,7 +937,7 @@ theorem bmem_resolve (m : Mem) (hb : m.blocks 0 = some bBlk0) : m.Resolve (.blk 
 /-- **`c += INT_MAX` has a step** in `bmem`: with block 1 placed at 256,
 `c` reads 0. -/
 theorem sadd_step : ∃ evs r' m', VolRMW T sadd bmem evs r' m' :=
-  ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl (noConflict_nil_right _)
+  ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_nil_right _))
     (.mk (bmem_resolve _ rfl) rfl
       (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 256 (by decide) (by decide)) rfl)) .nil) rfl))
     (.known rfl rfl rfl) (.int rfl)

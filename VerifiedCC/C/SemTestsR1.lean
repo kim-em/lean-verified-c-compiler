@@ -95,8 +95,8 @@ def commaNode : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
 /-- `(i++, i)`: the comma's sequence point (C11 6.5.17p2) settles the
 accesses of its first operand. -/
 theorem seq_point_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op commaNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]]) m r m' →
-      r = .seqd commaNode intTy [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩] (.src (ex (.intConst 0))) := by
+    Red ctxA (.op commaNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]]) m r m' →
+      r = .seqd commaNode intTy [⟨false, 0, 0, 4, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, .plain⟩] (.src (ex (.intConst 0))) := by
   intro h
   cases h with
   | commaL hk => cases hk; rfl
@@ -105,7 +105,7 @@ theorem seq_point_settles (m m' : Mem) (r : RExpr) :
 settled before the right operand's value, so the store does not clash
 with it. -/
 theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
-    .val (.int 1) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩, ⟨false, 0, 0, 4, false, .plain⟩]]) intObj r' m' := by
+    .val (.int 1) [⟨false, 0, 0, 4, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, .plain⟩, ⟨false, 0, 0, 4, false, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
   unfold WriteClash Touch.Same
@@ -115,8 +115,8 @@ theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.
 orders the increment only within the comma, not with the other operand
 of `+`. -/
 theorem seq_sibling_conflict_ub (m : Mem) :
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 0) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩],
-      .val (.int 2) [⟨false, 0, 0, 4, false, .plain⟩]]) m r' m' := by
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 0) [⟨false, 0, 0, 4, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, .plain⟩],
+      .val (.int 2) [⟨false, 0, 0, 4, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | arith _ hnc _ =>
@@ -129,9 +129,9 @@ operands (the sequence point before the call, C11 6.5.2.2p10), so the
 store of the assignment no longer clashes with the increment. -/
 theorem call_return_settles (E : EnvSpec) :
     Step L2 E log (.ret (.int 3) .stop actA
-        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]])
+        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]])
           .discard .stop actA] intObj) none
-      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩]])
+      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, .plain⟩, ⟨true, 0, 0, 4, true, true, .plain⟩]])
         .discard .stop actA [] intObj) :=
   .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
 
@@ -142,8 +142,8 @@ def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "i"))]⟩
 /-- `__builtin_popcount(i++)` with `i` at 7: the builtin returns 3 like a
 call (C17 6.5.2.2p10), settling the read and write of the increment. -/
 theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op popNode intTy [.val (.int 7) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]]) m r m' →
-      r = .val (.int 3) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩] := by
+    Red ctxA (.op popNode intTy [.val (.int 7) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]]) m r m' →
+      r = .val (.int 3) [⟨false, 0, 0, 4, true, true, .plain⟩, ⟨true, 0, 0, 4, true, true, .plain⟩] := by
   intro h
   cases h with
   | builtin hb => rw [show bitBuiltin (.popcount 32) 7 = some 3 by decide] at hb; cases hb; rfl
@@ -152,7 +152,7 @@ theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
 the increment is settled when the builtin returns, so the store does not
 clash with it (GCC gives 3). -/
 theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
-    .val (.int 3) [⟨false, 0, 0, 4, true, .plain⟩, ⟨true, 0, 0, 4, true, .plain⟩]]) intObj r' m' := by
+    .val (.int 3) [⟨false, 0, 0, 4, true, true, .plain⟩, ⟨true, 0, 0, 4, true, true, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
   unfold WriteClash Touch.Same
@@ -165,7 +165,7 @@ def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 3
 /-- `a[a[0]++]++` (C11 6.5p2, 6.5.2.4p2): the outer update of `a[0]` is
 unsequenced with the inner one, in its operand. -/
 theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]]) intObj r' m' := by
   intro h
   cases h with
   | incDec _ hacc _ _ _ hl _ _ hcl =>
@@ -184,7 +184,7 @@ def ptrIncNode : ExprNode := .ptrIncDec false true (.mk (.var (.local "p")) ptrT
 /-- The same for a pointer: `*p[p[0]++ - q]++`-like updates of one
 pointer object in the operand and by the operator. -/
 theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, .plain⟩, ⟨true, 0, 0, 8, false, .plain⟩]]) intObj
+    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, .plain⟩]]) intObj
       r' m' := by
   intro h
   cases h with

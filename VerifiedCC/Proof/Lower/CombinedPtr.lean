@@ -172,7 +172,7 @@ variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n : Nat} {a 
 and `PtrIncDecTail` at their offsets. -/
 def PTail (δ : Int) (sz : Nat) (p : C.Ptr) (fp : C.Footprint) (al b off : Nat) (m₁ : C.Mem) (x : C.Val) : Prop :=
   ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) (δ * sz) q' ∧
-    (m₁.commitAdd q (δ * sz)).Store .ptr al p (.ptr q') b off m₂ ∧ ¬ C.WriteClash fp ⟨true, b, off, 8, false, .plain⟩
+    (m₁.commitAdd q (δ * sz)).Store .ptr al p (.ptr q') b off m₂ ∧ ¬ C.WriteClash fp ⟨true, b, off, 8, false, false, .plain⟩
 
 theorem ptrCompoundTail_iff {sub : Bool} {p : C.Ptr} {y : Int} {f₁ f₂ : C.Footprint} {b off : Nat} :
     PtrCompoundTail sz sub p y f₁ f₂ al b off m₁ x ↔ PTail (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x :=
@@ -344,7 +344,7 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 against the writes of `i`): undefined. -/
 theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
-    (hnc : ¬ C.NoConflict [f₁ ++ [⟨false, b, off, 8, false, .plain⟩], f₂]) :
+    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, .plain⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
@@ -358,7 +358,7 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
 theorem ptrCompound_wrong (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, 8, false, .plain⟩], f₂])
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, .plain⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT
@@ -378,14 +378,14 @@ the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.NoConflict [f₁ ++ [⟨false, b, off, 8, false, .plain⟩], f₂])
+    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, .plain⟩ f₂)
     (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧
       C.Red ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, .plain⟩, ⟨true, b, off, 8, false, .plain⟩])) m₂) ∨
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, .plain⟩, ⟨true, b, off, 8, false, false, .plain⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
   by_cases ht : PTail (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
@@ -409,7 +409,7 @@ theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' 
     (ρ'' = ρ' ∧ ∃ xt q q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
       C.Red ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, .plain⟩, ⟨true, b, off, 8, false, .plain⟩])) m₂) ∨
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, .plain⟩, ⟨true, b, off, 8, false, false, .plain⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
   by_cases ht : PTail (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)

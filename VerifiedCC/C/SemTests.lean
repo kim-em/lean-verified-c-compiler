@@ -424,8 +424,8 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, .plain⟩]]) ∧
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, .plain⟩]])
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, .plain⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, .plain⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
@@ -437,8 +437,8 @@ theorem unseq_write_read_ub (m : Mem) :
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :
-    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, .plain⟩]]) m
-      (.val (.int 3) [⟨false, 0, 0, 4, false, .plain⟩, ⟨false, 0, 0, 4, false, .plain⟩]) m := by
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, .plain⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, .plain⟩]) m := by
   refine .arith rfl ?_ (by decide)
   rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
   have hf' := List.mem_of_getElem? hf
@@ -454,7 +454,7 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, .plain⟩, ⟨true, 0, 0, 4, false, .plain⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]])
       intObj r' m' := by
   intro h
   cases h with

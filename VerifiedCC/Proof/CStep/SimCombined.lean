@@ -34,27 +34,27 @@ def CompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : Qu
     (f₁ f₂ : Footprint) (c : Chunk) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
   ∃ m₂ a s w z m₃ z' m₄, Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) ∧ arithIntOf k = some (s, w) ∧
     intArith o s w a y = some z ∧ Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' ∧
-    m₃.Store c al p z' b off m₄ ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, C.touchKind c l⟩
+    m₃.Store c al p z' b off m₄ ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.touchKind c l⟩
 
 /-- The rest of `Red.ptrCompound` after the load of `x` into `m₁`. -/
 def PtrCompoundTail (sz : Nat) (sub : Bool) (p : Ptr) (n : Int) (f₁ f₂ : Footprint) (al b off : Nat) (m₁ : Mem)
     (x : Val) : Prop :=
   ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' ∧
     (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ ∧
-    ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, .plain⟩
+    ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, .plain⟩
 
 /-- The rest of `Red.incDec` after the load of `x` into `m₁`. -/
 def IncDecTail (X : Ctx) (inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (p : Ptr) (fp : Footprint)
     (c : Chunk) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
   ∃ kl kc s w xi r m₂, l.ty.ty = .int kl ∧ ct.ty = .int kc ∧ arithIntOf k = some (s, w) ∧ x = .int xi ∧
     intArith (if inc then .add else .sub) s w (convInt X.L.target kc xi) 1 = some r ∧
-    m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ ∧ ¬ WriteClash fp ⟨true, b, off, c.size, false, C.touchKind c l⟩
+    m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ ∧ ¬ WriteClash fp ⟨true, b, off, c.size, false, false, C.touchKind c l⟩
 
 /-- The rest of `Red.ptrIncDec` after the load of `x` into `m₁`. -/
 def PtrIncDecTail (inc : Bool) (sz : Nat) (p : Ptr) (fp : Footprint) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
   ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' ∧
     (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ ∧
-    ¬ WriteClash fp ⟨true, b, off, 8, false, .plain⟩
+    ¬ WriteClash fp ⟨true, b, off, 8, false, false, .plain⟩
 
 /-- Every live object has a positive size. Then an integer read as a
 pointer has one provenance (`Mem.IntToPtr`): with a zero-size object,
@@ -70,11 +70,11 @@ whose live objects have positive sizes. Proved from `RedUB.placed`
 structure CombinedLoadUB (X : Ctx) : Prop where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
-    (∃ kc, ct.ty = .int kc) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, C.touchKind c l⟩], f₂] →
+    (∃ kc, ct.ty = .int kc) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, C.touchKind c l⟩ f₂ →
     m.Load c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false, .plain⟩], f₂] →
+    accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, .plain⟩ f₂ →
     m.Load .ptr al p b off m₁ x → ¬ PtrCompoundTail sz sub p n f₁ f₂ al b off m₁ x →
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →

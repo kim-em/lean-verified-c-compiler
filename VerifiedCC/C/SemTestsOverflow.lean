@@ -103,8 +103,8 @@ theorem ovf_values :
 the value is 1 (it did not fit), the store makes `i` `INT_MIN`, and the
 operands' accesses are settled when the builtin returns. -/
 theorem ovf_add_step :
-    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0) [⟨false, 0, 4, 4, false, .plain⟩]) intObj
-        (.val (.int 1) [⟨false, 0, 4, 4, true, .plain⟩]) m' ∧
+    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0) [⟨false, 0, 4, 4, false, false, .plain⟩]) intObj
+        (.val (.int 1) [⟨false, 0, 4, 4, true, true, .plain⟩]) m' ∧
       ∃ m'', m'.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int (-2147483648)) := by
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
@@ -139,7 +139,7 @@ theorem ovf_unfolds (o : OverflowOp) :
 /-- `__builtin_add_overflow(i++, i, p)` is undefined (C17 6.5p2): the
 operands are unsequenced with each other, as a call's arguments are. -/
 theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, .plain⟩],
+    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, .plain⟩],
       .val (.ptr (.blk 0 4)) []]) m r m' := by
   intro h
   cases h with
@@ -150,8 +150,8 @@ theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
 evaluating the destination reads `i`, unsequenced with the increment's
 write of it. -/
 theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, .plain⟩], .val (.int 1) [],
-      .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, .plain⟩]]) m r m' := by
+    ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, .plain⟩], .val (.int 1) [],
+      .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, false, .plain⟩]]) m r m' := by
   intro h
   cases h with
   | overflow _ _ _ hnc _ =>
@@ -217,7 +217,7 @@ def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 /-- The read of `i`. -/
 def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
 
-def rdI : Footprint := [⟨false, 0, 0, 4, false, .plain⟩]
+def rdI : Footprint := [⟨false, 0, 0, 4, false, false, .plain⟩]
 
 /-- `i + __builtin_add_overflow(1, 2, &i)`, with `&i` evaluated. -/
 def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0)]
