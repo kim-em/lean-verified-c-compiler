@@ -140,6 +140,8 @@ import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
 import VerifiedCC.Target.OpenIface
+import VerifiedCC.Target.ClassifyAgree
+import VerifiedCC.Target.OpenFloatTests
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Proof.Select.Flat
@@ -316,5 +318,7 @@ import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
+import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

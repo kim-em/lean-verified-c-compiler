@@ -371,7 +371,7 @@ structure EntryIface (E : ECtx) : Prop where
   parameters' widths and the result's width. -/
   entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧ E.P[u]? = some un ∧
     fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-    e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+    e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
   /-- The flat layout's frame of a function is emission's (`Emit.layout`). -/
   frame : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
@@ -446,10 +446,12 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · have : (byte M' (2 ^ 64 - 1)).isSome := hsh'.2.1 _ (by omega) (by omega)
       rw [hsh'.2.2] at this; cases this
   have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := by
-    have : e.sig.args.length = fn.params.length := by rw [hargs]; simp
-    simp [X64.argRegs]; omega
-  have hvals : Open.argVals e.sig.args d'.regs = entryArgs fn.params (X64.argRegs d'.regs) := by
-    rw [hargs]; rfl
+    have : (fn.params.map (·.1.n)).length ≤ 6 :=
+      Open.length_le_of_fitsRegs hlen (by rw [hargs, List.map_map]; rfl)
+    simp [X64.argRegs] at this ⊢; omega
+  have hvals : Open.argVals e.sig.args d' = entryArgs fn.params (X64.argRegs d'.regs) := by
+    rw [hargs, show fn.params.map (fun p => Open.AbiSlot.int p.1.n) = (fn.params.map (·.1.n)).map .int by
+      rw [List.map_map]; rfl, Open.argVals_int]; rfl
   rw [hvals]
   have hfit := argsFit_entry fn.params _ hlen'
   have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
@@ -500,7 +502,9 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       show (load64 M' (a.sp + (fctx a).fr.spillOff v.id)).getD 0 = _
       rw [load64_cat8, hbs]; rfl
     rw [load64_cat8, hbs, hd]; rfl
-  · refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl ⟨?_, fun l b' w' r' hb' ht => ?_⟩ hfr hbnd ?_
+  · rw [hret, show fn.sig.ret.map (fun t => Open.AbiSlot.int (Mx.width t).n) =
+      (fn.sig.ret.map fun t => (Mx.width t).n).map .int by cases fn.sig.ret <;> rfl]
+    refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl ⟨?_, fun l b' w' r' hb' ht => ?_⟩ hfr hbnd ?_
     · show load64 d'.dmem (r + 8 - 8) = some ra
       rw [Nat.add_sub_cancel, hdm]; exact hra
     · intro R hR
@@ -508,8 +512,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hret]; rfl
-    · rw [hret]; exact hEI.retW u un fn hu hfm l b' w' r' hb' ht
+    · rfl
+    · exact hEI.retW u un fn hu hfm l b' w' r' hb' ht
     · rw [hdm]; exact Pend.congrR hN hpend fun y hy => hkeep y hy
 
 end VerifiedCC.Proof.Emit

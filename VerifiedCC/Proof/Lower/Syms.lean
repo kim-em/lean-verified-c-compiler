@@ -378,7 +378,7 @@ theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower =
       have hp := ht.funcs f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using hp, hsig⟩
+      refine ⟨(i, f), ?_, by simpa using (by simpa using hp : _ ∧ _).1, hsig⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']

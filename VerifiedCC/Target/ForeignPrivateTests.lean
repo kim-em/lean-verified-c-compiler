@@ -65,7 +65,7 @@ theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => tr
 
 /-- The interface of our unit: it calls `next`, the environment may call
 `main`; it declares no object. -/
-def cF : Open.Iface := { ext := [("next", ⟨[], some 32⟩)], entries := [⟨"main", "main", ⟨[], some 32⟩⟩] }
+def cF : Open.Iface := { ext := [("next", ⟨[], some (.int 32)⟩)], entries := [⟨"main", "main", ⟨[], some (.int 32)⟩⟩] }
 
 /-- The same, had our unit declared `int count;`. -/
 def cFdecl : Open.Iface := { cF with objs := [("count", 4, 4)] }
@@ -99,10 +99,10 @@ def nextRet (s : MachineState) (v : BitVec 8) : MachineData :=
 /-- **The return of `next`, after incrementing its own `count` (its first
 byte `v` here), with no listed operation, is a step of the open target
 semantics.** -/
-theorem next_writes_count (s : MachineState) (ra : BitVec 64) (w : Option Nat) (ctl : List Open.Ctl) (v : BitVec 8)
+theorem next_writes_count (s : MachineState) (ra : BitVec 64) (w : Option Open.AbiSlot) (ctl : List Open.Ctl) (v : BitVec 8)
     (hv : byte s.data.dmem 0x403000 = some v) :
     Open.Step cI (.wait s (.ext "next" (Saved.of s.data.regs) ra w :: ctl) [])
-      (some (.extRet (Open.retVal w s.data.regs.rax) []))
+      (some (.extRet (Open.retVal w s.data) []))
       (.run ⟨nextRet s v, Int64.ofBitVec ra⟩ ctl []) := by
   have hp := count_private 0 (by decide)
   refine Open.Step.extRet (d' := nextRet s v)
