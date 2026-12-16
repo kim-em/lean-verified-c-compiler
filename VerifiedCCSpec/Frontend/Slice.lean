@@ -1131,8 +1131,7 @@ def CType.boolHeld : CType → Bool
 mutual
 /-- The type holds a type the semantics does not model at any depth
 through pointers, arrays and function types: a complex or atomic type
-(`C.tyCompatIn` compares neither, so two units declaring the same
-structure with such a member would not link). -/
+(the semantics has no values of either: a restriction). -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -1197,9 +1196,11 @@ end
 
 mutual
 /-- The structures and unions a type names, at any depth (through
-pointers, arrays and function types; not through their members). -/
+pointers, arrays, function and atomic types; not through their
+members). -/
 def CType.comps : CType → List Nat
   | .composite c => [c]
+  | .atomic b _ _ => CType.comps b
   | .pointer q => QualType.comps q
   | .array q _ => QualType.comps q
   | .function f => FunType.comps f
@@ -1245,8 +1246,10 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
     roots.length + 1) roots (Array.replicate cs.size false)
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
-or holds a complex or atomic type (`CType.unmodelled`): the types whose
-compatibility across units the link check cannot establish. -/
+or holds a complex or atomic type (`CType.unmodelled`). A restriction
+of the slice, which has no values of these types in structures and
+unions; their compatibility across units the link check establishes as
+C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
 
@@ -1264,9 +1267,10 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics has no enumerated
-objects, docs/C-SEMANTICS.md, *Restrictions*, so the slice keeps them
-out of structures and unions, as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics has no values of an
+enumerated type, and does not relate one to its compatible integer
+type, C17 6.7.2.2p4, so the slice keeps them out of structures and
+unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -1539,12 +1543,11 @@ def funRoots (f : FunctionDecl) : List Nat := FunType.comps f.type
 member naming an enumerated type, or holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
-`C.unitSyms`). The semantics compares enumerated types across units by
-their tags and constants (`C.tyCompatIn`, `C.enumMatch`, C17 6.2.7p1),
-but has no enumerated objects, so the slice keeps enumerated members out
-of the structures and unions it can link; and it has no complex or atomic
-types, which `memberOk` keeps out of the entries held by value but not
-of those reached through a pointer member. An unused declaration's type
+`C.unitSyms`). A restriction: the semantics compares these types across
+units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`), but has no values of them
+(nor relates an enumerated type to its compatible integer type,
+6.7.2.2p4), and `memberOk` keeps them out of the entries held by value
+but not of those reached through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration

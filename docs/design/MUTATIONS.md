@@ -3433,3 +3433,33 @@ initialisation steps), each killed by a test of
 | `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Type compatibility follows C17 6.2.7p1
+
+`tyCompatIn`, `CompMatch`, `memberMatch`, `MembersCorrespond`,
+`arrayLenCompat`, `promoChanges` and `Linked.WF.knrProto`
+(docs/C-SEMANTICS.md, *Type compatibility*): union members in any
+order, one to one; atomic, complex and variable length array types; and
+the refusal of old-style definitions with atomic parameters. One
+mutation per change, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsCompat.lean`. Enumerated types are compared by
+their definitions since #176 (`Linked.enumRel`, `enumMatch`; the
+`sg-enum-*` mutations of *Small constructs, C semantics*); this PR adds
+`sg-enum-tag` there, killed by `enum_match`. The milestone-4 mutations
+`m4s-r1-compmatch-name`, `-offset` and `-type` now apply to `memberMatch`
+(`compMatch` is now `CompMatch`). Run once each (`-j 8`): all killed in
+their named tests. Only the named tests were measured, not the
+compiler's proofs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sg-enum-tag` | C/SmallGaps | enumMatch: the tags not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `tc-union-order` | C/Value | CompMatch: union members matched in order | C/SemTestsCompat `compat_union_any_order` | not measured |
+| `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
+| `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
+| `tc-atomic` | C/Value | tyCompatIn: an atomic type compatible with nothing | C/SemTestsCompat `compat_atomic` | not measured |
+| `tc-atomic-promo` | C/Value | promoChanges: an atomic parameter never changed by the promotions | C/SemTestsCompat `compat_atomic_promo` | not measured |
+| `tc-vla` | C/Value | arrayLenCompat: a variable or `[*]` length only with itself | C/SemTestsCompat `compat_vla` | not measured |
+| `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
+| `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
+| `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's atomic parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |

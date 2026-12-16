@@ -220,7 +220,9 @@ offset within the object), `objSize`/`objAlign` over the table (the old
 `sizeOf` is kept for scalars), and `Linked.WF.sameSize` (linking asks the
 sizes of an object's declarations to agree). Structure and union types
 are compared across units member by member (`Linked.CompatTy`,
-`compMatch`), which the link check decides (`Driver.CLinkCheck.compatB`). Effective types stay unenforced, so
+`CompMatch`), which the link check checks soundly, not completely
+(`Driver.CLinkCheck.compatB`: a union's correspondence of members is
+found greedily). Effective types stay unenforced, so
 union type punning is defined by the byte semantics.
 
 The lowering computes a member's designator as a `ptrAdd` of the

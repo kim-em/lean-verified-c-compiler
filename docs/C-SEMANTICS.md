@@ -36,7 +36,7 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompat.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
@@ -801,12 +801,12 @@ offset 0 can then be read through it whatever its alignment. This is
 more defined than C.
 
 **Across units.** Structure and union types of two units are compared
-member by member through their tables (`Linked.CompatTy`, `compMatch`;
+member by member through their tables (`Linked.CompatTy`, `CompMatch`;
 *Type compatibility*), wherever they sit in the tables; within one unit,
 two entries are two types (6.7.2.3p5). Linking also asks the sizes of an
 object's declarations to agree (`Linked.WF.sameSize`), so that its
 startup block has one size; compatible complete types have one layout
-(`compMatch` compares the frontend's sizes and offsets, which the
+(`CompMatch` compares the frontend's sizes and offsets, which the
 System V rules determine from the members).
 
 **Out of this step** (the intake rejects them, docs/design/SLICES.md):
@@ -842,10 +842,11 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`): the link check compares those
-(`Driver.CLinkCheck.memberPairs`), and the semantics has no enumerated
-objects (*Small constructs*). An unused declaration is compared only
+(`Driver.CLinkCheck.memberPairs`), and the semantics has no values of
+these types (no enumerated objects, *Small constructs*; a restriction:
+`Linked.CompatTy` compares the types as C17 6.2.7p1 does). An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
-refuses it if its type reaches an enumerated member
+refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
@@ -3984,25 +3985,73 @@ counts, and qualifiers do. The frontend's own `QualType.same` is
 `partial`, so the semantics has its own total, structural relation, and
 the one C asks for between declarations (6.2.7p2) and between a call and
 the function called (6.5.2.2p9) is compatibility (6.2.7p1):
-same integer kind (6.7.2p5), pointers to compatible types with identical
-qualifiers (6.7.6.1p2), arrays of compatible element types whose lengths
-agree when both are known (6.7.6.2p6), and functions with compatible
-returns and, if both have prototypes, the same number of parameters,
-compatible unqualified parameter types and the same ellipsis; if only one
-has a prototype, it has no ellipsis and no parameter type that the
-default argument promotions change (6.7.6.3p15; `compat_semantic`).
+the same integer (6.7.2p5), floating or complex kind,
+pointers to compatible types with identical qualifiers (6.7.6.1p2),
+arrays of compatible element types whose lengths agree when both are
+integer constant expressions: an incomplete, variable (`[n]`) or
+unspecified (`[*]`) length is compatible with any (6.7.6.2p6,
+`arrayLenCompat`; the compatibility is of the types, statically: when
+both lengths are evaluated and differ, 6.7.6.2p6 also makes undefined
+the evaluation that needs them compatible, which the slice does not
+reach, as it has no variable length arrays), the atomic versions of compatible types (6.2.5p27,
+6.7.3p10: an atomic type is compatible with no non-atomic one, and its
+recorded size and alignment do not take part), and functions with
+compatible returns and, if both have prototypes, the same number of
+parameters, compatible unqualified parameter types and the same
+ellipsis; if only one has a prototype and the other is a declarator
+with an empty identifier list that is not part of a definition, the
+prototype has no ellipsis and no parameter type that the default
+argument promotions change (6.7.6.3p15; `compat_semantic`). The other
+rule of 6.7.6.3p15, for a prototype against an old-style definition
+(the same number of parameters, each compatible with the promoted type
+of the definition's, so `int f(int);` does not agree with `int f() {
+return 0; }`), is not in `tyCompatIn`, whose function types do not
+record whether they come from a definition: `Linked.WF.knrProto` asks
+it of every old-style definition and each prototype of its symbol. An atomic type counts as changed when
+its non-atomic type is (`_Atomic short` is, `_Atomic int` is not;
+`compat_atomic_promo`). This is GCC's resolution of an unclear point:
+C17 does not say whether the promotions apply to an atomic integer type
+(6.2.5p27 makes `_Atomic short` a type distinct from `short`, and the
+promotions are not preceded by the atomic lvalue conversion of
+6.3.2.1p2), and GCC reports `int f();` and `int f(_Atomic short);` as
+conflicting while accepting `int f(_Atomic int);`. For now this cannot
+be reached: the intake refuses atomic parameters (`profile.atomics`).
 `Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
 tagged types, whose table indices are per unit, can be compared through
-their entries: it is `tyCompatIn R` for some relation `R` between the
-two tables' entries (`Linked.CompatBy`) that relates only entries
-matching member by member (`Linked.CompRel`, `compMatch`: the same tag,
-kind and, if both are complete, members of the same names, offsets,
-bit-field data and alignments, of types compatible by `R`, in the same
-order; 6.2.7p1), and, within one unit, relates an entry only to itself.
+their entries: it is `tyCompatIn R` for relations `R` (`CompatRel`)
+between the two units' composite tables and between their enum tables
+(`Linked.CompatBy`) that relate only entries of compatible definitions
+(`Linked.CompRel`), and, within one unit, relate an entry only to
+itself (a unit's table has one entry per type, 6.7.2.3p5). Two
+structures or unions match (`CompMatch`) with the same tag (or none for
+both) and kind and, if both are complete, a one-to-one correspondence
+of their members (`memberMatch`: the same names, offsets, bit-field data
+and alignments, and types compatible by `R`) and the same size,
+alignment and packing; a structure's members correspond in order, a
+union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
+one matches the other member by member; `compat_union_any_order`).
+A member's alignment stands for its alignment specifier, which 6.2.7p1
+compares and the frontend does not keep (`_Alignas(4) int x` and `int
+x` both have 4): the driver refuses alignment specifiers on members
+before elaboration (*Structures and unions*), so a caller with
+elaborated units of its own must refuse them too. Two enumerated types match (`enumMatch`)
+with the same tag and, if both are complete, the same constants with
+the same values, in any order, and the same compatible integer type and
+use of a fixed underlying type (`compat_enum_by_definition`; an
+incomplete one, a GNU forward declaration, matches any of its tag).
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
-builds a candidate from the pairs the types meet and checks it
-(`Driver.CLinkCheck.compatB`, `compatB_sound`). Enumerated types are
+builds a candidate of the composite pairs the types meet (for unions,
+the unnamed members paired in order among those of one key: the names
+they make accessible and their shapes), prunes it to the pairs that
+match, and checks it (`Driver.CLinkCheck.compatB`, `compatB_sound`). It
+finds a union's correspondence in the order written or greedily (`corr`,
+of the members sorted by name, an unnamed one by the names it makes
+accessible, so that a member meets those it can correspond to at once:
+each member takes the first one left that it matches), which misses one
+only where an unnamed member matches several of the other's and the
+first is wrong: such units are refused, the check being sound, not
+complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are
 complete, the same constants, names and values, in any order (a
@@ -4010,24 +4059,37 @@ one-to-one correspondence: the names of one enumeration's constants are
 distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
 per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
 reference, `enum e;`) is compatible with any entry of its tag
-(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Three
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Four
 departures from 6.2.7p1, each a restriction (C says the types are
 compatible; here they do not link, so the program has no semantics).
 That two enumerated types agree on having a fixed underlying type, and
 then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
 unsigned int { A };` and `enum e { A };` are incompatible), and on one
-target compatible underlying types are the same type. The three:
-the members of two unions must be listed in the same order, which C
-does not ask; two complete enumerated types without a fixed underlying
-type must also have the same compatible integer type, which differ for
-the same constants only with GCC's `packed` attribute or
-`-fshort-enums`; and an enumerated type is not
-compatible with its compatible integer type (6.7.2.2p4: `enum e f(void)`
-and `unsigned f(void)` are compatible in C, not here). The semantics has
-no enumerated objects (*Restrictions*), so the intake still refuses a
-structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice.checkLinkReach`), and the link check refuses one
-reached from any declaration of a linked symbol
+target compatible underlying types are the same type. The four: First,
+`CompMatch` compares whether two complete structures have a flexible
+array member (`hasFlexibleArray`), so `struct S { long a; char b; char
+c[]; }` and the same with `char c[1]` (whose members' types are
+compatible, 6.7.6.2p6, and whose sizes and alignments agree on this
+target) are not compatible. Second, a blanket restriction:
+`Linked.WF.knrProto` refuses every old-style definition with an atomic
+parameter that a prototype declares, whatever the prototype, so `int
+f(_Atomic int);` against `int f(x) _Atomic int x; { ... }` is refused
+though GCC 11 and Clang 15 accept it. The frontend records the atomic
+type as the parameter's incoming type, not a promoted type, and
+compilers differ on the mismatched cases: GCC 11 accepts `int f(_Atomic
+int);` against `int f(x) _Atomic short x; { ... }`, Clang 15 refuses it.
+DriverTests `link_compat_c17` checks this project's refusal, not the
+host compilers. Third, two complete enumerated types without a fixed
+underlying type must also have the same compatible integer type, which
+differ for the same constants only with GCC's `packed` attribute or
+`-fshort-enums`. Fourth, an enumerated type is not compatible with its
+compatible integer type (6.7.2.2p4: `enum e f(void)` and `unsigned
+f(void)` are compatible in C, not here). The semantics has no values of
+enumerated, complex or atomic types in structures and unions
+(*Restrictions*), so the intake still refuses a structure or union
+reaching such a member from any symbol a unit defines or uses
+(`Slice.checkLinkReach`), and the link check refuses one reached from
+any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
@@ -4036,9 +4098,12 @@ does not run it, as it does not run the rest of the link check:
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
 and the intake refuses it in a declaration the unit uses or defines, as
-an enumerated type is not a type of the slice. A caller
-with elaborated units that have not passed the intake (`Slice.check`)
-must not rely on the link check for them (issues #111, #121). For a
+an enumerated type is not a type of the slice. The member-type guard is a
+restriction, not a guard against a gap in `Linked.WF`, which
+`wfCore` checks soundly but not completely. A caller with elaborated
+units that have not passed the intake (`Slice.check`) gets `Linked.WF`
+from the link check, but not the slice's other restrictions (issues
+#111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does
@@ -4830,8 +4895,7 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
-complete `enum e` with the same tag), an enumerated type never with an integer type, and unions of
-different units only with their members in the same order (*Type
+complete `enum e` with the same tag), and an enumerated type never with an integer type (*Type
 compatibility*); objects of an enumerated type (*Small constructs*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
@@ -5074,11 +5138,23 @@ checked for compatibility (*Type compatibility*).
   A more precise semantics would make the bytes outside the frontend's
   defined-bit mask indeterminate; the mask is not in the AST
   (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
-* Structure and union types across units are compared member by member
-  (*Type compatibility*), but a union's members must be listed in the
-  same order in both units (6.2.7p1 allows any order), and enumerated
-  types must have the same compatible integer type, so some valid
-  multi-unit programs do not link.
+* An enumerated type is not compatible with its compatible integer type
+  (6.7.2.2p4: `tyCompatIn` compares types without the units' tables), so
+  some valid multi-unit programs do not link, nor are calls between the
+  two defined (*Type compatibility*): an unused declaration `enum E
+  f(void);`, which the intake keeps, does not link with a definition
+  `unsigned int f(void)` in another unit. For the same reason an
+  enumerated parameter type, atomic or not, counts as changed by the
+  default argument promotions (`promoChanges`), so `int f();` does not
+  agree with `int f(enum E x) { ... }`, which C17 makes compatible when
+  `E`'s compatible type is `unsigned int` (GCC accepts it), nor with
+  `int f(_Atomic(enum E) x) { ... }`, which GCC also accepts: whether the
+  promotions apply to an atomic type is unclear in C17, and the
+  semantics follows GCC's reading (*Type compatibility*). The intake refuses enumerated
+  types wherever a unit defines or uses them.
+* Enumerated types across units must have the same compatible integer
+  type (*Type compatibility*), so some valid multi-unit programs do not
+  link.
 * A call whose callee has a parameter of an enumerated type or of type
   `nullptr_t`, and a call to the environment with a `nullptr_t`
   argument, is undefined (`Step.callUB`: neither type has a parameter
@@ -5267,6 +5343,14 @@ the mixed cases through their conversions, the undefined conversion
 back to `int`, the accesses' checks, the format of the kind, and the
 nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
 checks the computation types and conversions the frontend gives them.
+`VerifiedCC/C/SemTestsCompat.lean` covers type compatibility across
+units (*Type compatibility*): enumerated types by definition, union
+members in any order, atomic, complex and variable length array types,
+each beside an incompatible case; tests/lean/DriverTests
+`link_compat_c17` links the same cases from C source, and
+`tests/fixtures/union-order` (`tests/run.sh`) compiles and runs two units
+that declare a union with its members, the unnamed one included, in
+opposite orders, one storing to members the other reads.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).

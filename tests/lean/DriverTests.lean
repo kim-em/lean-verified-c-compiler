@@ -1805,6 +1805,138 @@ theorem link_enum_by_constants : True := by
     (some (true, true)))
   trivial
 
+def compatEnum1 : String := "enum x { Q }; enum e { A, B }; enum e *get(void); int main(void) { return get() != 0; }"
+def compatUnion1 : String := "union u { int a; long b; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatAtomic1 : String := "_Atomic int *get(void); int main(void) { return get() != 0; }"
+def compatAtomicS1 : String := "struct S { int a; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }"
+/-- `_Atomic struct S`, at another index than in `compatAtomicS1`. -/
+def compatAtomicS2 (t : String) : String := s!"struct x \{ int q; }; struct S \{ {t} a; }; _Atomic struct S *get(void) \{ return 0; }"
+/-- A union with an unnamed bit-field, and the same reordered, the
+bit-field `w` wide (the union's size and alignment are `long`'s either
+way). -/
+def compatBf1 : String := "union u { int a; unsigned : 3; long b; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatBf2 (w : Nat) : String := s!"union u \{ long b; unsigned : {w}; int a; }; union u *get(void) \{ return 0; }"
+/-- A union with three unnamed bit-fields, of widths `ws`: one-to-one,
+so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
+def compatBfs (ws : List Nat) (rest : String) : String :=
+  "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
+/-- A prototype with an atomic parameter, and a K&R definition with the
+same parameter in the unit of `knrAtomic2`: refused (`knrProto`), as
+the recorded incoming type is the atomic type, not the promoted one. -/
+def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
+def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
+/-- Anonymous structures of one immediate layout, told apart one level
+deeper (`x`, `y`), reordered: the candidate pairs only those making the
+same names accessible (`unnamedKey`), so these need no pruning. -/
+def compatNest1 : String :=
+  "union u { struct { struct { int x; }; }; struct { struct { int y; }; }; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatNest2 (y : String) : String :=
+  s!"union u \{ struct \{ struct \{ int {y}; }; }; struct \{ struct \{ int x; }; }; }; union u *get(void) \{ return 0; }"
+/-- Anonymous structures (GNU C) holding only unnamed bit-fields, of
+widths `w₁` and `w₂`: told apart by their bit-fields' layouts
+(`unnamedKey`), so reordered they link. -/
+def compatBfAnon (w₁ w₂ : Nat) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ unsigned : {w₁}; }; struct \{ unsigned : {w₂}; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field, one
+in a structure (`k₁`) and the other in a union (`k₂`): told apart by
+their shapes (`unnamedKey`), so reordered they link. -/
+def compatKindAnon (k₁ k₂ : String) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ {k₁} \{ unsigned : 3; }; }; struct \{ {k₂} \{ unsigned : 3; }; }; }; union u *get(void)" ++ rest
+def compatCx1 : String := "double _Complex *get(void); int main(void) { return get() != 0; }"
+def compatVla1 : String := "int f(int n, int (*a)[3]); int main(void) { int x[2][3] = {{0}}; return f(3, x); }"
+/-- A union whose members point to two structures and to itself. -/
+def compatRec (s2 : String) (members : String) : String :=
+  s!"struct s1 \{ int x; }; struct s2 \{ {s2} y; }; union u \{ {members} }; union u *get(void)"
+def compatRec1 : String :=
+  compatRec "long" "struct s1 *p; struct s2 *q; union u *r;" ++ "; int main(void) { return get() != 0; }"
+def compatRec2 (s2 : String) : String := compatRec s2 "union u *r; struct s2 *q; struct s1 *p;" ++ " { return 0; }"
+def compatAnon (members : String) : String := s!"union u \{ {members} }; union u *get(void)"
+def compatAnon1 : String := compatAnon "struct { int x; }; struct { long y; };" ++ "; int main(void) { return get() != 0; }"
+def compatAnon2 (x : String) : String := compatAnon s!"struct \{ long y; }; struct \{ {x} x; };" ++ " { return 0; }"
+
+/-- Units that C17 6.2.7p1 lets link, and that `C.Linked.WF` refused
+while it compared union members in order, atomic types not at all, and
+array lengths as written (enumerated types: `link_enum_by_constants`;
+here, a constant's name, and GNU forward declarations): a `union u` with its members in another order (scalars; pointers to
+structures and to itself, which the closure must pair by name; anonymous
+structures), `_Atomic int` and `_Atomic struct S` (at another index), `double
+_Complex`, and a function declared with `int (*)[3]`
+and defined with `int (*)[n]` (SemTestsCompat). Each passes `wfCore`;
+the enumerated, atomic and array cases are outside the intake (an
+enumerated or atomic type, or a pointer to an array, is not a type of
+the slice), and lean-cc compiles the union pairs. Changing a member's
+type (also of a structure a member points to), a bit-field's width, a
+constant's value or name, or an array's constant length makes them not
+link. Unnamed bit-fields correspond one to one (widths `3, 3, 4` link
+with `4, 3, 3`, not with `3, 4, 4`), and an old-style definition with an
+atomic parameter does not link with a prototype (`Linked.WF.knrProto`). -/
+theorem link_compat_c17 : True := by
+  run_tac expectEq (wfLinks? [compatEnum1, "enum e { C = 1, A = 0 }; enum e *get(void) { return 0; }"]) (some (false, false))
+  -- A GNU forward declaration `enum e;` matches a complete `enum e` of its
+  -- tag, not one of another tag.
+  run_tac expectEq (wfLinks? ["enum e; enum e *get(void); int main(void) { return get() != 0; }",
+    "enum e { A }; enum e *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum e; enum e *get(void); int main(void) { return get() != 0; }",
+    "enum d { A }; enum d *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatUnion1, "union u { long b; int a; }; union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatUnion1, "union u { long a; int b; }; union u *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatRec1, compatRec2 "long"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatRec1, compatRec2 "int"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "long"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatNest1, compatNest2 "y"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatNest1, compatNest2 "z"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBf1, compatBf2 3]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBf1, compatBf2 4]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBfs [3, 3, 4] "; int main(void) { return get() != 0; }",
+    compatBfs [4, 3, 3] " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBfs [3, 3, 4] "; int main(void) { return get() != 0; }",
+    compatBfs [3, 4, 4] " { return 0; }"]) (some (false, false))
+  -- One layout, two integer kinds: `unsigned long : 3` is not
+  -- `unsigned long long : 3`.
+  run_tac expectEq (wfLinks? ["union u { int a; unsigned long : 3; unsigned long long : 3; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; unsigned long long : 3; unsigned long : 3; }; union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["union u { int a; unsigned long : 3; unsigned long long : 3; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; unsigned long long : 3; unsigned long long : 3; }; union u *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBfAnon 3 4 "; int main(void) { return get() != 0; }",
+    compatBfAnon 4 3 " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBfAnon 3 4 "; int main(void) { return get() != 0; }",
+    compatBfAnon 4 4 " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatKindAnon "struct" "union" "; int main(void) { return get() != 0; }",
+    compatKindAnon "union" "struct" " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatKindAnon "struct" "union" "; int main(void) { return get() != 0; }",
+    compatKindAnon "union" "union" " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "short", "int f(x) short x; { return x; }"]) (some (false, false))
+  -- The function types agree (`long` promotes to itself), the promoted
+  -- parameter (`int`) does not.
+  run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatCx1, "double _Complex *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatCx1, "float _Complex *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic int *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic long *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "long"]) (some (false, false))
+  -- The member-type guard refuses an atomic or complex member of a
+  -- structure that an unused declaration reaches, its symbol contributed by
+  -- another unit; the types themselves link.
+  run_tac expectEq (wfLinks? ["struct in { _Atomic int k; }; struct in *get(void);",
+    "struct in { _Atomic int k; }; struct in *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["struct in { double _Complex k; }; struct in *get(void);",
+    "struct in { double _Complex k; }; struct in *get(void) { return 0; }"]) (some (true, false))
+  -- The member-type guard reaches `S` through `_Atomic` (`Slice.CType.comps`).
+  run_tac expectEq (wfLinks? ["enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
+    "enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[n]) { return a[0][0]; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[2]) { return a[0][0]; }"]) (some (false, false))
+  run_tac expectEq ((sliceMsgs? compatUnion1).map (·.isEmpty)) (some true)
+  run_tac expectEq ((sliceMsgs? compatRec1).map (·.isEmpty)) (some true)
+  run_tac expectEq ((sliceMsgs? compatAnon1).map (·.isEmpty)) (some true)
+  trivial
+
 /-! Separate links (#57): a unit record reads back as written
 (`UnitRecord.encode`, `decode`), a malformed one is refused, and the
 assembly lean-cc writes for it (`noteAsm`) is found again in that

@@ -279,7 +279,7 @@ theorem knr_proto_unlinkable : funCompat protoF.type knrF.type = true ∧ ¬ LK.
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _)
     (by first | exact .inl rfl | rfl) (0, protoF)
     (by rw [hdecl]; simp) rfl
-  obtain ⟨R, -, -, h⟩ := this.2
+  obtain ⟨R, -, -, h⟩ := this.2.1
   revert h
   simp only [protoF, knrBody, addBody, param, intTy]
   intro h; exact absurd h (by rw [Bool.not_eq_true]; rfl)
