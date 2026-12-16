@@ -82,6 +82,7 @@ import VerifiedCC.IR.Live
 import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
+import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
@@ -345,6 +346,7 @@ import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsComplex
 import VerifiedCC.C.SemTestsCompLit
+import VerifiedCC.C.SemTestsCompLitBF
 import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend

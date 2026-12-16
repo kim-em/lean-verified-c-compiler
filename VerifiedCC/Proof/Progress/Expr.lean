@@ -84,6 +84,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litPick | litZero | litDone => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litStore => exact .val
   | litZeroSplit | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litPickBF | litZeroBF => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litStoreBF | litBFIndet => exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
@@ -132,6 +134,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litZeroSplit _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litStore _ _ _ _ _ hst => exact initialise_pres hst
+  | litStoreBF _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litBFIndet _ _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
   | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
   | vaEnd => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
   | vaCopy _ hg =>

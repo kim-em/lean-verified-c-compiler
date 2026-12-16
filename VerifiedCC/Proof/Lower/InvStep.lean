@@ -141,6 +141,9 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
+  | litStoreBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litBFIndet _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litZeroBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
