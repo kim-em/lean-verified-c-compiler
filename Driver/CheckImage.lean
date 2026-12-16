@@ -271,7 +271,8 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`, given the unit's options as
 the driver gives them, `Driver.pieLevelArgs`; #187's first and sixth

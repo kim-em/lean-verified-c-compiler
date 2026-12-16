@@ -401,7 +401,10 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
-`--emit-c-unit` too; #187's first review), and with the foreign functions the units call declared with
+`--emit-c-unit=FILE.c [-o OUT]` too, whose `-fpie`, `-fPIE` or
+`-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
+default, so that a unit compiled at another PIE level gives its
+assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like
@@ -653,7 +656,7 @@ stay accepted. The code model's macros are GCC's (milestone 6,
 are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
 `-fno-pic`, the last of these flags winning. Without any of them they
 are the host gcc's compile default: its preprocessor's own `__PIE__`
-(`Options.hostPieLevel`, read with `gcc -nostdinc -E -dM`, so that
+(`Options.hostPieLevel`, read with `gcc -Xpreprocessor -nostdinc -E -dM` (to the preprocessor, not the driver whose specs may select by it), so that
 no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
 given the host preprocessing step's own flags, as a `specs` file may
 select the code model by any of them, `-pthread` say, but none that

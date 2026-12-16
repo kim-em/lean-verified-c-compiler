@@ -625,11 +625,14 @@ any of them, `-pthread` say; #187's fifth review). The link's kind is not
 read: it is gcc's own link default, which a `specs` file may set apart
 from this one (`hostLinkArgs`; #187's third and sixth reviews). With `-nostdinc`, so that no header is included (GCC otherwise
 includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
-only gcc's own predefined macros are read (#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
+only gcc's own predefined macros are read (#187's fourth review). It is
+given to the preprocessor itself (`-Xpreprocessor`), not to the gcc
+driver, whose `specs` may select by `-nostdinc`, so that the driver's
+conditions are the build's (#187's tenth review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused.
 If gcc fails, its first diagnostic (`pieLevelOf`). -/
 def hostPieLevel? (args : Array String := #[]) : IO (Except String Nat) := do
-  let args := args ++ #["-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
+  let args := args ++ #["-Xpreprocessor", "-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
   let val (m : String) : Option String :=
@@ -852,7 +855,9 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
   let mut reads : List String := []
   if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-M"] ++
+    -- For C, with the profile's macros, as `hostCpp` (#187's tenth review).
+    let prof := if i.lang == .c then profileCppArgs else #[]
+    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ prof ++ #["-w", "-M"] ++
       (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
   if assembled then
@@ -2015,16 +2020,35 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
-/-- Whether a `-D` or `-U` operand may name one of the macros the PIE
-level predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`): whether
-it contains one of those names anywhere. GCC reads the operand as a
-`#define` line's preprocessing tokens, so blanks, comments, form feeds
-or vertical tabs may come before the name (`-D '/**/__PIE__=1'`; #187's
-eighth and ninth reviews); a containment test needs none of those
-rules, and an operand it drops besides (`-DX=__PIE__`) defines nothing
-the probe reads. -/
+/-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
+`#undef` line reads it: the identifier after any white space (blanks,
+tabs, form feeds, vertical tabs) and `/* */` comments, which are white
+space too (C17 5.1.1.2p1, phase 3; `-D '/**/__PIE__=1'`, #187's eighth
+and ninth reviews); its replacement text is not read
+(`-DSELECT_PIE=__PIE__` names `SELECT_PIE`, #187's tenth review). -/
+def macroOperandName (v : String) : String :=
+  let rec skip : Nat → List Char → List Char
+    | 0, cs => cs
+    | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
+    | _, [] => []
+  let rec go : Nat → List Char → List Char
+    | 0, cs => cs
+    | k + 1, cs =>
+      match skip cs.length cs with
+      | '/' :: '*' :: rest => go k (comment rest)
+      | cs' => cs'
+  String.ofList ((go v.length v.toList).takeWhile fun c => c.isAlphanum || c == '_' || c == '$')
+where
+  comment : List Char → List Char
+  | '*' :: '/' :: rest => rest
+  | _ :: rest => comment rest
+  | [] => []
+
+/-- Whether a `-D` or `-U` operand names one of the macros the PIE level
+predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`;
+`macroOperandName`). -/
 def pieMacroName (v : String) : Bool :=
-  ["__pie__", "__PIE__", "__pic__", "__PIC__"].any fun m => (v.splitOn m).length > 1
+  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains (macroOperandName v)
 
 /-- The arguments of the compile-default probe (`hostPieLevel`): those
 of the invocation's host preprocessing step of C (`hostCpp`:

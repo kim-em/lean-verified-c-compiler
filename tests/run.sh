@@ -268,8 +268,14 @@ if FAKE_LEVEL=-fpie fp -no-pie "$cc" -fvcc-require-image-check "$out/fakepie/p1.
    && LC_ALL=C readelf -r "$out/fakepie/abs.o" > "$app.r" 2>&1 && grep -q 'R_X86_64_32S' "$app.r" \
    && echo old > "$app.x" \
    && ! FAKE_LEVEL=-fno-PIE fp -pie "$cc" "$out/fakepie/absm.c" "$out/fakepie/abs.o" -o "$app.x" 2>"$app.err" \
-   && grep -q 'R_X86_64_32S' "$app.err" && [ "$(cat "$app.x")" = old ] && ! ls -a "$out/fakepie" | has lean-cc; then
-  pass "code model: the compile and link defaults apart (level 1 in an ET_EXEC; level 0 in a checked ET_DYN; a -fno-PIE R_X86_64_32S object fails the PIE link, the output unchanged)"
+   && grep -q 'R_X86_64_32S' "$app.err" && [ "$(cat "$app.x")" = old ] && ! ls -a "$out/fakepie" | has lean-cc \
+   && printf 'int x = 7;\nint *p = &x;\n' > "$out/fakepie/abs64.c" \
+   && printf 'extern int *p;\nint main(void) { return *p; }\n' > "$out/fakepie/abs64m.c" \
+   && FAKE_LEVEL=-fno-PIE fp -pie "$out/fakepie/gcc" -c "$out/fakepie/abs64.c" -o "$out/fakepie/abs64.o" 2>>"$out/fakepie/err" \
+   && LC_ALL=C readelf -r "$out/fakepie/abs64.o" > "$app.r64" 2>&1 && grep -q 'R_X86_64_64' "$app.r64" \
+   && FAKE_LEVEL=-fno-PIE fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/abs64m.c" "$out/fakepie/abs64.o" -o "$app.y" 2>>"$out/fakepie/err" \
+   && LC_ALL=C readelf -h "$app.y" > "$app.h" 2>&1 && grep -q "Type: *DYN" "$app.h" && { "$app.y"; [ $? = 7 ]; }; then
+  pass "code model: the compile and link defaults apart (level 1 in an ET_EXEC; level 0 in a checked ET_DYN; a -fno-PIE R_X86_64_32S object fails the PIE link, the output unchanged; a -fno-PIE R_X86_64_64 data word links checked and runs)"
 else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err") $(head -3 "$app.err" 2>/dev/null)"; fi
 #     The compile-default probe only where its default is used (#187's
 #     fourth to sixth reviews): not for a plan, -E or -M, -r, a link, a
@@ -312,7 +318,7 @@ else fail "code model: the compile-default probe and the preprocessing flags: $(
 #     review): the probe gets every -D and -U but those of the PIE macros.
 #     A -D__PIE__ of the user's is not read as gcc's level: under a
 #     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc.
-if FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" -std=c17 -DSELECT_PIE -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/ps.o" -MMD -MF "$out/fakepie/pt/ps.d" 2>"$out/fakepie/err" \
+if FAKE_SEL_PIE=-DSELECT_PIE=__PIE__ fp -no-pie "$cc" -std=c17 -DSELECT_PIE=__PIE__ -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/ps.o" -MMD -MF "$out/fakepie/pt/ps.d" 2>"$out/fakepie/err" \
    && FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" "$out/fakepie/pt/ps.o" -o "$out/fakepie/pt/ps" 2>>"$out/fakepie/err" \
    && { "$out/fakepie/pt/ps"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/ps.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/ps.d" \
    && printf '#if __PIE__ != 2 || defined __PIC__ || defined __pic__\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dp.c" \
@@ -322,7 +328,7 @@ if FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" -std=c17 -DSELECT_PIE -c "$out/fak
    && fp -no-pie gcc -D ' __PIE__ =2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
    && fp -no-pie "$cc" -D '/**/__PIE__=2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
    && fp -no-pie gcc -D '/**/__PIE__=2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err"; then
-  pass "code model: the probe takes a -D the specs select by (branch and dependency file agree), and not the user's -D__PIE__ (nor -D ' __PIE__ =2', -D '/**/__PIE__=2')"
+  pass "code model: the probe takes a -D the specs select by (-DSELECT_PIE=__PIE__; branch and dependency file agree), and not the user's -D__PIE__ (nor -D ' __PIE__ =2', -D '/**/__PIE__=2')"
 else fail "code model: the probe and -D: $(head -3 "$out/fakepie/err")"; fi
 #     -include, which the faked specs select by (#187's eighth review):
 #     the probe gets it, with /dev/null for its file, so the branch
@@ -339,25 +345,28 @@ else fail "code model: the probe and -include: $(head -3 "$out/fakepie/err")"; f
 #     and the dependency file agree on level 1.
 if FAKE_SEL_PIE=-D__STDC_NO_THREADS__=1 fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pp.o" -MD -MF "$out/fakepie/pt/pp.d" 2>"$out/fakepie/err" \
    && fp -no-pie "$cc" "$out/fakepie/pt/pp.o" -o "$out/fakepie/pt/pp" 2>>"$out/fakepie/err" \
-   && { "$out/fakepie/pt/pp"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pp.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pp.d"; then
-  pass "code model: the probe gets the profile's macros, so the branch compiled and the dependency file agree"
+   && { "$out/fakepie/pt/pp"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pp.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pp.d" \
+   && cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep" \
+   && ! FAKE_SEL_PIE=-D__STDC_NO_THREADS__=1 fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pp.o" --time-report="$out/fakepie/pt/one.h" 2>/dev/null \
+   && cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
+  pass "code model: the probe and the alias scan get the profile's macros, so the branch compiled, the dependency file and the reads agree"
 else fail "code model: the probe and the profile's macros: $(head -3 "$out/fakepie/err")"; fi
-#     A probe that fails is the build's failure, reported in the time
-#     report too (#187's eighth review), but never over a file the build
-#     names to read (#187's ninth review): a report naming the source is
-#     not written, and the source stays as it was.
+#     A probe that fails is the build's failure (#187's eighth review);
+#     the files the build reads are then not known, so no time report
+#     is written, with a note, over the source or a header it includes
+#     or anywhere (#187's ninth and tenth reviews).
 rm -f "$out/fakepie/pt/fail.json"
+printf '#include "h.h"\nint f(void) { return 0; }\n' > "$out/fakepie/pt/inc.c"; printf '/* h */\n' > "$out/fakepie/pt/h.h"
+cp "$out/fakepie/pt/h.h" "$out/fakepie/pt/h.keep"; cp "$out/fakepie/pt/inc.c" "$out/fakepie/pt/inc.keep"
 if FAKE_LEVEL=-fvcc-no-such-flag fp -no-pie "$cc" -fsyntax-only --time-report="$out/fakepie/pt/fail.json" "$out/fakepie/s.c" 2>"$out/fakepie/err"; then
   fail "code model: a failing compile-default probe must fail the build"
-elif grep -q "cannot read the host gcc's compile default" "$out/fakepie/err" && [ -s "$out/fakepie/pt/fail.json" ]; then
-  pass "code model: a failing compile-default probe fails the build, and the time report is written"
+elif grep -q "cannot read the host gcc's compile default" "$out/fakepie/err" && grep -q "the time report is not written" "$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/pt/fail.json" ] \
+   && ! FAKE_LEVEL=-fvcc-no-such-flag fp -no-pie "$cc" -c "$out/fakepie/pt/inc.c" -o "$out/fakepie/pt/inc.o" --time-report="$out/fakepie/pt/h.h" 2>/dev/null \
+   && ! FAKE_LEVEL=-fvcc-no-such-flag fp -no-pie "$cc" -c "$out/fakepie/pt/inc.c" -o "$out/fakepie/pt/inc.o" --time-report="$out/fakepie/pt/inc.c" 2>/dev/null \
+   && cmp -s "$out/fakepie/pt/h.h" "$out/fakepie/pt/h.keep" && cmp -s "$out/fakepie/pt/inc.c" "$out/fakepie/pt/inc.keep"; then
+  pass "code model: a failing compile-default probe fails the build and writes no time report (not over the source or its header)"
 else fail "code model: the failing probe: $(head -3 "$out/fakepie/err")"; fi
-cp "$out/fakepie/s.c" "$out/fakepie/pt/s-alias.c"; cp "$out/fakepie/s.c" "$out/fakepie/pt/s-alias.keep"
-if FAKE_LEVEL=-fvcc-no-such-flag fp -no-pie "$cc" -c "$out/fakepie/pt/s-alias.c" -o "$out/fakepie/pt/s-alias.o" --time-report="$out/fakepie/pt/s-alias.c" 2>"$out/fakepie/err"; then
-  fail "code model: a failing probe must fail the build (time report over the source)"
-elif cmp -s "$out/fakepie/pt/s-alias.c" "$out/fakepie/pt/s-alias.keep"; then
-  pass "code model: a failing probe writes no time report over the source it names"
-else fail "code model: a failing probe's time report replaced the source: $(head -3 "$out/fakepie/err")"; fi
 #     A flag lean-cc accepts as having no effect that the host gcc may
 #     not know (-mno-ibt, unknown to GCC 11) does not fail an invocation
 #     with no host preprocessing step through the probe (#187's seventh
