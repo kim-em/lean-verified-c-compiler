@@ -58,10 +58,10 @@ checker reject the program, row 5's branch).
 The source predicates of the totality premise (`Accepted`) are the
 frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice`
 (row 1), `Bounds` (row 2) and `Names` (row 2a): `Main.TotalWTStatement`,
-not proved yet (it owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names →
-Typed ∧ Scoped`; docs/TRUST.md, *Totality against the frontend's
-`WellTyped`*). The proved form is `Main.TotalIntakeStatement`, for the
-intake (`Typed` and `Scoped` in place of `WellTyped`). Every global's
+proved (`Main.compile_total_wt`; docs/TRUST.md, *Totality against the
+frontend's `WellTyped`*), from `Main.TotalIntakeStatement`, the form for
+the intake (`Typed` and `Scoped` in place of `WellTyped`), with
+`WellTyped ∧ InSlice → Typed ∧ Scoped`. Every global's
 power-of-two alignment, which `WellTyped` does not state, is `Bounds`'s
 (`bounds.align`, PR 21's fourth review), a rejection, not an internal
 error. None is equivalent to "the compiler
