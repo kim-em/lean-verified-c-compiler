@@ -3599,7 +3599,7 @@ All 54, and those four, were run once locally: 58 KILLED.
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
-| `m6-dso-size` | Target/ImageCheck | dsoHandleSize: __dso_handle keeps its st_size 0 in the model (outside the footprint) | Target/ElfTests `dso_handle_size` | |
+| `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
 | `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
 
 ## Milestone 4, structures and unions as values (the ABI step)

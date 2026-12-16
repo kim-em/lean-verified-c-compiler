@@ -462,19 +462,6 @@ statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
 def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
   (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
 
-/-- **The extent of `__dso_handle`** (milestone 6): GCC's `crtstuff.c`
-defines it as one pointer (`void *__dso_handle = &__dso_handle;`,
-`.data.rel.ro` in a PIE's `crtbeginS.o`), but its symbol records size
-0. The model gives it its 8 bytes, where they lie in one section, so
-that they are in the footprint (`Open.footprint`), which the
-environment never allocates over: a foreign function cannot announce
-that storage, read-only once the loader has protected `PT_GNU_RELRO`
-(#169's nineteenth review). Every other symbol keeps its `st_size`. -/
-def dsoHandleSize (R : RawImage) (s : RawSym) : Nat :=
-  if s.name == "__dso_handle" && s.size == 0 &&
-      R.sections.any (fun t => t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
-  else s.size
-
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
 `foreignPiecesFast`, equal to it). -/
 def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
@@ -495,7 +482,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- whatever its ELF type (an assembly label may be `STT_NOTYPE`).
   let fdefs : List SymDef := fsyms.map fun s =>
     let decl := (foreign.find? (·.name == s.name)).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || decl.isSome, size := dsoHandleSize R s, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || decl.isSome, size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
@@ -1004,7 +991,7 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
     -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro`, its 8 bytes in the model (`dsoHandleSize`), is
+    -- `.data.rel.ro`, its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
     -- exempt when our units do not mention it: startup metadata a
     -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
     -- reaches it, and the environment cannot announce it, as it is in

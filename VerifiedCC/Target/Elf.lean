@@ -1533,8 +1533,6 @@ def dynamicErrors : R Unit := do
   -- fourth review): in a non-PIE, which has no relative relocation, it
   -- is 0; in a PIE, those entries must be `R_X86_64_RELATIVE`
   -- (`relaCountOk`).
-  unless f.relaCountOk do
-    throw (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
@@ -1546,7 +1544,11 @@ def dynamicErrors : R Unit := do
     throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW and DF_1_PIE are supported")
   unless (flags1 &&& DF_1_PIE != 0) == f.isPie do
     throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"
-      else "DF_1_PIE in an ET_EXEC file"))
+      else "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
+  -- After the PIE marker, so that a PIE linked at a fixed address is
+  -- told by it (#187's eighth review).
+  unless f.relaCountOk do
+    throw (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")
   unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
     throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")
   -- The tables the loader reads are the reader's.
@@ -1770,6 +1772,20 @@ symbols. -/
 def definedSymbols : List Symbol :=
   f.symbols.filter fun s => s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE
 
+/-- **The extent of `__dso_handle`** (milestone 6): GCC's `crtstuff.c`
+defines it as one pointer (`void *__dso_handle = &__dso_handle;`, in
+`.data.rel.ro` in a PIE's `crtbeginS.o`), but its symbol records size
+0. The check reads its 8 bytes, where they lie in one allocated
+section, so that they are in the model's footprint (`Open.footprint`),
+which the environment never allocates over: a foreign function cannot
+announce that storage, read-only once the loader has protected
+`PT_GNU_RELRO` (#169's nineteenth review). Every other symbol keeps its
+`st_size`. -/
+def dsoHandleSize (s : Symbol) : Nat :=
+  if s.name == "__dso_handle" && s.size == 0 &&
+      f.sections.any (fun t => t.alloc && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
+  else s.size
+
 /-- The global and weak symbols the check sees. -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
@@ -1785,7 +1801,7 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC,
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
         weak := s.bind == STB_WEAK }
   -- The dynamic symbols the executable defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.

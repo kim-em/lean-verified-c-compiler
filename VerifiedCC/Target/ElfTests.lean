@@ -1340,7 +1340,7 @@ theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF)) none
   run_tac expectEq ((pieF).isPie) true
   run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"))
-  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file"))
+  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
   run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
   run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
   run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
@@ -1771,23 +1771,28 @@ theorem relro_unknown_extent : True := by
   trivial
 
 /-- The fixture with a foreign object `__dso_handle` at `0x405100`, of
-the 8 bytes the model gives it (`dsoHandleSize`). -/
+the 8 bytes the check reads for it (`Elf.File.dsoHandleSize`). -/
 def dsoL : Link.Linked :=
   { LinkTests.fixtureL with
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 8 }]
     pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("__dso_handle", 0)]] }
 
-/-- `__dso_handle`'s extent in the model (`ImageCheck.dsoHandleSize`):
-its 8 bytes when its symbol says 0 and they lie in one section; any
-other symbol, or one whose 8 bytes leave the section, keeps its size
-(#169's nineteenth review). -/
-def dsoR : RawImage := { sections := [zeroSec], symbols := [] }
+/-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
+its 8 bytes when its symbol says 0 and they lie in one allocated
+section; any other symbol, or one whose 8 bytes leave the section, or
+one outside every allocated section, keeps its size (#169's nineteenth
+review). -/
+def dsoF (flags : Nat := 2) : Elf.File := { pieG with sections := [dsec 1 ".data.rel.ro" 1 flags 0x1000 16 0 0 0] }
+
+def dsoSym (name : String) (value size : Nat) : Elf.Symbol :=
+  { index := 1, name, value, size, bind := 1, type := 1, shndx := 1 }
 
 theorem dso_handle_size : True := by
-  run_tac expectEq (ImageCheck.dsoHandleSize dsoR { name := "__dso_handle", value := 0x1008, size := 0, func := false }) 8
-  run_tac expectEq (ImageCheck.dsoHandleSize dsoR { name := "__dso_handle", value := 0x100c, size := 0, func := false }) 0
-  run_tac expectEq (ImageCheck.dsoHandleSize dsoR { name := "far", value := 0x1008, size := 0, func := false }) 0
-  run_tac expectEq (ImageCheck.dsoHandleSize dsoR { name := "__dso_handle", value := 0x1000, size := 4, func := false }) 4
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 8
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x100c 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
+  run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
