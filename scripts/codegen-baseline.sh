@@ -219,8 +219,16 @@ if [ "$seeds" -gt 0 ]; then
 fi
 s=1
 while [ "$s" -le "$seeds" ]; do
-  python3 -I "$gen" --seed "$s" > "$gendir/.slice-$s.c.$$" && mv -f "$gendir/.slice-$s.c.$$" "$gendir/slice-$s.c"
-  python3 -I "$gen" --seed "$s" --features +loops,+switch,+goto > "$gendir/.ctl-$s.c.$$" && mv -f "$gendir/.ctl-$s.c.$$" "$gendir/ctl-$s.c"
+  # A generator failure stops the run: the file left at the stable path
+  # by an earlier run must not be measured as this one's.
+  for v in "slice:" "ctl:--features +loops,+switch,+goto"; do
+    name=${v%%:*}
+    # shellcheck disable=SC2086
+    if ! python3 -I "$gen" --seed "$s" ${v#*:} > "$gendir/.$name-$s.c.$$" || ! mv -f "$gendir/.$name-$s.c.$$" "$gendir/$name-$s.c"; then
+      rm -f "$gendir/.$name-$s.c.$$"
+      echo "codegen-baseline: the generator failed for $name-$s.c" >&2; exit 2
+    fi
+  done
   printf 'gen/slice-%s.c\ngen/ctl-%s.c\n' "$s" "$s" >> "$list"
   s=$((s + 1))
 done

@@ -995,6 +995,22 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
     && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments" \
     || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
+  # A generator that fails (here for the control-flow variant, after
+  # writing part of a program) stops the run, exit 2, no table: the
+  # program an earlier run left at the stable path is not measured.
+  fg=$cb/genfail; mkdir -p "$fg/tests/difftest" "$fg/tests/out/codegen-baseline/gen"
+  echo 'int main(void) { return 0; }' > "$fg/tests/a.c"
+  echo 'int main(void) { return 0; }' > "$fg/tests/out/codegen-baseline/gen/ctl-1.c"
+  cat > "$fg/tests/difftest/gen_slice.py" <<'PY'
+import sys
+print("int main(void) { return 0; }")
+if "--features" in sys.argv: sys.exit(1)
+PY
+  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-genmark" --corpus "$fg" --seeds 1 --reps 1 --out "$fg/t.tsv" 2> "$fg/err" || rc=$?
+  [ $rc -eq 2 ] && [ ! -e "$fg/t.tsv" ] && grep -q 'generator failed for ctl-1.c' "$fg/err" \
+    && [ -z "$(find "$fg/tests/out/codegen-baseline/gen" -name '.*')" ] \
+    && pass "codegen-baseline: a failing generator stops the run (exit 2, no table, no stale program measured)" \
+    || fail "codegen-baseline with a failing generator (rc=$rc): $(tail -n 2 "$fg/err")"
   # sizes: valid objects whose .text sizes differ between calls.
   stub sizes "n=\$(cat '$cb/scount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/scount'
 if [ \$((n % 2)) -eq 0 ]; then cp '$cb/tiny.o' \"\$o\"; else cp '$cb/two.o' \"\$o\"; fi

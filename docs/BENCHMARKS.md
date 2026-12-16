@@ -376,7 +376,10 @@ source under `tests/` (except `tests/out`, `tests/intake/reject` and the
 build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
-`lean-cc -c`, three times each, and writes one row per file: its status,
+`lean-cc -c`, three times each (no `-std` flag, so the driver's
+default dialect, GNU17 like GCC's, not strict C17: trigraphs, for one,
+stay off, so `tests/regalloc/c17/trigraph.c` is rejected here and
+accepted with `-std=c17`), and writes one row per file: its status,
 the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
 (`--time-report`: the verified pipeline from the elaborated program to
 the object's rendered assembly text. The interval ends when
@@ -419,9 +422,10 @@ translate and execute one program reaching all its minima (the
 cutoff. A row is `failed` when the compiler actually diagnoses one of the
 limits listed here, which is the compiler unable to take the source, not
 the slice refusing it. Other bounds the compiler diagnoses are the
-slice's and stay rejections: `[bounds.params]`, for one, the six
-integer argument registers, is an ABI feature not yet supported, though
-C17 5.2.4.1 also lists a parameter count) or an unreadable source
+slice's and stay rejections: `[bounds.params]`, for one, is the
+verified subset's unconditional limit of six parameters per function,
+whatever their types (distinct from how the ABI assigns argument
+registers, and from C17 5.2.4.1's minimum parameter count)) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
