@@ -69,7 +69,7 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
     refine .cons ?_ (argFits_of hs)
     have ht : TyOK t w := h.2
     cases t with
-    | ptr => cases w <;> trivial
+    | ptr | flt _ => cases w <;> trivial
     | int b s =>
       cases w with
       | int z => exact ht.fits

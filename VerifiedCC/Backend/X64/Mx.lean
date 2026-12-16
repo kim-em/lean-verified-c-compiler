@@ -201,6 +201,8 @@ languages*). Emission relies on them; selection establishes them
 def width : Sty → Bits
   | .int w _ => w
   | .ptr => .b64
+  | .flt .f32 => .b32
+  | .flt .f64 => .b64
 
 /-- The block with label `l` of a function (the first, under `Ok` the
 only one). -/
@@ -258,6 +260,10 @@ structure Func.Ok (f : Func) : Prop where
   /-- Slots are declared once, and every slot named is declared. -/
   slots : (f.slots.map (·.id)).Nodup
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ lb.2.slots, s ∈ f.slots.map (·.id)
+  /-- No floating type in the signature: emission passes every parameter
+  and the result in the INTEGER registers, and does not take the SSE
+  class yet (docs/design/FLOATS.md, §16 step 6). -/
+  sigNoFlt : (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true
 
 /-- The invariants of a unit: its functions are well formed and have
 distinct names. -/
@@ -274,15 +280,16 @@ def Func.check (f : Func) : Bool :=
   decide (f.params.map (·.2)).Nodup &&
   decide (f.params.map (·.1) = f.sig.params.map width) &&
   decide (f.slots.map (·.id)).Nodup &&
-  f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id)))
+  f.blocks.all (fun lb => lb.2.slots.all fun s => decide (s ∈ f.slots.map (·.id))) &&
+  (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
 
 /-- Decide `Unit.Ok`. -/
 def Unit.check (u : Unit) : Bool := u.funcs.all Func.check && decide (u.funcs.map (·.name)).Nodup
 
 theorem Func.check_ok {f : Func} (h : f.check = true) : f.Ok := by
   simp only [Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
-  refine ⟨h1, ?_, h3, h4, h5, h6, h7, h8⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9, h10⟩ := h
+  refine ⟨h1, ?_, h3, h4, h5, h6, h7, h8, by simp only [Bool.and_eq_true, List.all_eq_true]; exact ⟨h9, h10⟩⟩
   revert h2
   cases f.block f.entry with
   | none => simp

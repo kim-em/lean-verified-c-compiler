@@ -304,7 +304,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
       have h1 := SliceCheck.slice_size hτ
       rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
-    refine ⟨?_, entryVal_slice hinc hτ, dd, hdd, hsz', hdal, ?_, ?_⟩
+    refine ⟨?_, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, by cases τ <;> rfl⟩
     · exact findIdx_name hs.names (funcVars_param hp)
     · have hnb : τ ≠ .int .bool := by
         rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed.qIsBool, hτ] at this

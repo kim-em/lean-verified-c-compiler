@@ -141,8 +141,8 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
       have hb : (i != 0) = true := by simpa using this
       rw [hb]; simpa using h0
   | ptr p => exact absurd (hr.2.2.1 p rfl) (by simp)
-  | f32 _ => exact hr.2.2.2.elim
-  | f64 _ => exact hr.2.2.2.elim
+  | f32 _ => exact absurd hr.2.2.2 (by simp [FltOk])
+  | f64 _ => exact absurd hr.2.2.2 (by simp [FltOk])
   | undef => simp [C.truth] at ht
   | mixed => simp [C.truth] at ht
   | void => simp [C.truth] at ht
@@ -324,13 +324,29 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
         obtain ⟨m', hpi, hI', hg, -⟩ := MemInv.ptrToInt_exists hI hp.norm hl
         subst hy
         exact ⟨m', .val (.ptr hl hpi), hI', hg⟩
-  | missing =>
+      | @f32 b =>
+        have h1 := hr.1
+        simp only [ValRel] at h1
+        have e : FVal.abi ⟨Sty.flt .f32, y⟩ = .sse 32 b := by rw [h1]; simp [FVal.abi]
+        exact ⟨m, by simp only [Option.map_some, e]; exact .val .f32, hI, Grow.refl m⟩
+      | @f64 b =>
+        have h1 := hr.1
+        simp only [ValRel] at h1
+        have e : FVal.abi ⟨Sty.flt .f64, y⟩ = .sse 64 b := by rw [h1]; simp [FVal.abi]
+        exact ⟨m, by simp only [Option.map_some, e]; exact .val .f64, hI, Grow.refl m⟩
+  | missing hnf =>
     rcases hres with rfl | ⟨t', y, rfl, -⟩
     · simp at hty
     · simp at hty; subst hty
       cases t' with
-      | int w s => exact ⟨m, @Cfg.ToAbiRet.missing m (.int w s) y, hI, Grow.refl m⟩
-      | ptr => exact ⟨m, @Cfg.ToAbiRet.missing m .ptr y, hI, Grow.refl m⟩
+      | int w s => exact ⟨m, @Cfg.ToAbiRet.missing m (.int w s) y rfl, hI, Grow.refl m⟩
+      | ptr => exact ⟨m, @Cfg.ToAbiRet.missing m .ptr y rfl, hI, Grow.refl m⟩
+      | flt _ => cases hnf
+  | missingFlt =>
+    rcases hres with rfl | ⟨t', y, rfl, -⟩
+    · simp at hty
+    · simp at hty; subst hty
+      exact ⟨m, .missingFlt, hI, Grow.refl m⟩
 
 theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (bs : List BlockId) :
     HeapInv gs FL ta (m.freeAll bs) H :=

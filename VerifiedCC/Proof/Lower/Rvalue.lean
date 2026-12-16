@@ -130,6 +130,7 @@ theorem node_convNull {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   match r with
   | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | none => exact Succ.pure (valOk_ptr h.2 _)
 
 theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)

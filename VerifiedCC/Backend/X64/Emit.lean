@@ -293,17 +293,24 @@ every direct call of an external function the unit does not define has
 its declaration's widths (`callDeclared`), and every function the unit
 declares has at most six parameters (the
 declarations are those the unit uses, and slice 1 has no function
-pointers, so each is called, and `Bounds` bounds the call), and every
-defined object's alignment is a power of two (`globalAlignOk`). Each
+pointers, so each is called, and `Bounds` bounds the call) and no
+floating type (emission passes everything in the INTEGER registers, so
+a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
+`sigNoFlt` is the same for a defined function), every
+defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
+floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
+again here so that `emit` refuses such a unit on its own). Each
 failure is an internal error, owed by `Emit.total`. -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
-  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length)) &&
+  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length) &&
+    (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
-  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u))
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
+  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
 
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
@@ -315,7 +322,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames,
             tag := o.unitTag, writable := e.writable }
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
