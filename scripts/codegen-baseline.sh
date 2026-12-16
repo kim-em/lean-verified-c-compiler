@@ -292,7 +292,9 @@ PY
 cat > "$work/report.py" <<'PY'
 import json, sys
 try:
-    d = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+    # Records are separated by "\n" only: str.splitlines would also split
+    # at U+2028 and the like, which a path in a record may contain.
+    d = json.loads([l for l in open(sys.argv[1], newline="").read().split("\n") if l.strip()][-1])
     ns = [p["ns"] for p in d["passes"] if p["pass"].startswith("compileUnit:")]
 except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
     sys.exit("malformed time report: %r" % e)

@@ -628,7 +628,7 @@ if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
   # checked beyond 32-bit integers).
   stub ok "cp '$cb/tiny.o' \"\$o\"
 n=\$(cat '$cb/count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/count'
-echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$(( n % 2 == 0 ? 3000000000 : 3000000002 ))'}]}' > \"\$r\""
+echo '{\"passes\": [{\"pass\": \"frontend\", \"ns\": 7000000000}, {\"pass\": \"compileUnit:select\", \"ns\": '\$(( n % 2 == 0 ? 3000000000 : 3000000002 ))'}, {\"pass\": \"assemble\", \"ns\": 11000000000}]}' > \"\$r\""
   # flaky: accepts on odd calls, rejects on even ones.
   stub flaky "n=\$(cat '$cb/fcount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/fcount'
 if [ \$((n % 2)) -eq 1 ]; then echo 'lean-cc: x.c: outside the slice (1 reason above)' >&2; exit 1; fi
@@ -667,6 +667,12 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnh.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a warning in a file named like a host gcc failure is not one" \
     || fail "codegen-baseline took a diagnostic's file name for a host gcc failure (rc=$rc)"
+  # A time report whose pass name (a path) contains U+2028 is one record.
+  stub seppath "cp '$cb/tiny.o' \"\$o\"; printf '{\"passes\": [{\"pass\": \"compileUnit:/a\\342\\200\\250b/x.c\", \"ns\": 5}]}\\n' > \"\$r\""
+  rc=0; cbrun seppath --seeds 0 --reps 1 --out "$cb/sep.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
+    || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
   # A failing `sort -n` (the medians) must fail the run, not give zero timings.
   mkdir -p "$cb/badsort"
   printf '#!/usr/bin/env bash\nif [ "${1-}" = -n ]; then exit 1; fi\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort/sort"

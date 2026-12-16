@@ -470,6 +470,13 @@ the PR's compiler (`--cc`), and compares file by file; the corpus
 itself moves with every PR that adds tests (`tests/fixtures/addr-data`,
 say, came after the table), so comparing a later checkout's totals with
 this table would attribute new or changed test files to the compiler.
+Pinning the corpus does not pin the host headers that `lean-cc` reads.
+They depend on the host's GCC and on the include environment
+(`CPATH`, `C_INCLUDE_PATH`), and a different header can turn a row
+from `ok` to `rejected`. So a comparison reruns **both** compilers, the
+base's and the PR's, on the same host in the same environment, and
+compares those two runs. This table is the reference for the series'
+host, not a substitute for the base run elsewhere.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 
