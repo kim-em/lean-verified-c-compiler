@@ -494,10 +494,14 @@ def run(d):
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]
     gtfn = [gen_slice.generate(s, gen_slice.parse_features("+goto,+fnptr"), "medium") for s in range(40)]
-    fp_decl = r"^\s+int \(\*fp\d+\)\(int, int\) = "
-    t("generator: +goto,-nested,+fnptr declares function-pointer locals, none in a nested block",
+    fp_decl = r"^ +int \(\*fp\d+\)\(int, int\) = "
+    # Issue #132: the control asks for a nested function-pointer local
+    # (literal spaces, so the indentation is on the declaration's line).
+    nested_fp = r"^ {4,}int \(\*fp\d+\)\(int, int\) = "
+    t("generator: +goto,-nested,+fnptr declares function-pointer locals, none in a nested block"
+      " (and +goto,+fnptr nests some)",
       any(re.search(fp_decl, x, re.M) for x in gtf) and not any(re.search(nested_decl, x, re.M) for x in gtf)
-      and any(re.search(nested_decl, x, re.M) for x in gtfn))
+      and any(re.search(nested_fp, x, re.M) for x in gtfn))
     # Issue #113: the gate on nested is the sibling variant's only; the
     # other goto forms remain without nested declarations.
     for what, pat in (goto_back, goto_sib):
