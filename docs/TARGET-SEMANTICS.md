@@ -899,10 +899,13 @@ whatever their order in the parameter list (`argValsIn`). So
 `%xmm0` and `c` from `%rsi`. A result is the low bits of `%rax`, or of
 `%xmm0` for an SSE result. The event records the class (`AbiVal.sse`), so
 a target that passes a `float` where the source passes an `int` of the
-same width has a different trace. Every boundary rule asks the signature
-to fit the registers (`AbiSig.fitsRegs`: at most six INTEGER and eight
+same width has a different trace. The rules that make a crossing,
+`Step.extCall` and `Step.callIn`, ask the signature to fit the registers
+(`AbiSig.fitsRegs`: at most six INTEGER and eight
 SSE arguments, each argument and the result an INTEGER slot of at most
-64 bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`). Stack
+64 bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); `Step.extRet` and
+`Step.retOut` read the result slot of the crossing those made and do not
+check it again. Stack
 arguments, aggregates, `_Complex`, `__int128` and `long double` (class
 X87) are outside the slice, and so are variadic and unprototyped calls,
 which would need `%al`. Every `%xmm` register is caller-saved
@@ -937,10 +940,14 @@ operations compute in the default environment (round to nearest, ties
 to even; all exceptions masked; no FTZ or DAZ). That the hardware's
 control bits are at those defaults whenever compiled code has control
 is a premise on concrete executions, not a rule of this semantics. The
-premise holds at process entry (psABI §3.4.1: MXCSR `0x1F80`, x87
-control word `0x037F`), and across calls, because the control bits are
-callee-saved (§3.2.1). Foreign code may change them while it has
-control, if it restores them before it returns or calls in. The status
+psABI gives the premise at process entry (§3.4.1: MXCSR `0x1F80`, x87
+control word `0x037F`) and at a return from foreign code, because the
+control bits are callee-saved (§3.2.1): foreign code may change them
+while it has control if it restores them before it returns. At a call
+in the psABI gives nothing (foreign code may call back with another
+rounding mode in force), so the defaults there are a further premise of
+the theorems: foreign code that changed the control bits restores them
+before it calls in. The status
 flags are not modelled: no foreign component's observable behaviour may
 depend on the status flags as they were when compiled code last
 transferred control to it (it may clear them and test the exceptions of

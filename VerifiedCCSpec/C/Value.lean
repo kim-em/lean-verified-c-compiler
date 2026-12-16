@@ -527,11 +527,14 @@ inductive AbiVal where
   records the class, so an `int` and a `float` of one width, which
   travel in different registers, are different values (a call through
   a mismatched declaration cannot match a trace of the other class). No
-  successful step of the C semantics has one yet: floating values have
-  no ABI value there (`abiWidth`, `FltCallOut`), so a call or return
-  carrying one is not one the units make or accept; an environment event
+  successful call, return or call in of the C semantics encodes or
+  decodes one yet (`abiWidth`, `FltCallOut`), so a call or return
+  carrying one is not one the units make or accept. An environment event
   the units reject (`Step.envBad`, e.g. an `extRet` with no pending call)
-  may still carry one. The target reads them (`Target.Open.argVals`,
+  may still carry one, as may the event of a callback that
+  `Step.callInFltUB` makes undefined, which it does not decode. (Volatile
+  events carry a floating value's bit pattern as `AbiVal.mk`,
+  `VolAbi.f32`, `VolAbi.f64`; they are not calls.) The target reads them (`Target.Open.argVals`,
   `Target.Open.retVal`). -/
   | sse (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr

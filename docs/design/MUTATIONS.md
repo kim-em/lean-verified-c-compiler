@@ -2781,12 +2781,13 @@ killed: the second is `fabi-xmm-order`'s change, which the agreement
 proof now rejects too, since it reads the registers by name
 (`xmmReg_read`), not through `xmmArgs`. The third review added
 `fabi-retval-xmm1`, `fabi-entries-declared` and `fabi-callin-ret-int`,
-and the fourth the last five (the SSE widths of `AbiSlot.ok`, a binary64
+and the fourth five more (the SSE widths of `AbiSlot.ok`, a binary64
 `long double`, the boundary's per-class bound through the satisfiable
 loader assumption `full_loaded`, and the `float` slot through the
 interface), all killed; with the `AbiSlot.ok` and `long double` rewrites
 `fabi-fits-width` and `fabi-slot-ldouble` got new hunks and were run
-again, killed. `retVal`'s choice of `%xmm0` has two mutations,
+again, killed. The fifth added `fabi-entries-total` (an eight-argument
+total cap on entries, through `iface_entries_mixed`), killed. `retVal`'s choice of `%xmm0` has two mutations,
 `fabi-ret-rax` (the result read from `rax`) and `fabi-retval-xmm1` (from
 `%xmm1`). The caller-saved xmm registers have none: they are the absence
 of any premise on `zmms` across `extRet`, which a mutation would have to
@@ -2824,3 +2825,4 @@ add.
 | `fabi-arity-total` | Target/X64/Open | Boundary.arity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
 | `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
 | `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
+| `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |

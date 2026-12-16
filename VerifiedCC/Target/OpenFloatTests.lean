@@ -305,6 +305,25 @@ theorem iface_entries_fit :
       ["t0"]).entries = [⟨"e8", "e8", ⟨List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
   decide +kernel
 
+def longParam (x : String) : Param := ⟨{ name := x, type := longTy, align := 8, loc := default }, longTy, false⟩
+
+/-- A definition `int mixed(long ×6, double ×8)`, every register of both
+banks. -/
+def mixedDef : FunctionDecl :=
+  { OpenTests.fd "mixed" .external .external
+      (some { params := ((List.range 6).map (fun i => longParam s!"a{i}") ++
+                (List.range 8).map (fun i => dblParam s!"x{i}")).toArray,
+              locals := #[], body := .ret none })
+    with type := .mk OpenTests.intTy (List.replicate 6 longTy ++ List.replicate 8 dblTy) false true }
+
+/-- The interface keeps a definition using all six INTEGER and eight SSE
+argument registers as an entry: `entriesOf` counts the banks
+separately, not the fourteen arguments together. -/
+theorem iface_entries_mixed :
+    (ifaceOf { target := Target.x86_64_linux, units := [OpenTests.prog #[mixedDef]] } ["t0"]).entries =
+      [⟨"mixed", "mixed", ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
+  decide +kernel
+
 def fltTy : QualType := .mk (.float .float) {} none
 
 def fltParam (x : String) : Param := ⟨{ name := x, type := fltTy, align := 4, loc := default }, fltTy, false⟩

@@ -1992,6 +1992,12 @@ MUTATIONS += [
          hunks=[("  | .float k => (C.fltFmt T k).map fun f => .sse (8 * f.bytes)",
                  "  | .float k => (C.fltFmt T k).map fun _ => .sse 64")],
          test=(OPEN_FLT_TESTS, "iface_float")),
+    dict(id="fabi-entries-total",
+         what="entriesOf: an entry has at most eight arguments in all",
+         file=OPEN,
+         hunks=[("        if sig.fitsRegs then\n          some { label :=",
+                 "        if sig.fitsRegs && sig.args.length ≤ 8 then\n          some { label :=")],
+         test=(OPEN_FLT_TESTS, "iface_entries_mixed")),
 ]
 
 # --- Milestone 3, lane G3 (Open after PR 10 review 4, lane E's findings) ---
