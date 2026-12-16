@@ -1895,15 +1895,18 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
   let b := "struct { struct B0 *q; }; "
   ptrCycle "A" 31 ++ ptrCycle "B" 37 ++ "union u { " ++ (if swap then b ++ a else a ++ b) ++ "}; " ++ rest
 /-- The number of pairs in the positional candidate (`full` false) for
-`g`'s declarations in two units. -/
+`g`'s declarations in two units: `none` unless the units elaborate, `g`
+has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
-  (srcs.mapM elabUnit?).map fun ps =>
+  (srcs.mapM elabUnit?).bind fun ps =>
     let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
     let KC := CLinkCheck.keyCache L
     match L.objDecls ⟨none, "g"⟩ with
-    | [d, d'] => (CLinkCheck.candidate (CLinkCheck.unitKeys KC L d.1) (CLinkCheck.unitKeys KC L d'.1) false
+    | [d, d'] =>
+      let n := (CLinkCheck.candidate (CLinkCheck.unitKeys KC L d.1) (CLinkCheck.unitKeys KC L d'.1) false
         (CLinkCheck.tyPairs d.2.type.ty d'.2.type.ty)).length
-    | _ => 0
+      if n == 0 then none else some n
+    | _ => none
 
 /-- Units that C17 6.2.7p1 lets link, and that `C.Linked.WF` refused
 while it compared union members in order, atomic types not at all, and
@@ -1974,6 +1977,15 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }", cycleUnion true "union u *g = 0;"]) (some (true, true))
   run_tac expectEq ((positionalPairs? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }",
     cycleUnion true "union u *g = 0;"]).map fun n => decide (n < 200)) (some true)
+  -- The frontend counts `_Atomic short` as unchanged by the promotions
+  -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
+  -- short);` in one unit. The semantics follows GCC's reading, so the
+  -- same declarations in two units do not link (docs/C-SEMANTICS.md,
+  -- *Type compatibility*).
+  run_tac expectEq (wfLinks? ["int f(); int f(_Atomic short); int main(void) { return f(1); }",
+    "int f(_Atomic short x) { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(1); }",
+    "int f(_Atomic short x) { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
   -- With the prototype in the defining unit, the function types and the
   -- incoming parameters are compatible: only the atomic guard of

@@ -2818,8 +2818,12 @@ undefined or indeterminate, as GCC does on x86-64):
   another order, `_Atomic int *` and `double _Complex *` read as
   themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
   (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_complex_ptr`, `ok_vla_fn_ptr`), and incompatible ones do not
-  (`not_ok_union_ptr`, `not_ok_atomic_int_long`). The three cases:
+  `ok_complex_ptr`, `ok_vla_fn_ptr`). Incompatible ones that reach none
+  of the remaining cases below do not agree (`not_ok_union_ptr`,
+  `not_ok_atomic_int_long`, `not_ok_complex_ptr`, `not_ok_vla_fn_ptr`).
+  One that reaches a remaining case still agrees through `VaInexact`:
+  for example, `_Atomic(enum E) *` read as `_Atomic long *` agrees
+  through `VaInexact.atomic` and `VaInexact.enum`. The three cases:
   * enumerated types, compared only with enumerated types
     (`| .enum a, .enum b => E a b`, by their constants across units,
     `Linked.enumRel`), never with their compatible integer type
@@ -4371,8 +4375,15 @@ C17 does not say whether the promotions apply to an atomic integer type
 (6.2.5p27 makes `_Atomic short` a type distinct from `short`, and the
 promotions are not preceded by the atomic lvalue conversion of
 6.3.2.1p2), and GCC reports `int f();` and `int f(_Atomic short);` as
-conflicting while accepting `int f(_Atomic int);`. For now this cannot
-be reached: the intake refuses atomic parameters (`profile.atomics`).
+conflicting while accepting `int f(_Atomic int);`. The frontend takes
+the other reading: its `selfPromoting` counts every atomic type as
+unchanged. So it accepts `int f(); int f(_Atomic short);` in one unit
+and merges the two into the prototype. The semantics refuses the same
+declarations when they are in two units (`link_compat_c17` tests both
+placements), so the result depends on where the declarations are
+written. Aligning the two is a frontend change, outside this
+repository. For now this cannot be reached: the intake refuses atomic
+parameters (`profile.atomics`).
 `Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
 tagged types, whose table indices are per unit, can be compared through
 their entries: it is `tyCompatIn R (Linked.enumRel L u₁ u₂)` for some
