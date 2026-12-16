@@ -2860,6 +2860,8 @@ still refuses both.
 | `cl-string-aligned` | C/Expr | litString: a string step need not be aligned for its array's element type (a wide string into a misaligned packed member) | VerifiedCC/C/SemTestsCompLit `lit_packed_wstring_stuck` | not measured |
 | `cl-agg-misaligned` | C/Subobject | MisalignedPart: a structure or union's alignment below its member's is not a misplacement (a packed union's int member) | VerifiedCC/C/SemTestsCompLit `lit_packed_union_stuck` | not measured |
 | `cl-start-shared` | C/Subobject | SharedValue: two stores of the same value expression (a GNU range designator's) are not refused | VerifiedCC/C/SemTestsCompLit `lit_range_shared_stuck` | not measured |
+| `cl-start-range-temp` | C/Subobject | RangeTemp: a store assigning a GNU range temporary (`__range.N`) is not refused | VerifiedCC/C/SemTestsCompLit `lit_range_temp_stuck` | not measured |
+| `se-loc-volatile` | C/Step | stmtExprLoc: a volatile lvalue result, which GCC rejects, is passed on | VerifiedCC/C/SemTestsCompLit `stmt_expr_volatile_lvalue_stuck` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target

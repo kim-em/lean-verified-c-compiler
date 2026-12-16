@@ -111,6 +111,20 @@ def SharedValue (steps : List InitStep) : Prop :=
   ∃ (i j : Nat) (p q : Array SubobjectStep) (e : Ast.Expr),
     i ≠ j ∧ steps[i]? = some (InitStep.store p e) ∧ steps[j]? = some (InitStep.store q e)
 
+/-- One of the stores assigns a GNU range designator's temporary: for a
+range whose value has side effects (`[0 ... 1] = ++i`) the frontend
+evaluates the value once into an unnamed local `__range.N` (a name with
+a `.`, which no C identifier has), in the range's first store, which the
+others read. With the stores taken in any order a later one could read
+the temporary before it is assigned, so a compound literal with such a
+store is outside the domain (`Red.litStart`, `Red.litStartAgg`), as the
+intake refuses the temporary (`slice.range`). -/
+def RangeTemp (steps : List InitStep) : Prop :=
+  ∃ (i : Nat) (p : Array SubobjectStep) (t : String) (ty₁ : QualType) (cat₁ : Ast.ValueCat) (loc₁ : SrcPos)
+    (rhs : Ast.Expr) (ty : QualType) (cat : Ast.ValueCat) (loc : SrcPos),
+    steps[i]? = some (InitStep.store p (.mk (.assign (.mk (.var (.local t)) ty₁ cat₁ loc₁) rhs) ty cat loc)) ∧
+    t.startsWith "__range." = true
+
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
 of the initialisation steps `steps` (a store, a zero step, or a string
 step, which writes its whole array). The other bytes are padding, or

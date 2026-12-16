@@ -635,12 +635,13 @@ format has no rule). -/
   The object is fresh (every byte indeterminate, as `AllocLocals` leaves
   it), or the literal has a single step over all of it (`oneStep`). No
   two stores share their value expression (`SharedValue`: a GNU range
-  designator's, which GCC evaluates once). -/
+  designator's, which GCC evaluates once), and no store assigns a range
+  designator's temporary (`RangeTemp`: a later store reads it). -/
   | litStart {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = false → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk →
       ((∀ j < n, blk.contents j = .undef) ∨ oneStep X.L.target (X.L.comps X.act.unit) lv.type n steps.toList = true) →
-      ¬ SharedValue steps.toList →
+      ¬ SharedValue steps.toList → ¬ RangeTemp steps.toList →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []]) m
   /-- Start evaluating a compound literal of a structure or union type (or
   an array of them): first the bytes that no step initialises (padding,
@@ -656,7 +657,8 @@ format has no rule). -/
   nor one with a member that may be misplaced for its type's alignment
   (`MisalignedPart`: a packed structure or union; a later access to the
   member, initialised or not, could not be made), nor one with stores
-  that share their value expression (`SharedValue`, as `Red.litStart`). -/
+  that share their value expression or assign a range temporary
+  (`SharedValue`, `RangeTemp`, as `Red.litStart`). -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       (constObj lv.type = true ∨ ¬ ConstPart (X.L.comps X.act.unit) lv.type) →
@@ -664,6 +666,7 @@ format has no rule). -/
       n ≤ blk.size →
       ((∀ j < n, blk.contents j = .undef) ∨ oneStep X.L.target (X.L.comps X.act.unit) lv.type n steps.toList = true) →
       ¬ MisalignedPart X.L.target (X.L.comps X.act.unit) lv.type → ¬ SharedValue steps.toList →
+      ¬ RangeTemp steps.toList →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []])
         (m.update b (Mem.setBytes blk 0 ((List.range n).map fun j =>
           if stepsCover X.L.target (X.L.comps X.act.unit) lv.type steps.toList j then blk.contents j else .int 0)))

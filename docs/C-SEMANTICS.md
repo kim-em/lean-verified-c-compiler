@@ -1527,7 +1527,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   objects (`AllocLocals`, 6.2.4p6), and freed on leaving it. Each
   iteration of a loop gets a new instance of a literal in its body
   (6.5.2.5p16; `frontend_lit_in_loop_block`): the end of the body ends
-  it, and the next entry allocates a new block (`lit_loop_new_object`).
+  it, and the next entry allocates a new block (`lit_loop_new_object`),
+  where the literal then starts as on a first evaluation
+  (`lit_loop_next_object`).
   A literal in a loop's controlling expression, or in a `for` loop's
   increment, belongs to a block around the loop
   (`frontend_lit_loop_header_block`), so every evaluation in one run of
@@ -1603,7 +1605,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   store assigns a temporary that the later ones read, could have a later
   store read the temporary before it is assigned, so the intake refuses
   that temporary, as for a declared object (`slice.range`;
-  `frontend_lit_range_temp`). A range whose value has no side effects is
+  `frontend_lit_range_temp`), and the semantics refuses a literal with a
+  store that assigns it (`RangeTemp`; `lit_range_temp_stuck`): stuck,
+  not undefined. A range whose value has no side effects is
   a store per element, each with the same value expression, read again
   by each (`frontend_lit_range_shared`). A sibling initialiser with a
   side effect could then fall between two of those reads (`(int[3]){[0
@@ -1719,7 +1723,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
   * A literal with two stores of the same value expression, a GNU range
-    designator's (`SharedValue`; *Order*, above).
+    designator's (`SharedValue`; *Order*, above), or with a store that
+    assigns a range designator's temporary (`RangeTemp`;
+    `lit_range_temp_stuck`), which a later store reads.
   * A literal of a structure or union type, not `const` itself, with a
     `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
     Writability is tracked per block (`localKind`), so a store to that
@@ -1762,6 +1768,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
   The object is the pointer's as earlier accesses have resolved it
   (`Mem.norm`; `stmt_expr_lvalue_resolved`).
+  *Refused:* a volatile lvalue result, `({ v; })` with `v` a `volatile
+  int`. The pinned frontend keeps it an lvalue, but GCC does not
+  (GCC 11 rejects `({ v; }) = 42`), so it is outside the domain
+  (`stmt_expr_volatile_lvalue_stuck`).
   *Refused:* an lvalue result that designates one of the statement
   expression's own objects, as in `({ (int){42}; })`, whose literal is
   one of them (`frontend_stmt_expr_own_literal`). The object ends with
@@ -1775,8 +1785,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   *Frontend limitation:* GCC also takes the value of a last expression
   statement under a label (`({ goto L; L: 42; })` is 42). The pinned
   frontend gives that statement expression no value and rejects a use of
-  it (`conv.incompatible`), so such programs never reach these rules. Only a discarding use accepts that value, like
-  the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
+  it (`conv.incompatible`), so such programs never reach these rules.
+  Only a use that takes a `void` operand accepts that value: a cast to
+  `void`, an expression statement, the left operand of a comma, or the
+  arms of a conditional when both are `void` (6.5.15p3), which pass it on
+  (`Red.valR`). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
   frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
   `stmt_expr_void_comma` runs that comma for any statements. The VLA
   statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
@@ -3409,8 +3422,10 @@ checked for compatibility (*Type compatibility*).
 
 * A compound literal counts as evaluated before when one of its bytes
   is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).
-  Copying indeterminate bytes over the whole of an earlier instance makes
-  it look fresh, so a multi-step literal evaluated again after that
+  An earlier instance whose bytes are all indeterminate again looks
+  fresh. That happens when indeterminate bytes are copied over all of it
+  (`memcpy`), or when the literal itself initialised every byte from
+  indeterminate `unsigned char` values. So a multi-step literal evaluated again after that
   starts, and the order of its stores, which may differ from 6.7.9p19's
   list order, can be seen through a pointer to that instance (*Compound
   literals and statement expressions*, *Order*). The queued
@@ -3562,7 +3577,8 @@ checked for compatibility (*Type compatibility*).
   so it could read the temporary before
   the assignment and reach undefined behaviour that the program does not
   have. Such an initialiser is outside the slice (the intake
-  rejects any `__range.N` temporary, `slice.range`); a later slice can
+  rejects any `__range.N` temporary, `slice.range`; a compound literal
+  with one has no start, `RangeTemp`); a later slice can
   sequence the assigning store before the stores that read it. A range
   whose value has no side effects is a store per element, in the slice.
   Each store reads the value again, so for a declared array a sibling

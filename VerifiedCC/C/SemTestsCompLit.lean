@@ -34,7 +34,8 @@ Compound literals:
 * `lit_goto_same_object` (6.5.2.5p15: a backward `goto` keeps the
   object, which is initialised again), `lit_loop_new_object`
   (6.5.2.5p16: a loop body's literal ends with each iteration, and the
-  next one gets a new block);
+  next one gets a new block), `lit_loop_next_object` (where it can be
+  placed, block 2, in which the literal starts afresh);
 * `lit_agg_zeroes` (a structure literal's start zeroes the bytes no
   step initialises, and only so), `lit_agg_keeps_members` (its members
   keep their old bytes until their steps), `lit_zero_step` (a zero step
@@ -61,6 +62,9 @@ Compound literals:
   member at any depth, a misaligned packed member, stored, zeroed or
   initialised from a wide string, or not initialised at all: outside the
   domain);
+* `lit_range_shared_stuck`, `lit_range_temp_stuck` (a GNU range
+  designator's stores sharing one value expression, or assigning the
+  temporary later ones read: outside the domain);
 * `lit_no_access_stuck` (a store with no access: outside the domain);
 * `lit_void_store_ub` (a value that cannot be stored is undefined),
   `lit_volatile_stuck` (a volatile subobject is outside the domain:
@@ -75,7 +79,9 @@ Statement expressions:
   its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
   `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
   `Mem.norm` resolves it), `stmt_expr_own_lvalue_stuck` (an lvalue of its own
-  object: refused), `stmt_expr_void_comma` (the VLA bound shape);
+  object: refused), `stmt_expr_volatile_lvalue_stuck` (a volatile
+  lvalue result, which GCC rejects: refused), `stmt_expr_void_comma`
+  (the VLA bound shape);
 * `stmt_expr_break_outer`, `stmt_expr_continue_outer` (a `break` or
   `continue` in a loop's condition is the enclosing loop's, GCC),
   `stmt_expr_return_frees` (a `return` ends the objects);
@@ -136,6 +142,18 @@ theorem noShared1 (st : InitStep) : ¬ SharedValue [st] := by
   rintro ⟨i, j, p, q, e, hne, hi, hj⟩
   rcases i with _ | i <;> rcases j with _ | j <;> simp_all
 
+/-- A step that stores no assignment assigns no range temporary
+(`RangeTemp`). -/
+theorem noRange1 (st : InitStep)
+    (h : ∀ p e, st = .store p e → ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) : ¬ RangeTemp [st] := by
+  rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+  rcases i with _ | i
+  · exact h _ _ (by simpa using hi) _ _ _ _ _ rfl
+  · simp at hi
+
+theorem noAssign_seven : ∀ l r ty cat loc, seven ≠ .mk (.assign l r) ty cat loc := by
+  intro l r ty cat loc h; cases h
+
 /-- An `int` (or an array of them) has no volatile part. -/
 theorem noVol_int (cs : Array Composite) : ¬ VolPart cs intTy := by
   intro h; cases h with | qual h => cases h
@@ -167,7 +185,7 @@ theorem lit_int_runs :
         (.val .void [⟨true, 0, 0, 4, true, false⟩]) m') ∧
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false⟩]) m :=
-  ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl) (noShared1 _), .litPick (pre := []) rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
+  ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl) (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven), .litPick (pre := []) rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
     fun _ => .litDone rfl⟩
@@ -537,6 +555,22 @@ theorem lit_range_shared_stuck (e : Ast.Expr) (m : Mem) :
   | litStart _ _ _ _ _ _ _ hs => exact hs ⟨0, 1, _, _, e, by decide, rfl, rfl⟩
   | litStartAgg _ hl hc => cases hl; cases hc
 
+/-- A literal whose first store assigns a GNU range designator's
+temporary, which the second reads, as the frontend makes
+`(int[2]){[0 ... 1] = ++i}` (`frontend_lit_range_temp`), has no start:
+taken in any order, the second store could read the temporary before
+it is assigned (`RangeTemp`). Stuck, not undefined. -/
+def rangeT : Ast.Expr := .mk (.var (.local "__range.1")) intTy .lvalue default
+
+theorem lit_range_temp_stuck (v : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red (XL int2Ty) (litSrc int2Ty #[.store #[.element 0] (ex (.assign rangeT v)),
+      .store #[.element 1] (ex (.conv .lvalue rangeT false false))]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ _ _ _ _ _ _ _ hr => exact hr ⟨0, _, "__range.1", _, _, _, v, _, _, _, rfl, by simp⟩
+  | litStartAgg _ hl hc => cases hl; cases hc
+
 /-- The packed literal's block, one byte aligned. -/
 def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
 
@@ -675,7 +709,8 @@ next value); the backward `goto` keeps block 0
 the initialised object (one covering store, `oneStep`), stores `1` into
 the same block and designates it again (`p`). So `p == q` (both
 `.blk 0 0`) and `q->i == 1`. -/
-theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : Ast.Expr) :
+theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : Ast.Expr)
+    (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
     let X : Ctx := ⟨SemTestsR1.LU, actF⟩
     let w : Touch := ⟨true, 0, 0, 4, true, false⟩
     -- the first evaluation
@@ -704,13 +739,13 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
     simp [X, actF] at hb'; subst hb'
     exact ⟨_, _, rfl, h⟩
   have hal1 : Mem.Aligned init0 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
-  refine ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl) (noShared1 _),
+  refine ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl) (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he),
     .litPick (pre := []) rfl rfl (pa _ hal0) rfl rfl,
     .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal0) rfl rfl),
     .litDone rfl,
     SemTestsJump.goto_back_keeps log E stk init0,
     .litStart (n := 4) (blk := Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 0).map .int)) rfl rfl rfl
-      (noVol_int _) rfl hb (.inr rfl) (noShared1 _),
+      (noVol_int _) rfl hb (.inr rfl) (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he),
     .litPick (pre := []) rfl rfl (pa _ hal1) rfl rfl,
     _, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk hb rfl rfl (by decide) hal1) hb rfl), ?_, .litDone rfl⟩
@@ -763,7 +798,7 @@ theorem lit_reeval_string_runs :
       ∃ m', Red (XL char2Ty) (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void []]) oldMem
         (.op (litN ⟨[]⟩) char2Ty [.val .void (byteWrites 0 0 2)]) m' :=
   ⟨.litStart (n := 2) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl
-      (fun h => by cases h with | qual h => cases h | elem h => cases h with | qual h => cases h) rfl rfl (.inr rfl) (noShared1 _),
+      (fun h => by cases h with | qual h => cases h | elem h => cases h with | qual h => cases h) rfl rfl (.inr rfl) (noShared1 _) (noRange1 _ fun _ _ h => by cases h),
     _, .litString (n := 2) (ek := .char) (off := 0) (sty := char2Ty) (b := 0) (blk := obj16 (fun _ => .int 1))
       (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
       ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩⟩
@@ -820,7 +855,7 @@ theorem lit_reeval_zero_runs :
       Red (XL int2Ty) (.op (litN #[.zero #[]]) int2Ty [.val .void []]) oldMem
         (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)])
         (oldMem.update 0 (Mem.setBytes (obj16 (fun _ => .int 1)) 0 (List.replicate 8 (.int 0)))) :=
-  ⟨.litStart (n := 8) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (noVol_int2 _) rfl rfl (.inr rfl) (noShared1 _),
+  ⟨.litStart (n := 8) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (noVol_int2 _) rfl rfl (.inr rfl) (noShared1 _) (noRange1 _ fun _ _ h => by cases h),
     .litZero (n := 8) (off := 0) (sty := int2Ty) (fp := []) (b := 0) (blk := obj16 (fun _ => .int 1))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩⟩
 
@@ -867,12 +902,13 @@ the backward `goto` (its object no longer fresh, `oldMem`), starts: its
 one store covers the whole object (`oneStep`), so it is taken at once
 and its order cannot be seen. With `lit_goto_same_object` (the same
 block, the new value stored) the example runs. -/
-theorem lit_reeval_one_store (e : Ast.Expr) :
+theorem lit_reeval_one_store (e : Ast.Expr)
+    (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
     ∃ m', Red XS (litSrc sTy #[.store #[.member 0 0] e]) oldMem
       (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m' :=
   ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
     (by decide)
-    (.inr rfl) noMis_s (noShared1 _)⟩
+    (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he)⟩
 
 /-- C17 6.5.2.5p15 with its `struct s { int i; }` literal,
 `(struct s){ j++ }` (the value of `j++` given): the first evaluation
@@ -881,7 +917,8 @@ designates block 0 (`q`'s next value); the second, over the object so
 initialised (the backward `goto` keeps it, `lit_p15_twice`), starts
 again (one covering store), stores `1` into the same block and
 designates it (`p`): `p == q` and `q->i == 1`. -/
-theorem lit_p15_struct (e : Ast.Expr) :
+theorem lit_p15_struct (e : Ast.Expr)
+    (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
     ∃ m₁, Red XS (litSrc sTy #[.store #[.member 0 0] e]) (litMem) (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m₁ ∧
     ∃ m₂, Red XS (.seqd (litN ⟨[.store #[.member 0 0] e]⟩) sTy [] (.val (.int 0) [])) m₁
         (.val .void [⟨true, 0, 0, 4, true, false⟩]) m₂ ∧
@@ -892,11 +929,11 @@ theorem lit_p15_struct (e : Ast.Expr) :
       Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false⟩]) m₄ ∧
       (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
   refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
-      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl) noMis_s (noShared1 _), _,
+      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he), _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, _,
-    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl) noMis_s (noShared1 _), _,
+    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl) noMis_s (noShared1 _) (noRange1 _ fun _ _ h => by cases h; exact he), _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, ?_⟩
@@ -925,6 +962,25 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
   | cons _ _ _ h' =>
     cases h'
     simp [litMem, Mem.freeAll, Mem.free, Mem.update, Mem.alloc]
+
+/-- The memory of the next iteration of `lit_loop_new_object`, after its
+entry into the body places the literal's new object. -/
+def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 (localKind intTy)).1
+
+/-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
+next iteration's entry into the body can place the literal's object, it
+allocates block 2 for it and binds the literal to block 2, and the
+literal starts there over the new, indeterminate object (a first
+evaluation, so any number of steps), not over block 0 of the iteration
+before. -/
+theorem lit_loop_next_object (hc : ∃ pl, nextMem.Consistent pl) :
+    ∃ a' bs, AllocLocals LS (actOf intTy) ((litMem).freeAll [0]) [litName] a' nextMem bs ∧ bs = [2] ∧
+      a'.locals litName = some 2 ∧
+      Red ⟨LS, a'⟩ (litSrc intTy #[.store #[] seven]) nextMem (.op (litN #[.store #[] seven]) intTy [.val .void []])
+        nextMem :=
+  ⟨_, _, .cons rfl rfl hc .nil, rfl, by simp [Act.bind, litMem, Mem.freeAll, Mem.free, Mem.update, Mem.alloc],
+    .litStart (n := 4) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun j _ => rfl) (noShared1 _)
+      (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven)⟩
 
 /-- The memory after initialising the `const int` literal with `7`. -/
 def constInit : Mem :=
@@ -1115,13 +1171,32 @@ theorem stmt_expr_no_leak (E : EnvSpec) (log : List Event) (body : List Stmt) (c
   rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hne <;> subst hi hj <;>
     simp [RExpr.touched] at hx hy
 
-/-- An lvalue result designates its object (`({ x; }) = 3`). -/
+/-- The value expressions `i` and `v` of `({ i; })` and `({ v; })`, `v`
+a `volatile int`. -/
+def iLval : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
+def vLval : Ast.Expr := .mk (.var (.local "v")) volIntTy .lvalue default
+
+/-- An lvalue result designates its object (`({ i; }) = 3`). -/
 theorem stmt_expr_lvalue (E : EnvSpec) (log : List Event) (n : ExprNode) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) :
     Step LS E log (.expr (.loc (.blk 1 0) []) .stmtVal
-        (.stmtExpr [5] none [] (.op n intTy [.hole [], .val (.int 3) []]) c k) a stk m) none (.expr (.op n intTy [.loc (.blk 1 0) [], .val (.int 3) []]) c k a stk (m.freeAll [5])) :=
+        (.stmtExpr [5] (some iLval) [] (.op n intTy [.hole [], .val (.int 3) []]) c k) a stk m) none (.expr (.op n intTy [.loc (.blk 1 0) [], .val (.int 3) []]) c k a stk (m.freeAll [5])) :=
   .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by simp at hb; subst hb; cases h)
-    (fun _ _ _ _ => ⟨nofun, nofun⟩)
+    (fun _ _ _ _ => ⟨nofun, nofun⟩) (fun _ h => by cases h; decide)
+
+/-- A volatile lvalue result, `({ v; }) = 3` with `v` a `volatile int`,
+is stuck: the frontend keeps it an lvalue, GCC rejects it, so it is
+outside the domain (not an access through a volatile lvalue). -/
+theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNode) (c : ExprCont)
+    (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (ev : Option Event) (s' : State) :
+    ¬ Step LS E log (.expr (.loc (.blk 1 0) []) .stmtVal
+        (.stmtExpr [5] (some vLval) [] (.op n intTy [.hole [], .val (.int 3) []]) c k) a stk m) ev s' := by
+  intro h
+  cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
+    (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
+    (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
+    (try simp [RedInSlice, VolRMWRedex] at *)
+  all_goals simp_all [vLval, volIntTy, Expr.ty, QualType.quals]
 
 /-- An lvalue result whose pointer is still ambiguous between the end
 of the statement expression's block 5 and the start of block 6 (`.amb 5
@@ -1134,7 +1209,7 @@ theorem stmt_expr_lvalue_resolved (E : EnvSpec) (log : List Event) (n : ExprNode
         (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk { m with ambChoice := fun _ => some true }) none
       (.expr (.op n intTy [.loc (.amb 5 6 0) []]) c k a stk ({ m with ambChoice := fun _ => some true }.freeAll [5])) :=
   .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm] at h)
-    (fun _ _ _ _ => ⟨by simp [Mem.norm], by simp [Mem.norm]⟩)
+    (fun _ _ _ _ => ⟨by simp [Mem.norm], by simp [Mem.norm]⟩) (fun _ h => by cases h)
 
 /-- `({ (int){42}; })`: the lvalue result designates the statement
 expression's own object (its literal, block 5), which ends with it, so

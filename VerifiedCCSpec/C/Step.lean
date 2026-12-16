@@ -1201,21 +1201,27 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- An lvalue result (GCC, and the frontend, give a statement expression
   whose body is only an lvalue expression of a type other than an array,
-  function or bit-field that lvalue) designates its object. An object of
+  function or bit-field that lvalue; for a volatile one, only the
+  frontend does) designates its object. An object of
   the statement expression itself (`({ (int){42}; })`, whose literal is
   one of them) ends with it, so its lvalue cannot be read after: GCC reads
   the value inside, which this semantics does not, so that result is
   outside the domain (stuck). The designated object is that of the
   pointer as earlier accesses have resolved it (`Mem.norm`); one still
   ambiguous between a block of the statement expression and another is
-  stuck too. -/
+  stuck too. So is a volatile lvalue result, `({ v; })` with `v` a
+  `volatile int`: the pinned frontend keeps it an lvalue, but GCC does
+  not (it rejects `({ v; }) = 42`), so that use is outside the domain. -/
   | stmtExprLoc {p fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
       (∀ b ∈ bs, ∀ off, m.norm p ≠ .blk b off) →
       (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →
+      (∀ v, ov = some v → v.ty.quals.volatile = false) →
       Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- A statement expression whose last statement is not an expression
   statement has type `void` (GCC's manual): its value is `.void`, which
-  only a discarding use accepts. -/
+  a use that accepts a `void` operand takes (a cast to `void`, the left
+  operand of a comma, an expression statement) or passes on (the arms of
+  a conditional, both `void`, 6.5.15p3: `Red.valR`). -/
   | stmtExprVoid {bs body e c k a stk m e'} : Plug e (.hole []) (.val .void []) e' →
       Step (.stmt .null (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- `goto l` from inside statement expressions to the label `l` in the

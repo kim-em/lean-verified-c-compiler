@@ -408,9 +408,11 @@ theorem frontend_lit_range_shared : True := by
 unnamed temporary `__range.N`, assigned by the first store and read by
 the second. The semantics takes a literal's stores in any order
 (`Red.litPick`), as a declared object's (`Step.initStore`), so a store
-could read the temporary before it is assigned, and the intake refuses
-the temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
-declarations. -/
+could read the temporary before it is assigned: the intake refuses the
+temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
+declarations, and the semantics refuses a literal whose store assigns it
+(`RangeTemp`, `SemTestsCompLit.lit_range_temp_stuck`), the shape checked
+here. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do
     match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with
@@ -419,6 +421,12 @@ theorem frontend_lit_range_temp : True := by
       | some { body := some fb, .. } =>
         unless fb.locals.toList.any VerifiedCC.Frontend.Slice.isRangeTemp do
           throwError m!"no range temporary among {fb.locals.toList.map (·.name)}"
+        match stmtLitSteps fb.body with
+        | [steps] => match steps.toList with
+          | [.store _ (.mk (.assign (.mk (.var (.local t)) _ _ _) _) _ _ _), _] =>
+            unless t.startsWith "__range." do throwError m!"the first store assigns {t}"
+          | _ => throwError m!"{steps.size} steps, not a store assigning the temporary and one more"
+        | ls => throwError m!"{ls.length} literals"
       | _ => throwError "no function f"
   trivial
 
