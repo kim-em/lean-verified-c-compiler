@@ -259,6 +259,9 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
   | _, _, _, _, _, .overflow _ ha .. => by
     obtain ⟨hhf, hul, -⟩ := MArgs.good ha
     exact ⟨⟨hf_op hhf, uc_op hul⟩, fun h => by simp [Overflow.code] at h⟩
+  | _, _, _, _, _, .memcpy _ ha => by
+    obtain ⟨hhf, hul, -⟩ := MArgs.good ha
+    exact ⟨⟨hf_op hhf, uc_op hul⟩, fun h => (nil_ne h).elim⟩
   | _, _, _, _, _, .ovfTail .. => by
     refine ⟨⟨hf_op ?_, uc_op (ucl_cons quiet_val.good.2 (ucl_cons quiet_val.good.2
       (ucl_cons quiet_val.good.2 ucl_nil (.inl quiet_val.2)) (.inl quiet_val.2)) (.inl quiet_val.2))⟩,

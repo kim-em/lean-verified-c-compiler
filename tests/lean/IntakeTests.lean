@@ -219,10 +219,58 @@ theorem overflow_builtins :
       idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], []) := by
   decide +kernel
 
+/-- The varargs builtins are refused; `__builtin_memcpy` is refused
+unless its pointers are converted to `void *` and its size is a constant
+`size_t` from 0 to 4096 (`Slice.memcpyLen?`): here all three operands
+are `unsigned int` zeros. -/
 theorem other_builtins_rejected :
     (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
       idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
-      (["slice.expr"], ["slice.expr"]) := by
+      (["slice.expr"], ["slice.expr", "slice.expr", "slice.expr"]) := by
+  decide +kernel
+
+private def sizeQ : QualType := .mk (.int .ulong) {} none
+private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
+private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v) sizeQ .rvalue (at_ "t.c")
+private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
+  .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
+
+/-- The sizes of `__builtin_memcpy` the slice admits (`memcpyLen?`): a
+constant or `sizeof` of type `size_t` from 0 to 4096 (`16UL`, `sizeof x`),
+or an `int` constant converted to `size_t` as if by assignment (a
+literal `16`) or by a cast; not a negative one, one above 4096, or one
+under another conversion. -/
+theorem memcpy_sizes :
+    [memcpyLen? (ulc 0), memcpyLen? (ulc 4096), memcpyLen? (ulc 4097), memcpyLen? (ulc (-1)),
+      memcpyLen? (sizeofQ 8), memcpyLen? (sizeofQ 4097),
+      memcpyLen? (convUl .assign 16), memcpyLen? (convUl .cast 4096 true), memcpyLen? (convUl .assign 4097),
+      memcpyLen? (convUl .intPromotion 16), memcpyLen? u0] =
+      [some 0, some 4096, none, none, some 8, none, some 16, some 4096, none, none, none] := by
+  decide +kernel
+
+private def vpQ : QualType := .mk (.pointer voidQ) {} none
+private def mcIntPtrQ : QualType := .mk (.pointer intQ) {} none
+/-- A null `int *` converted to `void *`: a `__builtin_memcpy` pointer. -/
+private def vp0 : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .nullToPointer i0 false false) mcIntPtrQ .rvalue (at_ "t.c")) false false)
+    vpQ .rvalue (at_ "t.c")
+private def mc : Expr := bi .memcpy #[vp0, vp0, ulc 0] vpQ
+/-- `e` converted to `const void *`, as a source operand is. -/
+private def cvp (e : Expr) : Expr :=
+  .mk (.conv .pointerToPointer e false false) (.mk (.pointer (.mk .void { const := true } none)) {} none) .rvalue (at_ "t.c")
+private def toVoid (e : Expr) : Expr := .mk (.conv .toVoid e true false) voidQ .rvalue (at_ "t.c")
+
+/-- The value of `__builtin_memcpy` (a `void *`, outside the slice's
+types) is admitted only where it is discarded (`checkExpr`'s
+`discarded`): as an expression statement, the third clause of a `for`,
+the operand of a cast to `void`, or the left operand of a comma. Used as
+a condition or as another copy's source, it is refused. -/
+theorem memcpy_value_discarded :
+    [idsOf (check (inBody #[.expr mc, .expr (toVoid mc), .expr (.mk (.comma mc i0) intQ .rvalue (at_ "t.c")),
+        .for (some i0) (some mc) .null .none])),
+      idsOf (check (inBody #[.ite mc .null .null])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
+      [[], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the

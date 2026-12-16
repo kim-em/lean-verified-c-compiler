@@ -45,7 +45,7 @@ def instrSlots : Instr → List SlotId
   | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
   | .store p v _ | .init p v _ => exprSlots p ++ exprSlots v
   | .ptrAdd _ p k _ => exprSlots p ++ exprSlots k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ => exprSlots p ++ exprSlots q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
   | .call _ (.direct _) _ args => argsSlots args
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
 
@@ -225,6 +225,21 @@ theorem selAddr_slots (p : Expr .ptr) (k : Nat) :
 private theorem sub_l {a b : List SlotId} : ∀ s ∈ a, s ∈ a ++ b := fun _ hs => List.mem_append_left _ hs
 private theorem sub_r {a b : List SlotId} : ∀ s ∈ b, s ∈ a ++ b := fun _ hs => List.mem_append_right _ hs
 
+/-- A copy's pieces name no slot (their memory operands are registers). -/
+theorem selPieces_noSlots (w : Bits) (rd rs t : Mx.VReg) :
+    ∀ o q, (selPieces w rd rs t o q).flatMap Mx.Instr.slots = []
+  | _, 0 => rfl
+  | o, q + 1 => by
+    simp only [selPieces, List.flatMap_cons, Mx.Instr.slots, Mx.Opnd.slots, Mx.Addr.slots,
+      selPieces_noSlots w rd rs t (o + w.bytes) q, List.append_nil]
+
+theorem selCopy_slots (rd rs t : Mx.VReg) (n : Nat) {S : List SlotId} : SlotsIn (selCopy rd rs t n) S := by
+  intro s hs
+  unfold selCopy at hs
+  split at hs
+  · simp [Mx.Instr.slots, Mx.Opnd.slots] at hs
+  · simp [List.flatMap_append, selPieces_noSlots] at hs
+
 theorem selInstr_slots (i : Instr) : SlotsIn (selInstr i) (instrSlots i) := by
   cases i with
   | set x e =>
@@ -256,6 +271,10 @@ theorem selInstr_slots (i : Instr) : SlotsIn (selInstr i) (instrSlots i) := by
       simp only [selInstr, instrSlots]
       exact (((toReg_selExpr_slots p 0).mono sub_l).append ((toReg_selExpr_slots q _).mono sub_r)).append
         (by intro s hs; simp [Mx.Instr.slots, Mx.Opnd.slots] at hs)
+  | copy d s n =>
+      simp only [selInstr, instrSlots]
+      exact (((toReg_selExpr_slots d 0).mono sub_l).append ((toReg_selExpr_slots s _).mono sub_r)).append
+        (selCopy_slots _ _ _ n)
   | ptrToInt x p =>
       simp only [selInstr, instrSlots]
       exact (selExpr_slots p 0).append (.single (by simp [Mx.Instr.slots, (selExpr_noMem p 0).slots]))

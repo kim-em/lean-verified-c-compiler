@@ -93,6 +93,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
+  | .copy d s _ => ESyms G d ∧ ESyms G s
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
@@ -350,6 +351,15 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     have g₃ := h2.2 ⟨_, ep⟩ (by simp)
     exact ⟨h2.1.append ((setsFrom_good _ _ (ovfSets_good hs g₁ g₂)).append
       (CodeGood.one ⟨⟨g₃, trivial⟩, trivial⟩)), RGood.temp⟩
+  case memcpyLen => intros; exact ⟨CodeGood.nil, RGood.of (esyms_constOf ▸ trivial)⟩
+  case memcpy =>
+    intro d s k ty c l n ca pd ps v n₁ _ _ _ hA iha ht hr
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
+    have h2 := iha (by simp [ht.1, ht.2.1, ht.2.2.1])
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
+    have g₁ := h2.2 ⟨_, pd⟩ (by simp)
+    have g₂ := h2.2 ⟨_, ps⟩ (by simp)
+    exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>

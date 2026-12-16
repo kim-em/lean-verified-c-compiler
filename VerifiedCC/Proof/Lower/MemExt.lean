@@ -163,6 +163,12 @@ theorem Resolve.ext {m : Mem} {p n al b off} (h : Resolve m p n al b off) : Reso
   | blk h1 h2 h3 h4 h5 => exact .blk h1 h2 h3 h4 h5
   | amb h1 h2 h3 h4 h5 => exact .amb h1 h2 h3 h4 h5
 
+theorem ZeroArg.ext {m : Mem} {p b} (h : ZeroArg m p b) : ZeroArg (m.withExt d) p b := by
+  cases h with
+  | blk h1 h2 h3 h4 => exact .blk h1 h2 h3 h4
+  | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
+  | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
+
 theorem Store.ext {m m' : Mem} {c al p v b off} (h : Store m c al p v b off m') :
     Store (m.withExt d) c al p v b off (m'.withExt d) := by
   cases h with

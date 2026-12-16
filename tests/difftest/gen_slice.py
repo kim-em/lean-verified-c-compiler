@@ -15,8 +15,9 @@ pointers, casts, pointer subtraction, string, character or floating
 literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
 which are outside the slice, for later slices; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
-`goto` adds labels and `goto`, and `bits` GCC's byte swaps and bit
-counts, all in the first slice since milestone 4.)
+`goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
+counts, and `memcpy` `__builtin_memcpy` of a literal size, all in the
+first slice since milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -86,6 +87,7 @@ FEATURES = {
     "switch": (False, "switch statements with case and default labels, fall through and break (each label's statements in a block of their own, so no jump passes an initialised declaration)"),
     "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
+    "memcpy": (False, "__builtin_memcpy of a literal size between distinct int variables (4 bytes), distinct int arrays (a multiple of 4 within both), or any two pointers (0 bytes), as a statement or the left operand of a comma (in the first slice since milestone 4)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -572,6 +574,33 @@ class Gen:
         self.scopes[-1].append(Var(name, "int", depth))
         return [line]
 
+    def stmt_memcpy(self, ind):
+        """A copy whose ranges are disjoint and in bounds: 4 bytes between
+        two distinct int variables (the destination assignable), a
+        multiple of 4 bytes within both of two distinct int arrays, or 0
+        bytes between any two pointers to live int objects. Its value is
+        discarded: a statement, or the left operand of a comma."""
+        r = self.r
+        dsts = [v.name for v in self.visible("int") if v.assignable and v.addressable]
+        srcs = [v.name for v in self.visible("int") if v.addressable]
+        arrs = self.visible("arr") if self.has("arrays") else []
+        c = r.randrange(3)
+        if c == 0 and len(arrs) >= 2:
+            a, b = r.sample(arrs, 2)
+            call = f"__builtin_memcpy({a.name}, {b.name}, {4 * r.randrange(1, min(a.size, b.size) + 1)})"
+        elif c == 1 and dsts and len(set(srcs)) >= 2:
+            d = r.choice(dsts)
+            call = f"__builtin_memcpy(&{d}, &{r.choice([x for x in srcs if x != d])}, 4)"
+        else:
+            pe = self.ptr_expr(None)
+            qe = self.ptr_expr(None)
+            if pe is None or qe is None:
+                return self.stmt_call(ind)
+            call = f"__builtin_memcpy({pe[0]}, {qe[0]}, 0)"
+        if self.p(0.3):
+            return [f"{ind}({call}, 0);"]
+        return [f"{ind}{call};"]
+
     def stmt(self, ind, depth):
         r = self.r
         opts = ["assign", "assign", "assign", "call", "call", "call", "decl"]
@@ -591,7 +620,11 @@ class Gen:
             opts.append("switch")
         if self.has("goto") and depth < self.maxdepth:
             opts.append("goto")
+        if self.has("memcpy"):
+            opts.append("memcpy")
         k = r.choice(opts)
+        if k == "memcpy":
+            return self.stmt_memcpy(ind)
         if k == "assign":
             lv = self.int_lvalues()
             if not lv:
