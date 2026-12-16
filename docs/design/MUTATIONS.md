@@ -2463,7 +2463,6 @@ text of `foldedRems` and `exprRems`, `m4b-boolinit-qcomma` and
 | `m4b-boolinit-sizeof` | Driver/BoolInit | intInitBad: the operand of `sizeof` is checked (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-postfix` | Driver/BoolInit | intInitBad: an unparenthesised `sizeof` operand never ends | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-braces` | Driver/BoolInit | boolInitBad: the outer braces are refused (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
-| `m4b-boolinit-eager` | Driver/BoolInit | intInitBad: the ordinary step is computed also where a `sizeof` operand is skipped (exponential) | tests/lean/DriverTests `bool_init_linear` | tests/run.sh `sizeofs.c` (not measured) |
 | `m4b-boolinit-zero` | Driver/BoolInit | boolInitPtrs: an object without an initialiser is refused (completeness) | tests/lean/DriverTests `bool_init_zero` | tests/run.sh `bstatic.c` (not measured) |
 | `m4b-boolinit-generic` | Driver/BoolInit | intInitBad: an unparenthesised generic selection ends a `sizeof` operand (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-overflow-errors` | Driver/Overflow | overflowIn: an error of the second elaboration is ignored, so an overflow it never reaches passes | tests/lean/DriverTests `overflow_fail_closed` | tests/run.sh `sysvoid.c` (not measured) |
@@ -3518,21 +3517,18 @@ refusals' messages, not only their id.
 | `i121-core-target-fixed` | Driver/CLinkCheck | coreProblem: a fixed target name | tests/lean/DriverTests `core_problem_target` | not measured |
 | `i121-walk-first-unit` | Driver/CLinkCheck | enumWalks: the first unit only | tests/lean/DriverTests `enum_second_unit` | not measured |
 
-**Issue #125.** `bool_init_linear` counts the static-initialiser scan's
-steps instead of timing it: `intInitBad` is `intInitBadBy` with no
-counting (`intInitBad_eq`, by `rfl`), and the test runs `intInitBadBy`
-in a state monad with a tick per token visited, asking for at most one
-step per token. A wall-clock limit of a second failed under load (1,150
-to 2,078 ms at load averages over 100). `m4b-boolinit-eager`, the
-exponential scan (its hunk now on `intInitBadBy`), is killed by the
-count, and so is `i125-sizeof-lookahead`, a look-ahead made through the
-tick. The count sees only the work done through the tick: a traversal in
-a pure helper (`ts.length` at each `sizeof`) is not seen (Codex round 1
-on PR #136). The driver's uncounted scan is compared with the counted
-one on a small initialiser only, so that an ordinary step built eagerly,
-which `Id` runs at every token, cannot stall the build. The `_Bool`
-allowlist scan is counted the same way (`boolInitBadBy`, `boolScanBy`).
-
-| Mutation | File | Change | Killed by | Also rejected by |
-|---|---|---|---|---|
-| `i125-sizeof-lookahead` | Driver/BoolInit | intInitBad: each `sizeof` walks the rest of the initialiser once more (quadratic) | tests/lean/DriverTests `bool_init_linear` | not measured |
+**Issue #125.** `bool_init_linear` counts the static-initialiser scans'
+steps instead of timing them: `intInitBad` and `boolInitBad` are
+`intInitBadBy` and `boolInitBadBy` with no counting (`intInitBad_eq`,
+`boolInitBad_eq`, by `rfl`), and the test runs them in a state monad with
+a tick per token visited, asking for exactly the tokens up to the one
+found. A wall-clock limit of a second failed under load (1,150 to
+2,078 ms at load averages over 100). Each token of the integer scan is
+one call of a pure step (`initStep`) and one recursive call, so the scan
+does the same work in `Id` as in the state monad (Codex round 1 on PR
+#136: an ordinary step built eagerly was run at every token by `Id` and
+deferred by the state monad). `m4b-boolinit-eager`, which bound the
+ordinary step at every token, is removed: the scan no longer has an
+ordinary step to bind. The count sees only the work done through the
+tick, not a traversal in a pure helper. The hunks of the other
+`m4b-boolinit-*` mutations and `m4c-boolinit-typeof` follow the new text.

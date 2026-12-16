@@ -1268,43 +1268,50 @@ def countedBoolScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos
 once. Before, every `sizeof` operand made the scan of the rest of the
 initialiser twice over (16 `sizeof (int)` terms took seconds). Counted,
 not timed (issue #125: a wall-clock limit failed under load): the scan
-takes at most one step per token, for growing counts of `sizeof` terms
+takes one step per token it visits, for growing counts of `sizeof` terms
 and for an initialiser of 10,000 tokens (2,000 `sizeof (int)` terms); a
-scan that redoes work through the tick per `sizeof` takes more (work in a
-pure helper is not counted). The driver's uncounted scan is compared with
-the counted one on a small initialiser. The `_Bool` allowlist scan
+scan that redoes work through the tick takes more, and one that skips a
+tick fewer (work in a pure helper is not counted). The driver's uncounted
+scan is compared with the counted one on small initialisers. The `_Bool` allowlist scan
 (`boolInitBad`, the `List.find?` it was: `boolScan_find`) is counted the
 same way, on 10,000 tokens. -/
 theorem bool_init_linear : True := by
   run_tac do
-    -- Growing sizeof counts first, so that a scan exponential in them
-    -- fails at a small count instead of running for long.
+    -- The steps are exactly the tokens up to the `_Bool` keyword, which is
+    -- found: no more (work redone), and no fewer (a tick skipped).
+    let upToBool (ts : List CFrontend.Syntax.Token) := ts.findIdx (·.kind == .kw .bool) + 1
     for n in (List.range 16).map (2 * · + 2) do
       let ts := lexToks (String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
       let (r, c) := countedScan ts
       if r.isNone then throwError "the cast at the end is not found"
-      if c > ts.length then throwError s!"the scan of {n} sizeof terms took {c} steps for {ts.length} tokens"
-    -- The driver's uncounted scan, on a small initialiser only: `Id` runs an
-    -- ordinary step built eagerly at every token, which a state monad defers,
-    -- so on a long one that regression would stall the build (Codex round 1
-    -- on PR #136).
-    let small := lexToks "sizeof (int) + sizeof x[1] + (_Bool)g"
-    if (countedScan small).1 != BoolInit.intInitBad small 0 0 then
-      throwError "the driver's scan disagrees with the counted one"
+      if c != upToBool ts then throwError s!"the scan of {n} sizeof terms took {c} steps for {upToBool ts} tokens"
+    -- The driver's uncounted scan agrees with the counted one (on a small
+    -- initialiser: Codex round 1 on PR #136). The scan makes one call of
+    -- `initStep`, which is pure, and one recursive call per token, so `Id`
+    -- and a state monad do the same work.
+    for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + y", "1 + 2"] do
+      let ts := lexToks src
+      if (countedScan ts).1 != BoolInit.intInitBad ts 0 0 then
+        throwError s!"the driver's scan of {src} disagrees with the counted one"
     let big := lexToks (String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
     let (r, c) := countedScan big
     if r.isNone then throwError "the identifier at the end is not found"
-    if c > big.length then throwError s!"the scan took {c} steps for {big.length} tokens"
-    -- The `_Bool` scan (Codex round 1 on PR #136), counted the same way.
+    if c != upToBool big then throwError s!"the scan took {c} steps for {upToBool big} tokens"
+    -- The `_Bool` scan (Codex round 1 on PR #136), counted the same way: up
+    -- to the first token outside the allowlist, or the whole of what is
+    -- inside the outer braces.
     let bigB := lexToks (String.join ((List.range 5000).map fun _ => "1 + ") ++ "g")
     let (rb, cb) := countedBoolScan bigB
+    let want := bigB.findIdx (fun t => !BoolInit.boolOk t.kind) + 1
     if rb.isNone then throwError "the identifier at the end of the _Bool initialiser is not found"
-    if cb > bigB.length then throwError s!"the _Bool scan took {cb} steps for {bigB.length} tokens"
-    for src in ["{ 1 + 2 }", "1 + g", "{ g }", "{ 1, 2 }"] do
+    if cb != want then throwError s!"the _Bool scan took {cb} steps for {want} tokens"
+    for (src, found, steps) in [("{ 1 + 2 }", false, 3), ("1 + g", true, 3), ("{ g }", true, 1),
+        ("{ 1, 2 }", false, 3)] do
       let ts := (lexToks src).filter (·.kind != .eof)
       let (r, c) := countedBoolScan ts
       if r != BoolInit.boolInitBad ts then throwError s!"the driver's _Bool scan of {src} disagrees with the counted one"
-      if c > ts.length then throwError s!"the _Bool scan of {src} took {c} steps"
+      if (r.isSome, c) != (found, steps) then
+        throwError s!"the _Bool scan of {src}: found {r.isSome} in {c} steps, not {found} in {steps}"
   trivial
 
 /-! PR 21's eleventh review (issue #40). -/

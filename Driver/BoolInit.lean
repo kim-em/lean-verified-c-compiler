@@ -147,6 +147,49 @@ def boolInitBadBy (ts : List Token) : M (Option SrcPos) :=
   let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts
   boolScanBy tick inner
 
+/-- One token of the scan below: the position of `t` if it is an
+identifier or `_Bool` keyword outside a `sizeof` or `_Alignof` operand
+(`.inl`), else the next depth and mode (`.inr`). It is pure and makes no
+call, so the scan takes one step per token in every monad (Codex round 1
+on PR #136: an ordinary step built eagerly was run at every token by
+`Id` and deferred by a state monad). -/
+def initStep (t : Token) (sd m : Nat) : SrcPos ⊕ (Nat × Nat) :=
+  let k := t.kind
+  let op := k == .punct .lparen || k == .punct .lbracket
+  let cl := k == .punct .rparen || k == .punct .rbracket
+  let ordinary : SrcPos ⊕ (Nat × Nat) := match k with
+    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr (0, 1)
+    | .ident _ | .kw .bool => .inl t.pos
+    -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
+    -- `_Bool` (`(typeof(true))p`, issue #62).
+    | .kw .typeof | .kw .typeofUnqual => .inl t.pos
+    | _ => .inr (0, 0)
+  if sd > 0 then
+    if op then .inr (sd + 1, m)
+    else if cl then (if sd == 1 then .inr (0, 2) else .inr (sd - 1, m))
+    else .inr (sd, m)
+  else if m == 1 then
+    if op then .inr (1, m)
+    else match k with
+      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
+      | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
+      | .punct .inc | .punct .dec => .inr (0, 1)
+      -- A generic selection: its parenthesised group is skipped next.
+      | .kw .generic => .inr (0, 1)
+      | .ident _ | .int _ | .char _ | .float _ | .str _ => .inr (0, 2)
+      | _ => ordinary
+  else if m == 2 then
+    if op then .inr (1, 2)
+    else match k with
+      | .punct .dot | .punct .arrow => .inr (0, 3)
+      | .punct .inc | .punct .dec => .inr (0, 2)
+      | _ => ordinary
+  else if m == 3 then
+    match k with
+    | .ident _ => .inr (0, 2)
+    | _ => ordinary
+  else ordinary
+
 /-- The first identifier or `_Bool` keyword of an integer object's
 initialiser, outside the operands of `sizeof` and `_Alignof` (not
 evaluated, C17 6.5.3.4p2), which are skipped: a parenthesised group, or
@@ -155,50 +198,16 @@ unary operators, a primary token (or `_Generic` and its group) and its postfix g
 less than the operand only refuses more. `sd` is the nesting depth inside
 a skipped group (0 outside); `m` the mode: 0 ordinary, 1 after `sizeof`
 or `_Alignof` (or a unary operator of its operand), 2 after a primary of
-the operand (postfix may follow), 3 after `.` or `->` in it. `tick` runs
-once per token visited (issue #125), so that a test counts the scan's
-steps, in a state monad, instead of timing it. -/
+the operand (postfix may follow), 3 after `.` or `->` in it
+(`initStep`). `tick` runs once per token visited (issue #125), so that a
+test can count the scan's steps in a state monad. -/
 def intInitBadBy : List Token → Nat → Nat → M (Option SrcPos)
   | [], _, _ => pure none
   | t :: ts, sd, m => do
     tick
-    let k := t.kind
-    let op := k == .punct .lparen || k == .punct .lbracket
-    let cl := k == .punct .rparen || k == .punct .rbracket
-    -- A function, so that the ordinary step is computed only where it is
-    -- taken (each token is visited once).
-    let ordinary : Unit → M (Option SrcPos) := fun _ => match k with
-      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBadBy ts 0 1
-      | .ident _ | .kw .bool => pure (some t.pos)
-      -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be
-      -- `_Bool` (`(typeof(true))p`, issue #62).
-      | .kw .typeof | .kw .typeofUnqual => pure (some t.pos)
-      | _ => intInitBadBy ts 0 0
-    if sd > 0 then
-      if op then intInitBadBy ts (sd + 1) m
-      else if cl then (if sd == 1 then intInitBadBy ts 0 2 else intInitBadBy ts (sd - 1) m)
-      else intInitBadBy ts sd m
-    else if m == 1 then
-      if op then intInitBadBy ts 1 m
-      else match k with
-        | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
-        | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
-        | .punct .inc | .punct .dec => intInitBadBy ts 0 1
-        -- A generic selection: its parenthesised group is skipped next.
-        | .kw .generic => intInitBadBy ts 0 1
-        | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBadBy ts 0 2
-        | _ => ordinary ()
-    else if m == 2 then
-      if op then intInitBadBy ts 1 2
-      else match k with
-        | .punct .dot | .punct .arrow => intInitBadBy ts 0 3
-        | .punct .inc | .punct .dec => intInitBadBy ts 0 2
-        | _ => ordinary ()
-    else if m == 3 then
-      match k with
-      | .ident _ => intInitBadBy ts 0 2
-      | _ => ordinary ()
-    else ordinary ()
+    match initStep t sd m with
+    | .inl p => pure (some p)
+    | .inr (sd', m') => intInitBadBy ts sd' m'
 
 end
 
