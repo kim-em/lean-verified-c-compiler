@@ -2116,7 +2116,8 @@ access (`.` or `->`) the member (6.5.2.3p3, p4), and an element of an
 array one of these designates (`u.b[1]`, `*u.b`, `*(u.b + 1)`) that
 element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
 (6.5.3.2p3), and `*(k ? p₁ : p₂)` an object `*p₁` or `*p₂` designates
-(6.5.15p5) when neither is flagged; these are not flagged, also through
+(6.5.15p4, p6) when neither is flagged, and `*(e, p)` what `*p` designates
+(6.5.17p2); these are not flagged, also through
 the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
 through pointer conversions that change only qualifiers
 between pointers to the same integer type (`*(const char *)&g.c`,
@@ -5639,6 +5640,17 @@ checked for compatibility (*Type compatibility*).
   `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
   defined here. More defined than C, the safe direction. The check is
   queued as its own PR.
+* **The classification is syntactic and conservative.** `lvRepr` flags
+  every pointer form it does not recognise, so some that designate a
+  declared byte member are checked as representation accesses: a
+  conditional with one flagged arm, whichever arm is selected
+  (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
+  equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
+  form not listed in *Byte accesses through a member*. With an
+  unsequenced access to a wider member these are spurious undefined
+  behaviours, in rarely written forms. Telling them apart needs the
+  pointer value to carry the designated object (as for *A byte member
+  reached through a pointer*).
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they

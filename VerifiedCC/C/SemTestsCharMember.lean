@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsAsm
 
 /-!
 # Byte members of a union and unsequenced accesses (C17 6.5p2)
@@ -89,6 +90,9 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(&g.c + 0);\n" ++
   "  ((g.i = 2) != 0) + *((&g.c + 0) + 0);\n" ++
   "  ((g.i = 2) != 0) + *((&g.c + 1) + 0);\n" ++
+  "  ((g.i = 2) != 0) + *((void)0, &g.c);\n" ++
+  "  ((g.i = 2) != 0) + *((void)0, (unsigned char *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + *(((void)0, g.b) + 1);\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -110,7 +114,8 @@ def expectStmt (i : Nat) (want : List String) : TacticM Unit :=
 /-- `g.c`, `g.b[1]`, `*g.b`, `p->c` with `p` read, `*&g.c`, and
 `(g.b + 1)[1]`, and `*(k ? g.b : g.b + 1)` and `*((k ? g.b : g.b) + 1)`
 with `k` read, `*(&g.b[0] + 1)`, `*(const unsigned char *)&g.b[1]` and
-`*((const unsigned char *)g.b + 1)` (qualifiers only), `*(&g.c + 0)` and `*((&g.c + 0) + 0)`: member accesses, not flagged; nor
+`*((const unsigned char *)g.b + 1)` (qualifiers only), `*(&g.c + 0)`, `*((&g.c + 0) + 0)` and
+`*((void)0, &g.c)`, `*(((void)0, g.b) + 1)`: member accesses, not flagged; nor
 are the stores to `g.i`, `p->i` and `g.c`. (`kidsOf` lists only the
 condition of `?:`, so its arms' reads are not shown.) -/
 theorem frontend_member_lvalues : True := by
@@ -129,12 +134,15 @@ theorem frontend_member_lvalues : True := by
     expectStmt 18 ["w", "r"]
     expectStmt 22 ["w", "r"]
     expectStmt 23 ["w", "r"]
+    expectStmt 25 ["w", "r"]
+    expectStmt 27 ["w", "r"]
   trivial
 
 /-- `*(unsigned char *)&g.i`, `*q`, `q[1]`, `*&*(unsigned char *)&g.i`,
 `*(k ? g.b : q)`, `*((k ? g.b : q) + 1)`, `*(&g.c + 1)` (past `g.c`,
 6.5.6p8), `*(const char *)&g.b[1]` and `*((const char *)g.b + 1)` (another
-type), `*(&*(unsigned char *)&g.i + 1)` and `*((&g.c + 1) + 0)`: through a
+type), `*(&*(unsigned char *)&g.i + 1)`, `*((&g.c + 1) + 0)` and
+`*((void)0, (unsigned char *)&g.i)`: through a
 pointer, flagged (the reads of `q` and `k` are not). -/
 theorem frontend_pointer_lvalues : True := by
   run_tac do
@@ -149,6 +157,7 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 20 ["w", "r*"]
     expectStmt 21 ["w", "r*"]
     expectStmt 24 ["w", "r*"]
+    expectStmt 26 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -430,5 +439,66 @@ theorem fcompound_deref_touch : ∃ m', Red X (.op (.compoundAssign .add .double
     (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
+
+/-- `g.c += (g.i = 2, 1)`: `Red.compound` steps, its implicit read of the
+byte member not conflicting with the (settled) write to `g.i`. -/
+theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy)
+    intTy .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]])
+    unionObj (.val (.int 5) [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+      ⟨true, 0, 0, 1, false, false, false⟩]) m' :=
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
+    rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ union_pun_low_byte
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)⟩
+
+/-! ### Inline assembly: a byte read-write output through a pointer -/
+
+/-- `*q`, a `char` through a pointer. -/
+def qLv : Ast.Expr := .mk (.deref (.mk (.var (.local "q")) (ptrTo charTy) .rvalue default) false) charTy .lvalue default
+
+theorem addInfoQ_ok (p : Ptr) (fp : Footprint) (v : Val) (fp' : Footprint) :
+    AsmItemsOK T #[] (asmItems SemTestsAsm.addInfo #[qLv] #[SemTestsAsm.rv intTy] [.loc p fp, .val v fp']) := by
+  intro it hit
+  simp [asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hit
+  rcases hit with rfl | rfl
+  · exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => by simp at h,
+      fun ⟨h, _⟩ => by simp only [AsmItem.regOut] at h; exact absurd h (by decide)⟩
+  · exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩
+
+/-- `asm ("" : "+r"(*q) : "r"(x = 1))` with `q` pointing to the first
+byte of the `int` `x`: the block's read of the byte output may be of the
+representation of `x`, unsequenced with the input's write to it, so the
+block is undefined (C17 6.5p2). -/
+theorem asm_rw_byte_repr_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    Step SemTestsAsm.L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩])
+      (.asmOp SemTestsAsm.addInfo #[qLv] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk
+      (SemTestsAsm.mem)) none .wrong := by
+  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]]) rfl rfl
+    (addInfoQ_ok _ _ _ _) .refl (SemTestsAsm.mem_placed _ _) (SemTestsAsm.outsDisj_le1 (by decide)) ?_
+  · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
+    cases ha with
+    | outW _ h => exact absurd h (by decide)
+    | outRW _ _ hres _ hacc hl _ ha =>
+      simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
+      have hacc2 : accessOf T charTy = some (.int 1 true, 1) := rfl
+      change accessOf T charTy = _ at hacc; rw [hacc2] at hacc; cases hacc
+      cases hl with
+      | mk hr =>
+        cases hr
+        cases ha with
+        | inVal _ _ _ ha =>
+          cases ha
+          refine hnc 0 1 _ _ (by decide) rfl rfl
+            ⟨⟨false, 0, 0, 1, false, false, true⟩, ?_, ⟨true, 0, 0, 4, false, false, false⟩, ?_,
+              ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩ <;>
+            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, qLv, lvRepr, elemRepr]
+        | outW h => exact absurd h (by decide)
+        | outRW h => exact absurd h (by decide)
+        | outMem h => exact absurd h (by decide)
+        | inMem _ h => cases h
+    | outMem _ h => exact absurd h (by decide)
+    | inVal h => exact absurd h (by decide)
+    | inMem h => exact absurd h (by decide)
 
 end VerifiedCC.C.SemTestsCharMember

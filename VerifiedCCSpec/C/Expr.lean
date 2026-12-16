@@ -79,13 +79,15 @@ def lvRepr : Ast.Expr → Bool
 /-- `lvRepr` of `*q`: false when `q` is the address of an lvalue that
 `lvRepr` does not flag (`*&g.c` designates `g.c`, 6.5.3.2p3), points into
 an array designated by such an lvalue (as for `arrRepr`), or is a conditional
-whose two arms are such pointers (6.5.15p5), or a conversion of such a
+whose two arms are such pointers (6.5.15p4, p6), a comma expression whose
+right operand is one (6.5.17p2), or a conversion of such a
 pointer that changes only qualifiers (`*(const char *)&g.c`), or the
 such a pointer plus the constant 0 (`*(&g.c + 0)`, `*((&g.c + 0) + 0)`,
 6.5.6p7, p8). -/
 def elemRepr : Ast.Expr → Bool
   | .mk (.addrOf a) .. => lvRepr a
   | .mk (.cond _ t e) .. => elemRepr t || elemRepr e
+  | .mk (.comma _ r) .. => elemRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x
   | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
@@ -94,7 +96,7 @@ def elemRepr : Ast.Expr → Bool
 /-- False when the pointer `q` points into an array designated by an
 lvalue that `lvRepr` does not flag: its decay, plus an index, or the
 address of such an element (`&g.b[0] + 1`, `&*q` being `q`, 6.5.3.2p3),
-through conditionals and qualifier-only conversions. An index added to
+through conditionals, comma expressions and qualifier-only conversions. An index added to
 the address of a non-array (`&g.c + 1`) is flagged: the result does not
 point into `g.c` (6.5.6p7, p8). -/
 def arrRepr : Ast.Expr → Bool
@@ -102,6 +104,7 @@ def arrRepr : Ast.Expr → Bool
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
+  | .mk (.comma _ r) .. => arrRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x
   | _ => true
 end
