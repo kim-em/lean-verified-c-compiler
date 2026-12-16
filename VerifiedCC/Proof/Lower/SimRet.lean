@@ -159,7 +159,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) hinv.1.2 ?_, .inl rfl⟩
+    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl hinv.1.2) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     have := (toAbiRet_c hrt h).ext m'.extDefs
     rw [hm] at this

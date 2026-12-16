@@ -888,7 +888,11 @@ as is a compatible call of a K&R definition with a `float` parameter,
 whose promoted `double` argument `entryVal` does not convert yet
 (6.9.1p10), and the environment's call of a function with a floating
 parameter (`EnvViolation.callIn` does not blame the environment for
-arguments such a function cannot read). They have
+the floating arguments it cannot read, `ArgsReadable`, but still for
+the wrong number of arguments or an unreadable other one). Each is
+outside the domain only where it would otherwise be defined: returning
+an indeterminate floating value to the environment stays undefined, as
+does a floating call with an indeterminate or missing argument. They have
 no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
 `Step.retOutUB` a floating result; `CallStep.external` makes no call
 with a floating result), so they are stuck, not undefined. A call of a
@@ -896,16 +900,24 @@ definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
 6.5.2.2p9; `not_fltCallOut_internal`); compound assignment
 and `++`/`--` with a floating computation type have no rule, and are
-outside the slice; `<fenv.h>` is outside the dialect (no `FENV_ACCESS`).
+outside the slice. `#pragma STDC FENV_ACCESS` is not supported, so the
+`<fenv.h>` functions that set a control mode or test a status flag are
+outside the dialect (C17 7.6.1p2); reading the rounding mode
+(`fegetround`) and writing flags are not, and the design allows them
+(docs/design/FLOATS.md, section 3), but the intake refuses `<fenv.h>`
+for now, so no program of the domain uses it.
 `__STDC_IEC_559__` is still defined on both preprocessing paths,
 although the profile claims no Annex F conformance (docs/PROFILE.md):
 the pinned frontend predefines it until its repin, and `lean-cc -E` and
 the dependency modes (`-M`...) run the host GCC, whose `stdc-predef.h`
 defines it from `__GCC_IEC_559`. The repin alone would leave the two
 paths on different `#ifdef` branches. So a separate change to the
-trusted driver passes `-D__GCC_IEC_559=0 -D__GCC_IEC_559_COMPLEX=0` to
-the host preprocessor, with a test that checks the two paths' macros
-together (docs/design/FLOATS.md, section 3).
+trusted driver, planned and not part of this one, is to pass
+`-U__GCC_IEC_559 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX
+-D__GCC_IEC_559_COMPLEX=0` to the host preprocessor (each built-in
+undefined first, so that `-Werror` does not reject the redefinition),
+with a test that checks the two paths' macros together
+(docs/design/FLOATS.md, section 3).
 
 ## Expressions (`Expr.lean`)
 

@@ -66,7 +66,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
         obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
         exact ⟨_, _, .retOut hne hto hcl⟩
-      · exact ⟨_, _, .retOutUB hne hs.2 hr⟩
+      · exact ⟨_, _, .retOutUB hne (.inl hs.2) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs

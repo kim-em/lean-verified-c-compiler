@@ -544,7 +544,8 @@ yet), or it is a definition of the units with an old-style `float`
 parameter, whose promoted `double` argument `entryVal` does not convert
 yet (C11 6.9.1p10); in both cases, called from unit `u₀` as
 `CallStep.external` or `CallStep.internal` would call it but for the
-floating value (no conflicting operands, every argument passable,
+floating value (no conflicting operands, every argument passable and
+not the missing value of a non-`void` function that fell off its end,
 compatible types and agreeing arguments, and for the environment's
 function its contract's precondition). A call that is undefined for one
 of those reasons is not one of them: `((int (*)(double))g)(1.0)` is
@@ -553,7 +554,7 @@ undefined for `int g(int)` whoever defines `g` (6.5.2.2p9), and so is
 def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
-    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v) ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
     ((∃ sym t knr, blk.kind = .function none sym ∧
         ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
         ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ isFltTy fty.ret.ty = true)) ∨
@@ -638,12 +639,24 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
     blk.kind = .function (some u) f ∧ L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
 
+/-- The arguments `as` of a call by the environment, for parameters of
+types `ts`, can be read as `OfAbiList` reads them, but for the floating
+ones, which have no ABI value yet: as many as the parameters, each
+non-floating one an ABI value of its type. -/
+def ArgsReadable (T : Target) : Mem → List CType → List AbiVal → Prop
+  | _, [], [] => True
+  | m, t :: ts, a :: as =>
+    if isFltTy t then ArgsReadable T m ts as else ∃ m₁ v, OfAbi T m t a m₁ v ∧ ArgsReadable T m₁ ts as
+  | _, _, _ => False
+
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
 it, an ill-formed value, no such function to call). A call of a function
 with a floating parameter is outside the domain (floating values have
-no ABI value yet), so arguments it cannot read are no violation. A response whose
+no ABI value yet), so only what can be checked without reading a
+floating argument is (`ArgsReadable`: the number of arguments, and the
+others). A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
@@ -657,8 +670,8 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
           ¬ ∃ m₂ v, OfAbiRet L m₁ rt.ty r m₂ v)
   | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
-        ∃ u d body, CallInTarget L m f u d body ∧ (∀ q ∈ body.params.toList, isFltTy q.incoming.ty = false) ∧
-          ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs)
+        ∃ u d body, CallInTarget L m f u d body ∧
+          ¬ ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
@@ -1012,10 +1025,11 @@ inductive Step : State → Option Event → State → Prop
       ToAbiRet L m a.fn.type.ret.ty v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
-  (explicit restriction). Returning a floating value to it is outside
-  the domain (no ABI value yet, as for `callUB`). -/
+  (explicit restriction), whatever its type. Returning any other
+  floating value to it is outside the domain (no ABI value yet, as for
+  `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      isFltTy a.fn.type.ret.ty = false →
+      (isFltTy a.fn.type.ret.ty = false ∨ ¬ Passable m v) →
       (¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's

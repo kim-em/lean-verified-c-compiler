@@ -35,9 +35,11 @@ the intermediate languages both use:
 Overflow, division by zero and the invalid operations have the IEEE 754
 results (C11 F.3, adopted as the dialect's own rules: the dialect does
 not claim Annex F, docs/PROFILE.md), so none of them is undefined. A
-conversion to an integer type whose value is out of range, a NaN or an
-infinity, is undefined (C11 6.3.1.4p1, and 4p2 for NaNs and infinities,
-which 6.3.1.4p1 does not define): `fltToInt` is `none` there.
+conversion to an integer type other than `_Bool` whose value is out of
+range, a NaN or an infinity, is undefined (C11 6.3.1.4p1, and 4p2 for
+NaNs and infinities, which 6.3.1.4p1 does not define): `fltToInt` is
+`none` there. Conversion to `_Bool` compares with zero instead (6.3.1.2,
+`Conv.toBool`): a NaN or an infinity is `1`.
 -/
 
 namespace VerifiedCC.C
