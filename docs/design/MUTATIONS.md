@@ -2790,6 +2790,9 @@ named test.
 After Codex round 9, `cx-fcompound-touch` and `cx-fincdec-touch` make
 the floating compound assignment and `++`/`--` record plain accesses;
 both were run once, each killed in `cplx_part_update_touches`.
+After merging #173, `cx-scalar`'s hunk follows `IsScalar` to the
+definition now after it (`arrayBase`); rerun once, killed in
+`slice_convs`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
