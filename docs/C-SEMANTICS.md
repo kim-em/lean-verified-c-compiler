@@ -20,6 +20,7 @@ summarised here, not re-argued.
 
 | File | Defines |
 |---|---|
+| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
@@ -27,13 +28,17 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
+| `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -59,7 +64,8 @@ semantics.
 The slice is `int` (and the other integer types, which cost nothing
 extra), pointers, structures and unions (milestone 4: *Structures and
 unions*), one-dimensional fixed-size arrays of scalars and of structures
-and unions,
+and unions (the semantics also has arrays of arrays, which the intake
+refuses for now: *Arrays of arrays*),
 functions, `if`/`while` (and `do`, `for`, `break`, `continue`,
 `switch`, `case`, `default`), blocks, initialisations, `return`,
 globals, external calls and callbacks.
@@ -68,7 +74,8 @@ Precisely, the expression nodes with rules are: variables, integer
 constants and `float` and `double` constants, the conversions `lvalue`,
 `arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
 `defaultArgPromotion`, `assign`, `cast` (between integer types, and
-between `float`, `double` and the integer types of at most 64 bits), `toBool`,
+between `float`, `double` and the integer types, and a `cast` to the
+operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
@@ -79,13 +86,14 @@ floating `%`), `cmp` on pointers,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
 also with a floating computation type: *Floating compound assignment and
 `++`/`--`*), `member` (of an lvalue),
-`stringLit` (*String literals*), and `call` (direct, through a function pointer, internal or external).
+`stringLit` (*String literals*), `intPtrAddAssign` (GNU `i += p`), the
+`nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, zero steps, and arrays initialised from a string
 literal), `block`, `ite`,
-`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
+`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, `pragma`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
-and `goto`*).
+and `goto`*), and `asm` (*Inline assembly*, outside the intake).
 
 A construct outside this set has no rule; an execution that reaches one
 is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
@@ -153,7 +161,8 @@ this implementation, not of C:
   a typing fact (PR 21's fourth review).
 
 TODO (later slices): copies, arguments and results of structures and
-unions, bit-fields,
+unions, bit-field accesses (the semantics has them, *Bit-fields*, but
+for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), varargs, volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
@@ -400,9 +409,10 @@ modification (`const_local_init_ok`).
   (6.3.2.1p3), must reach all of `a`; the pointer value carries no record
   of having been derived from `&a[0]` rather than `(unsigned char *)&a`,
   which is the same address with the same provenance (TS 6010: the
-  storage instance); and in the slice every object is a scalar or a
-  one-dimensional array of scalars, so the block is exactly the array
-  object 6.5.6p8 speaks of for element pointers. The narrower,
+  storage instance); and for an object that is a scalar or a
+  one-dimensional array of scalars the block is exactly the array
+  object 6.5.6p8 speaks of for element pointers (for a row of an array
+  of arrays it is not: *Arrays of arrays*). The narrower,
   element-bounded reading would be more undefined than the standard
   requires; this reading only restricts the compiler (it must not assume
   that a character pointer into `a[0]` never reaches `a[1]`).
@@ -450,8 +460,14 @@ representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 | pointer to integer | 6.3.2.3p6 | the address |
 | representation of the null pointer | 6.3.2.3p3 | all-zero bits (psABI) |
 | sizes, alignments, signedness of `char` | 6.2.5, 6.2.8 | the frontend's `Target.x86_64_linux` (docs/PROFILE.md, *Data model*) |
+| signedness of a plain `int` bit-field | 6.7.2p5 | signed, as GCC (*Bit-fields*) |
+| bit-field types other than `_Bool`, `int`, `signed int` and `unsigned int` | 6.7.2.1p5 | every integer type and the enumerated types are allowed, as GCC (the semantics covers the integer types and `_Bool`; an enumerated bit-field is stuck: *Bit-fields*) |
+| order of bit-fields within a unit, and whether a bit-field that does not fit straddles units | 6.7.2.1p11 (implementation-defined) | System V x86-64 rules as GCC applies them: from the least significant bit; in an unpacked structure a field does not cross a unit of its declared type, and starts the next one (*Bit-fields*, *Layout*) |
+| alignment of a bit-field's addressable storage unit | 6.7.2.1p11 (unspecified) | the placement is GCC's System V one, in units of the declared type at that type's alignment; the unit the frontend records (`BitFieldLayout.unitOffset`, `unitSize`) is that unit when the declared type's alignment is at most the composite's, the unit lies within the composite and, in a structure, shares no byte with another memory location (in a union it may overlap other members), and otherwise only the bytes covering the field (`unsigned f:4` after a `char` in `struct S1`: one byte at offset 9) (*Bit-fields*, *Layout*) |
+| a signed bit-field's out-of-range value | 6.3.1.3p3 | reduction modulo `2 ^ width`, as GCC (*Bit-fields*, *Storing*) |
 
-`docs/PROFILE.md` (*Integers*) records these choices.
+`docs/PROFILE.md` (*Integers*) records these choices, the bit-field ones
+included.
 
 ### The integer types in the intake (milestone 4)
 
@@ -685,10 +701,13 @@ members (name, type, byte offset, bit-field data), computed under the
 System V x86-64 rules; composite types name their entry by index. The
 semantics never recomputes a layout: `compSize`, `compAlign`,
 `memberOf`, and `objSize`/`objAlign` (an object of scalar, structure or
-union type, or a one-dimensional fixed array of either) read the table of
+union type, or a fixed array of any of these, arrays included: *Arrays
+of arrays*) read the table of
 the unit the code belongs to (`Linked.comps`, the activation's unit). The
-old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
-(`objSize` agrees with them there, `Proof.CStep.objSize_of_sizeOf`).
+old `sizeOf`/`alignOf` are kept for the scalar types and their
+one-dimensional arrays (`objSize` agrees with them where they have a
+result, `Proof.CStep.objSize_of_sizeOf`); for an array of arrays they
+have none (`int [2][3]`), so only `objSize`/`objAlign` give its layout.
 
 | Rule | Clause | Where |
 |---|---|---|
@@ -697,7 +716,7 @@ old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
 | the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
 | an ambiguous `e` (TS 6010: an integer converted to a pointer that is both one past the end of one object and the start of the next) is committed to the object after it: the access is defined only if a whole structure fits there from its address (one past the end of the object before holds none), and commits by the structure's size (`Mem.commitAdd`), so also for a member at offset 0 (the member's offset is at most that size, 6.7.2.1p15, p16), and `&p->f - 1` cannot reach back into the object before it (`member_amb_ok`, `member_amb_sub_ub`). Without the member access, `p - 1` may pick the object before, when one `struct` fits in it (`Mem.PtrAdd.ambDown`, `amb_sub_ok`) | 6.5.2.3p4, 6.5.6p8 | `Red.member` |
 | the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
-| arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
+| arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `objSize`, `arrayExtent`, `Mem.PtrAdd` |
 | a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
 | union type punning: a member read reinterprets the bytes last stored through another member | 6.5.2.3p3 (footnote 97), 6.2.6.1 | byte semantics (*Bytes*) |
 | initialisers: a store into a member of a member of an element, by the path of the frontend's step | 6.7.9p17–p20 | `subobject` (elements and members, recursively) |
@@ -729,12 +748,18 @@ p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
 is defined, as C17 has it (`union_init_zeroes`). An automatic object
 of structure or union type (or an array of them) without an initialiser
-is outside the intake (`Slice.checkCompInit`): its bytes are
-indeterminate, and member stores write only the member's bytes
-(`Mem.Store`), so its padding would stay indeterminate and a
-character-typed read of it (through a union of a `struct s *` and an
-`unsigned char *`, say) undefined, where C17 6.2.6.1p6 makes it
-unspecified; so would a read of a union's other member after a store to
+is outside the intake (`Slice.checkCompInit`). In the semantics,
+reaching its declaration runs the frontend's initialisation with no
+steps (`struct S s;` is `.init x #[]`), which has two alternatives:
+`Step.initIndet` makes every byte indeterminate, as C17 6.7.9p10 has it,
+and `Step.initAgg` zeroes the object, more defined than C (*Known
+imprecisions*). Through the first, and after a jump past the declaration
+(the bytes as allocated), its bytes are indeterminate, and member stores
+write only the member's bytes (`Mem.Store`), so its padding stays
+indeterminate and a character-typed read of it (through a union of a
+`struct s *` and an `unsigned char *`, say) is undefined, where C17
+6.2.6.1p6 makes it unspecified; so is a read of a union's other member
+after a store to
 a shorter one (6.2.6.1p7). Nothing else leaves an object's padding
 indeterminate in the intake: static objects are zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
@@ -757,8 +782,8 @@ unions, with a `const` member at any depth, are therefore outside the
 intake (`Slice.memberOk`), until the semantics tracks `const` per
 member.
 
-**Alignment checks.** A conversion to a pointer to a structure or union
-checks no alignment (`ptrAlign` is 1 for types without a scalar
+**Alignment checks.** A conversion to a pointer to a structure or union,
+or to an array (of arrays) of them, checks no alignment (`ptrAlign` is 1 for types without a scalar
 alignment), and `Red.member` checks none of the structure either (only
 that it fits in the object from the pointer): an access through a member
 checks the accessed member's own alignment at the address it is at
@@ -784,9 +809,12 @@ System V rules determine from the members).
 **Out of this step** (the intake rejects them, docs/design/SLICES.md):
 assignment, copy and initialisation of a whole structure or union from
 another (`x = y`, `struct s l = g;`), structure and union arguments and
-results (the ABI step), bit-field accesses, flexible array members,
+results (the ABI step), bit-field accesses (the semantics has them:
+*Bit-fields*), flexible array members,
 packed structures and members (a member with its own `packed` attribute,
-misaligned for its type), explicit alignments other than the type's own
+misaligned for its type; a bit-field member's alignment is not checked,
+so a packed bit-field member of an unpacked structure is accepted,
+*Bit-fields*), explicit alignments other than the type's own
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
@@ -811,8 +839,8 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`): the link check compares those
-(`Driver.CLinkCheck.memberPairs`), and compares enumerated types by
-table index, not by definition. An unused declaration is compared only
+(`Driver.CLinkCheck.memberPairs`), and the semantics has no enumerated
+objects (*Small constructs*). An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
 refuses it if its type reaches an enumerated member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
@@ -822,6 +850,455 @@ integer object's is (`StaticInit.staticScalar`), so the driver refuses a
 cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
+
+## Arrays of arrays (`Value.lean`, `objSize`)
+
+An array's element type may itself be an array type, to any depth (C17
+6.7.6.2p3; 6.5.2.1p4's example `int x[3][5]` is "an array of three
+element objects, each of which is an array of five `int`s"). The frontend
+gives `int a[2][3]` as an array of 2 of an array of 3 of `int`, with the
+qualifiers on `int` (6.7.3p9). The semantics reads every such type
+structurally, through each dimension; nothing about it is
+one-dimensional. The intake (`Slice.QualType.object?`) still refuses an
+object (static or automatic) whose type is an array of arrays, and an
+automatic initialiser whose path goes through a member that is one
+(`Slice.rowsOnPath`, *Refused* below). A structure with such a member is
+otherwise in the slice as before: a static `struct S { int m[2][3]; int
+x; } g = {{{1}}, 7};` is the frontend's flattened data (`initBytes`), and
+reading `g.x` never involves the member. The compiler's handling of these
+is unchanged.
+
+| Rule | Clause | Where |
+|---|---|---|
+| size: `n` elements of the element type's size, to any depth (`int a[2][3]` is 24 bytes, `sizeof a[0]` 12) | 6.2.5p20, 6.5.3.4p6 | `objSize` |
+| alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); a pointer's alignment reads the innermost element type through any lengths (`ptrAlign` of `int (*)[][3]` is 4) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `arrayBase` |
+| a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
+| `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
+| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| a conversion from an object pointer other than `void *` to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth (a conversion from `void *` is not checked, as for any pointer type: *Alignment*); for structures or unions there, none is checked, as for a pointer to a structure (*Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
+| `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
+| `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
+| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
+| initialisers: the frontend resolves brace elision and designators (`[1][2] = 5`, `[0] = {1, 2}`, `[1][0].x = 3`) into one step per scalar or zeroed subobject, with its path; the path of `[i][j]` is `i` rows and `j` elements in | 6.7.9p6, p17–p21 | `subobject` (recursively through elements and members), `Step.initStore`, `Step.initZero` |
+| an automatic array of arrays of structures or unions is zeroed whole before its steps, as a one-dimensional one is | 6.7.9p21, 6.2.6.1p6, p7 | `holdsComp`, `Step.initAgg` |
+| a zero step over an array of arrays of volatile scalars splits into one per element, recursively, down to the scalars' volatile writes (a volatile structure or union element has no rule, as one-dimensionally: *Volatile accesses*) | 6.7.9p10 | `Step.initZeroSplit`, `Step.initZeroVol`, `hasVolatile` |
+| a static array of arrays: its block has the type's size, its bytes the frontend's flattened items; the link check asks the size of every definition and that the declarations' sizes agree | 6.9.2, 6.2.7p2, 6.7.6.2p6 | `Linked.WF.defTypes`, `sameSize`, `initOK`, `InitBlock.objUnit`, `Driver.CLinkCheck.wfCore` |
+
+**Model choice: a row is bounded by the whole object.** C17 bounds
+`a[0] + j` by the row `a[0]` (6.5.6p8: "the result points to an element
+of the array object" that the operand points into), and J.2 lists the
+case: "an array subscript is out of range, even if an object is
+apparently accessible with the given subscript (as in the lvalue
+expression `a[1][7]` given the declaration `int a[4][5]`)". Here a
+pointer carries the provenance of its block and an offset, not the
+subobject it was derived from, so `Mem.PtrAdd` bounds `a[0] + 3` by the
+whole of `a`, and `a[0][3]` is `a[1][0]` (`row_overrun_whole_object`).
+This is the reading the semantics already takes for a character view of
+an element and for an array member of a structure (*Pointer operations*,
+*Structures and unions*), and it is more defined than C: it only
+restricts the compiler, which must not assume that an index stays within
+its row. The same holds for the other operations bounded by the object:
+`&a[1][0] - &a[0][0]` is `3` and `&a[0][0] < &a[1][0]` is `1`
+(`Red.ptrDiff`, `Red.ptrRel`: `Mem.SameObj` asks one block), where 6.5.6p9
+and 6.5.8p5 ask both pointers to be into, or one past, the same array
+(the row). Modelling row bounds would need pointers that record the
+array they point into, a change to `Ptr` and `Mem.PtrAdd` that every
+pointer rule would have to follow (*Known imprecisions*).
+
+**Automatic arrays of arrays of structures without an initialiser.**
+`Step.initAgg` zeroes an object for which `holdsComp` holds whenever its
+declaration is reached, also with no steps (no initialiser): for `struct
+S a[2][3];` at block scope, as already for `struct S s;` and `struct S
+a[2];`, the semantics gives the members the value zero, where C17
+6.7.9p10 leaves them indeterminate. More defined than C; the intake
+refuses every such declaration (`struct S s;` and `struct S a[2];` by
+`Slice.checkCompInit`, *Structures and unions*; `struct S a[2][3]` by
+its type, `Slice.checkObjTy`, with or without an initialiser), so no
+compiled program meets it (*Known imprecisions*).
+
+**Inherited limitations.** These limitations hold for arrays of arrays
+as for one-dimensional arrays and structures. The intake refuses the
+first four (for arrays of arrays, all of them by type); the last two are
+more defined than C, and reach the compiler through one-dimensional
+arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
+
+* an initialiser reached again by a backward `goto` inside the object's
+  block runs on the same object after `initAgg`'s pre-zeroing, so for a
+  `struct S a[1][1]` whose initialiser reads `a[0][0].x` the second pass
+  reads 0, not the value the first pass stored (`slice.goto-reinit`;
+  *`switch`, labels and `goto`*);
+* the volatile writes of a designated initialiser are made in the
+  frontend's layout order, not the list's (`volatile int a[2][2] =
+  {[1][1] = 7, [0][0] = 9}` writes `a[0][0]` first, where C17 6.7.9p19
+  makes `a[1][1]` first; `lean-cc` refuses a designator in such an
+  initialiser, *Volatile accesses*, `Driver/VolInit.lean`);
+* a zero step over a structure or union with a `volatile` member is one
+  plain store of zeros, not the member's volatile writes, because
+  `hasVolatile` does not look into members: for `struct S { volatile int
+  x; }; struct S a[2][1] = {{{3}}};` the omitted row `a[1]` is zeroed
+  silently, as an omitted element of `struct S a[2] = {{3}}` is (6.7.9p10,
+  p21; the intake refuses every structure with a `volatile` member,
+  `Slice.compositeOk`, *Structures and unions*);
+* a store into a member of a `volatile` structure or union in its
+  initialiser is a plain store: `subobject` gives a member its declared
+  type, without the enclosing object's qualifiers (6.5.2.3p3), so the
+  four stores of `volatile struct S { int m[2][2]; } s = {{{1, 2}, {3,
+  4}}};` are not volatile writes, as the one store of `volatile struct T
+  { int x; } t = {1};` is not (the intake refuses every `volatile`
+  object, `QualType.slice?`);
+* an array declared `register` decays as any other: the frontend's nodes
+  do not record the storage class, so `register int a[2][3] = {{1}};
+  return a[0][0];` is defined here, as `register int a[3]` indexed is,
+  where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
+  It restricts only the compiler;
+* a parameter declared with `static` in its outermost bound (`int
+  a[static 2][3]`) is an `int (*)[3]`: the frontend drops the bound, so
+  a call passing an `int [1][3]` is defined here, as one passing an `int
+  [1]` to `int b[static 2]` is, where C17 6.7.6.3p7 makes it undefined.
+  It restricts only the compiler.
+
+A string literal initialises a row of an automatic array (`char a[2][4]
+= {"ab", "cd"};`, 6.7.9p14): the frontend gives one `InitStep.string`
+per row, and `Step.initString` writes each row through its path
+(`init_string_rows`), unless the rows are volatile (`volatile char
+a[2][4] = {"ab", "cd"};` has no step: `initString` asks `hasVolatile`
+false, a refusal of *String literals*, as for a one-dimensional
+volatile array); a static one is the frontend's flattened data,
+`initBytes`, as any static initialiser. The intake refuses the
+declaration with every array of arrays.
+
+**Refused.** An automatic initialiser through an array of arrays
+is refused by the intake also where it is a member of a structure
+(`Slice.rowsOnPath`: `void f(void) { struct S { int m[2][3]; } s =
+{.m[1][2] = 7}; }`); a static one is flattened data, as before.
+An incomplete array whose element is an array (`extern int
+m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
+scalar element of an incomplete array, as it does for structures; the
+environment's block is sized by `scalarSize` of the element,
+`InitBlock.objEnv`, `Target.Open.objAlignsOf`, `volsOf`); a declaration
+of it its unit uses fails the link check, also where another unit defines
+the object (`int m[2][3]`, a compatible type, 6.7.6.2p6). Arrays of variable length are
+the VLA slice's.
+
+Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
+such globals: `link_check_multidim` (tests/lean/DriverTests).
+
+## Bit-fields (`BitField.lean`, `Red.bfLoad`, milestone 4)
+
+A bit-field member (C17 6.7.2.1p9–p12) is an object of its own of a
+given number of bits inside the bytes of its structure or union. The
+semantics covers reads, stores, compound assignment (with an integer or
+a floating computation type, `s.a += 1.5`: `Red.bfFCompound`), `++`/`--`
+and initialisation, of non-volatile bit-fields of integer type. A field
+whose declared type is a 128-bit type converts to and from the floating
+types as an `__int128` object does (`Conv.wideToFlt`, `Conv.fltToWide`):
+`unsigned __int128 b:5` holding 0 with `s.b += 1.5` stores 1
+(`bf_fcompound_int128`), and the result must fit the field's 5 bits. The intake
+still refuses every bit-field access (*Structures and unions*, *Out of
+this step*; `SemTestsStructs.bitfield_no_subobject`), so the rules are
+the semantics for a later intake step. The tests are in
+`SemTestsBitfields.lean`.
+
+**Layout.** As for other members, the frontend computes it and the
+semantics never recomputes it: each bit-field member carries a
+`BitFieldLayout`, its storage unit (byte offset `unitOffset` and size
+`unitSize` within the structure), the position of its least significant
+bit within the unit, read as a little-endian integer (`bitPos`), its
+`width`, and whether it is signed. The *placement* of the bits (which
+bits of the structure the field occupies) follows the System V x86-64
+ABI (§3.1.2, *Bit-Fields*) as GCC applies it; the tests check the
+frontend's layouts and startup bytes against GCC's
+(`frontend_s1_layout`, `frontend_startup_bytes`). The *recorded unit* is
+a separate choice of the frontend (`CFrontend.Layout.bitFieldUnit`): the
+naturally aligned unit of the declared type that contains the field
+when the declared type's alignment is at most the composite's, that
+unit lies within the composite and, in a structure, shares no byte with
+another memory location, and otherwise only the bytes that cover the
+field (in `struct S1`, the `unsigned f:4` after a `char` has a one-byte
+unit at offset 9). In a union the unit may overlap other members,
+since only the union's bounds are checked: in `union U1 { unsigned a:3;
+unsigned char b; }`, `a`'s unit is the four bytes at offset 0, not the
+one byte that holds its bits. The semantics reads and writes only the bytes that
+hold the field's bits (`bfBytes`), whatever the unit; the unit bounds
+an initialisation (`BFInit`). The placement rules:
+
+* fields are allocated from the least significant bit of a unit of
+  their declared type's size and alignment; a field that would cross
+  such a unit boundary starts the next one (`struct { unsigned a:30;
+  unsigned b:4; }`: `b` at byte 4), but consecutive fields of different
+  types share bytes (`int a:3; unsigned b:5; _Bool c:1;` in one byte
+  and the next), and a field may extend past the bytes of the previous
+  unit into a wider one (`unsigned long d:40` from bit 9 of an 8-byte
+  unit at offset 0) (implementation-defined, 6.7.2.1p11). This is the
+  rule for a bit-field that is not packed. A packed bit-field (one in a
+  packed structure, or one with its own `packed` attribute) skips the
+  unit check: the frontend places it at the next bit after any explicit
+  alignment of the member (`Layout.placeField`), so it may cross a unit
+  boundary. The intake refuses packed structures and explicit member
+  alignments (*Structures and unions*), but not a bit-field member with
+  its own `packed` attribute in an unpacked structure: `Slice.memberOk`
+  does not check a bit-field's alignment, so such a structure reaches
+  the intake (in a static initialiser, say) with the crossing layout.
+  The semantics takes whatever layout the frontend gives (`BFAt` and
+  `bfSubobject` do not ask whether the composite or member is packed),
+  and reads and writes the bytes that hold the field's bits either way;
+* a zero-width bit-field ends its unit: no later bit-field is packed
+  into the unit of the bit-field before it (6.7.2.1p12). That the next
+  member, bit-field or not, moves to the next boundary of the zero-width
+  field's declared type is GCC's System V layout, not a requirement of
+  C17 (docs/PROFILE.md);
+* an unnamed bit-field is padding (6.7.2.1p12, footnote 126), and does
+  not raise the structure's alignment (`struct { char c; int :4; }` has
+  size 2 and alignment 1);
+* a plain `int` bit-field is signed (implementation-defined, 6.7.2p5;
+  GCC's choice, docs/PROFILE.md); `_Bool`, signed and unsigned integer
+  types of any width are allowed (6.7.2.1p5, implementation-defined
+  beyond `_Bool`, `int` and `unsigned int`; GCC allows them all);
+* a union's bit-fields are at its start.
+
+**Reading** (`Mem.BFRead`, `Red.bfLoad`; 6.3.2.1p2, 6.7.2.1p10). The
+value is the field's `width` bits, as an unsigned integer or, for a
+signed field, as a two's complement one (`bfValue`), of the field's
+declared type; the frontend's integer promotion of a bit-field follows
+as an ordinary conversion (6.3.1.1p2: to `int` if `int` represents
+every value of the field, so `unsigned a:31` promotes to `int`; to
+`unsigned int` otherwise, so `unsigned a:32` promotes to `unsigned int`
+and `s.a < -1` compares as `unsigned`; and per GCC a field wider than
+`int`, `unsigned long d:40`, to the bit-precise type of its `width`
+bits). Only the
+bytes that hold the field's bits are read (`bfBytes`: from
+`unitOffset + bitPos / 8`, `bfCoverLen` of them); a pointer fragment
+among them is exposed as for any read of a pointer's bytes as an
+integer (`Mem.ExposeFrags`, *Pointers through bytes*), and if one of
+them is indeterminate the value is indeterminate (`.undef`), so using it
+is undefined as for any indeterminate value (*Bytes and the
+uninitialised-read rule*). Bytes are determinate or indeterminate as a
+whole, and a store makes every byte it writes determinate (below), so a
+byte holding some of a field's bits is indeterminate only if those bits
+are: none of the stores that wrote it gave them a value.
+
+**Storing** (`Mem.BFWrite`, `Red.bfAssign`; 6.5.16.1p2, 6.3.1.3). The
+value, already converted to the field's declared type by the frontend
+(as if by assignment), is reduced modulo `2 ^ width` (`bfWrap`) and its
+bits replace the field's bits in the bytes that hold them, every other
+bit kept (`bfMerge`): the read-modify-write of those bytes, as one step.
+*Compiler obligation:* the compiled code must not interleave a
+bit-field's read-modify-write with another store to the bytes it reads
+and writes (a store to another bit-field of those bytes, or an ordinary
+store to one of them): between its load of the bytes and its store of
+them there is no other store to them. The semantics, whose store is one
+step, gives only the results of the orders in which one store follows
+the other (*Unsequenced accesses* below, and *Known imprecisions*).
+*Model choice:* only the bytes of which the store keeps some bits are
+read (`bfKept`, byte by byte): a byte the field fills is overwritten
+unread, so a pointer fragment in it is not exposed
+(`bf_write_full_no_expose`, `bf_write_mixed_no_expose`), while one in a
+byte that is kept in part is, as by any integer read of pointer bytes
+(`bf_write_frag`). This is not GCC's access width (for `unsigned a:12`,
+GCC 11.5 at `-O0` loads and stores both bytes; for a field that fills
+its only byte it stores it unread). In C a store reads no byte; the model
+reads the bytes it keeps bits of only to keep them, and reading one as
+an integer exposes a pointer fragment in it (TS 6010), so it reads no
+byte the store overwrites whole, the closest to C a byte model gets.
+The width of the machine's access is not the semantics' concern.
+For an unsigned field the reduction is 6.3.1.3p2's; for a signed field a
+value out of range is implementation-defined (6.3.1.3p3), and GCC
+reduces it modulo `2 ^ width` (GCC manual, *Integers implementation*;
+`s.a = 5` for `int a:3` stores −3, `bf_assign_wraps`). The reduction
+applies to integer sources only: a real floating value converted to the
+field (the frontend's implicit conversion, `bfFromFloat`) converts to a
+type of `width` bits (6.7.2.1p10), which is undefined if its integral
+part does not fit (6.3.1.4p1): `s.a = 8.0` for `int a:3` is undefined,
+`s.b = 8.0` for `unsigned b:5` stores 8 (`bf_assign_float`); an explicit
+cast converts to its own type first (`s.a = (unsigned)8.0` stores 0;
+`frontend_float_sources`). A `_Bool` field is no exception to the
+conversion rule of `_Bool` (6.3.1.4p1 excludes it): the frontend
+converts to `_Bool` first (6.3.1.2, `s.c = 2.0` stores 1), and that
+conversion is no `bfFromFloat` one. The value of the
+assignment is the value of the field after the store (6.5.16p3), so the
+reduced one. Compound assignment (`Red.bfCompound`) reads the field once
+(6.5.16.2p3), computes in the computation type and stores the result
+converted back to the field's type and reduced (`s.b += 1` with
+`unsigned b:5` holding 31 stores 0, `bf_compound_wraps`). Its read is
+checked against the right operand as an ordinary compound assignment's
+is (`BFCompoundNoConflict`, as `CompoundNoConflict`): `s.b += (s.b = 3,
+4)` is undefined (`bf_compound_read_conflict_ub`), and `s.b += f(s.b =
+3)` defined, the call's settled accesses preceding the compound's
+operation (6.5.2.2p10, `bf_compound_call_ok`), as is `s.b += (s.b = 3,
+f())`, the comma's first operand settled by the call's return
+(`PlugRet`, `bf_compound_comma_call_ok`). With a
+floating computation type (`Red.bfFCompound`, as `Red.fcompound`:
+*Floating compound assignment and `++`/`--`*) the result converts back
+to the field's declared type and must fit its width, the field being of
+a type of `width` bits (6.7.2.1p10, 6.3.1.4p1): `s.b += 1.5` with `b`
+holding 0 stores 1 (`bf_fcompound`), and with `b` holding 31 it is
+undefined, since 32 does not fit (`bf_fcompound_range_ub`,
+`bf_fcompound_range_no_step`; `RedUB.bfFcompoundBack` where
+`FltArith` permits several results and some do not fit). `++` and `--`
+likewise (`Red.bfIncDec`; a prefix operator's value is the reduced new
+value, a postfix one's the old value, 6.5.2.4p2, 6.5.3.1p2;
+`bf_postinc`, `bf_preinc`). The tests replay GCC's stores on GCC's
+startup bytes and compare the bytes (`frontend_stores_gcc`).
+
+*Model choice (indeterminate neighbours).* If a byte the store writes is
+indeterminate, its bits outside the field take arbitrary values
+(`fill`): the store makes the whole byte determinate, nondeterministically
+(`bf_store_indet_fill`). C leaves those bits' representation as it was
+(indeterminate), so this is more defined than C, and holds of the
+compiler, whose read-modify-write of the unit writes some value into
+them. Objects without an initialiser have their bits settled in this way
+too: when a `goto` jumps past the declaration of an automatic structure,
+its bytes stay indeterminate (6.2.4p6, 6.8p3), as they are after
+`Step.initIndet`. A store to `s.a` then gives
+`s.b`, in the same byte, an arbitrary determinate value, so a later
+branch on `s.b` is defined (on an arbitrary value) where C makes it
+undefined (*Known imprecisions*). Per-bit determinacy would need bytes
+whose bits are determinate one by one, a change to `Mem`'s bytes.
+
+*Model choice (indeterminate values copied).* An indeterminate value
+(`undef`, or a partly indeterminate `mixed`: `bfIndetVal`) may be copied
+(*Bytes and the uninitialised-read rule*). The frontend gives the right
+operand of an assignment to a bit-field, or its initialiser, without a
+conversion when it already has the field's declared type (`s.b = s.a`,
+both `unsigned` fields, or `unsigned u; s.b = u;`). Such a copy is
+defined (`Red.bfAssignIndet`, `Step.initBFIndet`): the field's bits take
+an arbitrary value of its width, as the neighbouring bits do above, and
+the assignment's value is indeterminate (`bf_store_indet_copy`,
+`bf_init_indet`). C leaves the field indeterminate, so this is more
+defined than C, and holds of the compiler, which copies some bits. With
+a conversion (`s.a = u` for `int a:3`), the conversion has no rule for an
+indeterminate operand, so the use is undefined.
+
+**Undefined behaviour** (`BFRedex`, `RedUB.bitField`, `RedUB.bitFieldAt`). A bit-field
+access is undefined if the structure or union does not designate a live
+object large enough for the entry's size from its address (`BFAt`, as
+`Red.member` asks: a null or dangling pointer, `bf_null_ub`; a pointer
+into an object too short, `bf_too_short_ub`; and the designator alone,
+once its operand is a value, whatever the state of the access's other
+operands: `RedUB.bitFieldAt`, `bf_null_designator_ub`. The operands are
+unsequenced, so for `p->a = f()` with `p` null an execution may
+evaluate `p` first and be undefined before `f` is called, or call `f`
+first: the rule allows the undefined step as soon as the designator is
+evaluated, and does not force that order), if a store writes a
+read-only object (6.7.3p6, `bf_readonly_ub`), if the value stored is
+indeterminate and needs a conversion (above), or if its footprint
+conflicts (below). These redexes are
+not `RedInSlice` (their operand, the bit-field designator, is no
+value), so `RedUB.bitField` makes a bit-field redex with no step
+undefined, as `Step.exprUB` does for the others. No alignment is checked:
+the structure's accesses in C are of its members, and the semantics
+reads only bytes, so a misaligned structure pointer gives a defined
+access, more defined than C (6.3.2.3p7 makes the pointer's conversion
+undefined), as for members (*Structures and unions*, *Alignment checks*).
+
+**Unsequenced accesses** (6.5p2). A bit-field is a scalar object of its
+own, distinct from the other bit-fields of its memory location (3.14:
+the memory location, a maximal run of adjacent bit-fields, concerns data
+races between threads, 5.1.2.4p4, not unsequenced evaluation). Its
+footprint (`bfFoot`) is its own bits (`bfTouch`: a touch whose offset
+and size number bits, in a range of offsets above every byte offset,
+`bfTouchBase`) and a read of each byte that holds them. So accesses to
+the same bit-field conflict and accesses to two bit-fields do not, even
+in one byte, their byte entries being reads (`bf_conflicts`): `s.a =
+s.b++` is defined (`bf_assign_other_incdec`), `s.a = s.a++` is not
+(`bf_assign_same_incdec`, `bf_assign_clash_ub`). A load, too, asks
+that its designator's footprint have no write clashing with the field
+(`BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined
+(`bf_load_clash`). A write to a byte that
+holds the field (a character store, or a store through an overlapping
+member of a union) conflicts with an access to the field, and clashes
+with a store to it (`BFClash`): it modifies the field's representation
+(*Unsequenced accesses*: a byte access conflicts with the scalar
+holding it), so `(s.a = 1) + (*(unsigned char *)&s = 2)` and `s.a =
+(*(unsigned char *)&s = 2)` are undefined. An unsequenced character
+*read* of such a byte is not in conflict with a store to the field, more
+defined than C: it reads the byte before or after the field's
+read-modify-write, the result of one of the orders. Two unsequenced
+stores to two bit-fields of one byte compose in either order
+(`bf_merge_keeps`), because each is one step that reads and writes the
+bytes at once. *Compiler obligation:* the compiled code must not
+interleave two such read-modify-writes (load both units, then store
+both), which would lose one of the stores; the semantics, which has no
+state between the read and the write, does not allow it. Bit-fields of
+two members of a union (two structures) are compared as `Touch.Same`
+compares touches, by bit: they conflict if they have the same first bit
+and width, or if one is one bit wide and inside the other, and not
+otherwise (as an `int` and a `short` inside it do not, *Unsequenced
+accesses*); their byte entries are reads, so they add no conflict
+between two bit-fields. Two overlapping fields of different widths
+above one bit therefore do not conflict, more defined than C.
+
+**Initialisation.** A static object's bit-fields are in the frontend's
+flattened initialiser, byte by byte, the bits of unnamed bit-fields and
+padding zero (*The startup state*; `frontend_startup_values` reads them
+back). For an automatic object, whose bytes are zeroed first
+(`Step.initAgg`), each initialiser step at a path that ends at a
+bit-field (`bfSubobject`: through elements and members, as `subobject`
+for other members, which gives none for a bit-field) evaluates its
+initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
+stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
+(`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
+(`bf_init_store`), in any order among those remaining as `Step.initStore`
+takes them, a bit-field step never being volatile (6.7.9p23;
+*Known imprecisions*); the frontend gives no step for an unnamed bit-field
+(6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
+value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
+arbitrary value of its width, the model choice above); the missing value
+of a call is undefined (`Step.initBFUB`, `bf_init_indet`), as is a
+floating initialiser that does not fit the field (as for assignment;
+`ExprCont.initBF` records whether the initialiser is one,
+`bf_init_float`), and a unit beyond the object (`BFInit`,
+`bf_init_bounds`), which the frontend's layouts never give. A path
+through a volatile structure, union or array, or to a volatile
+bit-field, gives no bit-field (`bfSubobject`, `bf_subobject`): the
+initialisation of a volatile bit-field is stuck, as its stores are.
+Ordinary members of a volatile structure are still found (`subobject`
+is unchanged). A zero step for a whole subobject that contains a
+volatile bit-field (`struct O { int x; struct S s; } o = { 1 };`, with a
+volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
+ordinary `Step.initZero`, silent, as for a structure with a volatile
+ordinary member (`hasVolatile` does not look inside structures;
+structures with volatile members are outside the intake, *Structures
+and unions*).
+
+*Objects without an initialiser.* The frontend gives `struct S s;` an
+initialisation with no steps, which has the two alternatives of every
+such structure (*Structures and unions*): `Step.initIndet` makes its
+bytes indeterminate, so its bit-fields read indeterminate (6.7.9p10) and
+an execution that uses such a value is undefined, as in C; `Step.initAgg`
+zeroes it, so they read 0 (*Known imprecisions*: that alternative should
+go). The intake refuses such objects (`Slice.checkCompInit`).
+
+**Outside the semantics.**
+
+* *Volatile bit-fields* (6.7.3p7) are stuck (`bf_volatile_stuck`): the
+  bit-field rules ask a non-volatile lvalue, and neither `VolStep` nor
+  `Step.initStoreBF` takes one (`bfSubobject` gives none for one). A
+  store that must keep other bits of the bytes it writes is a
+  read-modify-write, so two events (GCC reads the bytes, then writes
+  them), as volatile compound assignment is (a field that fills its
+  bytes, `volatile unsigned char a:8`, is stored by GCC with a single
+  byte store, no read). Multi-event steps (`State.emit`, *Multi-event
+  steps*) can carry those events; the rules for volatile bit-fields are
+  a later change.
+  The width of GCC's accesses is not the frontend's unit either, nor
+  determined by where `volatile` is written: it depends on the layout.
+  Observed with GCC 11.5 on x86-64 (`-O0`), each store a load and a
+  store of the same width: through a `volatile struct { int a:3; int
+  b; } *`, 1 byte for `a`; `volatile int a:12` as the first member of a
+  non-volatile structure, 2 bytes; a member `b:5` of a `volatile struct
+  { unsigned a:3, b:5, c:24; }`, 4 bytes (and a read of it, a 4-byte
+  load); `volatile unsigned a:3` followed by `unsigned b:5`, 1 byte.
+  These are observations, not a rule: the later change must fix the
+  address and width of each access from GCC's documented behaviour
+  (and test them against GCC), not from `unitOffset`/`unitSize`.
+* *Bit-fields of an enumerated type* (allowed by GCC, implementation-defined
+  under 6.7.2.1p5) are not bit-field redexes (`bf_enum_not_redex`), as
+  enumerated objects are outside the semantics.
+* `&` of a bit-field, and `sizeof` of one, are constraint violations
+  (6.5.3.2p1, 6.5.3.4p1) the frontend rejects, and `offsetof` of one
+  (`__builtin_offsetof`) is undefined (7.19p3) and also rejected
+  (`frontend_bitfield_rejects`), so no rule applies to them.
 
 ## Conversions (`Conv`)
 
@@ -834,7 +1311,10 @@ Each tagged conversion node of the frontend has one meaning:
 * integer to floating (`usualArith`, `assign`, `cast`), floating to
   integer (`assign`, `cast`; never to `_Bool`, which is `toBool`) and
   between the floating types (`usualArith`, `assign`, `cast`,
-  `defaultArgPromotion`): *Floating point*;
+  `defaultArgPromotion`): *Floating point*; for `__int128` and
+  `unsigned __int128`, *Small constructs*;
+* `cast` to the operand's own type, a pointer type or a structure or
+  union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
@@ -918,10 +1398,9 @@ undefined:
   compares unequal to 0: a NaN is true, `-0.0` false (`truth_float`).
 * **Integer to floating** (6.3.1.4p2, `intToFlt`): from an integer of at
   most 64 bits, rounded to nearest, ties to even, when not exact (the
-  implementation-defined choice; `fromInt`). Always defined. A
-  `__int128` operand has no rule, nor has a conversion to `__int128`
-  (both are outside the slice, so stuck: `int128_toFlt_none`,
-  `toInt128_none`).
+  implementation-defined choice; `fromInt`). Always defined. From
+  `__int128` and `unsigned __int128` (`wideToFlt`) and back (`fltToWide`)
+  the conversions are *Small constructs*' (`int128_toFlt_not_low64`).
 * **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
   toward zero if that is in the type's range, otherwise undefined, and
   for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
@@ -1162,13 +1641,12 @@ conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
 floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
 type and the kind is its format (`FltIncDecInSlice`). So such a node
-with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`).
+with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
+`__int128` left operand too, whose floating conversions are in *Small
+constructs*, `fcompound_int128_inSlice`).
 Outside the slice, and so stuck rather than undefined, are (each a
 refusal, not a claim about C):
 
-* a `__int128` left operand (`fcompound_int128_out`): there is no
-  conversion between `__int128` and the floating types (*Floating
-  point*);
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
@@ -1231,7 +1709,21 @@ the operands of a byte swap, a bit count, an overflow-checking builtin or
 `__builtin_memcpy` when it returns (`Red.builtin`, `Red.overflow`,
 `Red.memcpy`, `Red.memcpyZero`, *Builtins*). Those settled by a call are
 marked so (`byCall`, `Footprint.settleCall`), which only the read of a
-compound assignment looks at (below).
+compound assignment looks at (below). A call's return also marks, as
+settled by it, the evaluated first operand of every sequenced operator
+on the path from the root of the full expression to the call whose
+remaining operand is running (a `.seqd`; `PlugRet`, in
+`Step.retInternal` and `Step.extRet`). The call is evaluated in that
+remaining operand, after the sequence point that follows the first
+operand, so the first operand's accesses come before the execution of
+the call's body (5.1.2.3p3: sequenced before is transitive), as the
+call's own arguments' do. A sequenced operator whose first operand is
+still running, with the call in it (the outer comma of
+`((x = 3, f()), 0)`), has nothing to mark yet. An operand of an
+unsequenced node on the path is not marked either. It is only
+indeterminately sequenced with the call's body (6.5.2.2p10), not
+sequenced before it: in `x += (x = 3) + f()` the store to `x` may come
+after the call.
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -1269,7 +1761,15 @@ accesses are checked as any operand's are. So `i += id(i++)`, `x += f(x = 4)`,
 `x += (f(x = 3), 4)` and `x += __builtin_popcount(x = 7)` are defined and
 read the new value (`incr_call_compound_ok`, `assign_call_compound_ok`,
 `comma_after_call_compound_ok`, `builtin_call_compound_ok`;
-`tests/intake/accept/compound-call.c`). The operands' own accesses are
+`tests/intake/accept/compound-call.c`). So are `x += (x = 3, f())`,
+`x += (x = 3) && f()`, `x += (x = 0) || f()` and `x += (x = 3) ? f() : 0`,
+whose write the sequence point orders before the call
+(`comma_before_call_compound_ok`, `and_before_call_compound_ok`,
+`or_before_call_compound_ok`, `cond_before_call_compound_ok`;
+`tests/intake/accept/compound-seq-call.c`). This is sound: a touch marked
+by a call's return is in the footprint of a compound assignment's right
+operand only if that operand contains the sequenced operator, and so the
+call. `x += (x = 3) + f()` stays undefined (`sibling_before_call_ub`). The operands' own accesses are
 still checked as for any unsequenced operands: in `a[i] += f(i++)` the
 read of `i` in the left operand is unsequenced with the increment
 (`lhs_read_call_write_ub`), and a write after the call is not exempt
@@ -1454,26 +1954,24 @@ integers.
   (`goto_back_keeps`). With an initialiser, the frontend's `init`
   statement runs again and stores again. Without one, the frontend emits
   an `init` with no steps at the declaration (lean-c-frontend
-  `docs/AST.md`, `Stmt.init`), which this semantics runs as no store
-  (`Step.initS`), so the object keeps its value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
-  returns 7 here, where C makes the read of `x` undefined. That is not
-  only more defined than C: keeping the old bytes can also make a
-  program undefined that this semantics' own rules would define. Store
-  `2` through an `unsigned char *` into an uninitialised `_Bool x`, jump
-  back across `x`'s declaration, then run `_Bool y = x;`. In C, `x` is
-  indeterminate again (6.8p3). C17 does not promise that the read is
-  defined: an indeterminate value may be a trap representation (3.19.2),
-  and reading one is undefined (6.2.6.1p5); taking `x`'s address only
-  avoids 6.3.2.1p2. But this semantics chooses to let an indeterminate
-  value be copied (*Bytes and the uninitialised-read rule*), so a fresh
-  indeterminate `x` would be copied into `y`. Here the stale byte 2 is
-  a non-value representation of `_Bool`, and the read is undefined. So
-  for a `goto` back across a declaration without an initialiser, keeping
-  the old bytes disagrees with the semantics' chosen rule for
-  indeterminate objects, and a proof against it could miss behaviour
-  that rule allows. The first slice (`Slice.checkGotos`) therefore
-  refuses such a jump until the semantics makes that `init` store an
-  indeterminate value (*Known imprecisions*). The rule is coarse: it does
+  `docs/AST.md`, `Stmt.init`), and reaching it makes every byte of the
+  object indeterminate (`Step.initIndet`, `init_indet`): `{ int i = 0;
+  L: ; int x; if (i) return x; x = 7; i = 1; goto L; }` returns an
+  indeterminate value, which `return` makes undefined (*Restrictions*,
+  2). Keeping the bytes is one of the values an indeterminate object may
+  hold, so `Step.initS` may also run the `init` as no store, and for a
+  structure or union (or an array of them) `Step.initAgg` zeroes it, as
+  it does for every aggregate declaration (zero is one of those values
+  too): the semantics allows each, and an execution of either that is undefined
+  makes the program undefined. Storing `2` through an `unsigned char *`
+  into an uninitialised `_Bool x`, jumping back across `x`'s
+  declaration, then running `_Bool y = x;` is therefore undefined here
+  (the kept byte is a non-value representation of `_Bool`, 6.2.6.1p5,
+  and C17 does not promise that reading an indeterminate `_Bool` is
+  defined, 3.19.2), while with `x` reset it copies an indeterminate
+  value (*Bytes and the uninitialised-read rule*). The first slice
+  (`Slice.checkGotos`) refuses such a jump all the same (the lowering
+  has not been checked against `initIndet`). The rule is coarse: it does
   not use where the declaration is. A `goto` whose label is at or before
   it in source order is refused (`slice.goto-back`) if a block enclosing
   both has an object without an `init` statement with steps. Only
@@ -1740,7 +2238,10 @@ the intake refuses every volatile object until then, so no accepted
 program is affected).
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
-read-modify-write* below). The target's events for
+read-modify-write* below). Accesses to volatile bit-fields have no
+rules yet: they are stuck, outside the semantics, as constructs outside
+the slice are (*Bit-fields*, with GCC's access widths for the change
+that adds them). The target's events for
 these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
 *Volatile accesses*: `Open.Step.vol` for an instruction of the link's
 table of volatile accesses). The intake does not accept volatile yet,
@@ -1945,8 +2446,9 @@ never silent (`vol_add_not_silent`).
   events, are not modelled (*Floating compound assignment and
   `++`/`--`*; `frontend_rmw_float_outside` checks `VolRMWRedex` on the
   frontend's nodes);
-  the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
-  or not. The intake refuses every volatile object, so the compiler and
+  the GNU `int += pointer` form (`intPtrAddAssign`) has a rule for a
+  non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
+  its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
 
 ## The environment (open semantics)
@@ -2208,6 +2710,561 @@ an announcement cannot describe is restriction 8.
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
+
+## Inline assembly (`Asm.lean`, `Step.lean`, `Env.lean`)
+
+GNU extended `asm` (GCC manual, *Basic Asm*, *Extended Asm*; the edition
+is recorded in `docs/SOURCES.md`) is outside
+C17: J.5.10 lists `asm` as a common extension whose meaning the standard
+leaves to the implementation. The semantics follows GCC. GCC passes the
+template to the assembler without reading it, and knows only the block's
+operands, clobbers and qualifiers. The semantics does the same, so a
+block is foreign code that runs inside a function of the units. Each
+block is an interaction with the environment, like an external call
+(*The environment*, *External contracts*): its start is an event
+(`Event.asm`), its end is an event (`Event.asmRet`), and so are the
+memory operations it makes while it runs (`Event.asmStep`). What it may
+do is fixed in two places. The semantics fixes what follows from the
+operands and clobbers (`Mem.AsmOps`, `AsmStores`). A trusted contract,
+`EnvSpec.asm info : AsmContract`, narrows the rest. It has the same
+format as an external function's `Contract`: `pre` is the units'
+obligation, and `allowed`, `diverge` and `trap` are the environment's.
+A contract is given per block (`AsmInfo`, whose source position, file,
+line, column and offset in the preprocessed unit, is part of it), so two
+blocks with the same text may have different contracts. The identity is
+the block's source, not its unit: a block in a header that two units
+include, at the same position in both (a `static inline` helper), is one
+block with one contract, and its events in the two units are alike. It
+is the same code, so one contract describes both; a contract that needs
+to tell them apart can look at the trace (`log`) or the operands.
+*Restriction* (precision, not soundness): the same text at the same
+position need not assemble to the same code in two units. A header
+block whose template names an assembler symbol that each unit's
+file-scope `asm` defines differently (`.set K, 1` in one, `.set K, 2` in
+the other, with `movl $K, %0`) is two blocks to the assembler and one to
+the semantics. Its contract is a premise about both (*Admissibility*),
+so it must allow what either does (here, both results), and when their
+traces and operands agree, as here, it cannot give each unit only its
+own. A program whose correctness needs the units' results told apart is
+not covered by the guarantee: an execution is covered, but only with
+what that one contract allows. Keying the contract by unit as well
+would fix this, but a unit's index in `Linked` changes when units are
+linked (`Linked.link`), so the key would need a link-stable identity
+for a unit, which the frontend's `Program` does not have. TODO: a unit
+identity for contracts, if a program needs it.
+`AsmContract.any`, the default, allows every response within the
+block's permissions.
+
+The pinned frontend gives `Stmt.asm info outputs inputs`. An output's
+expression is its lvalue. An input's is an lvalue when the operand is
+the object itself: its constraint allows only memory (`"m"`), or it
+allows memory and the operand is an lvalue (not an array, a function or
+a bit-field) of a type no register holds, that is, not a scalar of at
+most 8 bytes: an aggregate (`"rm"` on a 24-byte structure), or a scalar
+too wide, `"rm"` on an `__int128`. Such an operand gives the block its
+object's address and a read-only region, not a value. It is an rvalue
+otherwise (`"r"`, `"i"`, `"rm"` on an `int`: its value;
+`frontend_rm_aggregate`, which covers all three). Operands are
+numbered outputs first, then inputs (`SemTestsAsmFrontend`:
+`frontend_rw_reg`, `frontend_mem_out`, `frontend_mem_in`). The frontend
+refuses `asm goto` (`unsupported.asm-goto`,
+`frontend_asm_goto_refused`) and constraints outside its subset. It
+keeps a file-scope `asm` in `Program.fileAsms`
+(`frontend_file_asm`). The compiler's intake still refuses every `asm`
+(`slice.asm`, `Frontend/Slice.lean`), together with explicit register
+variables and file-scope `asm`. This section is the semantics
+of that future feature (semantics first). No proof covers it yet: the
+invariants of the existing proofs exclude `asm` states, because the
+units they hold of are in the slice.
+
+**Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
+`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each
+other (lean-c-frontend `docs/AST.md`, *Sequencing*). The semantics
+evaluates them one at a time, each one whole, in any order it chooses
+(`asm_start_any`, `asm_next`). No sequence point separates them, so
+their footprints are kept, and an access that conflicts with an earlier
+operand's is undefined, as under 6.5p2 (`asm_conflict_ub`): no later
+operand starts after it (`asmNext` asks for no conflict). The operand
+being evaluated may still take steps after the conflict, inside its own
+expression; they extend a trace prefix that is already undefined, so
+they add no behaviour that refinement or safety sees (`Beh.Improves`
+permits every continuation of an undefined prefix). A volatile
+read-modify-write in an operand (`v++`) whose read conflicts with an
+earlier operand's access (`"r"(v = 4), "r"(v++)`) is undefined once the
+read is made, after the read's event and without the write
+(`Step.asmVolRMWConflictUB`, `asm_vol_rmw_read_conflict_ub`), as
+`Step.volRMWReadConflictUB` is within one expression: the earlier
+operands are in the continuation, not in the expression, so that rule
+cannot see them. *Model
+choice:* operands are not interleaved with one another. Operands
+interleaved without a conflict can differ only in the order of calls,
+which are indeterminately sequenced anyway (6.5.2.2p10), and of
+volatile accesses. So the semantics drops some orders of volatile
+accesses in two different operands of one block. It also drops values:
+with inputs `"r"(bump())` (which increments `x`) and `"r"((t = x, x -
+t))`, both whole-operand orders pass 0 as the second input, while an
+interleaving that runs `bump`'s body between the two reads of `x`
+(6.5.2.2p10: the body is indeterminately sequenced with the caller's
+other evaluations, so no conflict) passes 1. That is a refinement of
+GCC's latitude, not an addition to it: the semantics allows fewer
+executions than the standard's rules would, and a compiler that
+evaluates each operand whole (as GCC gimplifies them, one at a time)
+has only those. *Restriction* (it narrows what the safety judgement
+means): dropping interleavings can also drop undefined behaviour. With
+inputs `"r"((bump(), i++))` and `"r"((t = x, x != t ? i : 0))`, neither
+whole-operand order reads `i` in the second input, but the
+interleaving that runs `bump`'s body between the two reads of `x` reads
+`i` unsequenced with `i++` (6.5p2, as applied to the operands above).
+The semantics calls such a block defined. Refinement is unaffected:
+the compiled code evaluates each operand whole, so its executions are
+the semantics' ones. But a program that is safe by this semantics may
+be undefined under the standard's rules for unsequenced operands, in an
+execution that no whole-operand compiler makes. The guarantee holds for
+the whole-operand executions only.
+
+**Starting the block** (`Step.asmEnter`, `AsmArgs`; `asmS0` for a block
+without operands). The assembly is sequenced after the operands'
+evaluation. The block receives, per operand, in GCC's numbering
+(`Event.asm info ins`, `asm_rw_enter`, `asm_mem_in_enter`,
+`asm_s0_event`). The slots of `ins` are the written operands, outputs
+then inputs, one each. GCC also numbers an implicit input after the
+written operands for each `+` output (`asm("movl %1, %0" : "+r"(x))`
+has a valid `%1`), but that operand has no slot of its own: its value is
+in the output's slot. A contract indexes `ins` by written operand, not
+by template operand number.
+
+* for a *register output* (`AsmItem.regOut`: a constraint that allows a
+  register, and a scalar type), which the semantics stores after the
+  block:
+  * a write-only (`=`) one receives nothing (`none`). Its lvalue must
+    designate a live object, aligned for its type. Whether the object
+    may be modified is the store's to check, after the block
+    (`AsmStores`, `Mem.Store`, `Step.asmStoreUB`): 6.7.3p6 makes the
+    modification of a `const` object undefined, not its designation, so
+    a register output of a `const` object (through a cast) is undefined
+    when the block returns, and a block that traps or ends the process
+    modifies nothing (`asm_readonly_reg_output_late`). This holds for a
+    read-write (`+`) one too. An
+    ambiguous pointer (TS 6010) is resolved as the store after the block
+    resolves it (`Mem.commit`), when the block starts, so the operands
+    after it see the same object;
+  * a read-write (`+`) one receives its current value: the object is
+    read as by an lvalue conversion (6.3.2.1p2, `Mem.Load`), and the
+    read is part of the operand's footprint. The read is made when the
+    block starts, after every operand is evaluated, as GCC makes it: in
+    `asm("" : "+r"(*pick()) : "r"(set()))` with `pick` returning `&x`
+    and `set` storing to `x`, GCC calls `pick`, then `set`, and passes
+    the value `set` stored, at `-O0` and `-O2` (GCC 11.5 and 14, observed).
+    *Model choice:* the frontend places the read in the output's
+    evaluation, and `set`'s body is indeterminately sequenced with it
+    (6.5.2.2p10), so an order that reads `x` before calling `set` would
+    be defined too, and would pass `x`'s old value. The semantics keeps
+    only GCC's order (`asm_rw_enter` reads at the start). This refines
+    the frontend's latitude, as the whole-operand order does above: fewer
+    executions, each one GCC's;
+* for a register or immediate *input* (an rvalue), its value, as an ABI value
+  (`ToAbi`: an integer's bits, a `float`'s or `double`'s bit pattern as
+  an SSE value, or a pointer's address, which exposes its block as at an
+  external call, TS 6010);
+* for a *memory operand* (a memory output, which includes an output of
+  aggregate type, or a memory input), the address of its object, of the
+  size and alignment its type has in the block's unit (`Linked.comps`
+  for a structure or union, `asm_struct_mem_in`). The
+  object must be live and aligned, and writable for an output.
+  Writability is the block's, as for every store (`Mem.Store`): a
+  `const` member of a writable structure (`"=m"(*(int *)&s.k)`) is not
+  told apart, and the intake refuses `const` members (*Out of this
+  step*), so no accepted program has one. The
+  address escapes to foreign code, so it exposes the object (TS 6010,
+  `Mem.Expose`, `asm_mem_in_enter`): a block that returns it as a
+  pointer output (`lea`) gives back a pointer to the object, as an
+  integer-to-pointer conversion finds it. The object is not shared:
+  without `"memory"` the block may access no other memory. An ambiguous
+  pointer (TS 6010, one past one object and at the next) is resolved as
+  an access resolves it (`Mem.commit`, as `Mem.Load` does), so later C
+  code cannot choose the other object through it. A write-only (`=`)
+  memory output's previous value is dead: GCC drops a store to the
+  object before such a block (observed at `-O2`, where `"+m"` keeps the
+  initialiser and `"=m"` does not). So its bytes are indeterminate when
+  the block starts (`asmKill`, after every operand is prepared,
+  `asm_mem_out_dead`): a read before the block writes them may see
+  anything, and a byte the block leaves unwritten stays indeterminate
+  after it. A byte that a memory input or a read-write (`"+m"`) memory
+  output of the block also covers keeps its value (a second write-only
+  `"=m"` output over it does not: its bytes are dead for both, also in
+  the memory the precondition sees): with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
+  initialiser for the input (`asm_kill_spares_inputs`). The bytes are
+  killed only after every operand is prepared, so a later `"+r"` or
+  `"r"` operand of the same object reads its value too, and before what
+  the block's values reach is shared (`AsmShare`, with `"memory"`), so
+  the environment never sees the dead value.
+
+An output whose constraint allows a register or memory (`"=rm"`) is a
+register output when its type is scalar, and the frontend makes an
+`"rm"` input an rvalue when its type is a scalar a register holds (of at
+most 8 bytes; a wider one, `__int128`, stays an lvalue and is a memory
+operand, above): for these the block receives and returns values, and
+does not access the objects. GCC may place either in memory instead
+(a stack slot, or the object itself). A block that then reads or writes
+that memory makes an access the semantics does not permit (without
+`"memory"`, the object is no memory operand of the block). So placing such an
+`"rm"` operand (a register output, or an input the frontend made an
+rvalue) in a register, or in a temporary that only the
+compiler's own code reads and writes around the block, is an
+obligation of the compiler when it lowers `asm`, like admissibility
+below. Constraints carry no other C meaning: register classes, matching
+constraints (`"0"`), early clobbers (`&`) and register clobbers say
+where the operands go, and `"cc"` is about the flags. None of these are
+C state.
+
+Undefined behaviour at the start, `Step.asmUB`:
+
+* an output's lvalue designates no live object, or one that is not
+  aligned (6.3.2.1p1, 6.2.4p2; `asm_dead_output_ub`), or a memory
+  output's designates one that is not writable (6.7.3p6, restriction 14;
+  `asm_readonly_output_ub`);
+* a memory input designates no live, aligned object of its type
+  (6.5.3.2p4). It need not be writable (a `const` object is a valid
+  `"m"` input), and its value is not read at the start: indeterminate
+  bytes are the block's to read (`Mem.AsmOps.read`);
+* a register or immediate input (an rvalue), or a read-write register
+  output's value, is indeterminate or a dangling pointer (restriction 2: the block receives it as an ABI value,
+  `asm_indet_input_ub`);
+* the read of a read-write register output (`"+r"`), which the block's
+  entry makes and adds to that operand's footprint (`AsmArgs.outRW`),
+  conflicts with another operand's access (restriction 14;
+  `asm_rw_read_conflict_ub`). A read-write memory output (`"+m"`) has no
+  such read: its object is read, if at all, by the block itself, after
+  the operands (`AsmArgs.outMem` adds nothing to the footprint), so
+  `asm("incl %0" : "+m"(x) : "r"(x = 1))` has no conflict at entry;
+* the contract's precondition fails (`AsmContract.pre`, the units'
+  obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
+  needs a nonzero divisor.
+
+These kinds of block are refused, that is, stuck rather than undefined
+(`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
+
+* a register output of a volatile type: its store after the block would
+  be a volatile access that the block's events do not describe
+  (`asm_volatile_out_stuck`: neither started nor undefined);
+* a register operand (a register output, or an rvalue input) of a type
+  that `asmAbiType` and `asmOutType` do not accept: they accept the
+  frontend's `.int` types, pointers, `float` and `double`, and not its
+  `.enum` types (which C17 6.2.5p17 counts among the integer types),
+  complex or atomic types. This is a limitation of the model, not a C
+  distinction: such a value has no ABI value in the semantics yet
+  (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
+  argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
+  has no ABI format (`abiFmt`) and is refused. The value's tag in the
+  events is chosen by its C type, not by the register the constraint
+  picks: a `float` under `"r"` (which GCC accepts, placing the bits in a
+  general-purpose register) is `.sse 32` too, and an `int` under `"x"`
+  (in an XMM register) is `.mk 32` (`asm_float_gpr_tag`). The tag is a
+  normalisation of the semantics: a contract reads the bits with the
+  operand's type, whatever register holds them. A register output of one of GCC's
+  exact-width `bits` types (the type of a wide bit-field's value,
+  `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
+  (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
+  so every end of the block would be a violation;
+* an operand that is a bit-field as a register output (`"=r"(p->a)`
+  or `"+r"(p->a)` for `unsigned a : 3`), which GCC accepts (it refuses a
+  bit-field memory operand): the frontend gives a `.bitField` lvalue
+  (`SemTestsAsmFrontend.frontend_bitfield_operand`), whose designator
+  only the bit-field rules of its parent consume (*Bit-fields*), and an
+  operand is no such parent, so the block is stuck before its operands
+  are prepared (`asm_bitfield_output_stuck`). A register input
+  (`"r"(p->a)`) is the lvalue conversion of the field, which reads it
+  (`Red.bfLoad`) as any other read does;
+* a memory operand of a type without a layout in the semantics
+  (`objSize`, `objAlign`): an incomplete type (`"m"(*p)` for
+  `int (*p)[]`, `asm_mem_layout_refused`), which has no extent the block
+  may access, and also, on the default target, `long double` (the x87
+  format, which `fltFmt` does not cover), which the frontend accepts
+  (TODO with that type). An array of arrays has a layout and is an
+  accepted memory operand (`"m"(*p)` for `int (*p)[2][2]`, 16 bytes,
+  `asm_mem_2d_ok`). On `x86_64_linux_ldbl64` (`-mlong-double-64`)
+  a `long double` has the format and layout of a `double`, so it is an
+  accepted memory operand there; as a register operand it is refused on
+  both targets (`abiFmt` gives it no ABI format). And one of size 0 (a GNU zero-length array):
+  `Mem.Resolve` accepts no bytes at the end of a block, so such an
+  operand would be one past an object as readily as an object
+  (`"m"(*(char (*)[0])(&x + 1))`, `asm_mem_zero_refused`; TODO when
+  zero-size objects are modelled);
+* two register outputs whose objects share a byte, whatever their widths
+  (an `int` and a `short` member of one union, `asm_disjoint_widths`):
+  their stores after the block would conflict, and GCC leaves their
+  order open. The refusal comes first: `asmUB` asks for disjoint
+  outputs too, checked on the operands' lvalues alone
+  (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
+  precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
+  not its other operands can be prepared (`asm_overlap_indet_not_ub`:
+  with an indeterminate input as well). The refusal is of the block,
+  checked once every operand has been evaluated; it does not precede
+  the operands' evaluation. A conflict between operands' evaluations is
+  undefined as it happens (`asmConflictUB`, 6.5p2, as for any operator's
+  operands), even when the outputs evaluated so far overlap:
+  `asm("" : "=r"(a[i]), "=r"(a[i]) : "r"(i = 0))` with `i` 0, evaluated
+  outputs first, is undefined at the input's write of `i`, before any
+  overlap is checked.
+
+As for a volatile access (`volUB`), the start and the undefined cases
+are both checked, for blocks with operands and without (`asmEnter`,
+`asmS0`, `asmUB`, `asmS0UB`), after the addresses of the live blocks
+have been fixed (`Mem.RevealMore`), in a complete placement
+(`Mem.AllPlaced`: every live block has an address). So a precondition
+is checked in the execution's placement: one that holds there stays
+true, as no later reveal can move a block, and one that holds in every
+placement is never undefined because an address is not fixed yet
+(`asm_unplaced_not_ub`: a contract asking that `z` have an address). A
+contract whose precondition asks a memory operand's address to be
+16-byte aligned is undefined in the executions where the object,
+aligned to 4, is placed at another address, even if some placement
+would meet it (`asm_pre_placement`, for a block without operands, which
+also starts with `z` placed elsewhere), and the block starts in the
+executions with a placement that meets it, in the memory with that
+placement (`asm_pre_placement_enter`).
+
+**While the block runs** the environment has control (`State.wait` with
+a `Frame.asm`), and its responses are checked against the block's
+contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
+
+* end the block (`Step.asmRet`) after operations `ops`, with the values
+  `outs` of the register outputs. The values are read with the outputs'
+  types (`OfAbiList`: a `_Bool` other than 0 or 1 is a contract
+  violation, `asm_bool_out_bad`; a pointer gets the provenance of an
+  integer-to-pointer conversion). They are then stored as a simple
+  assignment stores them (6.5.16.1p2, `AsmStores`, `asm_ret_stores`),
+  and execution falls through to the next statement. If an output's
+  object died during the block (a `"memory"` block freed it), the store
+  is undefined (6.2.4p2) after the block's end (`Step.asmStoreUB`,
+  `asm_store_ub`; `asm_free_output_ub` frees a live heap output during
+  the block);
+* make operations and keep control (`Step.asmStep`, `asm_step_ops`);
+* compute silently, for a while or for ever (`Step.asmIdle`,
+  `asm_idle`). As with `Contract.diverge`, `AsmContract.diverge` is not
+  checked;
+* trap (`asm volatile ("ud2")`, `Step.asmTrap`, `asm_trap`): the process
+  ends abnormally, as at `__builtin_trap()`, which `Beh.trap` observes
+  and the target's invalid-opcode trap matches. `AsmContract.trap` says
+  whether the block may; a trap it rules out is no behaviour of the
+  source (`asm_trap_forbidden`). It is not a contract violation: no
+  event marks a trap before it happens, so a silent violation would be
+  one the environment could take at any point of a block that never
+  traps, and would excuse the rest of the execution (`Beh.Improves`).
+  That the assembled block traps only as its contract allows is part of
+  the premise that it behaves as its contract says (*Admissibility*);
+* call into the units (a callback), or terminate the process (`exit`,
+  `abort`), as at the top level, within the block's permissions
+  (`asmRespOK`, part of `ContractOK`). A callback is allowed only from a
+  block that may access memory beyond its operands (`"memory"`, or a
+  basic `asm` with a non-empty template): the function called may read
+  and write any shared memory, which a block without `"memory"` says it
+  does not touch. A
+  callback, `exit` or `abort` from a block carries no memory operations,
+  only input and output: the block makes its memory operations in its
+  own responses (`asmStep`), where they are checked against its
+  permissions. *Model choice:* this costs nothing, as a block may make
+  its operations in an `asmStep` and then call or exit; and it keeps a
+  forbidden operation from being both a violation and a permitted
+  response (`asm_nomem_callIn_bad`, `asm_callIn_mem_ops_bad`,
+  `asm_memory_callIn_ok`). The callee runs above the pending block, and
+  its return gives control back to the environment with the block still
+  pending (`asm_callback_frames`, `asm_callback_return`;
+  `asm_callback_linked` calls a function of a linked unit by its
+  address). Volatile accesses and the units' returns
+  from callbacks are recorded in the block's history, for its contract
+  (`recordEv`, `asm_record`). A block that runs during an external call
+  (in a callback) is recorded in that call's history. Only the nearest
+  pending frame records an event: if an external call's callback starts
+  block A, and A's callback starts block B, then A's history gets B's
+  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
+  `callIn` and `retOut` and the volatile accesses made outside B, but
+  not B's operations (`Event.asmStep`, in B's own history only), and the
+  external call's history gets none of them. An external call made in a
+  callback is not recorded in the block's history either: neither its
+  start (`Event.extCall`, `CallStep.external`) nor its return
+  (`Event.extRet`, `Step.extRet`) is, as for an external call made
+  during another external call's callback. A contract that needs the
+  events hidden by a nearer pending frame, or those external calls,
+  finds them in the global trace (`log`).
+
+**Memory permissions** (`Mem.AsmAccess`, `Mem.AsmOps`,
+`Mem.AsmBadOps`, `asmMemory`). Without a `"memory"` clobber, a block may access only
+the objects of its memory operands. It may read inputs and outputs and
+write outputs (`asm_mem_out_write_ok`, `asm_mem_in_read_ok`;
+`asm_mem_in_write_bad`). GCC requires a block that accesses other memory
+to say so (*Clobbers and Scratch Registers*), so any other read, write,
+allocation or free is the environment's contract violation (`asmBad`,
+to `envWrong`: `asm_nomem_write_shared_bad`, `asm_nomem_alloc_bad`).
+With `"memory"` the block may in addition do what an external call may:
+access every live shared object (writing only writable ones), and
+allocate and free as the environment does (`EnvOps`). A read through a
+pointer fragment exposes the block it points to, as the environment's
+reads do, but only a `"memory"` block shares what is then reachable
+(`AsmShare` in `Mem.AsmOps.read`): without the clobber, reads share
+nothing (`asm_frag_read_exposes`; with it, `asm_frag_read_shares`). What its values
+reach is shared first, as an external call's arguments are (`AsmShare`,
+`asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
+a pointer to a private object passed in a register makes the object
+shared only with `"memory"`). A basic `asm` (no operands, no clobbers)
+with a non-empty template has the permissions of a `"memory"` block:
+GCC's manual (*Basic Asm*) lets a basic `asm` "with non-empty assembler
+string" read and write globally accessible objects
+(`asm_basic_memory`). An empty basic `asm ("")` has the permissions of
+a block without `"memory"`, and so none beyond its (absent) operands
+(`asm_basic_empty_no_memory`, `SemTestsAsmFrontend.frontend_basic_empty`): GCC 11.5 and 14 at `-O2` keep a global's
+value in a register across `asm ("")`, but reload it across `asm (" ")`
+and `asm ("nop")`, so only the exactly empty template is excluded.
+The clobber must be written `"memory"`: GCC accepts `"%memory"` (the
+frontend keeps the `%` in `AsmInfo.percentClobbers`) but does not treat
+it as a memory clobber (GCC 11.5 and 14 at `-O2` keep a stored global in
+a register across it, and reload it across `"memory"`, observed), so
+`asmMemory` ignores it (`asm_percent_memory_not_memory`,
+`SemTestsAsmFrontend.frontend_percent_memory`). Observable input and
+output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
+are always permitted (`asm_output_io_ok`). A read that disagrees with
+memory makes the response impossible, not a violation, even when a
+forbidden operation follows it (`asm_read_mismatch_no_step`). *Model choice:* the memory a `"memory"` block
+may reach is the memory the environment may reach, not every object. A
+block cannot name a local object whose address never escaped. As for the
+environment, a read that disagrees with memory makes the response
+impossible, not a violation.
+
+**Every block is an event**, volatile or not. GCC may delete a
+non-volatile `asm` whose outputs are unused, and may move one. Its
+manual also lets it duplicate a block's code (when it copies the code
+around it, as in loop unrolling) or remove duplicates of it. Duplicated
+code still runs the block once per execution of the statement, which
+the semantics allows. Merging two blocks with the same text from
+different statements does not fit the trace: each event carries its
+block's `AsmInfo`, source position included, so that two blocks may have
+different contracts. *Model choice:* a compiler that preserves traces
+does not merge blocks from different statements. For a
+`volatile` block, and one without outputs (implicitly volatile, GCC
+manual, *Volatile*; the frontend sets `AsmInfo.volatile`), the manual
+promises less than "never deleted": GCC may not discard it because its
+outputs are unused, or reuse a previous result instead of running it,
+but it may still merge it with an identical one (GCC 11.5 and 14 at `-O2`,
+observed, emit one `nop` for `asm volatile ("nop")` in both arms of an `if`),
+which keeps the number of executions but not the statement each
+belongs to. GCC's manual promises little about its order: it may still be
+moved relative to other code, even across jumps, and only "volatile"
+operations keep their order with it. In the semantics every block's
+start and end are in the trace, so a compiler that preserves traces
+never deletes a block and keeps it in order with every other event (the
+external calls and their responses, volatile accesses, other blocks).
+That a volatile or output-less block is not discarded for unused
+outputs, and runs each time its statement does, is GCC's guarantee,
+stated as a property of the compiler. The rest is a *model choice*,
+stronger than GCC (each executed statement keeps its own event): a non-volatile block may not be deleted
+either, and no block moves across an external call or another event.
+Code that produces no event (ordinary computation, non-volatile memory)
+may still move across a block, as far as the block's permissions allow
+and as long as the block's precondition is unchanged: `AsmContract.pre`
+sees the whole memory (`Mem.envView`, private blocks included), so
+moving even a store to a private object across a block without
+`"memory"` must keep the precondition's truth, as well as what the block
+may read and write. And a `"memory"` block may call back into the units
+(`Step.callIn`), whose functions read and write under the ordinary C
+rules, not the block's permissions: a store to a private `static` that
+an exported function reads cannot move across such a block either. Code
+motion must keep everything a callback can observe.
+The cost is optimisations the verified compiler does not make.
+
+**Admissibility** belongs to the compiler, not to the semantics. GCC
+rejects a block whose constraints cannot all be satisfied at once, and
+the assembler rejects a template that does not assemble once its
+operands are substituted. Neither is C behaviour. When the compiler
+lowers `asm`, the check that a block is admissible will be a decidable
+source predicate of the totality theorem (with `Frontend.Names` and
+`Frontend.Bounds`, *Implementation limits of totality*). A block the
+compiler cannot place is refused at compile time, so the correctness
+theorem needs no premise about it. What the correctness theorem will
+need is that the assembled code behaves as the block's contract says,
+on the target side of the trace. That is a premise about the environment
+of the same kind as the external functions' contracts, not about C.
+
+**File-scope `asm`** is assembler text emitted at file scope. It is
+foreign code in the link, part of the environment. The semantics has no
+rule for it. The symbols it defines are the environment's on the same
+conditions as any foreign definition. A function it defines with
+external linkage, declared in C and used there, is an environment
+function, specified by its contract (`EnvSpec.contract`). An object it
+defines with external linkage, declared `extern` in C without a C
+definition and used by the C code, is an object of the environment
+(`InitBlock.objEnv`), whose initial bytes are constrained by the startup
+memory (`InitMem.envBytes`). A declaration the C code does not use is
+no symbol of the link (`unitSyms` keeps only used declarations). A
+symbol with internal linkage must have its definition in C
+(`Linked.WF.localDef`, C11 6.9p3): a `static` function declared in C,
+called, and defined only in file-scope `asm`, which GCC links, does not
+link here (a refusal).
+
+**Symbols named in a template.** A block can name an object in its
+template rather than through an operand. Two cases:
+
+* an object with external linkage that the link has a block for: one a
+  linked unit defines (`unitSyms` keeps definitions, used or
+  not), or one declared `extern` that the C code of a unit uses. It is
+  shared like any external symbol (`ExportReach.sym`), and a
+  `"memory"` block may access it. An object declared `extern` that no
+  linked unit defines and that only templates name is not: a unit's
+  declarations are its symbols only when its C code uses them
+  (`usedSyms`), so the link has no block for it. Its accesses are then
+  outside every object of the units, but not necessarily outside every
+  object of the semantics: the startup memory may hold an object of the
+  environment at that address (`InitMem.envStatic`, owned by the
+  environment and shared, `ExportReach.env`), and a `"memory"` block
+  may access it (`Mem.AsmAccess` checks the address, not the symbol).
+  Otherwise the access is the environment's violation. Which of the two
+  holds is the startup memory's, not the C code's, so the C code should
+  use the object (an operand naming it, or any other use) to make it a
+  symbol of the link;
+* a file-scope `static` object named by its assembler name. Whether
+  GCC emits it depends on the optimisation level: at `-O0` it emits one
+  that only the template names, and at `-O2` it may fold the C code's
+  reads of a `static const` one and emit nothing, leaving the template's
+  reference undefined at link time. `used`, or an operand naming the
+  object, makes GCC keep it. An object with an attribute is unlinkable
+  here (`Linked.WF.noObjAttrs`), so the way to keep it is an operand,
+  and then the block should access it through that operand. One that
+  is kept without one need not have an escaped address: a `"memory"`
+  block that accesses it while it is private breaks its permissions,
+  the environment's contract violation, which no contract can permit.
+  A block that only produces its address (`leaq s(%rip), %0` with an
+  `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
+  nothing, but the address it gives back has no provenance in the
+  semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
+  which finds only exposed objects, so `p` designates no object, and
+  dereferencing it is undefined in the semantics, although it is `s` in
+  the compiled program. Such a program is not covered past that use
+  (restriction 15).
+
+A function named in a template is treated in the same way. A
+`"memory"` block that calls a `static` function of its unit directly
+(`call helper` in the template) makes a callback (`Event.callIn`), and
+a callback must go to a shared function block (`CallInTarget`). Naming
+the function in the template does not share it, so if its address
+never escaped, the call is the environment's contract violation
+(`envWrong`) in this model, even though the assembled call is valid.
+Passing the function's address as an operand (`"r"(helper)`) shares it
+with `"memory"` (`AsmShare`) and makes the call a permitted callback.
+
+Restriction 15 lists these cases. TODO: the symbols the units' templates name,
+as symbols of the link and roots of the memory a block may reach.
+
+**Explicit register variables** (`register long r asm("r10")`, the
+frontend's `LocalVar.asmRegister`) only choose where an operand is
+placed. In the semantics they are ordinary objects. The intake refuses
+them.
+
+TODO (`asm goto`): `Event.asmRet` carries the label the block continues
+at. Every block has `none` today, and `some i` is a contract violation
+(`asm_label_bad`). When the frontend accepts `asm goto`, a rule for
+`some i` goes to the `i`-th label as `goto` does (*`switch`, labels and
+`goto`*). GCC accepts outputs in an `asm goto` since GCC 11, so that
+rule stores the register outputs before the jump, as `asmRet` does.
 
 ## String literals (`Strings.lean`, `Red.stringLit`, `Step.initString`)
 
@@ -2475,28 +3532,41 @@ order; 6.2.7p1), and, within one unit, relates an entry only to itself.
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate from the pairs the types meet and checks it
-(`Driver.CLinkCheck.compatB`, `compatB_sound`). Two departures from
-6.2.7p1. One is incomplete: the members of two unions may be listed in
-any order, which `compMatch` does not allow. The other is not:
-enumerated types are compared by their table indices, not by their
-constants, so two units whose `struct in` holds different enumerated
-types at one index pass `Linked.WF`, although C makes the link
-undefined. Programs of the slice never meet it: the intake refuses a
+(`Driver.CLinkCheck.compatB`, `compatB_sound`). Enumerated types are
+compared through their entries too (`Linked.enumRel`, `enumMatch`;
+6.2.7p1): across units, the same tag (or none for both) and, if both are
+complete, the same constants, names and values, in any order (a
+one-to-one correspondence: the names of one enumeration's constants are
+distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
+per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
+reference, `enum e;`) is compatible with any entry of its tag
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Three
+departures from 6.2.7p1, each a restriction (C says the types are
+compatible; here they do not link, so the program has no semantics).
+That two enumerated types agree on having a fixed underlying type, and
+then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
+unsigned int { A };` and `enum e { A };` are incompatible), and on one
+target compatible underlying types are the same type. The three:
+the members of two unions must be listed in the same order, which C
+does not ask; two complete enumerated types without a fixed underlying
+type must also have the same compatible integer type, which differ for
+the same constants only with GCC's `packed` attribute or
+`-fshort-enums`; and an enumerated type is not
+compatible with its compatible integer type (6.7.2.2p4: `enum e f(void)`
+and `unsigned f(void)` are compatible in C, not here). The semantics has
+no enumerated objects (*Restrictions*), so the intake still refuses a
 structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice.checkLinkReach`), and the link check refuses
-one reached from any declaration of a linked symbol
+defines or uses (`Slice.checkLinkReach`), and the link check refuses one
+reached from any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
 does not run it, as it does not run the rest of the link check:
-`Driver/CheckImage.lean`; `Linked.WF` alone, decided by `wfCore`, does
-not see it; issue #91). An enumerated type elsewhere in a declaration's
-type is compared by index too, and the link check does not refuse it (a
-prototype returning `enum e { A }` passes against a definition returning
-`enum d { B, C }` at the same index): the intake refuses it in a
-declaration the unit uses or defines, as an enumerated type is not a
-type of the slice; an unused declaration is not refused, and changes
-nothing, as every unit that uses or defines the symbol is. A caller
+`Driver/CheckImage.lean`; issue #91). An enumerated type elsewhere in a
+declaration's type is compared by its constants (a prototype returning
+`enum e { A }` fails against a definition returning `enum d { B, C }`),
+and the intake refuses it in a declaration the unit uses or defines, as
+an enumerated type is not a type of the slice. A caller
 with elaborated units that have not passed the intake (`Slice.check`)
 must not rely on the link check for them (issues #111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
@@ -2780,6 +3850,197 @@ numbers here are C17's (unchanged from C11).
   target's `CStep.boot` (`Open.mainEntry`) still calls `int main(void)`
   only.
 
+## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
+
+Constructs with small rules of their own. The intake refuses each of them
+(`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
+`slice.range`, `slice.goto-back`), so they are for the semantics, not
+yet for the compiler, with one exception: the intake checks only the
+declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
+prototype in one unit passes it, and makes a return from the function
+another unit defines undefined (`Linked.NoreturnFn`,
+`frontend_noreturn_cross_unit`), which the
+compiler's theorems then do not cover (as C allows: the return is
+undefined). Model choices are marked *(choice)*.
+
+* **Enumerated types across units** (C11 6.2.7p1): compared by their tags
+  and constants, not by their table indices (*Type compatibility*;
+  `Linked.enumRel`, `enumMatch`). Enumerated *objects* have no rules yet:
+  an `lvalue` conversion, a store or a conversion with an enumerated
+  source or destination type is outside the slice of the semantics
+  (stuck; *Restrictions*), and so a call with an enumerated parameter is
+  undefined (*Known imprecisions*). A follow-up gives them the rules of
+  their compatible integer type (6.7.2.2p4).
+* **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
+  type (`(int *)p` with `p` an `int *`, which the frontend gives as a
+  `cast` conversion, not `pointerToPointer`) is the value itself
+  (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
+  type, which the frontend gives the operand's type exactly
+  (`cast_ptr_identity_atomic`); so is GNU's cast of a structure or union to
+  its own type (`(struct S)s`; GCC's manual, *Cast to a Union Type*,
+  `Conv.castComp`), of any value but `void` (`cast_ptr_identity`,
+  `cast_comp_identity`, `cast_comp_void_none`). A cast to another
+  structure type has no rule (a constraint violation, 6.5.4p2). A
+  structure's value comes from no rule yet: the `lvalue` conversion of a
+  structure or union object has none (`accessOf`, *Structures and
+  unions*: their copies are a later slice), so `(struct S)s` on an object
+  `s` is still stuck at reading `s`; the rule is for the value once the
+  semantics has one. A pointer to a dead object is kept, as
+  `pointerToPointer` and a copy keep it: the semantics lets such a
+  pointer be copied and converted and checks its uses (*Bytes and the
+  uninitialised-read rule*, `Step.Passable`; 6.2.4p2 makes its value
+  indeterminate, so this is more defined than C and only restricts the
+  compiler).
+* **`__int128` and `unsigned __int128` and the floating types**
+  (6.3.1.4): to `float` or `double` (`usualArith`, `assign`, `cast`;
+  `Conv.wideToFlt`, `wideIntToFlt`) the value rounded to nearest, ties to
+  even, as for the 64-bit types; the values from `2^128 - 2^103` up to
+  `UINT128_MAX` to `float` give `+inf` (those between `FLT_MAX` and that
+  bound round to `FLT_MAX`) *(choice: F.3, as `FltConv` takes a `double`
+  beyond `float`'s range to an infinity; 6.3.1.4p2 alone makes it
+  undefined; GCC's `__floatuntisf` gives `+inf`)*. From a floating type
+  (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
+  if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
+  `flt_toWide`). The boundaries are tested in `SemTestsInt128Float`:
+  rounding at `2^64`, `±2^127` and `2^128 - 1`, ties to even, `float`'s
+  threshold at `2^128 - 2^103` (`fromInt128_double`, `fromInt128_float`);
+  truncation at both ends of both ranges and undefined behaviour just
+  outside them, for `-1.0` to `unsigned __int128`, and for NaNs and
+  infinities (`toInt128_boundaries`, `conv_toInt128_ub`,
+  `conv_toUInt128_neg_ub`); `__int128 x = 0; x += 0x1p64;` storing
+  `2^64` and `x += 0x1p127` undefined (`fcompound_int128_step`,
+  `fcompound_int128_range_ub`).
+* **C23 `nullptr_t`** (C23 6.2.5p23, 7.21.2): its only value is
+  `nullptr`, which the frontend gives as the constant 0 of type
+  `nullptr_t`, and a null pointer constant converted to `nullptr_t` as a
+  null pointer (`nullToPointer`); both stand for it (`NullVal`). An object
+  has a pointer's size and alignment. Reading one (`Red.loadNullptr`) is
+  `nullptr`: the object is loaded as an unsigned integer of a pointer's
+  size, which is undefined if it is dead, out of bounds or misaligned
+  (`RedUB.nullptrAccess`, `nullptr_load_dead_ub`), and its bytes must be
+  zero, a null pointer's representation on this target (C23 7.21.2p3).
+  They are compared by value, not by where they came from: a stored null
+  pointer's fragments and zero-valued fragments of another pointer read
+  as zero (and expose that pointer's block, as any integer read of a
+  pointer's bytes does, TS 6010), while an uninitialised object or a
+  nonzero byte written through a character type is undefined to read
+  (`nullptr_load`, `nullptr_load_frag`, `nullptr_load_bad_rep_ub`,
+  `nullptr_load_undef_ub`). `(_Bool)n` is 0 and a null pointer constant
+  converted to `nullptr_t` is `nullptr`; both conversions are in the
+  semantics' slice, so on a missing value (`.void`, a call that reached
+  the `}` of a function returning `nullptr_t`) they are undefined
+  (6.9.1p12; `nullptr_conv`, `nullptr_conv_void_none`). Storing (`Red.assignNullptr`) and
+  initialising (`Step.initNullptr`) one write a null pointer's
+  representation (C23 7.21.2); an initialiser whose value is not
+  `nullptr`, the missing value of a call that reached the `}` of a
+  function returning `nullptr_t`, is undefined (`Step.initNullptrUB`,
+  6.9.1p12, `nullptr_init_void_ub`). `==` and `!=` of two `nullptr_t`
+  operands are 1 and 0 (`Red.cmpNullptr`; C23 6.5.9p7); with a pointer,
+  the frontend converts the `nullptr_t` operand to the pointer's type,
+  and `ptrEq` compares them (`nullptr_load`, `nullptr_assign`,
+  `nullptr_cmp`, `nullptr_init`). A volatile `nullptr_t` object has no
+  rule (stuck; *Restrictions*), neither for an explicit initialiser nor
+  for zero initialisation (`Step.initZeroVol`). A `nullptr_t` member of a
+  volatile structure or union (`volatile struct { nullptr_t n; } s = {
+  nullptr };`) is different: it is initialised through its declared,
+  unqualified type, without an event, as an integer member is. 6.5.2.3p3
+  makes such a member volatile, but the events of a volatile structure
+  or union object are not modelled yet (*Volatile accesses*, *String
+  literals*: `Step.initStore` sees the member's declared type
+  everywhere). This is the existing limitation, not a new rule, and the
+  intake refuses `nullptr_t`. A `nullptr_t` member of a packed
+  structure, misaligned for its type, is accessed with a pointer's
+  alignment, so its reads and stores are undefined or stuck, as for a
+  packed member of any scalar type: packed members are outside the
+  semantics' structures (*Structures and unions*, *Out of this step*).
+* **GNU `i += p`** (`intPtrAddAssign`; GCC accepts it, C11 6.5.16.2p1
+  does not), on a non-volatile integer object `i` (a volatile one has no
+  rule, *Volatile read-modify-write*) and a pointer to an object (GNU's
+  arithmetic on a function pointer, `i += &g`, has none, stuck,
+  `intPtrAdd_funPtr_out`, `intPtrAdd_funPtr_no_step`; a `void *` is a
+  pointer to an object type here, which GNU's arithmetic on `void *`
+  steps by bytes, the element size 1 the frontend gives it): `i = (T)(p + i)` with `i` read once (`Red.intPtrAdd`): the
+  integer's value scaled by the element size, added to the pointer as
+  `ptrAdd` adds it (undefined outside the object, 6.5.6p8), the pointer
+  converted back to `i`'s type (`pointerToInt`, or `toBool` for a
+  `_Bool`) and stored; the read takes part in the conflict check
+  (6.5p2), as for `compoundAssign`: `i += (i = 0, p)` has no step, the
+  comma settling the write for the store but not sequencing it with the
+  read (`intPtrAdd_step`, `intPtrAdd_long`, `intPtrAdd_read_conflict_ub`,
+  `intPtrAdd_dead_ub`, `intPtrAdd_oob_ub`). As for every compound
+  assignment, a write that a call in `p` settled is sequenced before the
+  read (`CompoundNoConflict`; 6.5.2.2p10, 6.5.16.2p3): `i += g(i = 1)`
+  is defined (`intPtrAdd_after_call`). The conversion back is the
+  cast's, so an address that `i`'s type cannot represent is undefined
+  (6.3.2.3p6, `intPtrAdd_int_high_ub`: an `int` and an address above
+  `INT_MAX`) *(choice: GCC keeps the address's low bits, as it does for
+  the cast; C defines neither, and the semantics treats the extension as
+  the cast it is written as)*.
+* **`#pragma`** in a function body (`Stmt.pragma`, 6.10.6): no effect
+  (`Step.pragmaS`, `pragma_noop`), but for the standard pragmas of the
+  floating-point environment, `STDC FENV_ACCESS` and C23's
+  `STDC FENV_ROUND` and `STDC FENV_DEC_ROUND` (`pragmaNoop`): the
+  semantics does not model the dynamic rounding mode or the flags
+  (docs/PROFILE.md), so a body reaching one is stuck, outside the domain
+  (`pragma_fenv_stuck`). `FENV_ACCESS` has lexical scope (C11 7.6.1p2),
+  which control need not pass through, so the frontend also flags the
+  operations in its scope (`fenvAccess`); the semantics evaluates a
+  flagged operation in the default environment (*Known imprecisions*).
+  The frontend refuses the pragmas whose effect it would have to model
+  (`#pragma pack` among them, `unsupported.pragma`; lean-c-frontend
+  `docs/AST.md`), so a pragma that reaches the semantics changes nothing
+  it models: `STDC FP_CONTRACT` permits contraction, which the semantics does not
+  do; GCC's loop pragmas are hints.
+* **A declaration without an initialiser reached again** (6.8p3): its
+  object becomes indeterminate (`Step.initIndet`; *`switch`, labels and
+  `goto`*).
+* **GNU range designators with side effects** (`[lo ... hi] = x`): the
+  frontend evaluates `x` once, into a temporary `__range.N`
+  (`isRangeTempVar`) that the first store of the range assigns and the
+  later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
+  evaluations of an initialiser's expressions are indeterminately
+  sequenced (6.7.9p23); the semantics takes the frontend's steps, each an
+  evaluation and its store, in any order *(choice: non-volatile stores of
+  different subobjects commute, and the order of initialisation that
+  6.7.9p19 sets matters for them only for a subobject stored twice,
+  which the frontend's steps already resolve)*. That reasoning misses an
+  initialiser that writes another subobject itself. In `int a[2] =
+  {(a[1] = 9, 1), 2};` C17 orders the store of 2 into `a[1]` after the
+  store into `a[0]`, which follows the comma's write of 9 (6.7.9p19), so
+  `a[1]` ends as 2. The semantics may take the second step first and
+  leave `a[1]` as 9, a behaviour C does not allow. This is a limitation of
+  reordering whole evaluation-and-store pairs (*Known imprecisions*),
+  not an order C17 permits. Two kinds of step are
+  ordered. Volatile writes are each an observable event, so their order
+  is not free; they are taken in the order of the frontend's steps
+  (`Step.initStore`, `Step.initZeroVol`). That is layout order, not the
+  source list's order that 6.7.9p19 sets: for `volatile int a[2] = {
+  [1] = 1, [0] = 2 };` the write of `a[0]` comes first. This is the
+  existing designator limitation of *Volatile accesses* (issues #79,
+  #123), which `lean-cc` refuses. Steps that share a temporary are also
+  taken in list order (`Step.initStore`, `stepsShareTemp`), so none reads the temporary before it is set, as
+  GCC evaluates `x` once before the range's stores (`range_temp_first`,
+  `range_temp_order`).
+* **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
+  violation runs as one without the qualifier *(choice: a sound
+  strengthening; 6.7.3.1p4 makes the violation undefined, so every
+  behaviour of the program here is one C allows)*.
+* **Returning from a `_Noreturn` function** (C11 6.7.4p8;
+  `__attribute__((noreturn))` and C23 `[[noreturn]]` too, which the
+  frontend merges into `FunctionDecl.noreturn` over a unit's
+  declarations) is undefined (`Step.retNoreturnUB`, `noreturn_ret_ub`),
+  also by falling off its end, and also when only another unit declares
+  the function (with external linkage) so (`Linked.NoreturnFn`, 6.2.2p2:
+  the same function; `noreturn_cross_unit`), and also when the
+  environment defines the function: a return from it that its contract
+  allows is undefined after its event (`Step.extRetNoreturnUB`,
+  `noreturn_ext_ret_ub`). C11 makes it so for a function declared `_Noreturn` (and C23 for
+  one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
+  return"), so the semantics treats the three alike *(choice)*. The
+  return is undefined even though the semantics could continue: C
+  permits this execution any behaviour, which is preferred to running
+  on.
+
 ## Restrictions of the supported domain
 
 Each is undefined behaviour in the semantics without a clause of the
@@ -2795,7 +4056,9 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`), or as an
+   input of an `asm` block or the value of a read-write register output
+   (`AsmArgs`, `asm_indet_input_ub`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
    undefined). Kept, applied uniformly: the ABI boundary has no
    representation of an indeterminate value, and internal calls are
@@ -2970,13 +4233,69 @@ justified*):
    array and pointed `argv[1]` and `argv[2]` into it would make it 2.
    The guarantee is for hosts that supply each argument string in an
    array object of its own, as Linux's `execve` does.
+14. **Undefined behaviour of `asm` blocks without a clause** (*Inline
+   assembly*). `asm` is a GNU extension (J.5.10), so the standard has no
+   clause for these cases, and GCC's manual leaves them unspecified:
+   * conflicting accesses of two operands of one block
+     (`Step.asmConflictUB`, `Step.asmUB`; `asm_conflict_ub`). The
+     frontend makes the operands unsequenced, and 6.5p2 is applied to
+     them as to the operands of an operator;
+   * a block whose contract's precondition fails (`AsmContract.pre`;
+     `asm_pre_ub`, `asm_s0_pre_ub`). This is the counterpart of an
+     external function's precondition, whose library clause the
+     contract cites; an `asm` contract cites the block's specification
+     instead;
+   * a memory output of an object that may not be modified (a `const`
+     object, through a cast), even when the block does not write it
+     (`AsmArgs.outMem`, `asm_readonly_output_ub`). A memory output says
+     the block writes the object, and it may do so at any point while it
+     runs, so the semantics asks for writability when the block starts.
+     A register output is different: it is stored only when the block
+     returns, and is checked then;
+   * a memory operand that names a member misaligned for its type (a
+     packed structure's): GCC passes its address, and x86 accesses it
+     unaligned, but the semantics asks a memory operand's object to be
+     aligned for its type (`AsmArgs.inMem`, `AsmArgs.outMem`), as it asks
+     of every access. The intake refuses packed structures and members
+     (*Out of this step*), so no accepted program has one.
+
+   Kept: without them a block's meaning would depend on an evaluation
+   order the frontend leaves open, or on inputs its author excluded.
+15. **Objects an `asm` template names without an operand** (restricting
+   the guarantee; *Inline assembly*, *Symbols named in a template*). A
+   block that accesses a private object of the units (one never shared,
+   a file-scope `static` named in the template), or an `extern` object
+   that no linked unit defines and only templates name (it is no
+   symbol of the link) unless the startup memory has an object of the
+   environment at its address, is the
+   environment's violation, so an execution that makes such a block
+   access it is not covered from that access on. A block that gives back
+   the address of a private object named only in its template (an
+   `"=r"` output of `leaq s(%rip)`) gives a pointer that designates no
+   object (`Mem.IntToPtr` finds only exposed objects), so a use of it
+   is undefined in the semantics though not in the compiled program:
+   such an execution is not covered past that use. A direct call from a
+   template to a private function of the units whose address never
+   escaped is likewise the environment's violation (`CallInTarget` asks
+   for a shared function block), and is not covered.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
 less aligned than a declaration of its object in another unit (6.7.5p7
-makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`); a
+makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`). The
+declaration's alignment is the one the frontend gives it, the ABI's 16
+for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
+g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
+another unit is unlinkable here too, although C17 6.7.5p7 asks no
+specifier of the declaration and GCC links it; a refusal. The intake
+refuses the matrix by its type (`Slice.checkObjTy`), but not the
+one-dimensional array: `Slice.checkAlign` admits an explicit alignment
+equal to the element's, so `_Alignas(4) int g[6]` with a plain
+declaration elsewhere is a unit the intake accepts and a program the
+link check refuses (unlinkable, not miscompiled);
+a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
@@ -3039,11 +4358,13 @@ frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
-startup memory, as no image of them can be loaded); enumerated types of different units are
-compatible only with the same table index (TODO with the milestone-4
-type identity; the intake keeps them out, of structures and unions
-too), and unions of different units only with their members in the
-same order (*Type compatibility*); objects declared with a type outside the slice (other
+startup memory, as no image of them can be loaded); enumerated types of different units,
+when both are complete, only with the same compatible integer type and
+use of a fixed underlying type (an incomplete `enum e;` matches any
+complete `enum e` with the same tag), an enumerated type never with an integer type, and unions of
+different units only with their members in the same order (*Type
+compatibility*); objects of an enumerated type (*Small constructs*);
+volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
@@ -3092,6 +4413,13 @@ judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,
 against C17 7.24.2.1p1). TODO: lean-c-frontend#138 makes the judgement ask these,
 then a repin lifts them;
+an `asm` block with a register output of a volatile type, a register
+operand of a type other than an integer, pointer, `float` or `double`
+type (`long double`, complex, enumerated, atomic), a register output
+of a `bits` type, a bit-field operand, a memory operand of a type
+without a layout in the semantics or of size 0, or two register outputs
+whose objects overlap (*Inline assembly*: stuck, not undefined), and
+`asm goto` (refused by the frontend);
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
@@ -3102,12 +4430,15 @@ checked for compatibility (*Type compatibility*).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
-  `initString`) in any order among those remaining, except for volatile
-  ones. C17 6.7.9p19 puts the initialisations in list order, and only the
+  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
+  order among those remaining, except for volatile ones (a bit-field
+  step is never volatile: `bfSubobject`). C17 6.7.9p19 puts the initialisations in list order, and only the
   evaluations of the initialiser expressions are indeterminately
   sequenced (p23 and its footnote). An initialiser expression that writes
   into another subobject of the object it initialises can therefore end
-  with values C17 excludes (*String literals*). The fix is to order the
+  with values C17 excludes (*String literals*; for bit-fields, `struct S s
+  = { (s.b = 1, 0), 0 };` may store `b`'s initialiser before evaluating
+  `a`'s, leaving `s.b` 1). The fix is to order the
   writes of all steps, while still evaluating the expressions in any
   order. It changes the existing rules, so it is a follow-up for all of
   them together.
@@ -3139,40 +4470,122 @@ checked for compatibility (*Type compatibility*).
   value.
 
 * A compound assignment whose right operand writes the left operand's
-  object before a sequence point that precedes a call or builtin in the
-  right operand (`x += (x = 3, f())`, `x += (x = 3) && f()`,
-  `x += (x = 3) ? f() : 0`, `x += (x = 3, __builtin_popcount(15u))`) is
-  undefined in the semantics. C17 defines it: the sequence point orders
-  the write before the call (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4),
-  and the compound assignment comes after the call (6.5.16.2p3), so its
-  read sees the write. A call's return marks as its own
-  (`Footprint.settleCall`) only the accesses of its designator and
-  arguments, not those of the enclosing `seqd` prefixes on the path to
-  it, so `CompoundNoConflict` does not exempt the write, in any of the
-  rules that use it (`Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
-  `VolRMW.compound`, `VolRMW.ptrCompound`;
-  `comma_before_call_compound_ub_pinned`). The intake accepts these
-  programs, and lean-cc compiles them as GCC does (each stores 7, or 4
-  for `&&`), so this is a spurious undefined behaviour. The theorems
-  still constrain the trace up to it (the events of `f`, for one), but
-  not the compound assignment's result or anything after it. The fix, queued as its own trusted PR, is for a
-  call's or builtin's return to mark the `seqd` footprints on the path
-  to its hole too. That is sound: a compound assignment whose right
-  operand contains such a touch also contains the call.
-* A declaration without an initialiser, reached again by a backward
-  `goto` without its block being left, does not make its object's value
-  indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
-  now emits `Stmt.init x #[]` (an initialisation with no steps) at the
-  declaration of every automatic object `x` declared without an
-  initialiser, but the semantics runs it as no store (`Step.initS`). The
-  fix is for the semantics to make that marker, and only it, store an
-  indeterminate value over the whole object (keeping its block and its
-  lifetime), and then to drop the intake's `slice.goto-back`. An `init` with an initialiser must not reset the
-  object first: `int x = again ? x + 1 : 10;`, reached again by a
-  backward `goto`, reads `x`'s current value (C17 6.2.4p6 keeps the
-  object, and 6.8p3 makes only an object without an initialiser
-  indeterminate).
+  object before a sequence point that precedes a builtin in the right
+  operand, with no call evaluated after that sequence point and before
+  the compound assignment to settle the write, is undefined in the
+  semantics (`x += (x = 3, id(__builtin_popcount(15u)))` is not affected:
+  `id`'s return marks the write). The affected forms are
+  `x += (x = 3, __builtin_popcount(15u))` and the other byte swaps and bit
+  counts (`Red.builtin`), `x += (x = 3, __builtin_add_overflow(a, b, &y))`
+  and its `sub` and `mul` forms (`Red.overflow`), and
+  `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
+  `Red.memcpyZero` for `n` zero), with `&&` or `?:` in place of the outer
+  comma too, and `||` when its first operand is 0 (`x += (x = 0) ||
+  __builtin_popcount(15u)`; with a nonzero first operand the builtin is
+  skipped, and the conflict is C17's undefined behaviour). They are
+  defined under the profile's reading of GCC's builtins as functions, so
+  sequenced as calls are (*Builtins*; C17 does not define these
+  spellings). By C17's sequencing rules applied to that
+  reading, the sequence point orders the write before the builtin
+  (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound assignment
+  comes after it (6.5.2.2p10, 6.5.16.2p3), so its read sees the write. A
+  builtin's value fills its position by `Plug` (`Step.exprStep`), not
+  `PlugRet` as a call's return does. So the first operands of the
+  sequenced operators on the path to the builtin are not marked, and
+  `CompoundNoConflict` does not exempt the write
+  (`popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
+  `memcpy_after_seq_ub_pinned`). The intake accepts these programs, and
+  lean-cc compiles them as GCC does, so this is a spurious undefined
+  behaviour. The theorems still constrain the trace up to it, but not the
+  compound assignment's result or anything after it. The fix, queued as
+  its own trusted PR, is for `Step.exprStep` to fill a builtin's position
+  by `PlugRet`.
+* Pointer arithmetic within a row of an array of arrays is bounded by the
+  whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
+  where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
+  The same for subtraction and relational comparison of pointers into
+  different rows. Likewise, the decay of an array designator checks a
+  range of bytes (`arrayExtent`, `Mem.Resolve`: enough bytes, aligned for
+  the element), not that an array subobject starts there: for `int
+  a[2][2][3]`, `*(int (*)[2][3])((char *)&a + 4)` decays, although no
+  `int [2][3]` starts 4 bytes in (6.3.2.1p3). More defined than C; the
+  compiler must not use row bounds.
+* Alignment specifiers are not compared across units: the link check
+  (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
+  its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern
+  _Alignas(4) int g[2][3];` in another unit links, as `_Alignas(8) int
+  x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p7 makes
+  different specifiers undefined. The link check compares the
+  effective alignments (`GlobalVar.align`), not the specifiers that the
+  frontend also records per declaration (`GlobalVar.declLocs`:
+  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. The intake refuses
+  every array of arrays (`Slice.checkObjTy`), but not every such pair:
+  `Slice.checkAlign` admits an alignment equal to the element type's or,
+  for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
+  {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
+  intake and the link check: a difference from C17 that reaches the
+  compiler.
+* The decay of an empty flexible array member asks for one whole
+  element: for `struct S { long n; int r[]; } s;` (size 8, `r` at 8) or
+  `struct S { long n; char c; int rows[][3]; } s;` (size 16, `rows` at
+  12), `s.r` and `s.rows` have no decay step (`arrayExtent` asks the
+  element's size, 4 or 12 bytes, beyond the object), where C17
+  6.7.2.1p18 makes the member behave as an array of one element whose
+  pointer may be formed (only its access, and a pointer past it, are
+  undefined). Less defined than C, for one-dimensional members as for
+  rows; the intake refuses every structure with a flexible array member
+  (`Slice.compShallowOk`; tests/lean/StructsTests: `struct s { int n;
+  int a[]; } g;` and `struct S { long n; char c; int rows[][3]; } s;`
+  are `slice.type`). The fix is for `Red.member` to mark a
+  flexible array member's designator so that its decay asks nothing,
+  queued as its own trusted follow-up.
+* A conversion to a pointer to a structure or union, or to an array (of
+  arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
+  and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
+  `int` member, are defined here, where C17 6.3.2.3p7 makes the
+  conversion itself undefined (*Alignment checks*). `ptrAlign` reaches
+  the innermost element type (`arrayBase`), but `alignOf` has no
+  composite case and `Conv` no composite table. More defined than C. The
+  fix, queued as one trusted follow-up, gives `Conv` the unit's table so
+  that `ptrAlign` uses the composite's alignment.
+* `Step.initAgg` zeroes an automatic structure or union declared
+  without an initialiser (`struct S s;`, for which the frontend emits
+  `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
+  so its members read 0 rather than indeterminate (6.7.9p10). The intake
+  refuses such objects (`Slice.checkCompInit`; an array of arrays of
+  them by its type, `Slice.checkObjTy`). The fix is for `initAgg`
+  to apply only to an initialisation with steps, the object's bytes
+  otherwise left as allocated (indeterminate).
+  (`Step.initIndet` is an alternative for the same `init s #[]`: it
+  makes every byte indeterminate, on entry and when a backward `goto`
+  reaches the declaration again (C17 6.8p3; *Small constructs*). An
+  execution through it that reads a member is undefined, so such a read
+  is undefined in the semantics, as in C. The zeroing alternative
+  remains, and it should go.)
 
+* An initialiser that writes another subobject of the object it
+  initialises (`int a[2] = {(a[1] = 9, 1), 2};`) may leave the other
+  subobject with its own write. The semantics takes the frontend's
+  evaluation-and-store steps in any order (`Step.initStore`), so the
+  store of 2 into `a[1]` may come before the comma's write of 9. C17
+  6.7.9p19 orders the initialisation of the subobjects in list order, so
+  `a[1]` ends as 2 in C and may end as 9 here. Bit-field steps
+  (`Step.initStoreBF`, `initZeroBF`) are taken in any order likewise:
+  `struct S s = { (s.b = 1, 0), 0 };` may store `b`'s initialiser first
+  and leave `s.b` 1. The fix is to order a step
+  after the earlier steps whose evaluations write the object, as the
+  range temporaries are ordered (*Small constructs*).
+* A structure or union declaration with an initialiser, reached again
+  by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
+  an initialiser that reads the object's earlier value reads 0: `struct
+  S s = { again ? s.n + 1 : 10 };` gives `s.n` the value 1, not 11, the
+  second time. 6.8p3 resets only an object without an initialiser, and
+  6.7.9 does not order the implicit zeroing of the other members
+  (6.7.9p21) against the evaluation of the explicit initialisers. Even
+  so, zeroing the explicitly initialised member before its initialiser
+  is evaluated gives a value that keeping the old bytes would not. The
+  first slice refuses such a jump (`slice.goto-reinit`). The fix is for
+  `initAgg` to zero only the bytes that no step stores.
 * The decay of an array designated through an ambiguous pointer does not
   commit it (`Red.arrayDecay` checks the array with `Mem.Resolve`, which
   takes the object after the pointer, but leaves the memory unchanged).
@@ -3185,9 +4598,9 @@ checked for compatibility (*Type compatibility*).
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
-  not to commit by the extent it checks, which can be 0 (an array of
-  fixed length of arrays: `arrayExtent` has no element size for an array
-  element; for an outer bound that is not fixed, it asks one byte), and
+  not to commit by the extent it checks, which can be 0 (an array whose
+  element type is outside the slice, `arrayExtent` with no `objSize`
+  for it: an array of length 0, or of arrays of an incomplete type), and
   committing by 0 commits nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer.
@@ -3226,9 +4639,42 @@ checked for compatibility (*Type compatibility*).
 * Structure and union types across units are compared member by member
   (*Type compatibility*), but a union's members must be listed in the
   same order in both units (6.2.7p1 allows any order), and enumerated
-  types are compared by table index (the intake refuses them, as members
-  of structures and unions included), so some valid multi-unit programs
-  do not link.
+  types must have the same compatible integer type, so some valid
+  multi-unit programs do not link.
+* A call whose callee has a parameter of an enumerated type or of type
+  `nullptr_t`, and a call to the environment with a `nullptr_t`
+  argument, is undefined (`Step.callUB`: neither type has a parameter
+  binding, `BindParams`, nor an ABI value, `ToAbi`), where C defines it.
+  Results are the same in both directions: an external function
+  returning one of these types has no ABI result (`OfAbiRet`), so any
+  return from it, even a conforming null one, is the environment's
+  violation (`Step.envBad`), and a function of the units returning one to
+  the environment is undefined (`Step.retOutUB`: no `ToAbiRet`). The
+  intake refuses both types, so no compiled program meets it; the
+  follow-up that gives enumerated objects their rules lifts it for them
+  (*Small constructs*).
+* A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
+  ON` (its `fenvAccess` flag) is evaluated in the default environment,
+  rounding to nearest with no flags, as outside it (`Red.farith` and the
+  conversions ignore the flag), where C17 7.6.1 lets the program change
+  the rounding mode and test the flags there. Reaching the pragma
+  statement itself is stuck (`pragmaNoop`), but its scope is lexical: a
+  `goto` past it, or a pragma at file scope, which is no statement,
+  reaches flagged operations without it. The intake refuses every
+  flagged operation (`slice.fenv`), so no compiled program meets it; a
+  model of the floating-point environment (docs/PROFILE.md) lifts it.
+* A call to a function the environment defines is checked against one
+  candidate type `t` read in every declaring unit's tables
+  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
+  names a structure, union or enumerated type at different table
+  indices in two declaring units, compatible across them, has no
+  candidate and the call is undefined (`Step.callUB`) where C defines it.
+  The structure and union case predates the cross-unit comparison of
+  enumerated types (PR #176); that comparison adds the enumerated case,
+  links that were refused before. The intake refuses enumerated types,
+  and pointers to structures in external signatures meet it only with
+  such a table shift. The queued cross-unit `ExtDefOK` follow-up, which
+  gives the candidate type a unit of its own, fixes both.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
@@ -3239,16 +4685,79 @@ checked for compatibility (*Type compatibility*).
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators with side effects** (`[lo ... hi] = x`):
-  lean-c-frontend evaluates `x` once, into a block-scope temporary
-  `__range.N` that the first store of the range assigns and the later
-  stores read. The semantics performs an initialiser's steps in any order
-  (`Step.initStore`, 6.7.9p23), so it could read the temporary before
-  the assignment and reach undefined behaviour that the program does not
-  have. Such an initialiser is outside the slice (the intake
-  rejects any `__range.N` temporary, `slice.range`); a later slice can
-  sequence the assigning store before the stores that read it. A range
-  whose value has no side effects is a store per element, in the slice.
+* A static object's bit-field initialised from a floating constant out
+  of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
+  by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
+  the declared type first and then reduce to the width (here 0; GCC
+  warns and emits 3): the startup state takes the frontend's items
+  (*The startup state*), so this is more defined than C. The intake
+  refuses bit-field accesses, but not this initialiser: the frontend
+  folds it into bytes before `Slice.checkStaticInit` sees it, and
+  `Slice.memberOk` allows the member, so `lean-cc` accepts
+  `struct { int a:3; } s = { 8.0 };` (and a union of it with an
+  `unsigned char raw` member read by `return u.raw;`). The folded bytes
+  thus reach an accepted program, whose compiled image holds them: the
+  compiled code agrees with the semantics, both more defined than C.
+* A bit-field designator does not commit an ambiguous pointer (one past
+  one object and the start of the next): the choice is made at the
+  access (`m.commit p true` in the bit-field rules), not at designation
+  as `Red.member` does. In `p->a = f(p)`, `f` may compute `p - 1` and
+  produce events before the store finds the choice incompatible and is
+  undefined, where C (designator first) is undefined before them. The
+  undefined behaviour comes later, after more events, so this is more
+  defined than C. Committing at designation needs a step of the
+  designator of its own.
+* No assignment checks C17 6.5.16.1p3 (a value read from an object
+  that overlaps the one stored, other than exactly and with a compatible
+  type, is undefined): `u.narrow = u.wide`, of two overlapping
+  bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
+  defined, the stored value being the one read; more defined than C.
+  The compiled code, which reads before it stores, gives that value.
+* A bit-field access reads the bytes that hold it, in its footprint
+  (*Bit-fields*, *Unsequenced accesses*), so an unsequenced character
+  read of such a byte is not in conflict with a store to the field, and
+  two overlapping bit-fields of a union of different widths above one
+  bit are not in conflict with each other: more defined than C.
+  Bit-level footprints for every access would give the conflict.
+* A pending store to a bit-field is in its footprint as its bits and a
+  *read* of the bytes that hold them (`bfFoot`), so an ordinary store
+  to such a byte unsequenced with it (`*(unsigned char *)&s = s.a++`)
+  does not clash (`WriteClash` compares the store with the operands'
+  writes, and the bit-field's write is at its bit offsets): defined,
+  more defined than C (6.5p2, 6.5.16p3). The other direction,
+  `s.a = (*(unsigned char *)&s = 2)`, is undefined (`BFClash`). The
+  compiler must not interleave the field's read-modify-write with the
+  other store, so it gives the result of one of the orders.
+  Bit-level footprints for every access would give the clash.
+* An ordinary load's designator is not checked against the unsettled
+  writes in its own footprint: `a[a[0]++]` reads `a[0]` unsequenced with
+  its increment (6.5p2, 6.5.2.4p2), and is defined here (`Red.load`);
+  more defined than C. A bit-field load checks it (`Red.bfLoad` asks no
+  `BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined, and
+  `s[(s[0].a++, 0)].a` defined (`bf_load_clash`); `++`/`--` and
+  assignment check it for both (`WriteClash`, `BFClash`).
+* An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
+  `Step.initBFIndet`) gives the field an arbitrary determinate value of
+  its width, where C leaves it indeterminate: more defined than C, as
+  for the neighbouring bits below.
+* A bit-field store into indeterminate bytes gives the other bits of
+  those bytes arbitrary determinate values (`fillIndet`; *Bit-fields*,
+  *Model choice (indeterminate neighbours)*). After a `goto` past the
+  declaration of `struct S s;`, a store to `s.a` makes `s.b` in the same
+  byte determinate, so branching on `s.b` is defined, more defined than
+  C. Per-bit determinacy in `Mem` would make it undefined.
+* Bit-field accesses are value-level about indeterminacy, where the byte
+  model would keep more. A read of a partly initialised field is wholly
+  indeterminate (`bfVal` gives `undef`, not a `mixed` value): copying a
+  full-width `unsigned a:32` whose low byte alone was written through a
+  character pointer (`unsigned copy = s.a;`) leaves every byte of `copy`
+  indeterminate, where a copy of an ordinary `unsigned` keeps the
+  initialised byte. And copying a `mixed` value into a field
+  (`Red.bfAssignIndet`, `Step.initBFIndet`) stores arbitrary bits, even
+  those whose source bytes are known (`u` with only its low byte 42,
+  assigned to `unsigned a:8`, may store any byte). C17 makes both values
+  wholly indeterminate, so neither is undefined where C is not. The
+  per-bit determinacy above would give both precisely.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -3286,8 +4795,9 @@ divergence, and contracts and observable I/O.
 `VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external
-and builtin, and after a comma that follows them, on integers and on
-pointers, while the left operand's own reads still conflict.
+and builtin, after a comma that follows them, and after the sequenced
+operators that precede a call (`PlugRet`), on integers and on pointers,
+while the left operand's own reads still conflict.
 `VerifiedCC/C/SemTestsR3.lean`
 covers the third review (*PR 10 review 3, C semantics*): the
 environment's state across calls, placements in the target's address
@@ -3328,6 +4838,17 @@ checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsAsm.lean` covers inline assembly (*Inline
+assembly*): the operands' order and their conflicts, what a block
+receives (register and memory operands, a block without operands), its
+precondition, the stores of its register outputs, output values that
+are not of their types, labels, memory permissions with and without
+`"memory"` (callbacks included), input and output, its operations and
+silent steps, the events recorded for a pending call, its contract, and
+undefined behaviour at its start and after its end;
+`SemTestsAsmFrontend.lean` checks the AST the frontend gives a block:
+register and memory operands, read-write outputs, clobbers, basic and
+implicitly volatile blocks, `asm goto` refused and file-scope `asm`.
 `VerifiedCC/C/SemTestsStrings.lean` covers string literals (*String
 literals*; *The strings slice* in `docs/design/MUTATIONS.md`): the
 frontend's literals (narrow, wide, `u8`, concatenated, one object per
@@ -3354,3 +4875,17 @@ the arguments a host can supply, the sharing of their objects, and the
 refused forms of `main`; `SemTestsMainArgvFrontend.lean` checks the
 forms of `main` the frontend gives and that it appends `return 0;` to a
 `main` with parameters.
+
+`VerifiedCC/C/SemTestsSmallGaps.lean` covers the small constructs
+(*Small constructs*; *Small constructs, C semantics* in
+`docs/design/MUTATIONS.md`): enumerated types across units, identity
+casts, the 128-bit integer types' floating conversions, `nullptr_t`
+loads (by the bytes' value), conversions, stores, initialisations and
+comparisons, GNU `i += p` (out of bounds too), `#pragma`,
+a declaration reached again, the order of range designators' stores and
+returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
+checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
+(`link_enum_by_constants`) the link check on enumerated types.
+`VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
+types' floating conversions at the boundaries of their ranges, in a
+compound assignment, and at the frontend.

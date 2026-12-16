@@ -619,6 +619,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
       | mk hr hb' hw' =>
         cases hr with
         | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+    | assignNullptr _ ht => cases ht
 
 /-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
 
@@ -701,6 +702,8 @@ theorem init_string_too_long_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 def vcTy : QualType := .mk (.int .char) { volatile := true } none
 
@@ -720,6 +723,8 @@ theorem init_string_volatile_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 /-! ### A string member of a structure -/
 
@@ -779,6 +784,8 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
 
 /-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
 (composite 0 of `LV`): the string step of `s` is volatile (`volStep`), so

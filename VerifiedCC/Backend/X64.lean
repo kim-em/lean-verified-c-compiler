@@ -4,13 +4,16 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Select
+import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Emit
 
 /-!
 # The x86-64 back end
 
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`). Selection, the
-milestone-3 allocator (`spillAll`) and emission, as a `Backend`.
+register allocator (`Regalloc.unit`, which renames the virtual registers
+by a colouring of their interference), the milestone-3 assignment of
+every register to a stack slot (`spillAll`) and emission, as a `Backend`.
 
 Owner: lane E.
 -/
@@ -23,6 +26,6 @@ def x64 : Backend where
   Mach := X64.Mx.Unit
   Obj := X64.Obj
   select := X64.select
-  emit := fun o m => X64.emit o m X64.spillAll
+  emit := fun o m => X64.emit o (X64.Regalloc.unit m) X64.spillAll
 
 end VerifiedCC.Backend

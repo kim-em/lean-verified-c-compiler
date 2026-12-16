@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
@@ -746,5 +747,53 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
     (funcsFlt_of hq)
 
 end assemble
+
+/-! ### The allocated unit
+
+Register allocation (`Regalloc.unit`) renames registers only: the
+symbols an instruction or terminator names, the unit's references and
+its globals are the original's, so `NamesOk'` and `unitChecks` carry
+over (`namesOk'_unit`, `Alloc.unitChecks_unit`). -/
+
+theorem addrSyms_rename (σ : Mx.VReg → Mx.VReg) (a : Mx.Addr) : addrSyms (a.rename σ) = addrSyms a := by
+  obtain ⟨b, _, _⟩ := a
+  cases b <;> rfl
+
+theorem opndSyms_rename (σ : Mx.VReg → Mx.VReg) (x : Mx.Opnd) : opndSyms (x.rename σ) = opndSyms x := by
+  cases x <;> simp only [Mx.Opnd.rename, opndSyms, addrSyms_rename]
+
+theorem instrSyms_rename (σ : Mx.VReg → Mx.VReg) (i : Mx.Instr) : instrSyms (i.rename σ) = instrSyms i := by
+  cases i <;> simp only [Mx.Instr.rename, instrSyms, opndSyms_rename, addrSyms_rename]
+
+theorem termSyms_rename (σ : Mx.VReg → Mx.VReg) (t : Mx.Term) : termSyms (t.rename σ) = termSyms t := by
+  cases t <;> simp only [Mx.Term.rename, termSyms, opndSyms_rename]
+
+theorem unitRefs_unit (o : Opts) (m : Mx.Unit) : unitRefs o (Regalloc.unit m) = unitRefs o m := by
+  simp [unitRefs, List.map_map, Function.comp_def]
+
+/-- **`NamesOk'` of the allocated unit.** -/
+theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (Regalloc.unit m) where
+  tag := h.tag
+  plain := by rw [unitRefs_unit]; exact h.plain
+  distinct := by simpa [List.map_map, Function.comp_def] using h.distinct
+  align := h.align
+  refs := by
+    intro f hf lb hlb
+    simp only [Alloc.unit_funcs, List.mem_map] at hf
+    obtain ⟨f, hf, rfl⟩ := hf
+    rw [Regalloc.func_eq] at hlb
+    simp only [Mx.Func.rename, List.mem_map] at hlb
+    obtain ⟨lb, hlb, rfl⟩ := hlb
+    rw [unitRefs_unit]
+    refine ⟨fun i hi g hg => ?_, fun g hg => ?_⟩
+    · simp only [Mx.Block.rename, List.mem_map] at hi
+      obtain ⟨i, hi, rfl⟩ := hi
+      rw [instrSyms_rename] at hg
+      exact (h.refs f hf lb hlb).1 i hi g hg
+    · simp only [Mx.Block.rename] at hg
+      rw [termSyms_rename] at hg
+      exact (h.refs f hf lb hlb).2 g hg
+  dataRefs := h.dataRefs
+  dataNames := h.dataNames
 
 end VerifiedCC.Proof.Emit

@@ -876,3 +876,45 @@ theorem compound_bswap_return_restricted :
 (C17 6.8.6.4p1 makes it a constraint violation, but the judgement does not
 ask it), so the slice is what refuses it. -/
 #guard (Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
+
+/-! ### The small constructs the semantics has rules for (PR #176)
+
+Each form the semantics leaves stuck or undefined where C or GCC defines
+it (docs/C-SEMANTICS.md, *Small constructs*) is refused here, so no
+program the intake accepts reaches it. -/
+
+/-- The rejection identifiers of `check` for a GNU permissive
+elaboration (`-fpermissive`, which accepts `i += p`), or `none`. -/
+private def idsPerm? (src : String) : Option (List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { permissive := true } sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- An enumerated parameter: of a definition, and of a declaration a call uses
+-- (`Step.callUB` has no binding for it).
+#guard onlyType "enum e { A }; int f(enum e x) { return 0; }"
+#guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
+-- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
+-- pass), and with it refused, for a narrowing `int` and for a function pointer.
+#guard ids? "long f(int *p) { long i = 0; i += p; return i; }" == none
+#guard ((idsPerm? "long f(int *p) { long i = 0; i += p; return i; }").map (·.contains "slice.expr")) == some true
+#guard ((idsPerm? "int f(int *p) { int i = 0; i += p; return i; }").map (·.contains "slice.expr")) == some true
+#guard ((idsPerm? "void g(void); long f(void) { long i = 0; i += g; return i; }").map
+  (·.contains "slice.expr")) == some true
+-- C23 `nullptr_t`: an object, a volatile one, and a volatile array
+-- zero-initialised.
+#guard ((ids23? "void f(void) { typeof(nullptr) x = nullptr; (void)x; }").map (·.contains "slice.type")) == some true
+#guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
+  (·.contains "slice.type")) == some true
+#guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map
+  (·.contains "slice.type")) == some true
+-- The floating-environment pragmas in a function body (`Step.pragmaS` has
+-- no step for them).
+#guard ids? "int f(void) {\n#pragma STDC FENV_ACCESS ON\n  return 0; }" == some ["slice.pragma"]
+#guard ids? "int f(void) {\n#pragma STDC\tFENV_ACCESS ON\n  return 0; }" == some ["slice.pragma"]
+#guard ids23? "int f(void) {\n#pragma STDC FENV_DEC_ROUND FE_DEC_UPWARD\n  return 0; }" == some ["slice.pragma"]
+-- `STDC FENV_ROUND` the frontend itself refuses (an error diagnostic), in
+-- both dialects, so it never reaches the slice check.
+#guard ids23? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+#guard ids? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none

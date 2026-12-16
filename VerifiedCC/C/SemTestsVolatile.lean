@@ -126,6 +126,7 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
   intro h
   cases h with
   | load hv => revert hv; decide
+  | loadNullptr hv => revert hv; decide
 
 /-- **Nor is a volatile store** (issue #79): no redex rule has a step for
 `v = 5` (`Red.assign` asks a non-volatile left operand), so it cannot
@@ -135,6 +136,7 @@ theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (
   intro h
   cases h with
   | assign hv => revert hv; decide
+  | assignNullptr hv => revert hv; decide
 
 /-! `int *volatile p = &x; *p`, with `x` private: block 0 is `p` (8
 bytes, revealed at 16), holding the pointer to block 1, `x` (revealed at
@@ -343,6 +345,7 @@ theorem vol_ptr_init_private (E : EnvSpec) (log : List Event) (a : Act) (k : Con
     cases h with
     | initV _ hv => cases hv
     | initVol _ _ hi hr hv => exact private_volAbi (private_reveal (private_initialise memP_private hi) hr) hv
+    | initNullptr ht => cases ht
     | call _ hc =>
       generalize hs : State.stmt Stmt.null k a [] m' = s at hc
       cases hc <;> simp at hs
@@ -717,6 +720,7 @@ theorem vol_init_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   intro h
   cases h with
   | initV _ hv => cases hv
+  | initNullptr ht => cases ht
   | call _ hc =>
     generalize hs : State.stmt Stmt.null k a [] m' = s at hc
     cases hc <;> simp at hs
@@ -730,7 +734,7 @@ theorem vol_zero_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arrTy [.zero #[.element 1]] k) a [] (mem 8 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m') :=
   ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl)⟩
+    (.known rfl rfl rfl) (fun h => by cases h)⟩
 
 /-- **Nor is it silent** (`Step.initZero` asks a type with no volatile
 part, `Step.initZeroSplit` an array). -/
@@ -739,6 +743,10 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   intro h
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | i <;> simp at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | i
@@ -779,9 +787,9 @@ theorem vol_zero_all_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
       Step L E log (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁)
         (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m₂) :=
   ⟨_, _, .initZeroVol (i := 0) (base := 16) (off := 0) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl),
+      (.known rfl rfl rfl) (fun h => by cases h),
     .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl)⟩
+      (.known rfl rfl rfl) (fun h => by cases h)⟩
 
 /-- **And not `a[1]` first:** every step from the split steps takes the
 zero step of `a[0]` (C11 6.7.9p19: initialisation occurs in initialiser
@@ -791,6 +799,10 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     ∃ m', s = .stmt .null (.initRest 0 arrTy [z1] k) a [] m' := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z0, z1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | i <;> simp [z0, z1] at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | _ | i
@@ -836,6 +848,10 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
     s = .expr (.src one) (.init b 0 vintTy) (.initRest b arrTy [s1] k) a [] m := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, s1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -869,6 +885,10 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
   have h0 : volStep L.target (L.comps a.unit) arr3Ty s0 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -908,7 +928,7 @@ theorem vol_mixed_zero (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arr3Ty [z1, t2] k) a [] (mem 12 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arr3Ty [t2] k) a [] m') :=
   ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl)⟩
+    (.known rfl rfl rfl) (fun h => by cases h)⟩
 
 theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
     (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [z1, t2] k) a [] m) l s) :
@@ -916,6 +936,10 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
   have h1 : volStep L.target (L.comps a.unit) arr3Ty z1 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [z1] at hs
@@ -1005,7 +1029,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
   refine ⟨_, _, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl)
       (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by decide) ?al2) rfl rfl) .nil),
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl rfl,
-    .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h),
+    .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h) (fun _ h => by simp at h),
     .exprStep (noConflict_le1 _ (by decide)) .here
       (.unfold (n := .conv .lvalue readB false false) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) (.localVar rfl),

@@ -16,6 +16,7 @@ import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
+import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
@@ -227,6 +228,7 @@ import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -329,8 +331,14 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsAsm
+import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
+import VerifiedCC.C.SemTestsSmallGaps
+import VerifiedCC.C.SemTestsSmallGapsFrontend
+import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
@@ -340,3 +348,4 @@ import VerifiedCC.Proof.Alloc.Steps
 import VerifiedCC.Proof.Alloc.Back
 import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
+import VerifiedCC.Proof.Alloc.Keep

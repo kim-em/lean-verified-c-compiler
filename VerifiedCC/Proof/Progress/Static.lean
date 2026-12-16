@@ -269,7 +269,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
   | ty, _, _, .conv .nullToPointer e _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ptr_ty h₁.2)) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (ptr_ty h₁.2))) rfl
       (ge_expr hc e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | ty, _, _, .conv .pointerToPointer e _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -475,7 +475,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
   | ty, _, _, .conv .toBool e _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using slice_isScalar h₁.1.2)) rfl
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (slice_isScalar (T := L.target) h₁.1.2))) rfl
       (ge_expr hc e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | _, _, _, .conv .pointerToInt _ _ _, h, _, _ => by simp [Typed.node', Typed.intConv] at h
   | _, _, _, .conv .intToPointer _ _ _, h, _, _ => by simp [Typed.node', Typed.intConv] at h

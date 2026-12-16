@@ -26,9 +26,9 @@ C source and check this at the boundary:
   where they are `-1` and `4294967295` (`frontend_case_duplicate`);
 * a declaration without an initialiser is an `init` with no steps in
   the AST, and one with an initialiser an `init` with steps
-  (`frontend_uninit_decl_init`), which `Slice.initNames` and the jump
-  checks tell apart (docs/C-SEMANTICS.md, *Known imprecisions*, C17
-  6.8p3).
+  (`frontend_uninit_decl_init`), which `Slice.initNames`, the jump
+  checks and `Step.initIndet` tell apart (docs/C-SEMANTICS.md, *A
+  declaration reached again*, C17 6.8p3).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -130,11 +130,11 @@ def initSteps? : Stmt → Option Nat
 
 /-- The frontend emits an `init` with no steps at a declaration without
 an initialiser, `int x;`, and one with steps at one with, `int x = 1;`.
-The semantics leaves the object as it is at the first (`Step.initS`),
-where C17 6.7.9p10 makes it indeterminate; the intake refuses the jumps
-back that would reach it again with a value (`[slice.goto-back]`, which
-does not count an `init` with no steps as an initialisation,
-`Slice.initNames`). -/
+The semantics makes the object indeterminate at the first, or leaves it
+as it is, one of its indeterminate values (`Step.initIndet`,
+`Step.initS`; C17 6.8p3); the intake refuses the jumps back that would
+reach it again (`[slice.goto-back]`, which does not count an `init` with
+no steps as an initialisation, `Slice.initNames`). -/
 theorem frontend_uninit_decl_init : True := by
   run_tac do
     expectOk ((bodyOf "int f(void) { int x; return 0; }").map fun ss => ss.toList.map initSteps?) [some 0, none]

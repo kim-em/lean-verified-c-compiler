@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.Sem.Behaviour
 
@@ -61,6 +62,18 @@ inductive ExprCont where
   | init (b : BlockId) (off : Nat) (ty : QualType)
   /-- The controlling expression of `switch (e) body` (C11 6.8.4.2). -/
   | switchCond (body : Stmt)
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- Operand `i` of the `asm` statement `.asm info outs ins` (numbered
+  outputs, then inputs), whose evaluations so far are `res` (`none` for
+  those not evaluated yet, operand `i`'s included). Each operand is
+  evaluated whole, in an order the semantics chooses
+  (`Step.asmS`, `Step.asmNext`), without a sequence point between them:
+  their accesses must not conflict (`Step.asmConflictUB`). -/
+  | asmOp (info : AsmInfo) (outs ins : Array Ast.Expr) (res : List (Option RExpr)) (i : Nat)
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- An initialiser of the bit-field `bf` of the structure or union at
+  offset `off` of the automatic object `b` (C17 6.7.9p11, 6.8p3). -/
+  | initBF (b : BlockId) (off : Nat) (bf : BitFieldLayout) (fromFloat : Bool)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -224,17 +237,19 @@ def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont 
     | none => (k, .block xs :: fs)
 
 /-- The offset and type of the subobject at `path` of an object of type
-`ty`, with the unit's composite table `cs`: an element of a
-one-dimensional array (C11 6.2.5p20, 6.5.2.1p2: element `i` is `i`
-elements' size from the start), or a member of a structure or union, at
+`ty`, with the unit's composite table `cs`: an element of an array
+(C11 6.2.5p20, 6.5.2.1p2: element `i` is `i` elements' size from the
+start), itself an array for an array of arrays (6.5.2.1p3: the path
+`[i][j]` of `int a[2][3]` is the element `j` of the row `i`, `3 * i + j`
+elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
-is a bit-field write, outside the slice. -/
+is a bit-field write (`bfSubobject`, `Step.initStoreBF`). -/
 def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
       if i < n then
-        match elemSize T cs q.ty, subobject T cs q rest with
+        match objSize T cs q.ty, subobject T cs q rest with
         | some sz, some (o, t) => some (i * sz + o, t)
         | _, _ => none
       else none
@@ -247,6 +262,56 @@ def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectS
       else none
   | _, _ => none
 
+/-- The function `f` (of the activation) shall not return (C11 6.7.4p8):
+it is declared `_Noreturn`, with GCC's `noreturn` attribute or with C23's
+`[[noreturn]]` (`FunctionDecl.noreturn`, merged over its unit's
+declarations), or, with external linkage, so declared in another unit
+of the link (the same function, 6.2.2p2). -/
+def Linked.NoreturnFn (L : Linked) (f : FunctionDecl) : Prop :=
+  f.noreturn = true ∨ (f.linkage = .external ∧ ∃ d ∈ L.funDecls ⟨none, f.symbol⟩, d.2.noreturn = true)
+
+/-- The local `t` of the activation is a temporary of a GNU range
+designator (`isRangeTempVar`): the steps of an initialiser that name it
+are taken in list order (`Step.initStore`). -/
+def Act.rangeTemp (a : Act) (t : String) : Bool :=
+  match a.localVar t with
+  | some v => isRangeTempVar v
+  | none => false
+/-- The bit-field at the end of `path` in an object of type `ty`, as
+`subobject` finds subobjects (an element, a member, then a subobject of
+that), ending in a bit-field member: the offset of its structure or union
+in the object and its layout, for a non-volatile member of an integer type
+in a non-volatile object: none if the member, or any structure, union or
+array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
+*Bit-fields*; a volatile bit-field has no rule). -/
+def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
+  | .mk (.composite c) qc _, [.member c' i] =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some { bitField := some bf, type := .mk (.int _) q _, .. } => if q.volatile then none else some (0, bf)
+        | _ => none
+      else none
+  | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
+      if i < n ∧ qa.volatile = false then
+        match objSize T cs q.ty, bfSubobject T cs q rest with
+        | some sz, some (o, bf) => some (i * sz + o, bf)
+        | _, _ => none
+      else none
+  | .mk (.composite c) qc _, .member c' i :: rest =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some mb => if mb.bitField = none then
+            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
+        | none => none
+      else none
+  | _, _ => none
+
+/-- The storage unit of the bit-field `bf` of the structure or union at
+offset `off` of block `b` lies within a live object (the initialisation
+of an automatic object's bit-field, `Step.initBFV`). -/
+def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
+
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
@@ -257,6 +322,14 @@ inductive Frame where
   suspended caller. -/
   | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : QualType)
       (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- An `asm` block of the units in progress (`Step.asmEnter`): the
+  block, what it received (`Event.asm`), what has happened during it so
+  far (for its contract), the objects of its memory operands, which it
+  may access (`Mem.AsmOps`), the destinations of its register outputs,
+  and the statement continuation of the `asm` statement. -/
+  | asm (info : AsmInfo) (ins : List (Option AbiVal)) (hist : List Event) (regions : List AsmRegion)
+      (dests : List (Ptr × QualType)) (k : Cont) (a : Act)
 
 inductive State where
   /-- Executing statement `s`. -/
@@ -284,19 +357,22 @@ inductive State where
   | emit (evs : List Event) (s : State)
 
 /-- Record an event in the history of the innermost pending external
-call, if any (for its contract), past the frames of internal calls above
-it: a volatile access in a helper that a callback calls happens during
-the external call. -/
+call or `asm` block, if any (for its contract), past the frames of
+internal calls above it: a volatile access in a helper that a callback
+calls happens during the external call. -/
 def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt e c k a :: stk, ev => .pending f args (hist ++ [ev]) rt e c k a :: stk
   | .internal e c k a :: stk, ev => .internal e c k a :: recordEv stk ev
+  | .asm info ins hist rs ds k a :: stk, ev => .asm info ins (hist ++ [ev]) rs ds k a :: stk
   | [], _ => []
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
-of the innermost pending external call, or, when nothing is pending, by
-the top-level caller's contract (`EnvSpec.topLevel`). -/
+of the innermost pending external call or `asm` block (`EnvSpec.asm`;
+for a block, also by its permissions, `asmRespOK`), or, when nothing is
+pending, by the top-level caller's contract (`EnvSpec.topLevel`). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
+  | .asm info ins hist _ _ _ _ :: _, ev => (E.asm info).allowed log ins hist ev ∧ asmRespOK (asmMemory info) ev
   | [], ev => E.topLevel log ev
   | _, _ => True
 
@@ -400,10 +476,11 @@ def localAlign (T : Target) (cs : Array Composite) (lv : LocalVar) : Nat :=
   | .array _ _, some n => if 16 ≤ n then max lv.align 16 else lv.align
   | _, _ => lv.align
 
-/-- A structure or union, or an array of them (`Step.initAgg`). -/
+/-- A structure or union, or an array of them, or of arrays of them, to
+any depth (`Step.initAgg`). -/
 def holdsComp : CType → Bool
   | .composite _ => true
-  | .array (.mk (.composite _) _ _) _ => true
+  | .array (.mk t _ _) _ => holdsComp t
   | _ => false
 
 /-- The initialisation steps of an object of type `ty`, as the lowering
@@ -717,6 +794,35 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
+/-- The environment broke the contract of the innermost pending `asm`
+block with `ev` (docs/C-SEMANTICS.md, *Inline assembly*): an `asmRet` or
+`asmStep` when no block is pending; operations outside the block's
+memory permissions (`Mem.AsmBadOps`); or permitted operations
+(`Mem.AsmOps`) in a response its contract forbids, or an end that
+continues at a label (no block has labels: `asm goto` is rejected by the
+frontend), or whose output values are not values of the outputs' types
+(`OfAbiList`: the wrong number or width, a `_Bool` other than 0 or 1).
+A callback, `exit` or `abort` during a block is checked as an
+environment response (`EnvViolation`), with the block's contract and
+permissions (`ContractOK`, `asmRespOK`).
+As for `EnvViolation`, a response whose operations are neither
+permitted nor a violation (a read that disagrees with memory) is
+impossible; with no block pending, the operations are checked as the
+environment's (`Mem.EnvOps`, `Mem.EnvBadOps`) before the response is
+blamed on the missing block. -/
+def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
+  | .asmRet outs ops l => match stk with
+    | .asm info ins hist rs ds _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
+          (¬ (E.asm info).allowed log ins hist (.asmRet outs ops l) ∨ l ≠ none ∨
+            ¬ ∃ m₂ vs, OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs)
+    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
+  | .asmStep ops => match stk with
+    | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed log ins hist (.asmStep ops)
+    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
+  | _ => False
+
 /-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is
 observable; 6.7.3p7: what constitutes one is implementation-defined,
 docs/PROFILE.md, *Volatile*): one access of the object's full width per
@@ -760,6 +866,14 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
 
 variable (log : List Event)
 
+/-- Accesses `fp` conflict with those of an operand of an `asm`
+statement evaluated before (C11 6.5p2, as `Step.asmConflictUB` applies
+it), when the expression is one of its operands (docs/C-SEMANTICS.md,
+*Inline assembly*). -/
+def ExprCont.asmConflict : ExprCont → Footprint → Prop
+  | .asmOp _ _ _ res _, fp => ∃ (j : Nat) (r' : RExpr), res[j]? = some (some r') ∧ Conflict fp r'.touched
+  | _, _ => False
+
 /-- The step relation, after the trace `log` of the execution so far
 (which the contracts see, `Contract.allowed`; `openLTS` keeps it). -/
 inductive Step : State → Option Event → State → Prop
@@ -798,10 +912,12 @@ inductive Step : State → Option Event → State → Prop
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
-  indeterminate each time it is reached. This rule leaves the object as it
-  is: within the slice it is already indeterminate whenever the
-  declaration is reached, since entering its block allocates it so
-  (`AllocLocals`), no statement before the declaration names it (its
+  indeterminate each time it is reached: `initIndet` resets its bytes.
+  This rule may also leave the object as it is, which is one of the
+  values an indeterminate object may hold (`initIndet`). Within the
+  compiler's slice the two agree: the object is already indeterminate
+  whenever the declaration is reached, since entering its block allocates
+  it so (`AllocLocals`), no statement before the declaration names it (its
   scope begins there), and the intake refuses a jump back to before such
   a declaration in its block (`Slice.gotoProblems`, `[slice.goto-back]`)
   and a structure or union without an initialiser (`Slice.checkCompInit`;
@@ -832,10 +948,16 @@ inductive Step : State → Option Event → State → Prop
   that order. Each initialiser is evaluated just before its store, so
   this also orders the evaluations of those initialisers (a refinement
   of 6.7.9p23: their evaluation in list order is one of the orders it
-  allows); the others remain in any order. -/
+  allows); the others remain in any order. The steps that name one
+  temporary of a GNU range designator (`Act.rangeTemp`) are taken in
+  list order too: the first assigns the temporary and the later ones read
+  it (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it
+  before it is set (GCC evaluates the range's value once, before any of
+  its stores; docs/C-SEMANTICS.md, *Small constructs*). -/
   | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
       (hasVolatile sty = true → ∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
+      (∀ st ∈ steps.take i, stepsShareTemp a.rangeTemp (.store path e) st = false) →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
@@ -851,13 +973,14 @@ inductive Step : State → Option Event → State → Prop
   volatile array with fewer initialisers): a volatile write of zero, with
   its event, at the subobject's address (revealed). Like `initStore` of a
   volatile subobject, only once the steps before it in the list write
-  nothing volatile. -/
+  nothing volatile. A volatile `nullptr_t` subobject has no rule, as its
+  explicit initialisation has none (`initNullptr`; *Small constructs*). -/
   | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
-      (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base →
+      (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
   /-- Zero initialisation of an array with volatile parts (`volatile int
@@ -900,6 +1023,43 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
           (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- The store step of a bit-field member (`bfSubobject`): evaluate its
+  initialiser, then write it to the field (`initBFV`). The object may be
+  `const`: initialisation is no modification (6.7.3p6). -/
+  | initStoreBF {b ty steps i path e k a stk m off bf} : steps[i]? = some (.store path e) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+  /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
+  not explicitly initialised): the field becomes zero. -/
+  | initZeroBF {b ty steps i path k a stk m off bf m'} : steps[i]? = some (.zero path) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      m.BFWrite bf b off 0 m' →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk m')
+  /-- A bit-field's initialiser, already converted to the field's declared
+  type, is written in the field's width (`Mem.BFWrite`, as by
+  assignment, `Red.bfAssign`); a floating initialiser (`fl`,
+  `bfFromFloat`) must fit the field's width (6.3.1.4p1). -/
+  | initBFV {x fp b off bf fl k a stk m m'} : BFInit m b off bf → (fl = true → bfWrap bf x = x) →
+      m.BFWrite bf b off x m' →
+      Step (.expr (.val (.int x) fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- An indeterminate initialiser of a bit-field (`bfIndetVal`), which
+  the frontend gives without a conversion when it has the field's
+  declared type: copied, as `Red.bfAssignIndet` does, the field's bits
+  taking an arbitrary value of its width (a model choice, more defined
+  than C). -/
+  | initBFIndet {v fp b off bf fl k a stk m x m'} : bfIndetVal v = true → BFInit m b off bf →
+      bfWrap bf x = x → m.BFWrite bf b off x m' →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- A bit-field initialiser that cannot be written is undefined: the
+  missing value of a call (6.9.1p12), a floating value that does not fit
+  the field's width (6.3.1.4p1), or a value with no store (`BFInit`). -/
+  | initBFUB {v fp b off bf fl k a stk m} :
+      (¬ ∃ x m', v = .int x ∧ BFInit m b off bf ∧ (fl = true → bfWrap bf x = x) ∧ m.BFWrite bf b off x m') →
+      (bfIndetVal v = true → ¬ ∃ x m', BFInit m b off bf ∧ bfWrap bf x = x ∧ m.BFWrite bf b off x m') →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none .wrong
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
@@ -1089,8 +1249,10 @@ inductive Step : State → Option Event → State → Prop
   fills the caller's hole. The call's operands were evaluated before the
   sequence point before the call (6.5.2.2p10), so their accesses are
   settled, by the call (`Footprint.settleCall`: a compound assignment
-  using the value comes after the call, `CompoundNoConflict`). -/
-  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e' →
+  using the value comes after the call, `CompoundNoConflict`), and so are
+  the first operands of the sequenced operators the call is evaluated
+  after (`PlugRet`: `x += (x = 3, f())` is defined). -/
+  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
   /-- Returning an indeterminate value, or a pointer to an object whose
   lifetime had already ended, into the units is undefined (explicit
@@ -1113,10 +1275,11 @@ inductive Step : State → Option Event → State → Prop
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
-  by the call, as for `retInternal`. -/
+  by the call, with the first operands of the sequenced operators it is
+  evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
-      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →
+      OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
@@ -1175,6 +1338,139 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- An `asm` statement with operands starts by evaluating one of them,
+  any one (the operands are unsequenced with respect to each other,
+  lean-c-frontend `docs/AST.md`, *Sequencing*): an output's lvalue, an
+  input's lvalue (a memory operand) or rvalue. -/
+  | asmS {info outs ins k a stk m j e} : (outs.toList ++ ins.toList)[j]? = some e →
+      Step (.stmt (.asm info outs ins) k a stk m) none
+        (.expr (.src e) (.asmOp info outs ins (List.replicate (outs.size + ins.size) none) j) k a stk m)
+  /-- An operand is evaluated; another one, any of those left, is next. No
+  sequence point separates them: the footprints are kept, and an operand
+  whose accesses conflict with an earlier one's goes no further
+  (`Step.asmConflictUB`). -/
+  | asmNext {r fp info outs ins res i k a stk m j e} : r.done = some fp →
+      (∀ (j' : Nat) (r' : RExpr), res[j']? = some (some r') → ¬ Conflict r.touched r'.touched) →
+      (res.set i (some r))[j]? = some none → (outs.toList ++ ins.toList)[j]? = some e →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none
+        (.expr (.src e) (.asmOp info outs ins (res.set i (some r)) j) k a stk m)
+  /-- Every operand evaluated, the block starts (GCC manual, *Extended
+  Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
+  sequenced after the operands' evaluation): what it receives is
+  `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`; a block whose
+  operands have none is outside the semantics, a refusal), their accesses
+  (and the read of a read-write register output) do not conflict (C11
+  6.5p2), the register outputs designate objects with no byte in common
+  (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
+  (`AsmShare`), and the contract's precondition holds. The bytes of its
+  write-only memory outputs that no other memory operand covers become
+  indeterminate first (`asmKill`), so their dead values reach nothing.
+  As for the undefined cases, the addresses of the live blocks are fixed
+  first (`Mem.RevealMore`, `Mem.AllPlaced`), so the precondition holds in
+  the execution's placement, which no later reveal changes. The event is
+  recorded for a pending external call (the block runs during it, in a
+  callback), and the environment has control. -/
+  | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
+      res.set i (some r) = rs.map some →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
+      NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
+      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
+        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)
+  /-- An `asm` statement without operands (a basic `asm`, or an extended
+  one with none) starts at once, in a complete placement, as
+  `asmEnter`. -/
+  | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
+      m₀.AllPlaced → AsmShare (asmMemory info) [] m₀ m₂ →
+      (E.asm info).pre log [] m₂.envView →
+      Step (.stmt (.asm info outs ins) k a stk m) (some (.asm info []))
+        (.wait (.asm info [] [] [] [] k a :: recordEv stk (.asm info [])) m₂)
+  /-- Two operands have made conflicting accesses (C11 6.5p2): the one
+  being evaluated and one evaluated before. -/
+  | asmConflictUB {e info outs ins res i k a stk m} {j : Nat} {r' : RExpr} : res[j]? = some (some r') →
+      Conflict e.touched r'.touched → Step (.expr e (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- A volatile read-modify-write in an operand whose read conflicts
+  with the accesses of an operand evaluated before (C11 6.5p2, applied to
+  the operands as by `asmConflictUB`: `asm ("" :: "r"(v = 4), "r"(v++))`
+  once the assignment is made) is undefined once the read is made, after
+  the read's event and without the write (`ExprCont.asmConflict`; and
+  `volRMW` does not make it), as `volRMWReadConflictUB` is within one
+  expression. -/
+  | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} :
+      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' →
+      (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
+      Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
+  /-- Every operand evaluated, and the block cannot start: an operand's
+  lvalue designates no object of its type, or a memory output's a
+  read-only one (C11 6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6; a register
+  output's is checked by its store, `asmStoreUB`), an input has no ABI value
+  (restriction 2), the operands' accesses conflict (6.5p2), or the
+  contract's precondition fails. Only for operands with a meaning
+  (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
+  the items alone: overlapping ones are a refusal, whatever the
+  precondition and whether or not the other operands can be prepared). As for `volUB`, the addresses of more blocks may be
+  fixed first (`Mem.RevealMore`), so that a precondition on a memory
+  operand's address that one placement meets and another does not is
+  undefined in the executions with the other. The placement is then
+  complete (`Mem.AllPlaced`): a precondition is undefined only where it
+  fails in an execution's placement, not because an address is not fixed
+  yet. -/
+  | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
+      (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
+        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
+        NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ ∧
+        (E.asm info).pre log vals m₂.envView) →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- A block without operands whose precondition fails, after the
+  addresses of every live block are fixed (`Mem.RevealMore`,
+  `Mem.AllPlaced`, as for `asmUB`). -/
+  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
+      m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+      Step (.stmt (.asm info outs ins) k a stk m) none .wrong
+  /-- The block ends, after its operations, within its memory
+  permissions (`Mem.AsmOps`), as its contract allows, falling through:
+  its register outputs' values are read with their types (`OfAbiList`)
+  and stored (`AsmStores`, sequenced after the block), and the statement
+  after the `asm` runs. The event is recorded for a pending external
+  call below. -/
+  | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
+        (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃)
+  /-- A register output cannot be stored after the block (its object
+  died during it: a `"memory"` block freed it, C11 6.2.4p2; or it may not
+  be modified: a `const` object, 6.7.3p6): undefined, after the block's
+  end. -/
+  | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
+  /-- During the block, the environment makes operations within the
+  block's permissions and keeps control, as the contract allows. -/
+  | asmStep {info ins hist rs ds k a stk m ops m₁} : (E.asm info).allowed log ins hist (.asmStep ops) →
+      m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep ops))
+        (.wait (.asm info ins (hist ++ [.asmStep ops]) rs ds k a :: stk) m₁)
+  /-- The block computes without interacting, for a while or for ever,
+  as `envIdle` (`AsmContract.diverge` is not checked). -/
+  | asmIdle {info ins hist rs ds k a stk m} :
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) none (.wait (.asm info ins hist rs ds k a :: stk) m)
+  /-- The block traps (`ud2`): the process ends abnormally, as at
+  `__builtin_trap()` (`Step.trap`), which `Beh.trap` observes, as the
+  contract allows (`AsmContract.trap`). A trap it rules out is no
+  behaviour of the source: the assembled block behaving as its contract
+  says is a premise of correctness, as for every response (a silent
+  violation would excuse the rest of an execution in which the block did
+  not trap). -/
+  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap log ins hist →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) none .trapped
+  /-- The environment broke the contract or the permissions of a block. -/
+  | asmBad {stk m ev} : AsmViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   -- Multi-event steps (docs/C-SEMANTICS.md, *Multi-event steps*).
   /-- The next of the pending events of a step (`State.emit`). -/
   | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)
@@ -1186,9 +1482,10 @@ inductive Step : State → Option Event → State → Prop
   (`State.emit`), recorded in that order for the contract of a pending
   external call (`recordEv`, as `Step.vol`). Its read conflicts with no
   unsequenced access (`rmwAfterRead`: the expression after the read
-  alone, at the same position, `Plug2`, has no conflict). -/
+  alone, at the same position, `Plug2`, has no conflict, nor with an
+  `asm` operand evaluated before, `ExprCont.asmConflict`). -/
   | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
-      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR →
+      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
       Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
   /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
   `(v = 4) + v++`, once the assignment is made) is undefined once the
@@ -1205,6 +1502,74 @@ inductive Step : State → Option Event → State → Prop
   | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
       VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
       Step (.expr e c k a stk m) none (.emit evs .wrong)
+  -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*).
+  /-- A declaration without an initialiser (`init x #[]`, lean-c-frontend
+  `docs/AST.md`, `Stmt.init`) makes its object's value indeterminate each
+  time it is reached (C17 6.8p3, 6.7.9p10), also when a backward `goto`
+  reaches it again without leaving the object's block (6.2.4p6: the object
+  keeps its storage and lifetime): every byte becomes indeterminate. The
+  alternative `initS` leaves the bytes as they are, which is one of the
+  values an indeterminate object may have (3.19.2, an unspecified value),
+  and for a structure or union `initAgg` zeroes them, another.
+  Both alternatives are executions of the program: where reading the
+  reset bytes is undefined, the execution through this rule is; where it
+  is not, the two may differ, e.g. the environment reading a byte of a
+  shared object may see any byte after the reset (`Mem.ReadOK`) and only
+  the old one without it. A
+  declaration of a scalar with an initialiser never resets its object
+  (6.8p3: only the initialiser is evaluated and stored; `int x = again ?
+  x + 1 : 10;` reads `x`'s current value). One of a structure or union is
+  zeroed before its stores (`initAgg`), so `struct S s = { again ? s.n +
+  1 : 10 };` reached again reads 0 (docs/C-SEMANTICS.md, *Known
+  imprecisions*). -/
+  | initIndet {x k a stk m b lv n blk} : a.locals x = some b → a.localVar x = some lv →
+      objSize L.target (L.comps a.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive → n ≤ blk.size →
+      Step (.stmt (.init x #[]) k a stk m) none
+        (.stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate n .undef))))
+  /-- The initialisation of a non-volatile `nullptr_t` (subobject of an)
+  automatic object with `nullptr` (C23 6.7.10): it holds the
+  representation of a null pointer (C23 7.21.2), stored as `initV` stores
+  a pointer. (A `nullptr_t` object has no access chunk, so `initV` does
+  not apply; the subobject of an automatic object is always in bounds and
+  aligned, so this has a step.) -/
+  | initNullptr {v fp b off ty k a stk m m'} : ty.ty = .nullptr → ty.quals.volatile = false → NullVal v →
+      m.Initialise .ptr L.target.pointer.align (.blk b off) (.ptr (.addr 0)) b off m' →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
+  /-- An initialiser of a `nullptr_t` (subobject of an) automatic object
+  whose value is not `nullptr`: the missing value of a call that reached
+  the `}` of a function returning `nullptr_t` (6.9.1p12), undefined. -/
+  | initNullptrUB {v fp b off ty k a stk m} : ty.ty = .nullptr → ty.quals.volatile = false → ¬ NullVal v →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
+  /-- A `#pragma` (or `_Pragma`) among the statements does nothing when
+  reached (C11 6.10.6: a pragma's effect is implementation-defined; the
+  frontend gives each pragma it gives a meaning to its effect in the
+  program already, lean-c-frontend `docs/AST.md`, `Stmt.pragma`; GCC's
+  loop pragmas are optimisation hints). The standard pragmas of the
+  floating-point environment are not among them (`pragmaNoop`): a body
+  reaching one is stuck, outside the semantics' domain. (`FENV_ACCESS`
+  has lexical scope, C11 7.6.1p2: the operations in it, which the
+  frontend flags, are evaluated in the default environment however they
+  are reached; docs/C-SEMANTICS.md, *Known imprecisions*.) -/
+  | pragmaS {d k a stk m} : pragmaNoop d = true → Step (.stmt (.pragma d) k a stk m) none (.stmt .null k a stk m)
+  /-- A function declared `_Noreturn` (or with GCC's `noreturn` attribute,
+  or C23's `[[noreturn]]`; `Linked.NoreturnFn`, any declaration of it in
+  the link) shall not return to its caller (C11 6.7.4p8), so a
+  return from it is undefined (C11 4p2: a "shall" outside a constraint).
+  The return rules (`retInternal`, `retOut`) also apply; an undefined
+  execution among them makes the return undefined. -/
+  | retNoreturnUB {v k a stk m} : L.NoreturnFn a.fn → Step (.ret v k a stk m) none .wrong
+  /-- An external function declared `_Noreturn` in a unit of the link
+  (C11 6.7.4p8, as for `retNoreturnUB`; the declaration names the
+  function the environment defines, 6.2.2p2) shall not return either: a
+  return that `extRet` would take (its contract allows it, its
+  operations are valid on memory and its result is an ABI value of the
+  result type; `extRet` also applies) is undefined after its event. A
+  return that is none of these is the environment's violation
+  (`envBad`), not the program's undefined behaviour. -/
+  | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L m₁ rt.ty r m₂ v →
+      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
+      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
 
 end Semantics
 

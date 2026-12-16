@@ -340,7 +340,10 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case switchUB hv => exact absurd rfl (hv 2)
   case exprStep hp hr => cases plug_val hp; cases hr
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
-  case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with | placed _ hr _ => simp [RedInSlice] at hr
+  case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
+    | placed _ hr _ => simp [RedInSlice] at hr
+    | nullptrAccess h _ _ => exact h.elim
+    | bitField _ hr _ => cases hr
   case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id

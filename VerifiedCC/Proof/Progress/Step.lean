@@ -56,7 +56,8 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
         obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
-        obtain ⟨e', hpe⟩ := hpl (.val v fp.settleCall)
+        obtain ⟨e₀, hpe₀⟩ := hpl (.val v fp.settleCall)
+        obtain ⟨e', hpe⟩ := hpe₀.plugRet
         exact ⟨_, _, .retInternal hp hpe⟩
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
@@ -120,6 +121,8 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           · obtain ⟨m', hst⟩ := hst
             exact ⟨_, _, .initV hca hc.2 hst⟩
           · exact ⟨_, _, .initUB hca hst⟩
+        | asmOp => exact hc.elim
+        | initBF _ _ _ _ => exact hc.elim
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩
@@ -197,7 +200,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h)⟩
+              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h) (fun _ h => by simp at h)⟩
             · cases h₁
           | zero path =>
             simp only [Typed.initStep] at h₁

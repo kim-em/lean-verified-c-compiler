@@ -308,6 +308,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       rename_i i _ _
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
+  case asmEnter => simp_all [RExpr.done]
   all_goals rfl
 
 /-! ### Memories for the access tests -/
@@ -379,6 +380,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
     ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
   intro h
   cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
   | ptrToInt hdst _ hp hr =>
     cases hdst
     cases hp with
@@ -456,6 +458,7 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
       intObj r' m' := by
   intro h
   cases h with
+  | assignNullptr _ ht => cases ht
   | assign _ hacc _ hs hcl =>
     have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -508,8 +511,9 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
       s' = .envWrong := by
   intro h
   cases h with
-  | extRet hal => simp [retZeroSpec] at hal
+  | extRet hal | extRetNoreturnUB hal => simp [retZeroSpec] at hal
   | envBad => rfl
+  | asmBad h => simp [AsmViolation] at h
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=

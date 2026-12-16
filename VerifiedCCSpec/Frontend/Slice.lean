@@ -806,10 +806,10 @@ initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
 back (its label at or before it) while a block around both has an object
 declared without an initialiser, which C makes indeterminate again when
-the jump reaches its declaration again (6.8p3) but the semantics, which
-runs the frontend's `init` with no steps there as no store (`C.Step.initS`),
-would keep (`[slice.goto-back]`; docs/C-SEMANTICS.md, *A declaration
-reached again*; coarse: where the declaration is is not used); or it goes back over the
+the jump reaches its declaration again (6.8p3; the semantics does too,
+`C.Step.initIndet`, but the slice has not been checked against it, so it
+keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
+declaration reached again*; coarse: where the declaration is is not used); or it goes back over the
 initialisation of an aggregate `agg` (a structure, union or array) whose
 block stays (initialised before the `goto`, not before the label, and in
 scope at the label), which would run again on the same object
@@ -825,7 +825,7 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
         s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the slice") ++
     (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
       reject "slice.goto-back" loc
-        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again; the semantics does not), outside the slice"
+        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
      else ok) ++
     (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
       reject "slice.goto-reinit" loc
@@ -1007,10 +1007,11 @@ def isRangeTemp (v : LocalVar) : Bool :=
 def checkLocal (fn : String) (v : LocalVar) : Result :=
   let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
   -- The first store of the range assigns the temporary and the later ones
-  -- read it, but the semantics may perform an initialiser's stores in any
-  -- order (`Step.initStore`), so a read could come before the assignment
-  -- (Codex review of PR 15, round 1). A later slice can sequence the
-  -- assigning store first (docs/C-SEMANTICS.md, *Known imprecisions*).
+  -- read it; the semantics takes the stores that share a temporary in list
+  -- order (`Step.initStore`, `C.isRangeTempVar`, the same test as
+  -- `isRangeTemp`), but the lowering has not been checked against that
+  -- order, so the slice keeps them out (docs/C-SEMANTICS.md, *Small
+  -- constructs*).
   (if isRangeTemp v then
     reject "slice.range" v.loc
       s!"a GNU range designator whose value has side effects (held in '{v.name}' in '{fn}') is outside the slice"
@@ -1250,9 +1251,9 @@ def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
 
 /-- The alignment a member of type `t` needs: its element type's,
-through arrays of arrays at any depth (`C.objAlign` sees through one
-level, and has none for `int a[1][1]`, which would leave such a member's
-alignment unchecked). -/
+through arrays of arrays at any depth, of any length (`C.objAlign` sees
+through arrays of fixed length only, and has none for a flexible array
+member, which would leave its alignment unchecked). -/
 def memberAlign (cs : Array Composite) : CType → Option Nat
   | .array (.mk t _ _) _ => memberAlign cs t
   | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t
@@ -1263,9 +1264,9 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics compares enumerated
-types across units by table index, not by their definitions, so the
-slice keeps them out of structures and unions, as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics has no enumerated
+objects, docs/C-SEMANTICS.md, *Restrictions*, so the slice keeps them
+out of structures and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -1390,18 +1391,39 @@ def initFits (cs : Array Composite) (ty : QualType) (off : Nat) (sty : QualType)
   | some n, some N => decide (off + n ≤ N)
   | _, _ => false
 
+/-- The path `path` into an object of type `ty` meets an array of arrays
+(the object, or a subobject on the way or at its end): the semantics has
+them (`C.subobject`, `C.objSize` at any depth), the compiler does not
+yet, so the intake refuses every initialisation step that reaches one
+(a member `int m[2][3]` of a structure, say: docs/C-SEMANTICS.md, *Arrays
+of arrays*). -/
+def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
+  | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true
+  | _, [] => false
+  | .mk (.array q _) _ _, .element _ :: rest => rowsOnPath cs q rest
+  | .mk (.composite c) _ _, .member _ i :: rest => match VerifiedCC.C.memberOf cs c i with
+    | some mb => rowsOnPath cs mb.type rest
+    | none => false
+  | _, _ => false
+
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a zero
 initialisation's is an object of the slice. These are `Typed.initStep`'s
 facts of the subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. An object whose type is outside
+is refused here, never an internal error. Its path also meets no array
+of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
+over a member `int m[2][3]` would type and lower), but a restriction of
+the intake, which keeps the slice as it was before `C.subobject` had
+paths through arrays of arrays. An object whose type is outside
 the slice is refused for its type (`checkObjTy`), not for its
 initialisers. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → Result
   | .store path v =>
-    (match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    (if rowsOnPath cs ty path.toList then
+      reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
      | some (off, sty) =>
        if (QualType.slice? sty).isSome && initFits cs ty off sty ||
          (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
@@ -1409,6 +1431,8 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
     compExpr cs v
   | .zero path =>
+    if rowsOnPath cs ty path.toList then
+      reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
     | some (off, sty) => if initFits cs ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
@@ -1516,9 +1540,9 @@ member naming an enumerated type, or holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). The semantics compares enumerated types across units by
-their table indices (`C.tyCompatIn`), not by their definitions, so two
-units whose `struct inner` holds different enumerated types at one index
-would otherwise link (C17 6.2.7p1); and it has no complex or atomic
+their tags and constants (`C.tyCompatIn`, `C.enumMatch`, C17 6.2.7p1),
+but has no enumerated objects, so the slice keeps enumerated members out
+of the structures and unions it can link; and it has no complex or atomic
 types, which `memberOk` keeps out of the entries held by value but not
 of those reached through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the

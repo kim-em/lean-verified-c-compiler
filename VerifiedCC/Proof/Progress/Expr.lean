@@ -77,6 +77,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
+  | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr => exact .val
+  | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -117,6 +119,18 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
+  | intPtrAdd _ _ _ hl _ hc hs =>
+    exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
+  | loadNullptr _ _ hl => exact load_pres hl
+  | assignNullptr _ _ _ _ hs => exact store_pres hs
+  | bfLoad _ _ _ hr => exact (commit_pres _ _ _).trans (bfRead_pres hr)
+  | bfAssign _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw => exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans (bfWrite_pres hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -187,6 +201,32 @@ theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L 
     | seqd hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
       exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+
+/-- `plug_GR` for the value of a returning call (`PlugRet`). -/
+theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → GR L a e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hseq hkids htk =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn hseq (fun x hx => ?_) fun _ _ h => by simp [htk _ _ h]⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+
+theorem plugRet_notLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  cases h with
+  | here => exact hr he
+  | @kid n => cases n <;> simp_all [NotLv]
+  | seqd => trivial
 
 theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by

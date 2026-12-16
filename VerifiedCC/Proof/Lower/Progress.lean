@@ -112,7 +112,12 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
 stuck. -/
 theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
-    (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
+    SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
+      (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
+  -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
+  by_cases hnr : (srcL ps).NoreturnFn a.fn
+  · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
+  refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
     by_cases hv : v.Indet
@@ -140,6 +145,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, h₁', h₂'⟩
+        | retNoreturnUB h => exact hnr h
         | retOutUB _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
@@ -158,17 +164,19 @@ theorem ms_progress (hR : RetsOK ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
-    (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨ ∃ l t', Lc.Step us E log t l t' := by
+    SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
+      ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
   | stmt hA hX _ hs =>
     rcases hs.allOK (hA.slotsDecl hX) with h | h
-    · exact .inr (.inr (lc_stmt_step h.codeOK))
-    · exact .inr (.inr (h _ _ _ _ _ rfl rfl))
-  | expr hA hX _ hc => exact .inr (.inr (lc_stmt_step (hcode hA hX hc)))
-  | ret hA hk hrv hs hdc hm => exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)).imp_right .inr
-  | @wait _ _ _ stk' => exact .inr (.inr (wait_progress fun h => hf (by subst h; trivial)))
+    · exact .inr (.inr (.inr (lc_stmt_step h.codeOK)))
+    · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
+  | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
+  | ret hA hk hrv hs hdc hm =>
+    exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)).imp_right (Or.imp_right .inr)
+  | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
-  | trapped => exact .inr (.inl rfl)
+  | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
 theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
@@ -179,7 +187,9 @@ theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, -⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hst | rfl | ⟨l, t', ht⟩
+    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hb | hst | rfl | ⟨l, t', ht⟩
+    · obtain ⟨v, hv, hu⟩ := hb
+      exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)
     · exact .inr (.inr (.inl trivial))
     · exact .inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩))

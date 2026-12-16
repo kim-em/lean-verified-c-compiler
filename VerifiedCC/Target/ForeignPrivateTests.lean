@@ -142,6 +142,7 @@ theorem unlisted_not_envBad :
   refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
   cases h with
   | extRet => nofun
+  | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
   | envBad hv =>
     rcases hv with hb | ⟨m₁, hm, hv⟩
     · cases hb
@@ -150,5 +151,6 @@ theorem unlisted_not_envBad :
       · exact absurd rfl (hn _ _ _ _ _ _ _ _ _)
       · exact absurd trivial hn
       · cases hs; exact absurd ⟨_, _, hof⟩ hn
+  | asmBad hv => simp [AsmViolation] at hv
 
 end VerifiedCC.Target.ForeignPrivateTests
