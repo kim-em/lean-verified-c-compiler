@@ -78,7 +78,10 @@ floating `%`), `cmp` on pointers,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
 also with a floating computation type: *Floating compound assignment and
 `++`/`--`*), `member` (of an lvalue),
-and `call` (direct, through a function pointer, internal or external).
+and `call` (direct, through a function pointer, internal or external);
+also `compoundLit` and `stmtExpr`, with the refusals of *Compound
+literals and statement expressions* (the intake still rejects both
+nodes).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, and zero steps), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
@@ -1509,7 +1512,8 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
   taken as evaluated before when one of its bytes is no longer
   indeterminate (`AllocLocals` leaves every byte indeterminate).
-  *Known imprecision:* copying indeterminate bytes over the whole of an
+  *Known imprecision* (listed under *Known imprecisions*, which the queued
+  store-order pull request resolves): copying indeterminate bytes over the whole of an
   earlier instance (`__builtin_memcpy` from an uninitialised object)
   makes it look fresh, so a multi-step literal evaluated again after
   that starts, and its store order can be seen. Telling evaluations
@@ -1536,12 +1540,16 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   step over a scalar, or an array of them, zeroes its subobject
   (6.7.9p10, p21; `Red.litZero`, `lit_zero_step`). Its writes are
   recorded byte by byte (`byteWrites`), so that they meet an access to
-  any scalar they cover: `lit_zero_conflicts_alias` and
+  any scalar they cover. `lit_zero_conflicts_alias` and
   `lit_zero_array_alias` start from the footprint after a zero step and
   check that it conflicts with an unsequenced read of a covered member or
-  element. These are footprint tests. A source run reaching them would
-  need a pointer to an earlier instance of a multi-step literal, which is
-  refused (*Order*). A zero step over a subobject that holds a
+  element. The second is reachable: `(int[2]){}` is the single covering
+  zero step `.zero #[]`, which `oneStep` lets start again, so a backward
+  `goto` to `p = (int[2]){} + (p ? p[1] : 0)`, with `p` still pointing to
+  the first instance, starts and zeroes it with those writes
+  (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts.
+  `lit_zero_conflicts_alias`'s shape, a multi-step literal, is refused on
+  re-evaluation (*Order*). A zero step over a subobject that holds a
   structure or union first sets all its bytes to zero. Its padding is no
   scalar, so these writes are not in the footprint. The step is then
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
@@ -1644,9 +1652,13 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   read it. GCC reads the value inside, which this semantics does not
   model, so the result is stuck, not undefined
   (`stmt_expr_own_lvalue_stuck`).
-  The value of a statement expression whose last statement is not an
-  expression statement is `.void` (GCC: its type is `void`;
-  `Step.stmtExprVoid`). Only a discarding use accepts that value, like
+  The frontend gives a statement expression a value only when its last
+  statement is an expression statement. When there is none (the AST's
+  value is `none`), the semantics gives `.void` (`Step.stmtExprVoid`).
+  *Frontend limitation:* GCC also takes the value of a last expression
+  statement under a label (`({ goto L; L: 42; })` is 42). The pinned
+  frontend gives that statement expression no value and rejects a use of
+  it (`conv.incompatible`), so such programs never reach these rules. Only a discarding use accepts that value, like
   the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
   frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
   `stmt_expr_void_comma` runs that comma for any statements. The VLA

@@ -29,7 +29,8 @@ Compound literals:
   evaluated again in its object's lifetime with more than one step, or
   one step that does not cover it: outside the domain, as the order of
   the steps could be seen), `lit_reeval_one_store` (6.5.2.5p15's
-  `(struct s){ j++ }` evaluated again starts);
+  `(struct s){ j++ }` evaluated again starts), `lit_reeval_zero_runs`
+  (`(int[2]){}` evaluated again starts and zeroes, with its writes);
 * `lit_goto_same_object` (6.5.2.5p15: a backward `goto` keeps the
   object, which is initialised again), `lit_loop_new_object`
   (6.5.2.5p16: a loop body's literal ends with each iteration, and the
@@ -515,35 +516,61 @@ theorem lit_reeval_multi_stuck (a b : Ast.Expr) :
     · simp [oneStep] at hf
   | litStartAgg _ hl hc => rw [e] at hl; cases hl; cases hc
 
-/-- A structure literal evaluated again whose one store does not cover
-the object (`(struct pt){.y = 7}`: `c` and `x` are zero-initialised,
-bytes the start does not set) is stuck too. -/
+/-- `struct s { int i; }`, of C17 6.5.2.5p15 (EXAMPLE 8), and `union U {
+int i; long l; }` (8 bytes). -/
+def sComp : Composite :=
+  { tag := some "s", isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def ulComp : Composite :=
+  { tag := some "U", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "l", type := SemTestsStructs.longTy, offset := 0, align := 8 }],
+    size := 8, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
+def LSs : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[sComp, ulComp] }] }
+def sTy : QualType := .mk (.composite 0) {} none
+def ulTy : QualType := .mk (.composite 1) {} none
+def XS : Ctx := { L := LSs, act := actOf sTy }
+def XU : Ctx := { L := LSs, act := actOf ulTy }
+
+/-- A union literal evaluated again whose one store does not cover the
+object, `(union U){.i = 7}` (the frontend's one 4-byte store into an
+8-byte object, `frontend_lit_union_one_store`): the bytes of `l` beyond
+`i` are set by the start, so the order could be seen; stuck too. -/
 theorem lit_reeval_partial_stuck :
-    ¬ ∃ r' m', Red (XL ptTy) (litSrc ptTy #[.store #[.member 0 2] seven]) oldMem r' m' := by
+    ¬ ∃ r' m', Red XU (litSrc ulTy #[.store #[.member 1 0] seven]) oldMem r' m' := by
   rintro ⟨r', m', h⟩
-  have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
+  have e : XU.act.localVar litName = some (lvOf ulTy) := rfl
   cases h with
   | unfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
   | litStartAgg hb hl _ _ hn hblk _ _ hf =>
-    simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp only [XU, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
     rw [e] at hl; cases hl
-    have e' : objSize (XL ptTy).L.target ((XL ptTy).L.comps (XL ptTy).act.unit) (lvOf ptTy).type.ty = some 16 := rfl
+    have e' : objSize XU.L.target (XU.L.comps XU.act.unit) (lvOf ulTy).type.ty = some 8 := rfl
     rw [e'] at hn; cases hn
     simp only [oldMem, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
     rcases hf with hf | hf
     · cases hf 0 (by decide)
     · revert hf; decide
 
-/-- `struct s { int i; }`, of C17 6.5.2.5p15 (EXAMPLE 8). -/
-def sComp : Composite :=
-  { tag := some "s", isUnion := false,
-    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
-    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
-
-def LSs : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[sComp] }] }
-def sTy : QualType := .mk (.composite 0) {} none
-def XS : Ctx := { L := LSs, act := actOf sTy }
+/-- `(int[2]){}` is one zero step over the whole array (`.zero #[]`), so
+it starts again on a re-evaluation (`oneStep`), here over the earlier
+instance's bytes (`oldMem`), and the zero step writes all 8 bytes in the
+footprint, byte by byte: the footprint `lit_zero_array_alias` finds in
+conflict with an unsequenced read of `p[1]` through a pointer to that
+instance (`p = (int[2]){} + (p ? p[1] : 0)` reached again by a backward
+`goto`). -/
+theorem lit_reeval_zero_runs :
+    Red (XL int2Ty) (litSrc int2Ty #[.zero #[]]) oldMem (.op (litN #[.zero #[]]) int2Ty [.val .void []]) oldMem ∧
+      Red (XL int2Ty) (.op (litN #[.zero #[]]) int2Ty [.val .void []]) oldMem
+        (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)])
+        (oldMem.update 0 (Mem.setBytes (obj16 (fun _ => .int 1)) 0 (List.replicate 8 (.int 0)))) :=
+  ⟨.litStart (n := 8) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (noVol_int2 _) rfl rfl (.inr rfl),
+    .litZero (n := 8) (off := 0) (sty := int2Ty) (fp := []) (b := 0) (blk := obj16 (fun _ => .int 1))
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl⟩
 
 theorem noVol_s : ¬ VolPart (XS.L.comps XS.act.unit) sTy := by
   intro h
