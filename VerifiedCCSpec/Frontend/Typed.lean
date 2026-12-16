@@ -296,11 +296,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
   | .builtin b ⟨[]⟩ => (b == .unreachable || b == .trap) && isVoidTy ty
-  -- An overflow-checking addition or subtraction (`C.Red.overflow`; the
-  -- lowering has no multiplication yet): two integer operands and a
+  -- An overflow-checking addition, subtraction or multiplication
+  -- (`C.Red.overflow`): two integer operands and a
   -- pointer to an unqualified integer type of the slice (`ovfTargetOk`),
   -- of type `_Bool`.
-  | .builtin (.overflow o) ⟨[a, b, p]⟩ => o != .mul && expr X a && expr X b && expr X p && isIntTy a &&
+  | .builtin (.overflow _) ⟨[a, b, p]⟩ => expr X a && expr X b && expr X p && isIntTy a &&
       isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
   | _ => false
 

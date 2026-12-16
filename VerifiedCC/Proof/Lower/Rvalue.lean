@@ -244,7 +244,7 @@ theorem node_overflow (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y 
     (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin (.overflow o) ⟨[a, b, p]⟩) = true) :
     Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hno, ha, hb, hp, hia, hib, hpp, hok, hty⟩ := h
+  obtain ⟨ha, hb, hp, hia, hib, hpp, hok, hty⟩ := h
   unfold Typed.ovfTargetOk at hok
   split at hok
   case h_2 => cases hok
@@ -284,10 +284,7 @@ theorem node_overflow (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y 
   simp only [sty_intK]
   intro s hs
   have hes : ∃ es, Overflow.sets o ea eb (kbits k) (Target.x86_64_linux.isSigned k) s.next = some es := by
-    cases o
-    · exact ⟨_, rfl⟩
-    · exact ⟨_, rfl⟩
-    · exact absurd hno (by decide)
+    cases o <;> exact ⟨_, rfl⟩
   obtain ⟨es, hes⟩ := hes
   have hsucc := succ_emitList (ovfCode_stOk (n := s.next) (es := es) (wk := kbits k)
     (sk := Target.x86_64_linux.isSigned k) (rk := Overflow.rkOff o) (ep := ep) (al := al))

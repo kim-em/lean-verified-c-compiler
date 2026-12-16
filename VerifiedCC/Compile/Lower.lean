@@ -514,7 +514,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     emit .trap
     pure none
   | .builtin (.overflow o) args => do
-    -- `__builtin_add_overflow(a, b, p)` and `sub` (`Red.overflow`): the
+    -- `__builtin_add_overflow(a, b, p)`, `sub` and `mul` (`Red.overflow`): the
     -- operands, then one `set` per intermediate of the two-word
     -- arithmetic (`Overflow.sets`), the store to `*p`, and the `_Bool`
     -- result in the last temporary.

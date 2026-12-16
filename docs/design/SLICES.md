@@ -417,9 +417,9 @@ evaluated (`0 && __builtin_popcount(7 % 3)`) is accepted.
 
 ### The overflow-checking builtins (B-3)
 
-`__builtin_add_overflow(a, b, p)` and `__builtin_sub_overflow` are in the
-slice; `__builtin_mul_overflow` is not yet (`Slice.ExprNode.forbidden?`),
-and the typed and `_p` forms wait for the frontend (lean-c-frontend#110).
+`__builtin_add_overflow(a, b, p)`, `__builtin_sub_overflow` and
+`__builtin_mul_overflow` are in the slice; the typed and `_p` forms wait
+for the frontend (lean-c-frontend#110).
 Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 
 * `Typed.node'`: two integer operands, a pointer whose pointee is an
@@ -428,14 +428,23 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 * The lowering (`Compile/Overflow.lean`) reads each operand, of 64 bits
   at most, as a 128-bit two's-complement pair `(hi, lo)` of
   `unsigned long` words, adds or subtracts the pairs with a carry or
-  borrow, converts `lo` to the type of `*p` for the store, and compares
-  `(hi, lo)` with that value's own pair: the result fits exactly when they
-  are equal, since both are within `(-2 ^ 66, 2 ^ 66)`. Each intermediate
-  is one `set` of its own temporary (eleven), then the store, so the code
-  is linear in size; no instruction is new.
+  borrow, or multiplies them modulo `2 ^ 128`, converts `lo` to the type
+  of `*p` for the store, and compares `(hi, lo)` with that value's own
+  pair: the result fits exactly when they are equal, since the exact
+  result is within `(-2 ^ 127, 2 ^ 128 - 2 ^ 64)` and the stored value
+  within `[-2 ^ 63, 2 ^ 64)`, so they differ by less than `2 ^ 128`. A
+  product's low word is the wrapping product of the low words; its high
+  word is the high word of that 128-bit product, from the four products
+  of the words' 32-bit halves (each below `2 ^ 64`) and the carry out of
+  their middle column, plus each operand's high word times the other's
+  low word. Each intermediate is one `set` of its own temporary (eleven
+  for an addition or subtraction, fifteen for a multiplication), then the
+  store, so the code is linear in size; no instruction is new.
 * In the proofs, `Proof/Lower/OverflowVals.lean` gives each temporary's
   value (`ovf_eval`), the stored value (`ovfVal_store`) and the result
-  (`ovfVal_flag`), by `omega`. The match has two new states: the
+  (`ovfVal_flag`), by `omega`; for a product, `hi_word` and `mul_words`
+  give its words (with `grind` for the ring identities of the 32-bit
+  split) and `mul_range` its range. The match has two new states: the
   operands' code running (`MR.overflow`, with `MArgs`) and the `set`s
   running on values (`MR.ovfTail`, `OvfTail`), and C steps at the store
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not

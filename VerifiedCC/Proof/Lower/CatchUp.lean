@@ -90,9 +90,9 @@ theorem srcT_kids {Y : Typed.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk 
           intro x hx
           simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
           rcases hx with rfl | rfl | rfl
+          · exact .inl h.1
           · exact .inl h.2.1
           · exact .inl h.2.2.1
-          · exact .inl h.2.2.2.1
         all_goals simp [Typed.node'] at h
       · simp [Typed.node'] at h
     all_goals first
