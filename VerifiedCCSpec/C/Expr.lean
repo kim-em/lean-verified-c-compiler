@@ -704,6 +704,17 @@ format has no rule). -/
       m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
+  -- String literals (the strings slice).
+  /-- A string literal designates its array object (C11 6.4.5p6: an
+  array of static storage duration, in the startup memory,
+  `Linked.strBlock`, `InitMem.strs`), as an lvalue (6.5.1p4), which then
+  decays to a pointer to its first element (6.3.2.1p3, `arrayDecay`).
+  The object is read-only, so a store into it, by any lvalue, is
+  undefined (6.4.5p7; `Mem.Store`, `StrBlock.kind`). Each evaluation of
+  the same literal designates the same object (it exists, and keeps its
+  values, for the whole execution: 6.2.4p3). -/
+  | stringLit {s ty cat loc b m} : X.L.strBlock X.act.unit s = some b →
+      Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0) []) m
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop

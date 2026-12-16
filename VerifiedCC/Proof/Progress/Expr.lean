@@ -72,6 +72,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
     | op _ hseq _ => exact .seqd (.src (hseq _ (by simp [seqRest])))
   | localVar => exact .loc
   | globalVar => exact .loc
+  | stringLit => exact .loc
   | deref => exact .loc
   | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
@@ -93,6 +94,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   cases h with
   | localVar => simp [NotLv] at hr
   | globalVar => simp [NotLv] at hr
+  | stringLit => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
   | litStart | litStartAgg | litDone => simp [NotLv] at hr

@@ -86,6 +86,7 @@ literal. -/
 def NotLv : RExpr → Prop
   | .loc _ _ => False
   | .src (.mk (.var _) _ _ _) => False
+  | .src (.mk (.stringLit _) _ _ _) => False
   | .src (.mk (.deref _ _) _ _ _) => False
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False

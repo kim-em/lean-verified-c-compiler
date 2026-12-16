@@ -64,7 +64,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf p).refs.contains s)).rejections.isEmpty = true := by
   unfold InSlice check at h
   simp only [isEmpty_append] at h
-  exact h.2
+  exact h.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -257,7 +257,8 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
     | none =>
       simp only [Bool.or_eq_true, Bool.not_eq_true']
       by_cases hu : (C.usedSyms p).contains f.symbol = true
-      · exact Or.inr (used_decl_prototyped hs hmem (List.contains_iff_mem.1 hu))
+      · have hu' := List.contains_iff_mem.1 hu
+        exact Or.inr (by simp [used_decl_prototyped hs hmem hu', used_decl_variadic hs hmem hu'])
       · exact Or.inl (by simpa using hu)
 
 end VerifiedCC.Proof.WellTyped

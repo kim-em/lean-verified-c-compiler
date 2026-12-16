@@ -273,6 +273,31 @@ theorem memcpy_value_discarded :
       [[], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
 
+/-! String literals (the strings slice) are outside the slice: a unit
+with any is refused (`slice.string`), since the semantics gives each its
+startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
+refuses a literal no definition evaluates too (the literal of `sizeof
+"abc"` is still an object of the elaborated unit, `Program.strings`);
+`prune` removes the literals no kept definition designates, so the
+intake accepts that unit, and one whose only literal is in an unused
+header helper. -/
+
+theorem string_unit_rejected :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
+      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+  decide +kernel
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+#guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
+#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
 `switch` one of whose labels is past the initialisation of an object in
@@ -428,6 +453,27 @@ private def sysM (f : String) : Bool := f == "/usr/include/m.h"
 
 theorem unused_helper_pruned :
     idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] ret0])).2 = [] := by
+  decide +kernel
+
+/-- A header helper that evaluates the literal `.str.0` (`"a"`). -/
+private def strHelper : FunctionDecl :=
+  mkFn "h" "/usr/include/m.h" .internal [] #[] (.block #[] #[.expr (.mk (.stringLit ".str.0")
+    (.mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none) .lvalue (at_ "/usr/include/m.h")), .ret none])
+
+private def strUnit (f : FunctionDecl) : Program :=
+  { unit #[strHelper, f] with strings := #[{ symbol := ".str.0", elem := .char, units := #[97, 0] }] }
+
+/-- `prune` removes the literal of the helper it removes (so the unit has
+none, and is in the slice), and keeps it with the helper. -/
+theorem unused_helper_string_pruned :
+    (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).2,
+      (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).1.strings.size) = ([], 0) := by
+  decide +kernel
+
+theorem used_helper_string_kept :
+    ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
+      (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
+        "slice.string") = (1, true) := by
   decide +kernel
 
 theorem used_helper_kept :

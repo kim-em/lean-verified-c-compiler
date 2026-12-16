@@ -195,7 +195,9 @@ theorem fits_none {dst : Option ATemp} {fret : Option Sty} {v : Option C.AbiVal}
     cases v with
     | none => rfl
     | some av =>
-      obtain ⟨n, y⟩ := av
+      cases av with
+      | sse => rfl
+      | mk n y =>
       simp only [selDst, resultFits, beq_eq_false_iff_ne, ne_eq] at hf
       simp only [Cfg.ofAbiRet, Cfg.ofAbi, Option.map_eq_none_iff]
       rw [dite_eq_right_iff.mpr (fun h => absurd (h.trans (width_n t).symm) hf)]

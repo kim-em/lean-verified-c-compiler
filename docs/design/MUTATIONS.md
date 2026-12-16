@@ -2824,6 +2824,74 @@ still refuses both.
 | `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
+### Milestone 4, the floats slice: the ABI at the target
+
+The register classes at the open-world boundary (`VerifiedCCSpec/Target/X64/Open.lean`:
+`AbiSlot`, `AbiSig.fitsRegs`, `argVals`, `retVal`, `abiSlot`, and the
+`fitsRegs` premises of `Step.extCall` and `Step.callIn`;
+docs/TARGET-SEMANTICS.md, *Register classes*). One mutation per rule or
+premise, each killed by a definitions-only test in
+`VerifiedCC/Target/OpenFloatTests.lean`. The runs measured only the named
+test; the compiler's proofs were not run against the mutants. Run once
+(`-j 8`, together with the five older Open mutations whose hunks this PR
+rewrote: `open-extcall-width`, `open-ret-width`, `open-callin-addr`,
+`extof-arity` and `open-boot-int`): all 19 killed in their named tests.
+Codex's first review of PR #151 added the last six, all killed in their
+named tests (with `open-ext-defined`, `open-ext-proto` and
+`typed1-decl-proto`, whose hunks the variadic filters rewrote; a first
+`fabi-callin-total` that added a premise shifted `callIn`'s arguments,
+which OpenTests' patterns name, and was rewritten as a conjunction). Its
+second review added `fabi-entries-fit` and `fabi-agree-xmm-order`, both
+killed: the second is `fabi-xmm-order`'s change, which the agreement
+proof now rejects too, since it reads the registers by name
+(`xmmReg_read`), not through `xmmArgs`. The third review added
+`fabi-retval-xmm1`, `fabi-entries-declared` and `fabi-callin-ret-int`,
+and the fourth five more (the SSE widths of `AbiSlot.ok`, a binary64
+`long double`, the boundary's per-class bound through the satisfiable
+loader assumption `full_loaded`, and the `float` slot through the
+interface), all killed; with the `AbiSlot.ok` and `long double` rewrites
+`fabi-fits-width` and `fabi-slot-ldouble` got new hunks and were run
+again, killed. The fifth added `fabi-entries-total` (an eight-argument
+total cap on entries, through `iface_entries_mixed`), killed. `retVal`'s choice of `%xmm0` has two mutations,
+`fabi-ret-rax` (the result read from `rax`) and `fabi-retval-xmm1` (from
+`%xmm1`). The caller-saved xmm registers have none: they are the absence
+of any premise on `zmms` across `extRet`, which a mutation would have to
+add.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fabi-sse-from-gpr` | Target/X64/Open | argValsIn: an SSE argument is read from the next INTEGER register | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-shared-count` | Target/X64/Open | argValsIn: an SSE argument also uses up an INTEGER register (one count for both classes) | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-class` | Target/X64/Open | sseOf: an SSE value is an INTEGER-class ABI value | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-high` | Target/X64/Open | sseOf: an SSE value is not the register's low bits (it is taken from bit 64 on) | Target/OpenFloatTests `argVals_sse_low_bits` | not measured |
+| `fabi-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-ret-rax` | Target/X64/Open | retVal: an SSE result is read from rax | Target/OpenFloatTests `retVal_sse` | not measured |
+| `fabi-fits-total` | Target/X64/Open | AbiSig.fitsRegs: at most six arguments in all, not six INTEGER ones | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-sse` | Target/X64/Open | AbiSig.fitsRegs: no bound on the SSE arguments | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-width` | Target/X64/Open | AbiSig.fitsRegs: an argument or result wider than 64 bits fits | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-extcall-fits` | Target/X64/Open | Step.extCall: a signature that does not fit the registers is called | Target/OpenFloatTests `extCall_needs_fit` | not measured |
+| `fabi-callin-fits` | Target/X64/Open | Step.callIn: an entry whose signature does not fit the registers is called | Target/OpenFloatTests `callIn_needs_fit` | not measured |
+| `fabi-slot-float` | Target/X64/Open | abiSlot: a floating type is an INTEGER slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-width` | Target/X64/Open | abiSlot: a float is passed as 64 bits | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-ldouble` | Target/X64/Open | abiSlot: long double is an SSE slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-xmm-alias` | Target/X64/Open | xmmArgs: the eighth SSE argument is read from %xmm6 | Target/OpenFloatTests `argVals_full` | not measured |
+| `fabi-extcall-total` | Target/X64/Open | Step.extCall: at most six arguments in all | Target/OpenFloatTests `extCall_full_banks_steps` | not measured |
+| `fabi-callin-total` | Target/X64/Open | Step.callIn: at most six arguments in all | Target/OpenFloatTests `callIn_full_banks_steps` | not measured |
+| `fabi-extof-variadic` | Target/X64/Open | extOf: a variadic declaration is intercepted | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
+| `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
+| `fabi-agree-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/ClassifyAgree `xmmReg_read` | not measured |
+| `fabi-retval-xmm1` | Target/X64/Open | retVal: an SSE result read from %xmm1 | Target/ClassifyAgree `retVal_agree` | not measured |
+| `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
+| `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
+| `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
+| `fabi-slot-ldbl64` | Target/X64/Open | abiSlot: a binary64 `long double` is an SSE slot | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
+| `fabi-arity-total` | Target/X64/Open | Boundary.arity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
+| `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
+| `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
+| `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |
+
 ## Multi-event steps and volatile read-modify-write: the semantics
 
 `State.emit`, `Step.emitCons`, `Step.emitNil`, `Step.volRMW` and
@@ -2888,3 +2956,44 @@ kind, `SemTestsFltCompoundFrontend`).
 | `fc-back-slice` | C/Expr | RedUB.fcompoundBack: also outside the slice | C/SemTestsFltCompound `fcompound_back_out_no_ub` | not measured |
 | `fc-bool-back` | C/FltCompound | fltBack: the frontend's tag to `_Bool` | C/SemTestsFltCompound `fcompound_bool_step` | not measured |
 | `fc-op` | C/Expr | Red.fcompound: every operator adds | C/SemTestsFltCompound `fcompound_div` | not measured |
+
+## The strings slice (string literals in the C semantics)
+
+One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
+killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
+refusal by the kernel-checked `string_unit_rejected` of
+tests/lean/IntakeTests).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `str-lit-offset` | C/Expr | Red.stringLit: a literal designates the second element of its array | `str_lit_designates` | |
+| `str-resolve-fallback` | C/Program | Linked.resolve: a static initialiser's address of a literal resolves to no block | `str_ptr_init` | `str_resolves`, `str_links` |
+| `str-block-symbol` | C/Program | Linked.strBlock: every literal of a unit is its first literal's block | `distinct_blocks` | `str_resolves` |
+| `str-block-writable` | C/Strings | StrBlock.kind: a literal's block is writable | `str_startup_block` | `str_modify_ub` |
+| `str-block-nonull` | C/Strings | StrBlock.size: no room for the terminating null | `str_startup_block` | `wide_block`, `char16_block` |
+| `str-block-reversed` | C/Strings | StrBlock.contents: the code units in reverse order | `str_startup_block` | `wide_block` |
+| `str-block-align` | C/Strings | StrBlock.align: a wide literal is byte-aligned | `wide_block` | `char16_block` |
+| `str-envstatic-bound` | C/Program | InitMem.envStatic: the environment's static storage starts over the literals' blocks | `str_startup_witness` | |
+| `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
+| `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
+| `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
+| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_rejected` | |
+| `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |
+| `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
+| `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
+| `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
+| `str-volstep-string` | C/Step | volStep: a string step is never volatile | `vol_string_step_pending` | |
+| `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
+
+`str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
+are per unit (each unit numbers its own `.str.N`), the volatility of an
+enclosing object, and the literals of pruned header definitions;
+`str-volstep-string` from its second (a later volatile store must not
+pass a pending volatile string step, C11 6.7.9p19); and
+`str-init-drop-siblings` from its seventh. The image's placement of
+literals (`Main.ImageMem`, `Main.pins`) is left to the PR that lets
+literals into the intake, so it has no mutations here.
+
+Removing the refusal outright is rejected first by the proof
+`InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
+the mutation renames the rejection instead.
