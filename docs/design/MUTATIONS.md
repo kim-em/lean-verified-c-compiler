@@ -2349,10 +2349,14 @@ The intake of `__builtin_add_overflow` and `__builtin_sub_overflow`
 ## Issue #85: separate-link follow-ups from Codex round 6 on PR 61
 
 A link in place to `/dev/null` counts as written (`Driver.linkProduced`,
-`discardsOutput`), unless the linker is asked a query (`linkerQuery`);
+`discardsOutput`), unless the linker is given an option after which it
+writes nothing (`linkerNoOutput`: a query, `--target-help`,
+`--print-sysroot`);
 the pre-scan's files are reads of the build before any refusal, and
 while it runs the reads are not known, so a scan that fails writes no
-time report (`recordScan`); the `-l` search passes over a thin archive's
+time report (`recordScan`), and every file it reads, a `-l` candidate it
+skips too, goes through one recording reader (`UnitRecord.Reader`;
+Codex round 2 on PR #128); the `-l` search passes over a thin archive's
 gone member but its first, which ld probes (then the candidate cannot be
 judged), and skips a linker script any of whose `OUTPUT_FORMAT`
 directives selects a format other than `elf64-x86-64` (the third of
@@ -2393,6 +2397,8 @@ issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
 | `i128-script-known-only` | Driver/UnitRecord | scriptFormatsCompat: only 32-bit x86 formats skipped | tests/lean/DriverTests `script_format` | not measured |
 | `i128-script-el` | Driver/UnitRecord | selectedFormat: `-EL`'s third argument not taken | tests/lean/DriverTests `script_format` | not measured |
 | `i128-thin-first-gone` | Driver/UnitRecord | compatible: a gone first thin member passed over | tests/lean/DriverTests `compatible_cases` | not measured |
+| `i128-prescan-reader-unrecorded` | Driver/UnitRecord | prescan: its reader records nothing (a skipped `-l` candidate no read) | tests/lean/DriverTests `prescan_reads` | tests/run.sh (`--time-report` naming a skipped `-l` script) |
+| `i128-no-output-sysroot` | Driver/Build | ldNoOutputNames: `--print-sysroot` to /dev/null a link | tests/lean/DriverTests `link_produced` | not measured (tests/run.sh has a `-pie -Wl,--print-sysroot -o /dev/null` case) |
 | `i128-temp-not-dir` | Driver/UnitRecord | tempDirUsable: a writable regular file usable | tests/lean/DriverTests `gcc_temp_dir` | not measured (the host's gcc 11 fails on such a `TMP` itself) |
 
 `accessRWX` itself (an unwritable `TMP`) is tested only by tests/run.sh's

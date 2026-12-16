@@ -380,7 +380,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
       (postLink := fun path out checkReads => do
         -- A linker query (`-Wl,--version`) writes no output.
-        let produced := linkProduced staged discard (linkerQuery o) (← System.FilePath.pathExists path) before
+        let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
           (← if staged || discard then pure none else fileStamp path)
         if exe && !produced then
           die s!"lean-cc: {out}: the linker wrote no output (a query such as -Wl,--version?), so there is nothing to check or publish"

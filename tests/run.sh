@@ -707,6 +707,15 @@ printf 'int unused_fn(void) { return 9; }\n' > "$sl/res/un.c"
   && "$sl/res/app-script"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: a -l script of a 32-bit OUTPUT_FORMAT is skipped, the next library found" \
   || fail "separate link: -l script of an incompatible format: exit $rc, $(head -3 "$out/stage.err")"
+#     The skipped script is read by the search too, so a time report that
+#     names it is refused as over any input, and the script is left as it
+#     was (Codex round 2 on PR #128).
+cp "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep"
+if (cd "$sl/res" && "$cc" -fvcc-require-image-check m.o -Lsa -Lsb -lf --time-report=sa/libf.so -o app-script2 2>"$out/stage.err"); then
+  fail "separate link: a time report over a -l script the search skipped must be refused"
+elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep"; then
+  pass "separate link: a time report naming a -l script the search skipped is refused, the script unchanged"
+else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
 #     A plain -c asks gcc for its plan once per host step (one assembly),
 #     as before the alias checks grew.
 mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo x >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
@@ -753,12 +762,14 @@ for args in "$fx/a.c $fx/b.c" "$sl/a.o $sl/b.o"; do
   else fail "separate link: -pie ${args##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
 done
 #     A linker query to /dev/null is still no link (Codex round 1 on PR
-#     #128): ld only prints its version.
-if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,--version -o /dev/null > /dev/null 2>"$out/stage.err"; then
-  fail "separate link: a -pie linker query to /dev/null must fail (no output)"
-elif grep -q "the linker wrote no output" "$out/stage.err"; then
-  pass "separate link: a -pie linker query to /dev/null is no output"
-else fail "separate link: -pie linker query to /dev/null: $(head -3 "$out/stage.err")"; fi
+#     #128): ld only prints its answer; so for --print-sysroot (round 2).
+for q in --version --print-sysroot; do
+  if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,$q -o /dev/null > /dev/null 2>"$out/stage.err"; then
+    fail "separate link: a -pie linker query ($q) to /dev/null must fail (no output)"
+  elif grep -q "the linker wrote no output" "$out/stage.err"; then
+    pass "separate link: a -pie linker query ($q) to /dev/null is no output"
+  else fail "separate link: -pie linker query ($q) to /dev/null: $(head -3 "$out/stage.err")"; fi
+done
 #     A -l candidate ld cannot link (32-bit) is skipped, as ld skips it;
 #     an archive the scan cannot judge (32- and 64-bit members) refuses a
 #     link with records.

@@ -1956,7 +1956,9 @@ theorem vol_designators : True := by
 61): a staged link by its staged file; one in place by its output's
 stamp, except at `/dev/null`, whose stamp does not change, where it is
 written unless the linker was asked a query (Codex round 1 on PR #128:
-`-pie -Wl,--version -o /dev/null`). -/
+`-pie -Wl,--version -o /dev/null`), or another option after which ld
+writes nothing (`linkerNoOutput`; round 2: `--print-sysroot`,
+`--target-help`, not `-v`). -/
 theorem link_produced : True := by
   run_tac expectEq (linkProduced true false false true none none) true
   run_tac expectEq (linkProduced true false false false none none) false
@@ -1968,6 +1970,10 @@ theorem link_produced : True := by
   run_tac expectEq (linkProduced false false false false none none) false
   run_tac expectEq ((ok ["-pie", "m.o", "-Wl,--version", "-o", "/dev/null"]).map linkerQuery) (some true)
   run_tac expectEq ((ok ["-pie", "m.o", "-o", "/dev/null"]).map linkerQuery) (some false)
+  run_tac (expectEq ([["-Wl,--version"], ["-Wl,--help"], ["-Wl,--target-help"], ["-Wl,--print-sysroot"],
+      ["-Wl,-print-sysroot"], ["-Wl,-v"], ["-Wl,--verbose"], ["-Wl,--print-map"], []].map fun ws =>
+      (ok (["-pie", "m.o"] ++ ws ++ ["-o", "/dev/null"])).map linkerNoOutput)
+    [some true, some true, some true, some true, some true, some false, some false, some false, some false])
   trivial
 
 /-- A linker script's tokens and `OUTPUT_FORMAT` directives
@@ -2096,11 +2102,11 @@ def compatibleCases : IO (List (Option Bool)) := do
     let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
     if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
     IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
-    return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
-      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a"),
-      ← UnitRecord.compatible (d ++ "/hash.so"), ← UnitRecord.compatible (d ++ "/a64.so"),
-      ← UnitRecord.compatible (d ++ "/el.so"), ← UnitRecord.compatible (d ++ "/el.so") (littleEndian := true),
-      ← UnitRecord.compatible (d ++ "/thin1.a")]
+    return [← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s32.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s64.so"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin.a"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/hash.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/a64.so"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin1.a")]
   finally IO.FS.removeDirAll d
 
 theorem compatible_cases : True := by
@@ -2134,4 +2140,24 @@ def gccTempCases : IO (List Bool) := do
 
 theorem gcc_temp_dir : True := by
   run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
+  trivial
+
+/-- Every file the pre-scan reads is one of its `files`, selected or
+skipped (Codex round 2 on PR #128): for `-L sa -L sb -lf`, `sa/libf.so`,
+a linker script of a 32-bit `OUTPUT_FORMAT` that the search reads and
+skips, as well as `sb/libf.so`, which it selects. -/
+def prescanReadsCases : IO (List Bool) := do
+  let d ← scratchDir "prescan"
+  try
+    IO.FS.createDirAll (d ++ "/sa"); IO.FS.createDirAll (d ++ "/sb")
+    IO.FS.writeFile (d ++ "/sa/libf.so") "OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/sb/libf.so") "GROUP ( libnone.so )\n"
+    let some o := ok ["-L" ++ d ++ "/sa", "-L" ++ d ++ "/sb", "-lf", "-o", d ++ "/app"]
+      | throw (IO.userError "the options do not parse")
+    let pre ← UnitRecord.prescan o false
+    return [pre.files.contains (d ++ "/sa/libf.so"), pre.files.contains (d ++ "/sb/libf.so")]
+  finally IO.FS.removeDirAll d
+
+theorem prescan_reads : True := by
+  run_tac do expectEq (← prescanReadsCases) [true, true]
   trivial

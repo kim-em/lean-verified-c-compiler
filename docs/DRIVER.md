@@ -762,8 +762,10 @@ member that is no ELF file for the target (a 32-bit object in an
 archive named on the command line) carries no records, as ld skips it,
 and a thin archive's member whose file is gone is no error unless the
 link includes it, which its map then shows (`memberNotes`; PR 61's fifth
-review). Every file the scan reads as an input (a library `-l` found, a
-thin archive's member) is one the build reads, so no write of the build
+review). Every file the scan reads (a library `-l` found, a
+candidate it reads and skips, a thin archive's member: all through one
+recording reader, `UnitRecord.Reader`; Codex round 2 on PR #128) is one
+the build reads, so no write of the build
 may be it, compared by device and inode (`Prescan.files`; PR 61's fifth
 review: `-L. -lf -Wl,-Map=libf.a` is refused). Only a static input can carry records into a link. A shared library with a record is
 refused: lean-cc makes no shared objects (milestone 6), so a link with
@@ -838,7 +840,11 @@ note, and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
-`-Wl,--version` neither reads nor removes an existing output.
+`-Wl,--version` neither reads nor removes an existing output. At
+`/dev/null`, whose stamp a write does not change, the link counts as
+written unless the linker is given an option after which GNU ld writes
+nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,
+`--print-sysroot`; Codex round 6 on PR 61, rounds 1 and 2 on PR #128).
 
 The sources and headers the replay reads (`recordedReads`) are inputs of
 the link, so no write of it may be one of them (`checkWritesNotInputs`):

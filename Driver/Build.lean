@@ -1407,8 +1407,8 @@ output's stamp changed from the one taken before the link (`before`,
 `after`), except at `/dev/null` (`discard`), whose stamp a write does not
 change, so a link there counts as written (Codex round 6 on PR 61:
 `lean-cc -pie main.c -o /dev/null`) unless the linker was asked a query
-(`query`, `linkerQuery`; Codex round 1 on PR #128, `-pie -Wl,--version
--o /dev/null`). -/
+(`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
+-o /dev/null`, and round 2, `--print-sysroot`). -/
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
   if staged then «exists» else if discard then !query else after.isSome && after != before
 
@@ -1770,6 +1770,24 @@ lld do). Not `-v` or `-V`: ld prints its version and goes on to link
 (gcc's startup files are inputs, so it writes the output), and not
 `--target-help`, `--print-*` and the like. -/
 def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- The linker options after which GNU ld writes no output, whatever
+else the command line says (Codex round 2 on PR #128): the pure queries
+(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
+dash), which ld answers and then exits without linking, as measured with
+the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
+`--print-memory-usage` and `--print-map` print and link). Only for
+deciding whether a link to `/dev/null` wrote its output
+(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
+def ldNoOutputNames : List String :=
+  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
+
+/-- The words the linker reads include an option of `ldNoOutputNames`, so
+that it writes no output (Codex round 2 on PR #128), read as
+`linkerQuery` reads them. -/
+def linkerNoOutput (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
 /-- A link that is a pure linker query (issue #39: Meson's probe
 `cc -Wl,--version`): an option of `ldQueryNames` among the words the
