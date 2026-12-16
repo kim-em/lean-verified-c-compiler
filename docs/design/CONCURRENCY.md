@@ -690,7 +690,14 @@ harness checks it at startup.
   fresh at each initialisation: `mtx_init`, and the first use of a
   statically initialised object. `mtx_destroy` retires it. The
   contract keeps, in its history, the current generation of the object
-  at each address, on both sides alike. So a mutex destroyed and
+  at each address, on both sides alike, **tied to the block that holds
+  it**: when that block's lifetime ends, the entry is invalidated, so a
+  new object at the same address (an automatic `once_flag` initialised
+  with `ONCE_FLAG_INIT` in the slot of a completed one from an earlier
+  invocation) starts a new generation, runs its own initialiser, and
+  inherits no completion or release. A fixed-placement test calls a
+  function twice whose automatic flag lands in the same slot, and
+  checks that the initialiser runs twice. So a mutex destroyed and
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
@@ -708,7 +715,10 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      two steps, below). Its kind `k` is a read where the call
      changes nothing (`call_once` on a completed flag), and otherwise
      an update that writes bytes the environment chooses (the library's
-     representation). It is atomic for race detection, 7.26.4p1 ("For
+     representation). **Initialisation is the exception**: `mtx_init`
+     and `cnd_init` write the whole object with an ordinary, non-atomic
+     write (origin `prog`), as an assignment would, so an unordered
+     first use races with it. Every other call's access is atomic for race detection, 7.26.4p1 ("For
      purposes of determining the existence of a data race, lock and
      unlock operations behave as atomic operations"), and for
      `call_once`, whose concurrent calls on one flag must not race
@@ -718,15 +728,21 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   2. **a program read of the object's bytes** (through `unsigned
      char`) is defined and returns whatever the environment last
      wrote, an unspecified value, not undefined behaviour. A plain
-     read concurrent with a library call races, since the call
-     accesses the whole object. That is 7.1.4's reading: the library
+     read concurrent with a library call that updates the object
+     races, since the call writes the whole object; one concurrent with
+     a read-only call (`call_once` on a completed flag) does not, since
+     neither writes (5.1.2.4p4). That is 7.1.4's reading: the library
      accesses the object through its argument, and its representation
      is unspecified;
   3. **a program write to the bytes of a live object** is allowed,
      but a later library call on it, before it is initialised again,
      is the program's undefined behaviour (`wrong`): the call's
      precondition is that the bytes are those the environment last
-     wrote (contracts see `Mem` through `envView`). That is 7.1.4p1 (an
+     wrote (contracts see `Mem` through `envView`). **Only a
+     representation mismatch is rejected**: a store of the same value,
+     or a write followed by restoring the old bytes, leaves an object
+     the library cannot tell apart from the one it wrote, and the call
+     is defined. That is 7.1.4p1 (an
      argument with an invalid value), since C17 gives a mutex no
      meaning other than the one `mtx_init` gives it, and not a
      departure;
@@ -741,8 +757,10 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   release/acquire hand-off; a read of a mutex's bytes after `mtx_lock`
   on one thread, which the source allows to see any bytes; an
   unordered read of the bytes during another thread's lock, which
-  races; and a program write to a live mutex's bytes followed by
-  `mtx_lock`, which goes `wrong`. `cnd_destroy`'s precondition is
+  races; a read of a completed `once_flag`'s bytes concurrent with a
+  `call_once` on it, which does not race; a program write of different
+  bytes to a live mutex followed by `mtx_lock`, which goes `wrong`; and
+  a write of the same bytes followed by `mtx_lock`, which is defined. `cnd_destroy`'s precondition is
   7.26.3.2p2's (no thread is still blocked on the condition variable),
   not that every wait call has returned: a woken waiter's access to it
   comes before its relock (below), so a destroy after a broadcast by a
@@ -800,7 +818,14 @@ The contracts use them like this:
   synchronisation rule comes from POSIX, which is not a recorded source
   (decision D10);
 - `threadEnd` performs `syncRel` on `thread t`, and `thrd_join`
-  performs `syncAcq` on it, including that release, before it returns.
+  performs `syncAcq` on it, including that release, before a
+  successful return. **A failed join** (`thrd_error`, as for a
+  self-join) acquires nothing and does not wait for the thread; the
+  pinned C wrapper still stores through a non-null `res` before it
+  checks the status (`thrd_join` at `0x9408d`), so that path has an
+  ordinary write to `*res` with origin `prog` and an unspecified value.
+  A test makes a self-join with a non-null `res` and checks the write's
+  access, not its value.
   A successful join with a non-null `res` then writes the joined
   thread's result code to `*res` (7.26.5.6p2), an ordinary write with
   origin `prog`, after the acquire; with `res` null it writes nothing.
@@ -823,11 +848,16 @@ The contracts use them like this:
   `objAcc` update, a wait, then `syncAcq` on the flag's key, including
   the completion's release. **An initialiser that ends its thread** (by
   `thrd_exit`) does not complete the flag: glibc resets it and wakes
-  the waiters, so that thread's end makes an `objAcc` update of the
-  flag and no `syncRel` on its key, and a waiter retries from the
+  the waiters **during `thrd_exit`'s unwind, before the TSS destructors
+  run** (phase 1 of 2.1), so `thrd_exit` makes an `objAcc` update of the
+  flag, and no `syncRel` on its key, before it calls in the
+  destructors, and a waiter retries from the
   start, possibly as the effective caller, with no completion acquire.
   A test has the first thread exit inside its initialiser, joins it,
-  and checks that a second `call_once` runs the initialiser. A
+  and checks that a second `call_once` runs the initialiser; another
+  has a TSS destructor of the exiting thread wait for an atomic
+  acknowledgement that a second thread sends after its own `call_once`
+  on the flag returns, which must complete. A
   scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
@@ -1484,7 +1514,11 @@ gives:
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
-  `srand` (7.22.2.1p3, 7.22.2.2p3), `strerror` (7.24.6.2p3), and
+  `srand` (7.22.2.1p3, 7.22.2.2p3), `strerror` (7.24.6.2p3),
+  `tmpnam` with a null argument (7.21.4.4p4: such calls "may introduce
+  a data race with each other"; the pinned glibc writes the result into
+  one static buffer, so those writes have origin `prog`, while `tmpnam`
+  with a caller's buffer writes only that buffer), and
   `getenv` with respect to threads that modify the environment list
   (7.22.4.6p2). These clauses waive the library's duty to avoid the
   races; they do not make every concurrent pair of calls race. An
@@ -3259,8 +3293,12 @@ simulation proof, not of a particular pass:
   a completed flag between each thread's relaxed store and load, on the
   TSO model and on the hardware: `r1 == r2 == 0` is allowed and
   observed (2.2). The same with the first `mtx_lock` of a private
-  mutex, whose list has the barrier: not allowed; and with a recursive
-  re-lock of a mutex each thread already owns: allowed. Also with a
+  mutex on each thread: **allowed by the model** (D14: the call has no
+  `drain`, and distinct mutexes give no channel edge), and never
+  observed on the hardware, whose locked instruction forbids it; the
+  model over-approximates there, as a trusted target model may. And
+  with a recursive re-lock of a mutex each thread already owns:
+  allowed. Also with a
   3-byte `libatomic` load of an independent object between each
   thread's inline relaxed store and inline load: allowed. With a
   16-byte helper load there: allowed, on the AVX and `CMPXCHG16B`
