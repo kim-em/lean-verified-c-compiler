@@ -614,11 +614,27 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   pointer arithmetic on a null pointer (6.5.6p8), whose undefinedness
   the typed initialiser does not always reach. -/
   nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, ∀ i, g.init = some i → ∀ s off,
-    DataItem.addr s off ∈ i.flat.toList → L.nullSym LE s = true → off = 0
+    DataItem.addr s off ∈ i.flat.toList → declLinkage P s = some .external → L.nullSym LE s = true → off = 0
   /-- No component of the environment refers to the bounds of a section
   of the units: it could reach the section's contents through them,
   which the semantics does not model. -/
   envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
+  /-- Resolution makes no reference typed-only (`typedRefs` but not
+  `usedSyms`) that was not before: `unitSyms` counts `usedSyms`, so the
+  symbol could lose its block (a dropped weak body was its only other
+  reference, say), and the typed initialiser could not be evaluated at
+  startup. -/
+  typedKept : ∀ (u : Nat) P P', L.units[u]? = some P → (L.resolveWith LE ch).units[u]? = some P' →
+    ∀ s ∈ typedRefs P', s ∈ usedSyms P → s ∈ usedSyms P'
+  /-- The external declarations of a null symbol (`Linked.nullSym`) have
+  one type in every unit. Resolution removes the symbol, so `Linked.WF`
+  no longer compares them (6.2.7p2); equal types are stronger than
+  compatible ones, and suffice. -/
+  nullDecls : ∀ s, L.nullSym LE s = true → ∀ P ∈ L.units, ∀ Q ∈ L.units,
+    (∀ g ∈ P.globals.toList, ∀ g' ∈ Q.globals.toList, g.symbol = s → g'.symbol = s → g.linkage = .external →
+      g'.linkage = .external → g.type = g'.type) ∧
+    (∀ f ∈ P.functions.toList, ∀ f' ∈ Q.functions.toList, f.symbol = s → f'.symbol = s → f.linkage = .external →
+      f'.linkage = .external → f.type = f'.type)
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -628,6 +644,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- An inline-only definition has no symbol attributes and keeps
   6.7.4p3 (`InlineRefsOK`). -/
   inlineAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.attrs = {}
+  /-- An inline-only definition has no assembler name (`__asm__("f")`):
+  the frontend keys entries by symbol, so a direct call of another
+  declaration of that symbol would look like a call of it. -/
+  inlineAsm : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.name = f.symbol
   inlineRefs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → ∀ b, f.body = some b →
     InlineRefsOK P f.symbol b
   /-- An inline-only definition has a prototype and is not K&R: an
@@ -696,6 +716,7 @@ def closedInitA (LE : LinkEnv) (L : Linked) (c : Linked × CState) : Prop :=
 def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
 
 theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
+  have h0 := h
   simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     decide_eq_true_eq] at h
   have h' : ∀ (u : Nat) P, L.units[u]? = some P →
@@ -785,10 +806,15 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P _ g _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro s hs; exact absurd hs Bool.false_ne_true
-  · intro P _ g _ i _ s off _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
+  · intro u P P' hP hP' s _ hs
+    simp only [Linked.resolveWith, h0, if_true, hP, Option.some.injEq] at hP'
+    subst hP'; first | exact hs | trivial
+  · intro s hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2

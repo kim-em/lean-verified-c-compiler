@@ -4556,8 +4556,14 @@ meets.
   arithmetic on a null pointer (6.5.6p8). The typed initialiser does
   not always reach that undefinedness (a cast in between has no
   pointer rule), so such an initialiser is refused instead
-  (`ResolveOK.nullItems`: a null symbol only with offset 0;
-  `weak_null_offset_refused`). The symbol is then no symbol of the
+  (`ResolveOK.nullItems`: an external reference to a null symbol only
+  with offset 0, a unit's own `static` of that name being another
+  entity; `weak_null_offset_refused`). The external declarations of a
+  null symbol must have one type in every unit
+  (`ResolveOK.nullDecls`, `null_decls_refused`): resolution removes
+  the symbol, so `Linked.WF` no longer compares them (6.2.7p2), and
+  equal types, stronger than compatible ones, are checked instead
+  (**model restriction**: `int w[]` against `int w[2]` is refused). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
@@ -4778,7 +4784,12 @@ where it has external linkage (`ResolveOK.typedDropped`; a unit's own
 dropped, and a typed-only reference does not make it a symbol of the
 link (`unitSyms` counts `usedSyms`). This holds even for a GNU `gnu_inline`,
 `always_inline` function whose every call GCC inlines, which links with
-GCC without an external definition (**model restriction**).
+GCC without an external definition (**model restriction**). For the same
+reason resolution must not make a reference typed-only that was not
+(`ResolveOK.typedKept`, `typed_kept_refused`): if a dropped weak body
+was a unit's only `usedSyms` reference to an environment's `a` that a
+typed initialiser `_Bool b = a + 1;` also refers to, `a` would lose
+its block and the initialiser could not be evaluated at startup.
 
 A unit declaring `main` `inline` or `_Noreturn` has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
@@ -4796,7 +4807,11 @@ An inline-only definition with a symbol attribute is refused
 (`ResolveOK.inlineAttrs`), and so is one without a prototype, or with a
 K&R body (`ResolveOK.inlineProto`): a call of the copy would then not
 convert its arguments as a call of the external definition with its
-prototype does.
+prototype does. So is one with an assembler name
+(`inline int f(void) __asm__("g")`, `ResolveOK.inlineAsm`,
+`inline_asm_refused`): the frontend keys a call by symbol, so a direct
+call of another declaration of that symbol would look like a call of
+the inline definition.
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
 and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
@@ -4832,6 +4847,9 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an inline-only function defined only by the environment and declared in another unit | `inlineEnvDecl` | `inline_env_decl_refused` |
 | a typed initialiser referring to a symbol that a unit defines weakly and the environment overrides | `typedDropped` | `typed_dropped_refused` |
 | an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
+| an inline-only definition with an assembler name | `inlineAsm` | `inline_asm_refused` |
+| external declarations of a null symbol with different types | `nullDecls` | `null_decls_refused` |
+| a reference made typed-only by resolution | `typedKept` | `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
 Also outside the semantics: GCC's other symbol-related attributes, which
@@ -4846,8 +4864,13 @@ the semantics does not say so; the intake refuses `_Noreturn`); `weakref`, `ifun
 The compiler's intake still refuses every common symbol and inline-only
 definition, and every attribute on a definition or on a declaration that
 a definition refers to (`Slice.check`, `Slice.checkAttrs`). It does not
-look at the attributes of other declarations, which have no effect
-(`Linked.inertObj`). So the compiler, the totality theorem and the
+look at the attributes of other declarations. Those that are inert in
+the link (`Linked.inertObj`, `Linked.inertFun`: no typed initialiser
+refers to them and their symbol is no symbol of the link) have no
+effect: `Linked.plain` allows them, so `resolveOK_plain` applies. An
+attribute on a declaration that is not inert (another unit refers to its
+symbol) may take part in resolution, and is outside what this claim
+covers (**limitation**). So the compiler, the totality theorem and the
 proofs are unchanged.
 
 ## The startup state (`InitMem`)
