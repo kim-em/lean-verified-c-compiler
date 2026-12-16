@@ -437,7 +437,7 @@ theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen?
       · rename_i hk
         obtain ⟨rfl, hs⟩ := memcpySize_some h
         refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, rfl, ?_⟩)⟩
-        cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; revert hk; decide)
+        cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; simp only [Bool.and_eq_true] at hk; exact absurd hk.1 (by decide))
       · cases h
     | _ => simp [Slice.memcpyLen?] at h
   | _ => simp [Slice.memcpyLen?] at h
