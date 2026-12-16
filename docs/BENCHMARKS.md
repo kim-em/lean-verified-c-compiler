@@ -389,14 +389,20 @@ rejection, *outside the slice*, *rejected by lean-c-frontend*, a
 deliberate refusal *outside the verified subset* or a constraint
 violation *violates a constraint (C17 ...)*, as its last diagnostic, no
 missing include and no bug or infrastructure diagnostic), or `failed`
-(anything else: a crash; a Lean panic (`PANIC at`) or a bug or
-infrastructure diagnostic (an error whose identifier is
-`[cpp.failed]`, `[internal....]` and the like, or a `lean-cc:` line
-reporting a bug), whatever the exit status, and even when a rejection
+(anything else: a crash; a Lean panic (`PANIC at`) or uncaught
+exception, but not a rendered diagnostic whose file name, set by
+`#line`, merely begins that way; a bug or infrastructure diagnostic
+(an error whose identifier is `[cpp.failed]`, `[internal....]` and the
+like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
+limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
+`[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`: a
+translation limit, not the slice), whatever the exit status, and even when a rejection
 follows it; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
 its end; a time report without a positive integer `compileUnit:`
-reading; repetitions that disagree); a
+reading; repetitions that disagree). The compiler runs with an empty
+standard input, so a compiler wrapper that reads it cannot consume the
+corpus list. A
 run with a failed file prints its diagnostics and exits 1, so a crash
 cannot pass for a smaller, faster table. Without `--out` the table goes
 to the inherited standard output. `tests/bench-smoke.sh` tests these

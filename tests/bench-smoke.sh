@@ -594,6 +594,7 @@ stub expdepth 'echo "x.c:3:1: error: macro arguments nested more than 1000 deep 
 stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens [cpp.expansion-limit]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
 stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
@@ -628,6 +629,17 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnf.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a warning in a file named like a panic is not a panic" \
     || fail "codegen-baseline took a diagnostic's file name for a panic (rc=$rc)"
+  stub warnuncaught "echo 'uncaught exception notes.c:20:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnuncaught --seeds 0 --reps 1 --out "$cb/warnu.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnu.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like an uncaught exception is not one" \
+    || fail "codegen-baseline took a diagnostic's file name for an uncaught exception (rc=$rc)"
+  # A compiler that reads its standard input must not consume the corpus list.
+  stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/stdin.tsv" | sed '1d;$d' | sort -u)" = ok ] && [ "$(wc -l < "$cb/stdin.tsv")" -eq 6 ] \
+    && pass "codegen-baseline: a compiler that reads stdin still gets every source" \
+    || fail "codegen-baseline lost sources to a compiler reading stdin (rc=$rc, $(wc -l < "$cb/stdin.tsv") lines)"
   # A source's own warning text that reads like a bug report.
   stub bugwarn "echo 'x.c:1:9: warning: this is a bug in this fixture [cpp.failed] [cpp.pragma-warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun bugwarn --seeds 0 --reps 1 --out "$cb/bugwarn.tsv" 2> /dev/null || rc=$?
@@ -746,7 +758,7 @@ for k in reject refusal forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej uncaught cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

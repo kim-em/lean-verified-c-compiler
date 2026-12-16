@@ -236,9 +236,17 @@ measures.
    `p` itself or one other temporary `v`. Substitute `v` for `p`
    everywhere and drop `p` from `c` and from its edges; repeat until no
    parameter is trivial. The measure is the number of new parameters.
-   For a reducible graph the result is the minimal pruned placement,
-   the one Cytron et al.'s algorithm computes; for an irreducible one it
+   For a reducible graph the result is the minimal pruned placement
+   for the whole graph, unreachable blocks included, which is what
+   Cytron et al.'s algorithm computes on it; for an irreducible one it
    may keep redundant parameters, which are correct, only wasteful.
+   Edges from unreachable blocks count like any other: if `entry`
+   assigns `x := 1` and jumps to `live`, and an unreachable `dead`
+   assigns `x := 2` and also jumps to `live`, which returns `x`, then
+   `live` keeps a parameter for `x` that placement on the reachable
+   subgraph would not insert. That too is correct (the unreachable
+   edge is never taken) and only wasteful. Pruning unreachable blocks
+   first is a later, separate cleanup, not part of this pass.
 5. **Output**: the renamed blocks, with the new parameters, and the
    unchanged function header (`name`, `sig`, `slots`, `params`).
 

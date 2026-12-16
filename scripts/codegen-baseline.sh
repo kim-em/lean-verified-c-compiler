@@ -116,7 +116,8 @@ while [ "$s" -le "$seeds" ]; do
   s=$((s + 1))
 done
 
-# run.py DIR ERR CMD...: runs CMD in DIR with stdout discarded and stderr
+# run.py DIR ERR CMD...: runs CMD in DIR with stdin empty (not the corpus
+# list the loop reads), stdout discarded and stderr
 # to ERR, prints its wall time in ns on a monotonic clock, exits with its
 # status (128 + the signal if killed).
 cat > "$work/run.py" <<'PY'
@@ -124,7 +125,7 @@ import subprocess, sys, time
 d, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
 with open(err, "w") as e:
     t = time.perf_counter_ns()
-    r = subprocess.call(cmd, cwd=d, stdout=subprocess.DEVNULL, stderr=e)
+    r = subprocess.call(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e)
     print(time.perf_counter_ns() - t)
 sys.exit(r if r >= 0 else 128 - r)
 PY
@@ -203,12 +204,13 @@ rows="$work/rows"
 # not a row 'rejected'); a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
-# the line's end so that a source path cannot match; Lean's uncaught
-# exception. (A Lean panic: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer|^uncaught exception'
+# the line's end so that a source path cannot match. (A Lean panic and
+# Lean's uncaught exception: below.)
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer'
 # A rendered diagnostic (`file:line:col: severity: text [id]`), which a
-# `#line` directive can give a file name that begins `PANIC at `: such a
-# line is the source's diagnostic, not a panic.
+# `#line` directive can give a file name that begins `PANIC at ` or
+# `uncaught exception`: such a line is the source's diagnostic, not a
+# panic or an exception.
 diagline=':[0-9]+:[0-9]+: (warning|error|note|fatal error): .*[[][^]]+[]]$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
@@ -228,10 +230,11 @@ while IFS= read -r f; do
     rc=0
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
-    awk -v d="$diagline" '/^(INTERNAL )?PANIC at / && $0 !~ d && n < 5 { print; n++ }' "$work/err" > "$work/panics"
+    D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
+      "$work/err" > "$work/panics"
     if [ -s "$work/panics" ]; then
       # A Lean panic need not change the exit status.
-      fail "lean-cc panicked (exit $rc)"; cat "$work/panics" >> "$work/failures"; break
+      fail "lean-cc panicked or threw an uncaught exception (exit $rc)"; cat "$work/panics" >> "$work/failures"; break
     fi
     if grep -Eq "$bug" "$work/err"; then
       # A bug or an infrastructure failure, even when the driver then
