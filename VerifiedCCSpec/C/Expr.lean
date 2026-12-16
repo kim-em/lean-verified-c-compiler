@@ -66,7 +66,8 @@ mutual
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
 changes more than qualifiers (`qualOnlyPtrConv`), through conditionals,
-comma expressions and pointer arithmetic, or the address or decay of an
+comma expressions, pointer arithmetic and assignments (whose value is the
+stored one, 6.5.16p3), or the address or decay of an
 lvalue whose structure or union is reached through one
 (`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
 `((struct S *)&x)->a` decayed). -/
@@ -75,6 +76,7 @@ def ptrCast : Ast.Expr → Bool
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
+  | .mk (.assign _ r) .. => ptrCast r
   | .mk (.addrOf a) .. => memberBaseCast a
   | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a
   | _ => false

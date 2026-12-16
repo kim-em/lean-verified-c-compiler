@@ -2123,7 +2123,7 @@ literal its unnamed object (6.5.2.5p4), a member
 access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
 or union is reached through a pointer converted from another type
 (`((union u *)&x)->c`, through conditionals, comma expressions, pointer
-arithmetic, `&*`, the address or decay of an intermediate member
+arithmetic, assignments, `&*`, the address or decay of an intermediate member
 (`((struct t *)&x)->a[0].c`) and enclosing members, but not a conversion that only
 adds qualifiers, `((const union u *)&g)->c`: `memberBaseCast`,
 `ptrCast`, `qualOnlyPtrConv`). C17 makes such an access undefined unless
@@ -5757,8 +5757,9 @@ checked for compatibility (*Type compatibility*).
   proof, last item of this list), so no theorem relies on the two
   agreeing. The differential tests do, when their interpreter hook is
   on: `tests/difftest/difftest.py` classifies an interpreter `ub`
-  verdict as `invalid`, so such a program is left out of the comparison
-  rather than misjudged. Its check is to be aligned upstream, with
+  verdict as `invalid`, a failure (`FAILURES`; generated and corpus runs
+  exit nonzero), so a union-member case the semantics defines fails a
+  differential run until the interpreter is aligned. Its check is to be aligned upstream, with
   `Touch.Same`, before that proof (lean-c-frontend#156).
 
 * **The order of an initialiser's writes.** The semantics takes a

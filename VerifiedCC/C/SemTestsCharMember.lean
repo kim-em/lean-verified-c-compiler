@@ -114,6 +114,7 @@ def src : String :=
   "  ((x = 2) != 0) + ((struct t *)&x)->a[0].c;\n" ++
   "  ((x = 2) != 0) + (&((struct s *)&x)->m)->c;\n" ++
   "  ((g.i = 2) != 0) + ((union u *)&g.i)->c;\n" ++
+  "  ((x = 2) != 0) + (p = (union u *)&x)->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -173,7 +174,8 @@ of a union reached through a pointer converted from another type,
 a conditional and a comma, and a member of a member of a converted
 pointer, `((struct s *)&x)->m.c`, through `&*`, `(&*(union u *)&x)->c`,
 through a decayed member array, `((struct t *)&x)->a[0].c`, and the
-address of a member, `(&((struct s *)&x)->m)->c` (`memberBaseCast`, a
+address of a member, `(&((struct s *)&x)->m)->c`, an assignment's value,
+`(p = (union u *)&x)->c` (`memberBaseCast`, a
 model rule: C17 makes these undefined unless such an object is there,
 6.5.2.3p4); and, conservatively, the cast back to the enclosing union,
 `((union u *)&g.i)->c` (6.7.2.1p16; *Known imprecisions*). -/
@@ -202,6 +204,7 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 38 ["w", "r*"]
     expectStmt 39 ["w", "r*"]
     expectStmt 40 ["w", "r*"]
+    expectStmt 41 ["w", "w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -410,6 +413,32 @@ theorem incdec_deref_touch : ∃ m', Red X (.op (.incDec false true derefQ kInt 
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl union_pun_low_byte
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by simp [WriteClash]), by unfold Conflict Touch.Same; decide⟩
+
+/-- `++g.b[g.i++]`'s shape: the increment of the byte member with a pending
+store to `g.i` in its designator does not clash with it, and steps
+(`Red.incDec`'s `WriteClash`); through `q`, `++((unsigned char *)&g.i)[g.i++]`'s
+shape, it clashes and has no step. -/
+theorem incdec_member_pending_wide_ok : ∃ m', Red X (.op (.incDec true true gMemberC kInt intTy false) charTy
+    [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj
+    (.val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+      ⟨true, 0, 0, 1, false, false, false⟩]) m' :=
+  ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl union_pun_low_byte
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)⟩
+
+theorem incdec_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.incDec true true derefQ kInt intTy false) charTy
+      [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
+  intro h
+  cases h with
+  | incDec _ hacc _ _ _ _ _ hs hc =>
+    have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hs with
+    | mk hr =>
+      cases hr with
+      | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+  | fincDec _ _ hk => simp [kInt, arithFltOf] at hk
 
 /-- `*q += (g.i = 2, 1)`, `q` pointing to `g`: the implicit read of the
 byte may be of the representation of `g.i`, and is unsequenced with the
