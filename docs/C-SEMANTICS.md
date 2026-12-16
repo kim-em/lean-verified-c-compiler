@@ -3322,9 +3322,10 @@ checked for compatibility (*Type compatibility*).
   `Red.memcpyZero` for `n` zero), with `&&` or `?:` in place of the outer
   comma too, and `||` when its first operand is 0 (`x += (x = 0) ||
   __builtin_popcount(15u)`; with a nonzero first operand the builtin is
-  skipped, and the conflict is C17's undefined behaviour). They are defined under the profile's reading of GCC's
-  builtins as functions, so sequenced as calls are (*Builtins*; C17 does
-  not define these spellings). By C17's sequencing rules applied to that
+  skipped, and the conflict is C17's undefined behaviour). They are
+  defined under the profile's reading of GCC's builtins as functions, so
+  sequenced as calls are (*Builtins*; C17 does not define these
+  spellings). By C17's sequencing rules applied to that
   reading, the sequence point orders the write before the builtin
   (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound assignment
   comes after it (6.5.2.2p10, 6.5.16.2p3), so its read sees the write. A
