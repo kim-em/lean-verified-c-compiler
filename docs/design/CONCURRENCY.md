@@ -199,7 +199,9 @@ atomic. Two `volatile` accesses in different threads that conflict and
 are not ordered by happens-before race, and the race is undefined
 (5.1.2.4p25 makes no exception for `volatile`). An access to a
 `volatile _Atomic` object is an atomic operation and a `volatile` event,
-performed in one step (section 4).
+performed in one step. The sequential atomics PR does this for loads
+and stores, and still refuses `volatile` RMWs, exchanges and
+compare-exchanges (4.2).
 
 ## 2. Threads in the open semantics
 
@@ -469,8 +471,9 @@ A step of thread `t` runs one step of the sequential relation `Step` on
 `t`'s state, with the global memory plugged in. If the step performs an
 atomic load, the memory plugged in is a *view memory* `m[ℓ ↦ e.bytes]`.
 Here `e` is the entry of `mo ℓ` that the load reads, chosen among those
-the rules of 3.4–3.6 allow. The step reports its memory accesses
-(4.1: the access journal). The concurrent rule then:
+the rules of 3.4–3.6 allow. The step's atomic access is its
+`AtomicStep` label, and its ordinary accesses are in the access journal
+(4.1). The concurrent rule then:
 
 1. **checks for races** (5.1.2.4p25). For each byte that a non-atomic
    access of the step touches, it looks at the `Access` record. A write
@@ -594,49 +597,90 @@ The concurrent machine reuses their rules unchanged. For that, they must
 have the shape below. These requirements go to the coordinator for the
 PRs in flight (slugs `atomics` and `tls`).
 
-### 4.1 The access journal
+### 4.1 Atomic accesses are labelled; ordinary accesses are journalled
 
 The concurrent machine has to know which accesses a sequential step
 made: which bytes, read or written, atomic or not, and with which order.
-Reads leave no trace in the memory, so this cannot be recovered by
-comparing memories. The proposal is an **access journal in `Mem`**: a
-field `journal : List MemAccess` that `Mem.Load`, `Mem.Store`,
-`Mem.Initialise` and the new atomic operations append to. The sequential
-semantics ignores it, and its rules do not change. The concurrent step
-clears it before the step and reads it after. The alternative is to
-change `Step`'s signature to return the accesses, which would touch
-every rule. Decision D6. The journal is a change to a shared definition
-(`Mem`), so it has its own small PR, C3, and the coordinator's approval
-before it starts.
 
-### 4.2 Requirements on the sequential atomics PR (slug `atomics`)
+**Atomic accesses** come with their label. The sequential atomics PR
+(slug `atomics`, `VerifiedCCSpec/C/Atomic.lean`) gives every atomic
+operation and fence one step of a labelled relation,
+`AtomicStep X r m acc r' m'`, which `Step.atomic` (a silent step) and
+`Step.atomicUB` consume. The label `acc : AtomicAcc` is one of:
+- `access o blk off size read written`: one indivisible access to the
+  location `(blk, off, size)` with order `o`, with the value read
+  (`some v` for a load, an RMW, an exchange and either outcome of a
+  compare-exchange) and the value written (`some v` for a store, an RMW,
+  an exchange and a successful compare-exchange);
+- `fence o`;
+- `signalFence o`.
 
-- **R1.** Each atomic operation (`atomicLoad`, `atomicStore`,
-  `atomicExchange`, `atomicRMW`, `atomicCompareExchange`) reduces in
-  **exactly one** `Red` step. That step performs all of the operation's
-  accesses to the atomic object, so the operation is indivisible (7.17.3
-  NOTE 2). The write of the old value into `expected`, after a failed
-  compare-exchange, is a separate non-atomic store, sequenced after.
-- **R2.** The step reaches memory only through named operations that
-  take the order: `Mem.ALoad o`, `Mem.AStore o`, `Mem.ARmw o`, and
-  `Mem.ACasFail o` for the read of a failed compare-exchange. In the
-  sequential semantics these are `Mem.Load` and `Mem.Store` on the
-  object's chunk, so the sequential meaning is "every atomic is
-  `seq_cst` on one thread", as the frontend's interpreter has it.
+The concurrent machine refines `Step.atomic` by reading the label.
+- An `access` with `read = some v` is a load from the history: the
+  machine plugs the chosen entry's bytes into the view memory (3.3, R3),
+  and `v` is what `AtomicStep` decoded from them.
+- An access with `written = some w` is a store into the history at a
+  position chosen by 3.4. It is an RMW when `read` is `some` too.
+- The location in the label is the history's key (`Loc`).
+- `fence o` and `signalFence o` are the fence rules of 3.5–3.6; the
+  signal fence does nothing.
+
+So the concurrent machine's atomic rules are one rule per label shape,
+over `Step.atomic` taken unchanged. This replaces requirements R1
+and R4 of the first draft, and makes milestone 10 simpler: no atomic
+access has to be found in a journal. The history stores the entry's
+bytes (`List AByte`, with pointer fragments). A label's value is the
+`Val` that `AtomicStep` encoded or decoded at the access's chunk, so the
+two agree by `Mem.encode`/`Mem.Decode`. PR C4a proves that agreement
+once, as a lemma about `AtomicStep`.
+
+**Ordinary accesses** (non-atomic loads and stores, initialisation)
+still leave no label, and reads leave no trace in the memory. So they
+cannot be recovered by comparing memories. The proposal for them is an
+**access journal in `Mem`**: a field `journal : List MemAccess` that
+`Mem.Load`, `Mem.Store` and `Mem.Initialise` append to (block, offset,
+size, read or write). The sequential semantics ignores it, and its rules
+do not change. The concurrent step clears it before the step and reads
+it after. The alternative is to change `Step`'s signature to return the
+accesses, which would touch every rule. Decision D6. The journal is a
+change to a shared definition (`Mem`), so it has its own small PR, C3,
+and needs the coordinator's approval before it starts. The non-atomic
+store that a failed compare-exchange makes to `expected` (the atomics
+PR's separate `writeBack` rule) is journalled like any other store.
+
+### 4.2 The sequential atomics PR (slug `atomics`), as it stands
+
+The PR adopted these requirements as written:
+- **R2.** Atomic accesses go through named operations that take the
+  order. In the sequential semantics they are `Mem.Load` and
+  `Mem.Store` on the object's chunk, so the sequential meaning is
+  "every atomic is `seq_cst` on one thread", as the frontend's
+  interpreter has it.
 - **R3.** The value an atomic load returns is decoded from the object's
-  bytes in the memory the step is given, exactly as `Mem.Load` decodes.
-  So the concurrent machine can supply a stale entry by plugging in a
-  view memory (3.3).
-- **R4.** `atomicFence o` and `atomicSignalFence o` are `Red` rules of
-  their own with no memory effect, carrying `o`.
-- **R5.** A weak compare-exchange has a rule that fails spuriously
-  whatever the comparison gives (7.17.7.4p4). The comparison is on bytes
+  bytes in the memory the step is given. So the concurrent machine can
+  supply a stale entry by plugging in a view memory (3.3).
+- **R5.** A weak compare-exchange may fail spuriously whatever the
+  comparison gives (7.17.7.4p4). The comparison is on bytes
   (`docs/AST.md`).
-- **R6.** `consume` is treated as `acquire` in the rules' orders (1.2.1).
 - **R7.** Compare-exchange on an object that is not writable is
   undefined even when it fails (1.2.6).
-- **R8.** An access to a `volatile _Atomic` object is one step that both
-  performs the atomic operation and makes the `Event.vol`.
+
+It met the others differently, and the concurrent machine follows its
+choices:
+- **R1 and R4** (one step per operation, fences their own rules): each
+  atomic operation and each fence is one `AtomicStep`, not a `Red`
+  constructor (4.1). A failed compare-exchange is the atomic read
+  (`access` with `written = none`), followed by the separate `writeBack`
+  rule. That rule is a non-atomic store to `expected`, sequenced after
+  the read, as 7.17.7.4p2 describes the update of `expected`.
+- **R6** (`consume`): the labels record `consume` as `acquire` (1.2.1).
+  The validity checks of orders are the frontend's.
+- **R8** (`volatile _Atomic`): a `volatile` atomic load or store is one
+  step with both effects, the atomic access and the `Event.vol`. A
+  `volatile` RMW, exchange or compare-exchange is still refused. It needs
+  one `Step` to carry an ordered list of events, which a shared PR will
+  provide. The concurrent machine inherits the refusal and needs nothing
+  more: the step is tagged with its thread as any event step is.
 
 ### 4.3 Requirements on the TLS PR (slug `tls`)
 
@@ -1100,8 +1144,8 @@ base. Arrows show what each depends on.
 |---|---|---|---|
 | **C0** | this note | review | — |
 | **C1** | `docs/PROFILE.md` (the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire`); the C17 paragraph check of the clauses in the inputs | docs | C0 |
-| (in flight) | sequential atomics (slug `atomics`), with R1–R8; TLS (slug `tls`), with T1–T4 | yes | — |
-| **C3** | the access journal in `Mem` (4.1), with tests that each memory rule journals what it touches | yes | atomics, coordinator's approval |
+| (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`), with T1–T4 | yes | — |
+| **C3** | the access journal in `Mem` for ordinary accesses (4.1), with tests that each memory rule journals what it touches | yes | atomics, coordinator's approval |
 | **C4a** | `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection, histories, all load/store/RMW rules (3.2–3.5); `docs/C-SEMANTICS.md` section | yes | C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
 | **C4c** | the environment's atomic operations and races (2.6); example contracts for `pthread_create`/`join`, mutexes and `libatomic` | yes | C4a |
@@ -1152,9 +1196,10 @@ not part of this table.
   fork" would then read "built on the Kraken fork's semantics"; (b) in
   the Kraken fork, which changes `lean-verified-asm`'s scope, since its
   PLAN says TSO is out of scope there.
-- **D6. How the machine learns a step's accesses.** (a) an access
-  journal in `Mem` (recommended: no rule changes); (b) a new output of
-  `Step`, which touches every rule.
+- **D6. How the machine learns a step's non-atomic accesses** (atomic
+  ones come from `AtomicStep`'s labels, 4.1). (a) an access journal in
+  `Mem` (recommended: no rule changes); (b) a new output of `Step`,
+  which touches every rule.
 - **D7. Single-copy atomicity in the TSO model.** (a) every access in
   one step, with the gap recorded in `docs/TRUST.md` (recommended); (b)
   split misaligned and wide plain accesses into byte accesses.
