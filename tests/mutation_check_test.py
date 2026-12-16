@@ -569,6 +569,8 @@ try:
     #     missing file is reported, and so is every failed lookup; only a
     #     package with no checkout is skipped.
     import subprocess  # noqa: E402
+    head_before = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                 env=mc.git_env())
     # The fixture's Git ignores the user's and the system's configuration
     # (a signing or hook setting there must not break the suite).
     genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -701,7 +703,7 @@ try:
     g(trepo, "add", "real/In.lean", "LD")
     terrs = mc.hunk_errors(trepo, [pm("linked-dir", "LD/In.lean", ("def via := 1", "")),
                                    pm("real", "real/In.lean", ("def via := 1", ""))],
-                           source=mc.pinned_source({}, {}, set(), copied=mc.copied_files(trepo)))
+                           source=mc.pinned_source({}, {}, set(), copied=mc.copied_files(trepo, env=genv)))
     check("pinned_source: with the copied files, a file under a tracked directory link is missing, as in the run",
           any(e.startswith("linked-dir:") and "no file" in e for e in terrs)
           and not any(e.startswith("real:") for e in terrs))
@@ -717,9 +719,9 @@ try:
                   any(e.startswith("locked:") and "cannot be reached" in e for e in lerrs) and lsk == {})
     finally:
         os.chmod(os.path.join(locked, ".lake", "packages"), 0o755)
-    check("pinned_source: the fixture's commits stay in their own repositories",
-          subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%s"], capture_output=True, text=True,
-                         env=genv).stdout.strip() not in ("pin", "later"))
+    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, env=genv)
+    check("pinned_source: the fixtures leave the repository's HEAD as it was",
+          head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
 
     # --- The driver: a package's hunks are checked after the baseline
     #     build (a stub, which checks the package out at its pin, here
@@ -745,6 +747,11 @@ try:
         mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
         mc.run = fake_run
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
+        calls.clear()
+        mc.MUTATIONS = [dict(id="r", file="T/H.lean", hunks=[("theorem gone", "")], test=("T/H.lean", "t"), what="")]
+        rc = mc.main(["r"])
+        check("main: a stale repository hunk stops the run before the baseline build (status 2)",
+              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()
             mc.MUTATIONS = [dict(id="d", file=".lake/packages/D/X.lean", hunks=[(hunk, "")], test=("T/H.lean", "t"),
@@ -767,8 +774,10 @@ try:
     with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
         pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
     skipped, unpinned = {}, set()
-    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned,
-                                                                       copied=mc.copied_files(ROOT)))
+    # Without a Git checkout (an extracted archive), the repository's files
+    # are read as they are, and said so.
+    rcopied = mc.copied_files(ROOT, strict=False)
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned, copied=rcopied))
     skipped_ids = {m["id"] for m in mc.MUTATIONS if m["file"] in skipped}
     drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
     for e in drift:
@@ -777,7 +786,9 @@ try:
         check(f"hunk_errors: a mutation names the package {n}, which lake-manifest.json does not pin", False)
     npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))
     check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
-          f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'})", drift == [])
+          f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'}"
+          f"{'; no Git checkout, so the files as they are, not the scratch copy' if rcopied is None else ''})",
+          drift == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

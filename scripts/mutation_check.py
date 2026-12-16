@@ -5626,15 +5626,22 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
-def copied_files(root):
+def copied_files(root, env=None, strict=True):
     """The working tree's files the scratch copy holds (`make_copy`): those
     `git ls-files` lists (tracked, and untracked but not ignored) that are
     regular files, links to them followed (a tracked link to a directory
-    is one entry, not its files, so none is copied)."""
-    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], root)
-    if rc != 0:
-        sys.exit("mutation-check: git ls-files failed:\n" + out)
-    return [rel for rel in out.split("\0") if rel and os.path.isfile(os.path.join(root, rel))]
+    is one entry, not its files, so none is copied). The list is read as
+    bytes and each path decoded as the file system does. If Git cannot
+    list the tree (no checkout, as an extracted archive), exits, or
+    without `strict` gives None."""
+    r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
+                       env=env)
+    if r.returncode != 0:
+        if not strict:
+            return None
+        sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
+    rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
+    return [rel for rel in rels if os.path.isfile(os.path.join(root, rel))]
 
 
 def make_copy(dest):
