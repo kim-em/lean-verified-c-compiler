@@ -1066,8 +1066,9 @@ executables*) passes the linked-image check when the reader
   - reads the dynamic section, the dynamic symbol and string tables and
     the relocation tables at the addresses the dynamic section gives,
     which the reader requires to be loaded from the file bytes it decodes
-    (`Elf.File.loadBacked`), and applies no relative relocations
-    (`DT_RELACOUNT` is absent or 0). No relocation field meets any of
+    (`Elf.File.loadBacked`), and, in a non-PIE, applies no relative
+    relocations (`DT_RELACOUNT` is absent or 0; a PIE's are below). No
+    relocation field meets any of
     the metadata the loader reads while it relocates (`Elf.File.loaderMeta`:
     the dynamic section and `PT_DYNAMIC`, `.interp`, the hash, dynamic
     symbol, string and version tables, the relocation tables and the
@@ -1179,10 +1180,69 @@ executables*) passes the linked-image check when the reader
   ours in the executable's dynamic symbol table (a shared library could
   bind to it, say calling our `malloc` before `main`; `-rdynamic` is
   refused); overlapping dynamic relocation fields; a preinitializer
-  (`DT_PREINIT_ARRAY`). Lazy binding and PIE are not covered (milestone 6).
+  (`DT_PREINIT_ARRAY`). Lazy binding is not covered; PIEs are, below.
   **Known restriction, assumed, not refused:** a foreign initializer
   that writes memory our units can see before `main` (*Initializers and
   finalizers* above) voids the guarantee.
+
+### Position-independent executables (milestone 6)
+
+A PIE (`gcc -pie -Wl,-z,now,--emit-relocs`: an `ET_DYN` file with
+`DF_1_PIE` and the psABI's interpreter; docs/design/CODE-MODELS.md)
+passes the check when the reader and the check accept it as above, read
+at its link addresses, together with the reader's PIE rules
+(`Elf.File.dynamicErrors`, `dynRelocErrors`) and the check's four
+(`ImageCheck.pieProblems`). Trusted, beyond the non-PIE case:
+
+- **The kernel** loads it at a bias `β`: it takes a base in the
+  `ELF_ET_DYN_BASE` region, randomised, rounds it down to the largest
+  power-of-two `p_align` of the loadable segments and at least the page
+  (`load_elf_binary`, `maximum_alignment`, Linux 5.10 on), and subtracts
+  the first loadable segment's `p_vaddr`, which the reader requires to
+  be 0. It maps every loadable segment at `p_vaddr + β`, below `2 ^ 47`,
+  apart from the stack. `Elf.File.BiasOk` states what the model assumes
+  of `β`: a multiple of `Elf.File.loadAlign`, with every segment's pages
+  ending by `2 ^ 47` after the shift.
+- **The dynamic loader** computes the bias from `PT_PHDR`, which the
+  reader requires to be the first program header, before it reads any
+  address from a later one; adds the bias to the address-valued entries
+  of `.dynamic` in place (`elf_get_dynamic_info`), which the reader
+  requires to be in a writable loadable segment; and, before `e_entry`,
+  writes `β + v`, 8 bytes little-endian, into the field of every **bias
+  relocation** `(o, v)` at `o + β` (`Elf.File.biasRelocs`): every
+  `R_X86_64_RELATIVE` (`v = r_addend`, whatever the file holds there,
+  including the leading `DT_RELACOUNT` entries, which glibc applies
+  without reading their types: the reader requires them to be relative,
+  and `DT_RELACOUNT` to occur once), and every `R_X86_64_64` whose symbol
+  is a global (not weak) `STT_OBJECT` the executable defines in one of
+  its sections (`v = st_value + r_addend`; `Elf.File.selfObject`: the
+  executable comes first in the lookup scope, so the loader binds to its
+  definition, a shared library's object copied into it; a weak one,
+  which `LD_DYNAMIC_WEAK` may pass over, and an `SHN_ABS` one, which
+  gets no bias, are not bias relocations). The other relocations are as
+  in the non-PIE case, at `r_offset + β`.
+- **The memory at `β`** is therefore, for every byte of our pieces,
+  `Elf.dataByteAt R (f.biasRelocs) β` and `Elf.codeByteAt R β` of the
+  reader's view `R` (`toRawImage`, which for a PIE is its memory at bias
+  0: every bias relocation's field holds `v`, `RawSection.withBias`; a
+  field in a `@nobits` section is refused). These two definitions are
+  trusted, as `toRawImage` is. The foreign bytes the loader writes (the
+  `COPY`, `GLOB_DAT` and `JUMP_SLOT` fields, `.dynamic`) keep the
+  non-PIE assumptions: mapped, with the environment's contents.
+- **What is proved, not trusted**: given those facts, a passing check
+  gives the premises' image-dependent parts at every `β` that `BiasOk`
+  admits (`PieTransfer.checkFile_nil_at`), for the linked program placed
+  at its run-time addresses (`Linked.rebase β`). The statements of
+  `VerifiedCCSpec/Correctness.lean` are unchanged: they quantify over
+  the placement.
+- **Restrictions** (refused, not assumed): a static PIE (no
+  interpreter), a shared library (`ET_DYN` without `DF_1_PIE`), text
+  relocations (`DT_TEXTREL`), `DT_RELR`, a first loadable segment at a
+  nonzero address, and any dynamic relocation of our pieces that is not
+  a bias relocation at one of our 8-byte address words with its
+  link-time value (`ImageCheck.relativeProblems`; a symbolic relocation
+  naming a shared library's function or a weak object, or an object the
+  image does not copy).
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 

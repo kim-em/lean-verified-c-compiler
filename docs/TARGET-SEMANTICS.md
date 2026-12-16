@@ -1302,7 +1302,7 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 - At most six integer arguments; no stack-passed arguments, no struct
   returns.
 - Linked programs: no GOT, PLT, TLS, common symbols, undefined weak
-  references, PIE or shared objects, RELRO (milestones 6 and 9; hooks in
+  references, shared objects or RELRO (milestones 6 and 9; hooks in
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
@@ -1346,5 +1346,6 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
-  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the
-  check covers static executables only).
+  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects; a PIE is
+  checked at its link addresses and carried to every load bias
+  (`PieTransfer.checkFile_nil_at`, docs/design/CODE-MODELS.md).

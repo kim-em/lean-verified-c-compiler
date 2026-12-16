@@ -415,16 +415,16 @@ gcc does, so that `CC=lean-cc` builds what those builds expect. Then:
 
 Each implementation PR links with GCC's toolchain and runs the result:
 
-* `tests/link-image.sh` gains PIE fixtures. `dynMain`, and a variant of
-  `demo`/`aux`/`helper.c` whose address word is 8 bytes (`demo`'s
-  `.long` word is an `R_X86_64_32`, which `ld` refuses in a PIE, as
-  rule 2 does), are linked by gcc with `-pie -Wl,-z,now,--emit-relocs`,
-  checked, and run, also under `setarch -R` (no randomisation) and twice
-  with randomisation (different biases). So is a unit holding the
+* `tests/link-image.sh` gains PIE fixtures. `dynMain`, and the
+  `addr-data` fixture's lean-cc units (8-byte address words in `.data`;
+  `demo`'s `.long` word is an `R_X86_64_32`, which `ld` refuses in a PIE,
+  as rule 2 does), also with `-z ibtplt`, are linked by gcc with `-pie
+  -Wl,-z,now,--emit-relocs`, checked, and run, also under `setarch -R`
+  (no randomisation) and twice with randomisation (different biases). So is a unit holding the
   address of a copied object (`int *p = &optind;` with a direct use of
   `optind`, section 2). A unit that only takes the address is refused;
 * corruptions, each refused for its reason: a `RELATIVE` addend changed,
-  a `RELATIVE` removed or moved off our word, a `RELATIVE` added onto a
+  a `RELATIVE` moved off our word (so none relocates it) and onto a
   constant of ours, and, passing, a `RELATIVE`'s field in the file
   changed with its addend kept (the loader writes `β + r_addend`
   whatever the file holds, so the reader uses the addend, not the file's
@@ -435,9 +435,11 @@ Each implementation PR links with GCC's toolchain and runs the result:
   and 3 cannot be reached from lean-cc's output (it emits no absolute
   code relocation, and `loadAlign` is at least the page, above any
   alignment our units ask), so they are tested on hand-built models;
-* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file;
-  `Target/ImageTests.lean`: the four rules against the fixture, and
-  `checkFile_nil_at` evaluated at two biases;
+* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file,
+  the bias relocations, the view at bias 0 and the memory at a bias
+  (`dataByteAt`), and the four rules on hand-built models. The transfer,
+  `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
+  by the kernel rather than evaluated;
 * `tests/run.sh`: the two-unit fixtures linked by the driver by default
   (PIE) and with `-no-pie`, and run. The three combinations with at
   least one lean-cc unit are linked under `-fvcc-require-image-check`.

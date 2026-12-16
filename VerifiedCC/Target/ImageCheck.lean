@@ -242,6 +242,22 @@ inductive Problem where
   range, which fails on an unmapped page, and the loader then aborts
   before `e_entry` (PR 21's sixth review). -/
   | relroUnmapped (lo hi : Nat)
+  /-- In a PIE: an encoding of our instruction (or a data word of our
+  code) at `addr` has an absolute relocation, whose value would change
+  with the load bias (docs/design/CODE-MODELS.md, section 5, rule 1). -/
+  | absCode (addr : Nat)
+  /-- In a PIE: our address word at `addr` is not 8 bytes, or not
+  relocated by exactly one bias relocation (`Elf.File.biasRelocs`) of its
+  link-time value, or a bias relocation meets our pieces elsewhere than
+  at an address word (rule 2). -/
+  | relative (addr : Nat) (why : String)
+  /-- In a PIE: the alignment `align` of a piece of the unit (or of a
+  foreign object our units declare) does not divide the largest `p_align`
+  of the loadable segments, so a load bias need not keep it (rule 3). -/
+  | biasAlign (what : String) (align : Nat)
+  /-- In a PIE: the piece at `base` ends past every loadable segment's
+  pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
+  | beyondLoads (base : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -274,6 +290,10 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
+    | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
+    | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
+    | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
+    | .biasAlign w al => s!"PIE: {w} needs alignment {al}, which does not divide the loadable segments' largest p_align"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
     | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
@@ -947,7 +967,9 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
   let objs := L.symbols.filterMap fun d => if d.func then none else
     (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
-  (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
+  -- The relative relocations of our pieces are `relativeProblems`'s (a
+  -- PIE); a non-PIE has none.
+  (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
   (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
     if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
@@ -959,13 +981,113 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
+    -- An object of size 0 has no byte there (`__dso_handle`, which a
+    -- PIE's `crtbeginS.o` defines in `.data.rel.ro`; milestone 6).
+    if meetsOurs lo hi || code || objs.any (fun (a, b) => a < b && lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f
 
 /-- `dynamicProblemsWith` at the model's addresses (`Linked.addr`). -/
 def dynamicProblems (f : Elf.File) (L : Linked) : List Problem := dynamicProblemsWith L.addr f L
+
+/-! ## Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, section 5. The check reads a PIE at its link
+addresses; its three rules make what it establishes there hold at every
+bias the loader may choose (`Elf.File.BiasOk`, `Elf.dataByteAt`):
+`PieTransfer.checkFile_nil_at`. -/
+
+/-- The PC-relative constants of a data word: a constant, a label
+difference or `l + a - .`, the same at every bias. -/
+def biasFreeWord (n : Nat) (e : ConstExpr) : Bool :=
+  match X86Asm.X86.wordShape n e with
+  | some (.constant _) | some (.diff _ _) | some (.pcRel _ _) => true
+  | _ => false
+
+/-- **Rule 1: our code is position-independent.** Every encoding the
+check may match of an instruction of our `.text` (near or short
+branches) has only PC-relative relocations (`RelocKind.pcrel`: `S + A −
+P`, the same when `S` and `P` move together), and every data word of our
+`.text` is bias-free (`biasFreeWord`). -/
+def absCodeProblems (L : Linked) : List Problem :=
+  (L.pieces.filter fun p => !p.foreign && p.kind == .text).flatMap fun p => p.withAddrs.filterMap fun (a, d) =>
+    match d.directive with
+    | .instr i =>
+      if [X86Asm.Encode.BranchSize.near, .short].all (fun bs => match X86Asm.Encode.encode i bs with
+          | .ok fr => fr.fixups.all (·.kind.pcrel)
+          | .error _ => true) then none
+      else some (.absCode a)
+    | .word n e => if biasFreeWord n e then none else some (.absCode a)
+    | _ => none
+
+/-- The address words of our data (`.rodata`, `.data`): each `l + a`
+word (`WordShape.abs`) with its address, width and constant. -/
+def ourAbsWords (L : Linked) : List (Nat × Nat × ConstExpr) :=
+  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p => p.withAddrs.filterMap fun (a, d) =>
+    match d.directive with
+    | .word n e => if biasFreeWord n e then none else some (a, n, e)
+    | _ => none
+
+/-- The link-time value of an address word `e` of `n` bytes at `a`, as
+`Linked.wordBytes` resolves it. -/
+def absWordValue (L : Linked) (n : Nat) (e : ConstExpr) (a : Nat) : Option Int := do
+  let fx ← X86Asm.X86.wordFixup n e
+  match fx.value L.symValue a L.modValue with
+  | .ok v => some v
+  | .error _ => none
+
+/-- **Rule 2: every address word of ours is relocated, and nothing else
+of ours is.** Each address word of our data is 8 bytes, an `l + a` word
+(`WordShape.abs`: a narrower one, `.long l`, is refused), relocated by
+exactly one bias relocation (`Elf.File.biasRelocs`), the only one whose
+field meets the word, at its address, whose link-time value is the
+word's (`absWordValue`); and no bias
+relocation's field meets our pieces anywhere else. (The other dynamic
+relocations stay out of our pieces, `dynamicProblems`.) -/
+def relativeProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := L.pieces.filter (!·.foreign)
+  let words := ourAbsWords L
+  (words.filterMap fun (a, n, e) =>
+    let shapeOk := match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false
+    match f.biasRelocs.filter (fun (o, _) => o < a + 8 && a < o + 8), absWordValue L n e a with
+    | [(o, add)], some v =>
+      if shapeOk && o == a && add == v then none
+      else some (.relative a s!"a bias relocation at {Elf.hex o} of {add} for the value {v}, or not an 8-byte l + a word")
+    | [], _ => some (.relative a "no bias relocation relocates it")
+    | [_], none => some (.relative a "its link-time value cannot be resolved")
+    | _, _ => some (.relative a "more than one bias relocation relocates it")) ++
+  (f.biasRelocs.filterMap fun (o, _) =>
+    if ours.any (fun p => o < p.hi && p.base < o + 8) && !words.any (·.1 == o) then
+      some (.relative o "a bias relocation of our pieces at no address word of ours")
+    else none)
+
+/-- **Rule 3: the bias keeps our alignment.** The alignment of every
+piece of our units (`UnitPiece.align`) and of every foreign object our
+units declare (`Open.Iface.objs`, `objAligns`) divides the largest
+`p_align` of the loadable segments (`Elf.File.loadAlign`), which the
+kernel's bias is a multiple of. -/
+def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+  (units.flatMap fun u => u.pieces.filterMap fun p =>
+    if p.align != 0 && f.loadAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
+  (match iface with
+   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
+       if x.2 != 0 && f.loadAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
+   | none => [])
+
+/-- **Rule 4: every piece ends inside the loadable segments.** Each
+piece of the model, ours or foreign, ends by the end of some loadable
+segment's pages, which the bias rule (`Elf.File.BiasOk`) keeps below
+`2 ^ 47`. (A piece with bytes lies in a section, inside a segment; this
+also covers the empty ones.) -/
+def beyondLoadsProblems (f : Elf.File) (L : Linked) : List Problem :=
+  L.pieces.filterMap fun p => if f.loads.any (p.hi ≤ ·.pages.2) then none else some (.beyondLoads p.base)
+
+/-- **The checks of a PIE** (rules 1–4; none for an `ET_EXEC` file). -/
+def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+  if f.isPie then
+    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+  else []
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our
@@ -1067,7 +1189,8 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) =>
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
-        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
+        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => []) ++
+        pieProblems f L units iface
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -1335,7 +1458,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
-      imageProblems f R L start = [] ∧
+      imageProblems f R L start = [] ∧ pieProblems f L units iface = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
       (∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none) ∧
       (∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
@@ -1364,7 +1487,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩, hpie⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
@@ -1375,7 +1498,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         simp only [List.append_eq_nil_iff] at him'
         obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
-        exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
+        exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
           boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3, zeroPieceProblems_nil hz,
           fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩

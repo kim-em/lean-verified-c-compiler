@@ -331,7 +331,10 @@ printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie "$out/dyn.c"
   && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie "$out/dyn.c" -o "$out/dyn-pie" \
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
-reject "a PIE" "e_type (ET_EXEC = 2)" "$cc" --check-image="$out/dyn-pie" --loader-only
+reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
+if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
+  pass "a PIE (-z now): the loader's view"
+else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
 # PR 21's seventh review: the hash and version tags name their tables,
@@ -402,7 +405,7 @@ corrupt_from dynm dynm-interp secbyte .interp 1 \
 # PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
 # the bytes the reader decodes.
 corrupt_from dynm dynm-relacount dynadd 0x6ffffff9 1 \
-  && reject "a nonzero DT_RELACOUNT" "DT_RELACOUNT is not 0" checkd "$out/dynm-relacount"
+  && reject "a nonzero DT_RELACOUNT in a non-PIE" "(or is not 0 in a non-PIE)" checkd "$out/dynm-relacount"
 # PR 21's ninth review: a zero-length DT_RELA at the end of DT_JMPREL,
 # which glibc merges into an empty range (the PLT's relocations never
 # applied); gcc's own layout (.rela.dyn, then .rela.plt, adjacent) passes
@@ -432,6 +435,89 @@ corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
   && { if "$cc" --check-image="$out/dyndemo-relro-part" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
          pass "PT_GNU_RELRO ending inside our .data's page (a trailing partial page) passes"
        else fail "PT_GNU_RELRO's trailing partial page must pass: $(head -3 "$out/err")"; fi; }
+# Milestone 6: position-independent executables (docs/design/CODE-MODELS.md).
+# lean-cc's objects linked by gcc as PIEs pass the check and run, also
+# without address-space randomisation and twice with it (two biases);
+# each corruption of what the loader relies on is refused for its reason.
+fxa="$root/tests/fixtures/addr-data"
+cat > "$out/opt.c" <<'C'
+extern int optind;
+int *p = &optind;
+int main(void) { optind = 5; return *p; }
+C
+cat > "$out/optonly.c" <<'C'
+extern int optind;
+int *p = &optind;
+int main(void) { return *p; }
+C
+cat > "$out/envw.c" <<'C'
+extern char **environ;
+char ***pe = &environ;
+int main(void) { return *pe == environ ? 3 : 4; }
+C
+cat > "$out/sp.c" <<'C'
+int x = 5;
+int *p = &x;
+int main(void) { return *p; }
+C
+printf '\t.text\n\t.globl f\nf:\tmovabs $x, %%rax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$out/movabs.s"
+pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
+"$cc" -c "$fxa/a.c" -o "$out/ad-a.o" && "$cc" -c "$fxa/b.c" -o "$out/ad-b.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie" \
+  && pie -Wl,-z,ibtplt "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-ibt" \
+  && pie "$out/dynMain.o" -o "$out/dynm-pie" \
+  && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie "$out/opt.o" -o "$out/optpie" \
+  && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
+  && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
+  && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
+  && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
+  && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
+  || fail "link the PIEs"
+checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
+# Runs with addr-data's output and status (36), under the given launcher.
+runad() { "${@:2}" "$1" > "$out/run.out"; [ $? -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
+if checka "$out/adpie" 2>"$out/err" && runad "$out/adpie" && runad "$out/adpie" setarch "$(uname -m)" -R \
+    && runad "$out/adpie" && runad "$out/adpie-ibt"; then
+  pass "addr-data's units as a PIE (and with -z ibtplt) pass, and run at fixed and random biases"
+else fail "addr-data's PIE must pass and run: $(head -5 "$out/err")"; fi
+if checka "$out/adpie-ibt" 2>"$out/err"; then pass "addr-data's PIE with IBT PLT entries passes"
+else fail "addr-data's PIE with -z ibtplt must pass: $(head -5 "$out/err")"; fi
+if checkd "$out/dynm-pie" 2>"$out/err" && runs "$out/dynm-pie"; then
+  pass "dynMain (libc.so.6's labs and environ) as a PIE passes (and runs)"
+else fail "dynMain's PIE must pass and run: $(head -5 "$out/err")"; fi
+if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err" && { "$out/optpie"; [ $? -eq 5 ]; }; then
+  pass "the address of a copied object (optind) in a PIE passes (and runs)"
+else fail "opt.c's PIE must pass and exit 5: $(head -5 "$out/err")"; fi
+reject "PIE: the address of an object the image does not copy (address only)" 'LinkError.undefinedRef 0 "optind"' \
+  "$cc" --check-image="$out/optonly" --c-unit="$out/optonly.c"
+reject "PIE: the address of a weak copied object (environ)" "a dynamic relocation), which meets our pieces" \
+  "$cc" --check-image="$out/envw" --c-unit="$out/envw.c"
+# The loader writes beta + r_addend into a relative relocation's field
+# whatever the file holds there, so a changed file word with the addend
+# kept still passes, and runs (docs/design/CODE-MODELS.md, section 3).
+corrupt_from adpie adpie-fileword symword cursor 0xdeadbeef && chmod +x "$out/adpie-fileword" && if checka "$out/adpie-fileword" 2>"$out/err" \
+    && runad "$out/adpie-fileword"; then pass "PIE: a relative relocation's file word changed, its addend kept, passes and runs"
+else fail "PIE: the addend, not the file word, is the field's value: $(head -5 "$out/err")"; fi
+corrupt_from adpie adpie-addend reladdat .rela.dyn cursor 4 \
+  && reject "PIE: a relative relocation's addend changed" "a bias relocation at 0x" checka "$out/adpie-addend"
+corrupt_from adpie adpie-move relmove .rela.dyn cursor table \
+  && reject "PIE: a relative relocation moved off our word" "no bias relocation relocates it" checka "$out/adpie-move" \
+  && reject "PIE: a relative relocation moved onto a constant of ours" "a bias relocation of our pieces at no address word of ours" \
+    checka "$out/adpie-move"
+corrupt_from adpie adpie-relacount dyntag 0x6ffffff9 1000 \
+  && reject "PIE: DT_RELACOUNT past the leading relative relocations" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
+    checka "$out/adpie-relacount"
+corrupt_from adpie adpie-relacount2 dynadd 0x6ffffff9 1 \
+  && reject "PIE: DT_RELACOUNT twice" "dynamic tag 0x6ffffff9 more than once" checka "$out/adpie-relacount2"
+corrupt_from adpie adpie-shared dyntag 0x6ffffffb 1 \
+  && reject "PIE: DF_1_PIE cleared (a shared library)" "without DF_1_PIE (a shared library)" checka "$out/adpie-shared"
+corrupt_from adpie adpie-nophdr phdrnull \
+  && reject "PIE: no PT_PHDR" "first program header is not its PT_PHDR" checka "$out/adpie-nophdr"
+corrupt_from adpie adpie-phdr2 phdrswap \
+  && reject "PIE: PT_PHDR after another program header" "first program header is not its PT_PHDR" checka "$out/adpie-phdr2"
+reject "PIE: a static PIE (no program interpreter)" "a program interpreter, a dynamic segment" \
+  "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
+reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1

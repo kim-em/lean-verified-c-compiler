@@ -23,10 +23,11 @@ used.
 
 * a non-PIC executable (`ET_EXEC`), static, or dynamically linked
   against shared libraries with eager binding (lane D; *Dynamically
-  linked executables* below, `dynamicErrors`); no `PT_TLS`, no
-  thread-local or indirect-function (`STT_GNU_IFUNC`) symbols
-  (milestone 3's scope; PIE and shared objects are milestone 6, TLS
-  milestone 9);
+  linked executables* below, `dynamicErrors`), or a dynamically linked
+  position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
+  bias 0; *Position-independent executables* below); no shared objects
+  (milestone 6's PIC slice), no `PT_TLS`, no thread-local or
+  indirect-function (`STT_GNU_IFUNC`) symbols (TLS is milestone 9);
 * the loadable segments (`PT_LOAD`) do not overlap, even at page
   granularity (the loader maps whole 4 KiB pages, so two segments sharing
   a page would share its permissions);
@@ -190,6 +191,7 @@ def sfield64 (b : ByteArray) (what : String) (off : Nat) : R Int := do
 /-! ## Structures -/
 
 def ET_EXEC := 2
+def ET_DYN := 3
 def EM_X86_64 := 62
 def PT_LOAD := 1
 def PT_DYNAMIC := 2
@@ -373,7 +375,7 @@ def parseHeader (b : ByteArray) : R Header := do
   unless ver == 1 do throw (.badIdent "EI_VERSION" ver)
   need b "the ELF header" 0 64
   let type := le b 16 2
-  unless type == ET_EXEC do throw (.badHeader "e_type (ET_EXEC = 2)" type)
+  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" type)
   let machine := le b 18 2
   unless machine == EM_X86_64 do throw (.badHeader "e_machine (EM_X86_64 = 62)" machine)
   let version := le b 20 4
@@ -722,8 +724,8 @@ def knownTags : List Nat :=
 
 /-- The dynamic tags the reader reads, each of which may occur once. -/
 def readTags : List Nat :=
-  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffef5, 0x6ffffff0, 0x6ffffffb, 0x6ffffffc, 0x6ffffffd,
-    0x6ffffffe, 0x6fffffff]
+  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc,
+    0x6ffffffd, 0x6ffffffe, 0x6fffffff]
 
 /-- The value of the dynamic tag `t`, if present. -/
 def tag (t : Nat) : Option Nat := (f.dynamic.find? (·.1 == t)).map (·.2)
@@ -820,23 +822,121 @@ def loaderMeta : List (Nat × Nat) :=
     (a, a + max 1 (((f.tagSection t ty).map (·.size)).getD 1))) ++
   (f.phdrAddr.map fun a => (a, a + 56 * f.header.phnum)).toList
 
+/-! ### Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, section 4. A PIE is an `ET_DYN` file with
+the psABI's interpreter and `DF_1_PIE`; the kernel loads it at a bias
+`β` it chooses (`BiasOk`) and the dynamic loader writes the run-time
+value of every bias relocation (`biasRelocs`) into its field before
+`e_entry` (docs/TRUST.md, *The dynamic loader*). `toRawImage` reads it
+at bias 0: at its link addresses, with each bias relocation's field
+holding its value at bias 0 (`RawSection.withBias`). `dataByteAt` and
+`codeByteAt` below are the memory the loader makes of it at a bias `β`.
+Static PIEs, PIEs whose first loadable segment is not at 0, and shared
+libraries (`ET_DYN` without `DF_1_PIE`) are refused. -/
+
+def R_X86_64_RELATIVE := 8
+/-- `DT_FLAGS_1`'s `DF_1_PIE`. -/
+def DF_1_PIE := 0x08000000
+
+/-- The file is a position-independent executable (`ET_DYN`; the reader
+requires the rest, `dynamicErrors` and `toRawImage`). -/
+def isPie : Bool := f.header.type == ET_DYN
+
+/-- The object the executable defines that the `R_X86_64_64`
+relocation `r` names, if it names one: a global `STT_OBJECT` of the
+dynamic symbol table, defined in a section (not `SHN_ABS`, which the
+loader does not move). The executable comes first in the loader's
+lookup scope, so the loader binds `r` to that definition (a shared
+library's object copied into the executable by `R_X86_64_COPY`;
+docs/design/CODE-MODELS.md, section 2). A weak one is not: under
+`LD_DYNAMIC_WEAK` glibc passes over it for a strong definition later in
+the scope. -/
+def selfObject (r : Reloc) : Option Symbol :=
+  if r.type != 1 then none else
+  match f.dynsyms[r.sym]? with
+  | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT then some d
+    else none
+  | none => none
+
+/-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
+resolves into the executable itself, writing `β + v` into the 8-byte
+field (trusted, docs/TRUST.md, *The dynamic loader*). Every
+`R_X86_64_RELATIVE` (`v = r_addend`) and every `R_X86_64_64` naming an
+object the executable defines (`selfObject`, `v = st_value + r_addend`).
+None in an `ET_EXEC` file, which the loader does not move. -/
+def biasRelocs : List (Nat × Int) :=
+  if !f.isPie then [] else
+  (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
+    if r.type == R_X86_64_RELATIVE then some (r.offset, r.addend)
+    else (f.selfObject r).map fun d => (r.offset, d.value + r.addend)
+
+/-- The relocation is a bias relocation (`biasRelocs`). -/
+def isBiasReloc (r : Reloc) : Bool :=
+  f.isPie && (r.type == R_X86_64_RELATIVE || (f.selfObject r).isSome)
+
+/-- The fields the dynamic relocations other than the bias relocations
+write (`dynTargets` without `biasRelocs`): the bias relocations of our
+pieces are `ImageCheck.relativeProblems`'s. -/
+def symbolicTargets : List (Nat × Nat) :=
+  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasReloc ·)).map fun r =>
+    (r.offset, r.offset + f.dynFieldSize r)
+
+/-- The largest `p_align` of the loadable segments, and at least the
+page: the kernel loads a PIE at a multiple of it (`BiasOk`). -/
+def loadAlign : Nat := f.loads.foldl (fun a g => max a g.align) 4096
+
+/-- **The biases the kernel may load the file at** (trusted,
+docs/TRUST.md, *The dynamic loader*): for a PIE, a multiple of
+`loadAlign` (Linux 5.10 on, `load_elf_binary`'s `maximum_alignment`)
+with every loadable segment, page-rounded, still ending at most at
+`2 ^ 47`; an `ET_EXEC` file is loaded at its link addresses (`β = 0`).
+The kernel's bias is `ELF_PAGESTART(A − v₀)` for a base `A` that is a
+multiple of `loadAlign` and the first loadable segment's `p_vaddr` `v₀`,
+which the reader requires to be 0 (`toRawImage`), so the bias is `A`;
+`maximum_alignment` counts only powers of two, and the reader requires
+every `p_align` above 1 to be one. -/
+def BiasOk (β : Nat) : Prop :=
+  if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
+
+/-- `DT_RELACOUNT`, which glibc's loader applies as the number of leading
+`DT_RELA` entries to treat as relative relocations without reading their
+types: 0 or absent in a non-PIE; in a PIE, at most the number of leading
+`R_X86_64_RELATIVE` entries of the `DT_RELA` table. -/
+def relaCountOk : Bool :=
+  match f.tag 0x6ffffff9 with
+  | none => true
+  | some 0 => true
+  | some n => f.isPie &&
+    match f.tag 7, f.tag 8 with
+    | some a, some sz => match f.dynRelaAt a sz with
+      | [rs] => n ≤ rs.relocs.length && (rs.relocs.take n).all (·.type == R_X86_64_RELATIVE)
+      | _ => false
+    | _, _ => false
+
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
-      unless [1, 5, 6, 7].contains r.type do
-        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT")
+      unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
+        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")
       if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
       if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
-      if r.sym == 0 then throw (.dynReloc rs.index i "no symbol")
-      if r.type != 1 && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
+      -- A relative relocation names no symbol (`β + r_addend`); every other kind names one.
+      if (r.sym == 0) != (r.type == R_X86_64_RELATIVE) then
+        throw (.dynReloc rs.index i (if r.sym == 0 then "no symbol" else "R_X86_64_RELATIVE with a symbol"))
+      if r.type != 1 && r.type != R_X86_64_RELATIVE && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
       if r.type == 5 && !((f.dynsyms[r.sym]?).map (·.defined)).getD false then
         throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
       let n := f.dynFieldSize r
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
+      -- A bias relocation's field has bytes the reader's view holds its
+      -- link-time value in (`RawSection.withBias`): not `@nobits`.
+      if f.isBiasReloc r && f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) then
+        throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} meets the dynamic loader's metadata")
@@ -1089,22 +1189,33 @@ def dynamicErrors : R Unit := do
   -- With `DT_DEBUG`, the loader writes the debugger's pointer into the
   -- dynamic section before the program starts: a loadable segment that
   -- maps it must be writable (PR 21's eighth review).
-  if f.dynamic.any (·.1 == 21) then
+  -- In a PIE, glibc also adds the bias to the address-valued entries in
+  -- place (`elf_get_dynamic_info`; milestone 6).
+  if f.dynamic.any (·.1 == 21) || f.isPie then
     unless f.loads.any (fun g => g.write && g.vaddr ≤ ds.addr && ds.addr + ds.size ≤ g.vaddr + g.memsz) do
-      throw (.dynamic "DT_DEBUG: the dynamic section is not in a writable loadable segment")
+      throw (.dynamic (if f.isPie then "a PIE whose dynamic section is not in a writable loadable segment"
+        else "DT_DEBUG: the dynamic section is not in a writable loadable segment"))
   for (t, _) in f.dynamic do
     unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
   for t in readTags do
     if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
   -- `DT_RELACOUNT`: the loader applies the first that many `DT_RELA`
-  -- entries as relative relocations, whatever their types; relative
-  -- relocations are not supported (PR 21's fourth review).
-  if f.dynamic.any (fun (t, v) => t == 0x6ffffff9 && v != 0) then
-    throw (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported")
+  -- entries as relative relocations, whatever their types (PR 21's
+  -- fourth review): in a non-PIE, which has no relative relocation, it
+  -- is 0; in a PIE, those entries must be `R_X86_64_RELATIVE`
+  -- (`relaCountOk`).
+  unless f.relaCountOk do
+    throw (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
-  unless flags1 &&& (0xffffffff - 1) == 0 do throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW is supported")
+  -- `DF_1_PIE` exactly in a PIE (`ET_DYN`): an `ET_DYN` without it is a
+  -- shared library, which milestone 6's PIC slice covers.
+  unless flags1 &&& (0xffffffff - 1 - DF_1_PIE) == 0 do
+    throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW and DF_1_PIE are supported")
+  unless (flags1 &&& DF_1_PIE != 0) == f.isPie do
+    throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (a shared library) is not supported"
+      else "DF_1_PIE in an ET_EXEC file"))
   unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
     throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")
   -- The tables the loader reads are the reader's.
@@ -1152,6 +1263,13 @@ def dynamicErrors : R Unit := do
   for g in phdrs do
     unless g.offset == f.header.phoff && f.phdrAddr == some g.vaddr && g.filesz == phSz && g.memsz == phSz do
       throw (.dynamic "PT_PHDR is not the program-header table where the first loadable segment maps it")
+  -- A PIE (milestone 6; docs/design/CODE-MODELS.md, section 4): glibc
+  -- computes the executable's bias from `PT_PHDR` as it walks the
+  -- program headers, and uses it for the later ones (`PT_DYNAMIC`,
+  -- `PT_INTERP`), so `PT_PHDR` comes first.
+  if f.isPie then
+    unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do
+      throw (.dynamic "a PIE whose first program header is not its PT_PHDR")
   -- glibc's loader records `p_vaddr` as the interpreter's name and may
   -- read it there (PR 21's ninth review): the same bytes are mapped from
   -- the file there by a readable loadable segment.
@@ -1342,16 +1460,69 @@ def rawSymbols : R (List RawSym) := do
     out := out.push s
   pure out.toList
 
+/-- The section with the field of every bias relocation `(o, v)` inside
+it holding the 8 little-endian bytes of `v`: the loader's memory at bias
+0 (docs/design/CODE-MODELS.md, section 3). `ld` writes `S + A` into a
+relative relocation's field, which the loader ignores, and 0 into the
+`R_X86_64_64` of a copied object. -/
+def _root_.VerifiedCC.Target.LinkCheck.RawSection.withBias (rel : List (Nat × Int)) (s : RawSection) : RawSection :=
+  { s with bytes := rel.foldl (fun bs (o, v) =>
+      if !s.nobits && s.addr ≤ o && o + 8 ≤ s.addr + s.size then
+        (List.range 8).foldl (fun b i => b.set! (o - s.addr + i) ((X86Asm.Encode.leBytes 8 v).getD i 0)) bs
+      else bs) s.bytes }
+
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
 def toRawImage : R RawImage := do
   f.staticErrors
+  -- A PIE without an interpreter (`-static-pie`) relocates itself before
+  -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
+  if f.isPie && !f.isDynamic then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE)")
+  -- The kernel's bias is its chosen base minus the first loadable
+  -- segment's `p_vaddr` (`load_elf_binary`): with it 0, as `ld` lays out
+  -- a PIE, the bias is the base, a multiple of `loadAlign` and never
+  -- negative (`BiasOk`).
+  if f.isPie then
+    match f.loads.head? with
+    | some g => unless g.vaddr == 0 do
+        throw (.unsupported s!"a PIE whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
+    | none => pure ()
   if f.isDynamic then f.dynamicErrors
-  let R : RawImage := { sections := ← f.rawSections, symbols := ← f.rawSymbols }
+  -- A PIE's view is its memory at bias 0 (`RawSection.withBias`).
+  let R : RawImage := { sections := (← f.rawSections).map (·.withBias f.biasRelocs), symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R
 
 end File
+
+/-! ## The loader's memory of a PIE at a bias (milestone 6)
+
+docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
+*The dynamic loader*). A file the reader accepts, loaded at a bias `β`
+the kernel may choose (`File.BiasOk`), holds at `a + β` what its loader
+view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
+`RawSection.withBias`) holds at `a`, except
+in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which
+holds the 8 little-endian bytes of `β + v`, whatever the file has there.
+For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
+and `R.codeByte`. The fields of the other dynamic relocations, and the
+loader's metadata it adjusts in place (`.dynamic`), are foreign data
+(`ImageCheck.dynamicProblems`), whose contents the model leaves open. -/
+
+/-- The data the loader maps at `a`, the file loaded at bias `β` with the
+bias relocations `rel`. -/
+def dataByteAt (R : RawImage) (rel : List (Nat × Int)) (β a : Nat) : Option (BitVec 8) :=
+  if a < β then none else
+  match rel.find? (fun (o, _) => o ≤ a - β && a - β < o + 8) with
+  | some (o, add) => (R.dataByte (a - β)).map fun _ =>
+      ((X86Asm.Encode.leBytes 8 (β + add)).getD (a - β - o) 0).toBitVec
+  | none => R.dataByte (a - β)
+
+/-- The code the loader maps at `a`, at bias `β` (no relocation writes
+code: the reader requires every field in a writable section that is not
+executable). -/
+def codeByteAt (R : RawImage) (β a : Nat) : Option UInt8 :=
+  if a < β then none else R.codeByte (a - β)
 
 end VerifiedCC.Target.Elf

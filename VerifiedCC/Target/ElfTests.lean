@@ -119,7 +119,7 @@ theorem hdr_errors : True := by
   run_tac expectEq (err (List.replicate 64 0)) (some .badMagic)
   run_tac expectEq (err (header 1 2 62)) (some (.badIdent "EI_CLASS (ELFCLASS64 = 2)" 1))
   run_tac expectEq (err ((header 2 2 62).take 40)) (some (.truncated "the ELF header" 0 64 40))
-  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2)" 1))
+  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" 1))
   run_tac expectEq (err (header 2 2 3)) (some (.badHeader "e_machine (EM_X86_64 = 62)" 3))
   trivial
 
@@ -568,11 +568,11 @@ theorem dyn_tables : True := by
   trivial
 
 /-- `DT_RELACOUNT`: a nonzero count makes the loader apply the leading
-`DT_RELA` entries as relative relocations, which are not supported; a
+`DT_RELA` entries as relative relocations, which a non-PIE has none of; a
 count of 0 asks for nothing (PR 21's fourth review). -/
 theorem dyn_relacount : True := by
   run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 0)]))) none
-  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
   trivial
 
 /-- `dynSections` with section `i` changed by `g`. -/
@@ -600,7 +600,7 @@ theorem dyn_backed : True := by
 outside the `DT_JMPREL` table, a `R_X86_64_COPY` whose field is in
 `.plt` (not writable), and a `R_X86_64_GLOB_DAT` field in `.interp`. -/
 theorem dyn_relocs : True := by
-  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 8 }))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 8 }))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 7 }))) (some (.dynReloc 8 0 "R_X86_64_JUMP_SLOT outside the DT_JMPREL table"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with offset := 0x400040 }))) (some (.dynReloc 8 0 "its field at 0x400040 is not inside one writable section that is not executable"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400000 }))) (some (.dynReloc 8 0 "its field at 0x400000 is not inside one writable section that is not executable"))
@@ -1255,6 +1255,219 @@ nor a lone `$`. -/
 theorem dst_tokens : True := by
   run_tac expectEq (["$ORIGIN/x", "${ORIGIN}/x", "$LIB", "${PLATFORM}", "a/$ORIGIN"].map Elf.hasDst) [true, true, true, true, true]
   run_tac expectEq (["libvcc$debug.so", "$ORIGINAL", "$ORIGIN_x", "${ORIGIN", "$", "lib$"].map Elf.hasDst) [false, false, false, false, false, false]
+  trivial
+
+/-! ### Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, sections 4 and 5. The reader's PIE parts on
+the hand-built dynamic file (`dynF` as an `ET_DYN` with `DF_1_PIE`), and
+the check's three rules on the linking fixture (`LinkTests.fixtureL`: an
+address word `msg` at `0x403000` of our `.data`, `msg` at `0x402000`). -/
+
+/-- `DT_FLAGS_1` with `DF_1_NOW` and `DF_1_PIE`. -/
+def pieTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 0x08000001)]
+
+/-- `dynF` as a PIE: `ET_DYN`, with the tags `tags`, and a `PT_PHDR`
+first (`phdr := false`: none); its `.dynbss` has file contents unless
+`nobits`, so that a bias relocation may relocate it. -/
+def pieF (tags : List (Nat × Nat) := pieTags) (dynRel : Elf.Reloc := copy5) (type : Nat := 3)
+    (phdr : Bool := true) (nobits : Bool := false) : Elf.File :=
+  let f := dynF (tags := tags) (dynRel := dynRel)
+    (sections := dynSections.map fun s => if s.name == ".dynbss" && !nobits then { s with type := 1 } else s)
+  { f with header := { f.header with type, phnum := if phdr then 4 else 3 },
+           segments := if phdr then phdrSeg 0x400000 224 :: f.segments else f.segments }
+
+/-- A relative relocation of `.dynbss`. -/
+def rel8 : Elf.Reloc := { offset := 0x400180, type := 8, sym := 0, addend := 0x1234 }
+
+/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; without it (a shared
+library) it is refused, as is `DF_1_PIE` in an `ET_EXEC`. A relative
+relocation passes in a PIE, not with a symbol, and not in a non-PIE. -/
+theorem pie_reader : True := by
+  run_tac expectEq (dynErr (pieF)) none
+  run_tac expectEq ((pieF).isPie) true
+  run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (a shared library) is not supported"))
+  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file"))
+  run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
+  run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
+  run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
+  run_tac expectEq (dynErr (pieF (dynRel := rel8) (nobits := true))) (some (.dynReloc 8 0 "a bias relocation's field at 0x400180 in a @nobits section"))
+  run_tac expectEq (dynErr (pieF (nobits := true))) none
+  run_tac expectEq (dynErr (dynF (dynRel := rel8))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
+  trivial
+
+/-- An `R_X86_64_64` naming a global object the executable defines in a
+section (`environ`, made global, at `.dynbss`: a copied object) is a bias
+relocation of a PIE, with its symbol's value plus its addend; not one
+naming a weak object (as `environ` is), an absolute one, or an
+undefined symbol, and none in a non-PIE. -/
+def abs64Self : Elf.Reloc := { offset := 0x400180, type := 1, sym := 2, addend := 4 }
+
+/-- `pieF` with `environ` a global object (`STB_GLOBAL`), defined in
+section `shndx`. -/
+def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) : Elf.File :=
+  { pieF (dynRel := dynRel) with
+    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := 1, shndx } else d }
+
+theorem pie_bias_relocs : True := by
+  run_tac expectEq (dynErr (pieG)) none
+  run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieG).symbolicTargets) [(0x400100, 0x400108)]
+  run_tac expectEq ((pieG (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq ((pieF (dynRel := abs64Self)).biasRelocs) []
+  run_tac expectEq ((pieF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  run_tac expectEq ((pieG (dynRel := { abs64Self with sym := 1 })).biasRelocs) []
+  run_tac expectEq ({ dynF (dynRel := abs64Self) with dynsyms := (pieG).dynsyms }.biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := rel8)).biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := abs64Self)).biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  trivial
+
+/-- The loader's demands of a PIE (docs/design/CODE-MODELS.md, section
+4): its first program header is its `PT_PHDR` (none, or one after the
+others, is refused); its dynamic section is writable; and
+`DT_RELACOUNT` is given once. -/
+theorem pie_loader : True := by
+  run_tac expectEq (dynErr (pieF (phdr := false))) (some (.dynamic "a PIE whose first program header is not its PT_PHDR"))
+  run_tac expectEq (dynErr { pieF (phdr := false) with segments := dynF.segments ++ [phdrSeg 0x400000 224], header := { (pieF).header with phnum := 4 } }) (some (.dynamic "a PIE whose first program header is not its PT_PHDR"))
+  run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == 1 then { g with flags := 5 } else g }) (some (.dynamic "a PIE whose dynamic section is not in a writable loadable segment"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1), (0x6ffffff9, 1)]) (dynRel := rel8))) (some (.dynamic "dynamic tag 0x6ffffff9 more than once"))
+  trivial
+
+/-- `DT_RELACOUNT` in a PIE: at most the leading relative relocations of
+`DT_RELA` (here one: `rel8`); more, or counting `copy5`, is refused. -/
+theorem pie_relacount : True := by
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]) (dynRel := rel8))) none
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 2)]) (dynRel := rel8))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
+  trivial
+
+/-- An `ET_DYN` file without a program interpreter (a static PIE, which
+relocates itself) is refused. -/
+theorem pie_static : True := by
+  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE)"))
+  run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
+  trivial
+
+/-- `ImageTests.relocFile` as a PIE with the relative relocations `rels`. -/
+def pieRelFile (rels : List Elf.Reloc) : Elf.File :=
+  let f := ImageTests.relocFile 2
+  { f with header := { f.header with type := 3 }, dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := rels }] }
+
+def relAt (o : Nat) (add : Int) : Elf.Reloc := { offset := o, type := 8, sym := 0, addend := add }
+
+/-- Rule 4: the fixture's pieces end inside its loadable segment; with
+no loadable segment, every piece is refused. -/
+def fixtureLoad : Elf.Segment := { index := 0, type := 1, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }
+
+theorem pie_beyond_loads : True := by
+  run_tac expectEq (ImageCheck.beyondLoadsProblems { pieRelFile [] with segments := [fixtureLoad] } LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.beyondLoadsProblems { pieRelFile [] with segments := [{ fixtureLoad with memsz := 0x4000 }] } LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.beyondLoadsProblems (pieRelFile []) LinkTests.fixtureL).length) LinkTests.fixtureL.pieces.length
+  trivial
+
+/-- The fixture with its address word at `0x403000` narrowed to 4 bytes
+(`.long msg`). -/
+def narrowWord : Link.Linked :=
+  { LinkTests.fixtureL with pieces := LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then
+        { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 4 (.label "msg"), 4⟩, Link.blank 4] } else p }
+
+/-- **Rule 2**: the fixture's address word at `0x403000` (`msg`, at
+`0x402000`) passes with its relative relocation; with another addend,
+without one, with two, or with a relative relocation elsewhere in our
+pieces (`.bss`), it is refused. A relative relocation outside our pieces
+is not ours. A 4-byte address word is refused even with a matching
+relative relocation: the loader writes 8 bytes. -/
+theorem pie_relative : True := by
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000]) narrowWord).length) 1
+  run_tac expectEq (ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000]) LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402008]) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile []) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x403000 0x402000]) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x404000 1]) LinkTests.fixtureL).length) 1
+  run_tac expectEq (ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x405000 1]) LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
+  trivial
+
+/-- `mov rax, imm32 msg` (an absolute `R_X86_64_32S`) in our code. -/
+def absMovI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "msg"))) false
+
+/-- The fixture with `d` appended to our `.text` piece. -/
+def withText (d : Link.SDir) : Link.Linked :=
+  { LinkTests.fixtureL with pieces := LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .text && !p.foreign then { p with dirs := p.dirs ++ [d] } else p }
+
+/-- **Rule 1**: the fixture's code (a call and a `rip`-relative load) is
+position-independent; an absolute reference in our code, or an address
+word in our `.text`, is refused. -/
+theorem pie_abs_code : True := by
+  run_tac expectEq (ImageCheck.absCodeProblems LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.instr absMovI, 7⟩)) [.absCode 0x40100d]
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.word 8 (.label "msg"), 8⟩)) [.absCode 0x40100d]
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.word 4 (.sub (.label "msg") (.label "main")), 4⟩)) []
+  trivial
+
+def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
+def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+def align8F : Elf.File :=
+  { ImageTests.relocFile 2 with
+    segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
+
+/-- **Rule 3**: pieces aligned to at most the largest `p_align` (4096
+without segments) pass; one aligned to 8192 is refused, as is a declared
+object aligned to 8192; with a segment aligned to 8192, both pass. -/
+theorem pie_bias_align : True := by
+  run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] none) []
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 8192] none).length) 1
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignF)).length) 1
+  run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 8192] (some alignF)) []
+  trivial
+
+/-- A PIE's view is its memory at bias 0 (`RawSection.withBias`): a bias
+relocation's field holds its link-time value, little-endian; a field
+outside the section, or a `@nobits` section, is left alone. -/
+def zeroSec : RawSection := { name := ".data", addr := 0x1000, size := 16, write := true, bytes := ⟨Array.replicate 16 0⟩ }
+
+theorem raw_with_bias : True := by
+  run_tac expectEq ((zeroSec.withBias [(0x1008, 0x1234)]).bytes.toList) [0, 0, 0, 0, 0, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0]
+  run_tac expectEq ((zeroSec.withBias [(0x100c, 0x1234)]).bytes.toList) (List.replicate 16 0)
+  run_tac expectEq (({ zeroSec with nobits := true }.withBias [(0x1008, 0x1234)]).bytes.toList) (List.replicate 16 0)
+  trivial
+
+/-- The fixture with a foreign object `far` of size `n` at `0x405100`. -/
+def farL (n : Nat) : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("far", 0)]] }
+
+/-- `PT_GNU_RELRO` over an object of size 0 (a PIE's `__dso_handle`, in
+`.data.rel.ro`) passes, at the start of the segment or inside it; over
+an object of size 8 it is refused. -/
+theorem relro_empty_object : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405800, sym := 1 } { far with value := 0x405800 } 0x405100 (relroSz := 0x1000) (L := farL 0)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8)) [.relro 0x405000 0x406000]
+  trivial
+
+def biasSec : RawSection where
+  name := ".data"
+  addr := 0x403000
+  size := 16
+  write := true
+  bytes := ⟨#[0, 0x20, 0x40, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]⟩
+
+def biasR : RawImage := { sections := [biasSec], symbols := [] }
+def biasB : Nat := 0x555555554000
+
+/-- **The loader's memory at a bias** (`Elf.dataByteAt`): at `β +
+0x403000` the 8 bytes of `β + 0x402000` (the relative relocation's
+field), at `β + 0x403008` the file's byte, nothing below `β`. -/
+theorem pie_data_at_bias : True := by
+  run_tac expectEq ((List.range 8).map fun i => Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403000 + i)) ((X86Asm.Encode.leBytes 8 (biasB + 0x402000)).map fun b => some b.toBitVec)
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403008)) (some 7)
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB 0x403008) none
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
   trivial
 
 end VerifiedCC.Target.ElfTests
