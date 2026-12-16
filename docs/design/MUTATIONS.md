@@ -2844,6 +2844,7 @@ Each was run once with
 | `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
 | `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
 | `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
 | `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
 | `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
 | `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |

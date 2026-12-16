@@ -325,7 +325,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | call _ hc =>
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv

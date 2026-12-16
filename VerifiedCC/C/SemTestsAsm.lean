@@ -4,13 +4,14 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsR4
+import VerifiedCC.C.SemTestsVolRMW
 
 /-!
 # Semantics tests of GNU inline assembly
 
 One or more tests per rule of docs/C-SEMANTICS.md, *Inline assembly*
 (`Step.asmS`, `Step.asmNext`, `Step.asmEnter`, `Step.asmS0`,
-`Step.asmConflictUB`, `Step.asmUB`, `Step.asmS0UB`, `Step.asmRet`,
+`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`, `Step.asmUB`, `Step.asmS0UB`, `Step.asmRet`,
 `Step.asmStoreUB`, `Step.asmStep`, `Step.asmIdle`, `Step.asmBad`,
 `AsmViolation`, `Mem.AsmOps`, `Mem.AsmBadOps`, `AsmArgs`, `recordEv`,
 `ContractOK`). Like `SemTests.lean`, they import only the definitions
@@ -730,6 +731,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | vol _ hp hr => cases hp; cases hr
   | volUB hp hr => cases hp; cases hr
   | volRMW _ hp hv _ => cases hp; cases hv
+  | asmVolRMWConflictUB _ hp hv => cases hp; cases hv
   | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
   | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
@@ -820,6 +822,24 @@ theorem asm_float_out_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 
       (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
       (nc_reads (by simp [asmFootprints, asmItems, fltInfo, mkInfo, RExpr.touched])) (disj_single _)
       (share_none (by simp [asmMemory, fltInfo, mkInfo])) trivial⟩,
+    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl rfl rfl) .nil)⟩⟩
+
+/-- **The tag is the type's, not the register's**: `asm ("" : "=r"(f))`
+for a `float f` (GCC puts the bits in a general-purpose register) ends
+with the same SSE value as under `"x"`. -/
+theorem asm_float_gpr_tag (log : List Event) (k : Cont) (a : Act) (bits : BitVec 32) :
+    (∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv fltTy] #[] [none] 0) k a [] mem)
+      (some (.asm outInfo [none])) (.wait [.asm outInfo [none] [] [] [(.blk 0 0, fltTy)] k a] m')) ∧
+    ∃ m', Step L .any log (.wait [.asm outInfo [none] [] [] [(.blk 0 0, fltTy)] k a] mem)
+      (some (.asmRet [.sse 32 bits] [] none)) (.stmt .null k a [] m') :=
+  ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl
+      (fun it hit => by
+        simp [asmItems, outInfo, mkInfo, oR] at hit; subst hit
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+      .refl (mem_placed _ _)
+      (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
+      (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
+      (share_none (by simp [asmMemory, outInfo, mkInfo])) trivial⟩,
     ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl rfl rfl) .nil)⟩⟩
 
 /-- `asm ("" :: "x"(d))` for a `double d`. -/
@@ -1434,6 +1454,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | vol _ hp hr => cases hp; cases hr
   | volUB hp hr => cases hp; cases hr
   | volRMW _ hp hv _ => cases hp; cases hv
+  | asmVolRMWConflictUB _ hp hv => cases hp; cases hv
   | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
   | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
@@ -1516,5 +1537,31 @@ theorem asm_access_operand_bounds :
       (.write (b := 0) (base := 16)
         (.inl ⟨_, List.mem_singleton_self _, rfl, fun _ => rfl, rfl, rfl, rfl, by decide, by decide⟩) .nil)⟩,
     out 16 (.inl rfl), out 19 (.inr rfl)⟩
+
+/-! ### A volatile read-modify-write in an operand
+
+`asm ("" :: "r"(v = 4), "r"(v++))` for a `volatile int v`, once the
+first operand is evaluated (its write of `v` in its footprint), with
+`SemTestsVolRMW`'s fixture (`v` at 20, holding 7). -/
+
+/-- `asm ("" :: "r"(...), "r"(...))`. -/
+def twoInInfo : AsmInfo := mkInfo #[] #[iR, iR]
+
+/-- **The increment's read conflicts with the earlier operand's write**
+(C11 6.5p2): undefined after the read's event, without the write
+(`Step.asmVolRMWConflictUB`). -/
+theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step SemTestsVolatile.L E log
+      (.expr (SemTestsVolRMW.vinc false true)
+        (.asmOp twoInInfo #[] #[rv intTy, rv intTy] [some (.val (.int 4) [SemTestsVolRMW.wr]), none] 1) k a []
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.emit [SemTestsVolRMW.rdEv] .wrong) := by
+  obtain ⟨m', hv⟩ := SemTestsVolRMW.vol_postinc_events
+  refine Step.asmVolRMWConflictUB (L := SemTestsVolatile.L) (j := 0) (r := SemTestsVolRMW.vinc false true)
+    (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr]) (r'' := .val (.int 4) [SemTestsVolRMW.wr])
+    (res := [some (.val (.int 4) [SemTestsVolRMW.wr]), none])
+    (SemTestsVolatile.noConflict_le1 (SemTestsVolRMW.vinc false true) (by decide)) .here hv rfl ?_
+  exact ⟨SemTestsVolRMW.rd, by simp [rmwAfterRead, RExpr.touched], SemTestsVolRMW.wr, by simp [RExpr.touched],
+    ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩
 
 end VerifiedCC.C.SemTestsAsm

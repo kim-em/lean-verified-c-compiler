@@ -1268,6 +1268,16 @@ inductive Step : State → Option Event → State → Prop
   being evaluated and one evaluated before. -/
   | asmConflictUB {e info outs ins res i k a stk m} {j : Nat} {r' : RExpr} : res[j]? = some (some r') →
       Conflict e.touched r'.touched → Step (.expr e (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- A volatile read-modify-write in an operand whose read conflicts
+  with the accesses of an operand evaluated before (C11 6.5p2, applied to
+  the operands as by `asmConflictUB`: `asm ("" :: "r"(v = 4), "r"(v++))`
+  once the assignment is made) is undefined once the read is made, after
+  the read's event and without the write, as `volRMWReadConflictUB` is
+  within one expression. -/
+  | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} {j : Nat} {r'' : RExpr} :
+      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' →
+      res[j]? = some (some r'') → Conflict eR.touched r''.touched →
+      Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- Every operand evaluated, and the block cannot start: an operand's
   lvalue designates no object of its type, or a memory output's a
   read-only one (C11 6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6; a register

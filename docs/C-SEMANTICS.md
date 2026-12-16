@@ -2224,7 +2224,7 @@ invariants of the existing proofs exclude `asm` states, because the
 units they hold of are in the slice.
 
 **Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
-`Step.asmConflictUB`). The operands are unsequenced with respect to each
+`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each
 other (lean-c-frontend `docs/AST.md`, *Sequencing*). The semantics
 evaluates them one at a time, each one whole, in any order it chooses
 (`asm_start_any`, `asm_next`). No sequence point separates them, so
@@ -2234,7 +2234,14 @@ operand starts after it (`asmNext` asks for no conflict). The operand
 being evaluated may still take steps after the conflict, inside its own
 expression; they extend a trace prefix that is already undefined, so
 they add no behaviour that refinement or safety sees (`Beh.Improves`
-permits every continuation of an undefined prefix). *Model
+permits every continuation of an undefined prefix). A volatile
+read-modify-write in an operand (`v++`) whose read conflicts with an
+earlier operand's access (`"r"(v = 4), "r"(v++)`) is undefined once the
+read is made, after the read's event and without the write
+(`Step.asmVolRMWConflictUB`, `asm_vol_rmw_read_conflict_ub`), as
+`Step.volRMWReadConflictUB` is within one expression: the earlier
+operands are in the continuation, not in the expression, so that rule
+cannot see them. *Model
 choice:* operands are not interleaved with one another. Operands
 interleaved without a conflict can differ only in the order of calls,
 which are indeterminately sequenced anyway (6.5.2.2p10), and of
@@ -2248,7 +2255,18 @@ other evaluations, so no conflict) passes 1. That is a refinement of
 GCC's latitude, not an addition to it: the semantics allows fewer
 executions than the standard's rules would, and a compiler that
 evaluates each operand whole (as GCC gimplifies them, one at a time)
-has only those.
+has only those. *Restriction* (it narrows what the safety judgement
+means): dropping interleavings can also drop undefined behaviour. With
+inputs `"r"((bump(), i++))` and `"r"((t = x, x != t ? i : 0))`, neither
+whole-operand order reads `i` in the second input, but the
+interleaving that runs `bump`'s body between the two reads of `x` reads
+`i` unsequenced with `i++` (6.5p2, as applied to the operands above).
+The semantics calls such a block defined. Refinement is unaffected:
+the compiled code evaluates each operand whole, so its executions are
+the semantics' ones. But a program that is safe by this semantics may
+be undefined under the standard's rules for unsequenced operands, in an
+execution that no whole-operand compiler makes. The guarantee holds for
+the whole-operand executions only.
 
 **Starting the block** (`Step.asmEnter`, `AsmArgs`; `asmS0` for a block
 without operands). The assembly is sequenced after the operands'
@@ -2367,11 +2385,16 @@ These kinds of block are refused, that is, stuck rather than undefined
 * a register operand (a register output, or an rvalue input) of a type
   other than an integer, pointer, `float` or `double` type: complex,
   enumerated or atomic. Such a value has no ABI value in the semantics
-  yet (`ToAbi`, `OfAbi`). A `float` or `double` operand (`"x"`, which
-  the frontend accepts) crosses as its bit pattern, an SSE value
-  (`AbiVal.sse`, as for an external call's argument;
-  `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one has no ABI
-  format (`abiFmt`) and is refused. A register output of one of GCC's
+  yet (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
+  argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
+  has no ABI format (`abiFmt`) and is refused. The value's tag in the
+  events is chosen by its C type, not by the register the constraint
+  picks: a `float` under `"r"` (which GCC accepts, placing the bits in a
+  general-purpose register) is `.sse 32` too, and an `int` under `"x"`
+  (in an XMM register) is `.mk 32` (`asm_float_gpr_tag`). The tag is a
+  normalisation of the semantics: a contract reads the bits with the
+  operand's type, whatever register holds them. A register output of one of GCC's
   exact-width `bits` types (the type of a wide bit-field's value,
   `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
   (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
@@ -3548,10 +3571,12 @@ judgement asks only that it be `d`'s type up to typedef names, so
 against C17 7.24.2.1p1). TODO: lean-c-frontend#138 makes the judgement ask these,
 then a repin lifts them;
 an `asm` block with a register output of a volatile type, a register
-operand of a type other than an integer or pointer type, a memory
-operand of a type without a layout in the semantics, or two register
-outputs whose objects overlap (*Inline assembly*: stuck, not
-undefined), and `asm goto` (refused by the frontend);
+operand of a type other than an integer, pointer, `float` or `double`
+type (`long double`, complex, enumerated, atomic), a register output
+of a `bits` type, a bit-field operand, a memory operand of a type
+without a layout in the semantics or of size 0, or two register outputs
+whose objects overlap (*Inline assembly*: stuck, not undefined), and
+`asm goto` (refused by the frontend);
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
