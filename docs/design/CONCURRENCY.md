@@ -611,6 +611,17 @@ anyway; section 5.3 and 7.2 give the argument.
    a mismatch, and the semantics follows them (2.6), so only a mismatch
    goes `wrong`. It binds only the compiler, whose lowering writes
    `*expected` only on a mismatch too.
+24. **A thread created in exit processing that began at the last
+   thread's end never ends (follows the pinned runtime).** C17 says
+   nothing to stop an `atexit` handler from creating a thread and
+   joining it, and 7.26.5.6p2 would have the join return when the
+   thread ends. On the pinned glibc, when exit processing began at the
+   last thread's `thrd_exit` (2.1), the runtime's thread count is
+   already zero, so the worker's end brings it back to zero and calls
+   `exit(0)`, which blocks on the exit lock that the running handler's
+   exit processing holds: the worker never ends and the join never
+   returns (observed: the worker runs, and the process hangs in the
+   join). The design follows it (2.1). It binds only the runtime.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -789,7 +800,18 @@ call into the units at `start` with argument `arg`. So:
      race. In exit processing
      the environment may call in the `atexit` handlers (7.22.4.4p3), on
      the ended thread's identifier with a fresh empty stack and no
-     thread-local objects. A handler may itself end the process, by
+     thread-local objects. **A thread a handler creates here cannot
+     end** (1.2.24): the contract keeps a count of live threads that
+     the ended last thread no longer counts in, and a thread whose end
+     would bring it to zero in this exit processing has no `threadEnd`
+     step; it blocks forever, so a `thrd_join` of it never returns, and
+     the process does not end through it. In exit processing entered by
+     an `exit` call the calling thread still counts, so such a thread
+     ends and its join returns as usual. A regression creates and joins
+     a worker from a handler in both cases: after `exit(0)` the join
+     returns (observed: the worker's output, then the handler's), and
+     after the last thread's `thrd_exit` the worker's output appears and
+     the run then has no further event. A handler may itself end the process, by
      `_Exit(s)` (7.22.4.5p2: no further handlers run, status `s`),
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
      external calls under their existing contracts, which end the
@@ -1214,11 +1236,20 @@ The contracts use them like this:
   a valid `mtx_timed` mutex, `mtx_timedlock` with `tv_nsec` equal to
   1000000000 returns `thrd_error` at once (observed, after 0 ms, with a
   deadline ten seconds ahead), as 7.26.4.4p3 allows ("`thrd_error` if
-  the request could not be honored"). So when the mutex is not free and
-  `*ts` has `tv_nsec` outside [0, 10⁹), the contract completes the call
-  with `thrd_error`, with no `syncAcq`, no change of owner or depth, and
-  no wait. A fixed-schedule regression holds the mutex on one thread and
-  makes that call on another.
+  the request could not be honored"). The deadline is checked only on
+  the path that would wait: a recursive mutex already owned by the
+  caller is relocked whatever `*ts` holds (observed: `thrd_success`
+  with `tv_nsec` equal to 10⁹, and two unlocks then free it), while a
+  non-recursive one owned by the caller gives `thrd_error` at once
+  (observed). So when the mutex is owned by another thread, or is
+  non-recursive and owned by the caller, and `*ts` has `tv_nsec` outside
+  [0, 10⁹), the contract completes the call with `thrd_error`, with no
+  `syncAcq`, no change of owner or depth, and no wait; a recursive
+  owner's call succeeds with depth + 1. A fixed-schedule regression
+  holds the mutex on one thread and makes that call on another, and a
+  second relocks an owned `mtx_timed | mtx_recursive` mutex with that
+  deadline and checks the success and that two unlocks are needed
+  before another thread's `mtx_trylock` succeeds.
   `mtx_trylock` may also return `thrd_busy` **spuriously** on a free
   mutex (7.26.4.5p3), with no channel acquire and no change of owner;
   the contract allows it, and a test checks that a busy result on a
@@ -2153,7 +2184,23 @@ gives:
   outside the C17 corollary, 6.2). So the contract
   of each such function performs `syncAcq` on the stream's `obj` key
   (all its releases so far) before its accesses and `syncRel` after
-  them, **on the paths that take the lock**. The pinned `fwrite`
+  them, **on the paths that take the lock**. **The stream lock has an
+  owner and a depth** in the stream generation's contract state, as a
+  recursive mutex has (the pinned lock records the owning thread and a
+  count, and a thread that already owns it only adds to the count, at
+  `0x84157` in `_IO_file_underflow` and likewise in the other paths):
+  the step that takes it is enabled only when there is no owner, or
+  the caller owns it (depth + 1, with no `syncAcq`); the release
+  lowers the depth and performs `syncRel` and clears the owner only at
+  zero. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
+  XSH `flockfile`) take and release the same lock on their own: a
+  thread that holds it through `flockfile` can still call the stream's
+  functions, which only nest, while another thread's call on that
+  stream, and a null flush reaching it, block until the last
+  `funlockfile`; `ftrylockfile` returns nonzero instead of blocking. A
+  regression holds a stream through `flockfile` on one thread, makes a
+  nested `fwrite` on it, and checks that another thread's `fwrite`
+  completes only after the `funlockfile`. The pinned `fwrite`
   returns before locking when `size` or `nmemb` is zero, so that path
   has no channel operation and orders nothing. **An input call can
   flush `stdout`**, a stream it does not take as an argument. C17
@@ -2161,21 +2208,25 @@ gives:
   transmitted when input is requested on an unbuffered stream, or on a
   line-buffered one that needs characters from the host. The pinned
   `_IO_file_underflow` (at `0x840e0`) does this: when the stream it
-  fills is unbuffered or line-buffered, and `stdout` is open,
-  line-buffered and writable, it takes `stdout`'s lock (`lock cmpxchg`
-  at `0x84166`, skipped for `_IO_USER_LOCK`), writes `stdout`'s pending
-  output (the call at `0x84382`), and releases the lock (`xchg` at
-  `0x841da`), before it reads. So the contract of an input call that
-  refills such a stream performs, under those conditions, `stdout`'s
-  steps as for an `fflush(stdout)`: its `syncAcq` and `syncRel` on
-  `stdout`'s `obj` key in default mode, its accesses to `stdout`'s
-  state and buffer, and the output event of its pending bytes, before
-  the input event. Observed: with `stdout` line-buffered, `stdin`
+  fills is unbuffered or line-buffered, it takes `stdout`'s lock
+  (`lock cmpxchg` at `0x84166`, skipped for `_IO_USER_LOCK`) **before**
+  it looks at `stdout`'s mode; then, only if `stdout` is linked,
+  line-buffered and writable (the test at `0x84192`), it writes
+  `stdout`'s pending output (the call at `0x84382`); and it releases the
+  lock (`xchg` at `0x841da`) in either case, before it reads. So the
+  contract of an input call that refills an unbuffered or line-buffered
+  stream always performs, in default mode, the `syncAcq` and `syncRel`
+  on `stdout`'s `obj` key (the lock hand-off), and, only when `stdout`
+  is line-buffered and writable, `stdout`'s flush steps between them:
+  its accesses to `stdout`'s state and buffer and the output event of
+  its pending bytes, before the input event. Observed: with `stdout` line-buffered, `stdin`
   unbuffered, and both output streams appending to one file, `printf("x")`,
   then `fgetc(stdin)`, then a write of `y` to `stderr` leave `xy`. A
   regression checks that the pending bytes appear before the input
   call returns, and another, with `stdout` fully buffered, that they do
-  not. **`fflush(NULL)` acts on
+  not, and that the lock hand-off still happens: a plain write before
+  one thread's `fwrite` to the fully buffered `stdout` and a read after
+  another thread's later `fgetc` on unbuffered `stdin` do not race. **`fflush(NULL)` acts on
   every stream** (7.21.5.2p3: all streams for which the behaviour is
   defined): its contract is, for each open output or update stream
   whose last operation was not input, in an order the environment
@@ -3987,7 +4038,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
@@ -3997,7 +4048,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -4014,7 +4065,7 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -4210,8 +4261,9 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
-**`Tso.PageMapped L st s₀`** (written `Tso.PageMapped s₀` below) takes
-the **linked layout** `L` and the **stack layout** `st` as well as `s₀`, since the same mapped bytes
+**`Tso.PageMapped L st tls s₀`** (written `Tso.PageMapped s₀` below) takes
+the **linked layout** `L`, the **stack layout** `st` and the initial
+thread's **TLS area** `tls` (the one passed to `Tso.init`) as well as `s₀`, since the same mapped bytes
 can belong to either layout, and not only `Open.image`: the image omits
 opaque foreign pieces that no unit declares, and `Linked.layoutFrom`
 can encode such a piece as the same blank directive as a gap, so the
@@ -4229,11 +4281,12 @@ checks only that the stack's range is disjoint from the linked pieces,
 so it admits a 16-byte-aligned stack top just below `.rodata` on the
 same page; rounding would then make that page read-only, and an
 ordinary push below the stack top, outside the guard page, would fault.
-So the mixed-page check reads the stack's range from `st` (and every
-`Tso.MainTls` area) as writable, and a page that holds a stack byte and
-a read-only byte fails it. A loader regression builds that layout, the
-stack top directly below `.rodata` in one page, and checks that it
-fails `Tso.PageMapped`.
+So the mixed-page check reads the stack's range from `st`, and the
+range of the given `tls` area, as writable, and a page that holds a
+stack or TLS byte and a read-only byte fails it. Loader regressions
+build two such layouts, the stack top directly below `.rodata` in one
+page, and a TLS area in the mapped tail of a `.rodata` page without
+overlapping its bytes, and check that each fails `Tso.PageMapped`.
 It establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
@@ -4293,7 +4346,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
@@ -4349,8 +4402,11 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 
 `mov` followed by `mfence` is not used for a `seq_cst` store. It gives
 the same orderings among the processor's memory accesses, but its
-linearisation point (the `mfence`) and its event point (5.2: the `mov`,
-for a `volatile` atomic store) differ. Another thread could then make a
+linearisation point (the commit of the `mov`'s buffer entry to memory,
+which can come before the `mfence` retires, as for `vmovdqa; mfence`
+in 5.2) and its event point (5.2: the `mov`, for a `volatile` atomic
+store, when it enters the buffer) differ: the commit can come after
+the event. Another thread could then make a
 `volatile` `seq_cst` load event that reads the old value after the
 store's event, which the source forbids (S follows the event order).
 With `xchg` the two points are one instruction.
