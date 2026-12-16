@@ -598,6 +598,14 @@ anyway; section 5.3 and 7.2 give the argument.
    only the runtime, which provides it. It is outside the C17
    corollary (6.2). A test makes that pair and expects no race, and
    the existing empty-`fwrite` test still expects one.
+23. **A compare-exchange whose `expected` is `const` storage and whose
+   comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
+   public `atomic_compare_exchange_*` call undefined as soon as
+   `expected` points to non-modifiable storage; the GNU builtins, to
+   which the header expands the public forms, write `*expected` only on
+   a mismatch, and the semantics follows them (2.6), so only a mismatch
+   goes `wrong`. It binds only the compiler, whose lowering writes
+   `*expected` only on a mismatch too.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1017,8 +1025,17 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      but a later library call on it, before it is initialised again,
      is the program's undefined behaviour (`wrong`): the call's
      precondition is that the bytes are those the environment last
-     wrote (contracts see `Mem` through `envView`). **Only a
-     representation mismatch is rejected**: a store of the same value,
+     wrote (contracts see `Mem` through `envView`). **"Last wrote" is
+     relative to the calling thread's view**: a whole-object update by
+     another thread's call may still be buffered, or not yet visible to
+     this thread, when this call reads the object (two `cnd_signal`
+     calls on one condition variable with no edge between the
+     signallers, say). So the check accepts any representation that
+     one of the environment's updates of the current generation wrote
+     and that no program write visible to the thread has replaced;
+     only bytes no such update wrote are a mismatch. A test runs the
+     two-signaller schedule without a drain and expects no `wrong`.
+     **Only a representation mismatch is rejected**: a store of the same value,
      or a write followed by restoring the old bytes, leaves an object
      the library cannot tell apart from the one it wrote, and the call
      is defined. That is 7.1.4p1 (an
@@ -1352,9 +1369,16 @@ The contracts use them like this:
   that 7.22.3p2 orders after the previous deallocation of the new
   region and before the next allocation of the old one. The contract
   performs, in one list:
-  1. `syncAcq` on every byte of the new region, including each byte's
-     last deallocation (in place, the new region's bytes are the old
-     region's, whose last deallocation came before this call);
+  1. `syncAcq` on every byte of the new region **that comes from free
+     storage**, on its last deallocation's key: each deallocation's
+     release is acquired by the next allocation of the byte only, once.
+     In place, the bytes the new region shares with the old block were
+     allocated to the old block, whose allocation already acquired
+     their last deallocation, so they acquire nothing again; only the
+     bytes by which the region grows do. A regression has A write a
+     payload and free a region, B allocate it and pass the pointer to C
+     with relaxed atomics, and C `realloc` it in place and read the
+     payload, which must still race;
   2. `EnvOp.readRep old n`: a **representation-preserving read** of
      the `n` = least of the two sizes bytes of the old block, with
      origin `prog`, into the acting thread's **copy register** (registers are numbered; one is used here);
@@ -2018,7 +2042,15 @@ the environment's bad write (`EnvBadOps.writeBad`); a read of `*pe`,
 `*pd` or `*val` through an invalid pointer is `wrong` too. A match
 writes nothing to `*pe` and needs no write permission there. Tests: a
 mismatch with a `const` `expected` goes `wrong`; a match with the same
-buffer does not. On the target, such
+buffer does not. **For the public C17 functions this is a
+strengthening** (1.2 item 23): 7.1.4p1 makes passing a pointer to
+non-modifiable storage for a parameter that is not const-qualified
+undefined whatever the comparison gives, but GCC 11's `<stdatomic.h>`
+expands `atomic_compare_exchange_*` to the GNU builtin, so the AST
+cannot tell the public form from the GNU one, and the semantics gives
+both the GNU helper's path-sensitive reading. The regressions record
+the match on `const` storage as defined by that strengthening, not by
+C17. On the target, such
 an operation is indivisible too. Whether it drains the buffer depends
 on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
@@ -2747,7 +2779,7 @@ one follows from the rules above and the paragraphs cited.
 | a write by the environment on its own account, then an unsynchronised read by a unit | env, plain | `envWrong` in both orders | 2.6, 3.3 |
 | fence relay: A's payload and release store of `x`; B's relaxed load of `x`, `acq_rel` fence, relaxed store of `y`; C's acquire load of `y` | release, relaxed, `acq_rel` fence, acquire | C reads the payload without a race | 7.17.4p3–4, 3.5 |
 | relay: A's payload and release store, B's `acq_rel` RMW then relaxed store, C's acquire of B's store | release, `acq_rel`, relaxed, acquire | C reads the payload without a race | 5.1.2.4p10–11, 3.3 |
-| fence-headed sequence through another thread's RMW: A's payload, release fence, relaxed store of `x`; B's relaxed RMW of `x`; C's acquire load reads B's result | release fence, relaxed, relaxed RMW, acquire | C reads the payload without a race; with B's RMW replaced by a relaxed store, the read races | 7.17.4p2, 5.1.2.4p10 |
+| fence-headed sequence through another thread's RMW: A's payload, release fence, relaxed store of `x`; B's relaxed RMW of `x`; C's acquire load reads B's result | release fence, relaxed, relaxed RMW, acquire | C reads the payload without a race; with B's RMW replaced by a relaxed store, the read races | 7.17.4p3, 5.1.2.4p10 |
 | compare-exchange that fails by reading a producer's release store, then a payload read | failure order acquire / relaxed | acquire: no race, `expected` updated to the store's value; relaxed: race | 7.17.7.4p3, 5.1.2.4p11 |
 | one event `write p; syncRel k; write q`, another thread acquires `k` and reads `p` and `q` | channel | race on `q` only | 3.3 |
 | a freed region, a subrange of it allocated at another base on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2, 2.2 |
@@ -4582,8 +4614,9 @@ each one costs, the recommendation, and where the document argues it.
   orders that the frontend makes `seq_cst`, the read of a runtime
   order variable that it drops, and a non-lock-free RMW lowered to a
   helper load and a compare-exchange loop, accesses through a
-  zero-size allocation's result, and a static `atomic_flag` without
-  `ATOMIC_FLAG_INIT` starting clear. The implementation choice is that
+  zero-size allocation's result, a static `atomic_flag` without
+  `ATOMIC_FLAG_INIT` starting clear, and a compare-exchange whose
+  `const` `expected` matches being defined. The implementation choice is that
   `atomic_fetch_add` on an atomic pointer adds bytes, as GCC does. The
   restrictions are:
   mixed-size atomics are undefined, compare-exchange on a read-only
@@ -4606,7 +4639,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–22).
+  *Recommended: (a).* Section 1.2 (items 1–23).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
