@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
 import CFrontend.Elab.Dump
+import CFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
@@ -689,22 +690,34 @@ theorem discarded_lvalue_rejected :
       (["slice.discarded-lvalue"], ["slice.discarded-lvalue"], ["slice.discarded-lvalue"], []) := by
   decide +kernel
 
-private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
-private def addAssign (toC fromC : ConvKind) : Expr :=
-  ex (.compoundAssign .add (.signed 32) derefP i0 intQ toC fromC false) intQ
+/-- `void f(void) { return __builtin_trap(); }` -/
+private def voidRetTrap : Program :=
+  unit #[{ mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (bi .trap #[] voidQ))]) with
+    type := .mk voidQ [] false true }]
 
-/-- A compound assignment converts by the usual arithmetic conversions
-(or the integer promotions) and back as if by assignment, as C17
-6.5.16.2p3 makes it (`compoundConvOk`, issue #28: `WellTyped` admits any
-integer conversion kind); a byte swap has its operand's type
+private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
+private def opAssign (op : ArithOp) (toC fromC : ConvKind) : Expr :=
+  ex (.compoundAssign op (.signed 32) derefP i0 intQ toC fromC false) intQ
+private def addAssign : ConvKind → ConvKind → Expr := opAssign .add
+
+/-- A compound assignment converts to its computation type by the usual
+arithmetic conversions or the integer promotions and back as if by
+assignment (`compoundConvOk`, an allowlist of conversion tags that does
+not look at the operator; issue #28: `WellTyped` admits any integer
+conversion kind); a byte swap has its operand's type
 (`checkBuiltinTy`); `return e` with a `void` `e` is refused
 (`[slice.return-void]`). -/
 theorem compound_bswap_return_restricted :
-    (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (addAssign .intPromotion .assign)])),
+    (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (opAssign .shl .intPromotion .assign)])),
       idsOf (check (withP #[.expr (addAssign .usualArith .cast)])),
       idsOf (check (withP #[.expr (addAssign .assign .assign)])),
       idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] ulQ)])),
       idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] (.mk (.int .ullong) {} none))])),
-      idsOf (check (inBody #[.ret (some (bi .trap #[] voidQ))]))) =
+      idsOf (check voidRetTrap)) =
       ([], ["slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
   decide +kernel
+
+/- The frontend's checker accepts `void f(void) { return __builtin_trap(); }`
+(C17 6.8.6.4p1 makes it a constraint violation, but the judgement does not
+ask it), so the slice is what refuses it. -/
+#guard (Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())

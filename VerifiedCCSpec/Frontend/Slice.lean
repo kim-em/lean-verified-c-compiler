@@ -362,12 +362,16 @@ def isIntTy (q : QualType) : Bool :=
 def notBoolTy (q : QualType) : Bool := QualType.slice? q != some (.int .bool)
 
 /-- The conversions of a compound assignment `E1 op= E2` on an integer
-(computed in a promoted integer type), as C17 6.5.16.2p3 makes them and
-the frontend emits them: `E1` to the computation type by the usual
-arithmetic conversions or, for a shift, the integer promotions, and the
-result back as if by assignment (`Typed.compoundConv`). The frontend's
-`WellTyped` admits any integer conversion kind for either (issue #28;
-docs/C-SEMANTICS.md, *Restrictions of the supported domain*). -/
+(computed in a promoted integer type): an allowlist of conversion tags,
+the one `Typed.compoundConv` asks, which does not look at the operator.
+`E1` goes to the computation type by `usualArith` or `intPromotion` and
+the result back by `assign`. The frontend emits these as C17 6.5.16.2p3
+makes them (the usual arithmetic conversions, or for a shift the integer
+promotions); that choice by operator is the frontend's, and it does not
+matter here because both tags lower to the same conversion to the
+computation type. The frontend's `WellTyped` admits any integer
+conversion kind for either (issue #28; docs/C-SEMANTICS.md,
+*Restrictions of the supported domain*). -/
 def compoundConvOk (toCompute fromCompute : ConvKind) : Bool :=
   (match toCompute with
     | .usualArith | .intPromotion => true

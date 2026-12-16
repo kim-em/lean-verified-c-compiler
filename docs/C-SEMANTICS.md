@@ -2253,18 +2253,23 @@ conversion back as `toBool`), and a function definition with a `_Bool`
 parameter (`slice.type`; a declaration of one, its calls and `_Bool`
 results are in; TODO: the proof's parameter binding must know that an
 incoming `_Bool` is 0 or 1, or the entry must normalise it); an
-expression whose value is discarded that is an lvalue: an expression
-statement, a `for` loop's third clause or a comma's left operand without
-its lvalue conversion (`[slice.discarded-lvalue]`, issue #28). C17
-6.3.2.1p2 converts such an lvalue (the frontend always emits the
-conversion), but the frontend's `WellTyped` admits an AST without it,
+expression whose value is discarded and whose category after
+elaboration is not rvalue: an expression statement, a `for` loop's
+third clause or a comma's left operand without its conversion
+(`[slice.discarded-lvalue]`, issue #28). C17 6.3.2.1p2 converts such an
+lvalue, and p3 decays an array one (the frontend always emits the
+conversion, `.lvalue` or `.arrayDecay`, so `int a[1]; a;` is in), but
+the frontend's `WellTyped` admits an AST without it,
 which `Typed` and the lowering have no rule for; the totality theorem
 against `WellTyped` (`TotalWTStatement`) is stated over the slice, so
 the slice refuses it; and, for the same reason (the judgement admits
 them, `Typed` does not, and the frontend never emits them): a compound
-assignment whose conversions are not the usual arithmetic conversions
-(or, for a shift, the integer promotions) to the computation type and
-conversion as if by assignment back (C17 6.5.16.2p3, `compoundConvOk`),
+assignment whose conversion to the computation type is not tagged
+`usualArith` or `intPromotion`, or whose conversion back is not tagged
+`assign` (`compoundConvOk`, an allowlist of tags that does not look at
+the operator: the frontend picks the integer promotions for a shift and
+the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
+them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each), and
 `return e;` with a `void` `e` (`[slice.return-void]`; a constraint
