@@ -896,7 +896,9 @@ compiled program meets it (*Known imprecisions*).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first four; the last two are more defined than C:
+first four (for arrays of arrays, all of them by type); the last two are
+more defined than C, and reach the compiler through one-dimensional
+arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
 
 * an initialiser reached again by a backward `goto` inside the object's
   block runs on the same object after `initAgg`'s pre-zeroing, so for a
@@ -915,11 +917,6 @@ first four; the last two are more defined than C:
   silently, as an omitted element of `struct S a[2] = {{3}}` is (6.7.9p10,
   p21; the intake refuses every structure with a `volatile` member,
   `Slice.compositeOk`, *Structures and unions*);
-* an array declared `register` decays as any other: the frontend's nodes
-  do not record the storage class, so `register int a[2][3] = {{1}};
-  return a[0][0];` is defined here, as `register int a[3]` indexed is,
-  where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
-  It restricts only the compiler;
 * a store into a member of a `volatile` structure or union in its
   initialiser is a plain store: `subobject` gives a member its declared
   type, without the enclosing object's qualifiers (6.5.2.3p3), so the
@@ -927,6 +924,11 @@ first four; the last two are more defined than C:
   4}}};` are not volatile writes, as the one store of `volatile struct T
   { int x; } t = {1};` is not (the intake refuses every `volatile`
   object, `QualType.slice?`);
+* an array declared `register` decays as any other: the frontend's nodes
+  do not record the storage class, so `register int a[2][3] = {{1}};
+  return a[0][0];` is defined here, as `register int a[3]` indexed is,
+  where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
+  It restricts only the compiler;
 * a parameter declared with `static` in its outermost bound (`int
   a[static 2][3]`) is an `int (*)[3]`: the frontend drops the bound, so
   a call passing an `int [1][3]` is defined here, as one passing an `int
@@ -3299,9 +3301,24 @@ checked for compatibility (*Type compatibility*).
   _Alignas(4) int g[2][3];` in another unit links, as `_Alignas(8) int
   x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p7 makes
   different specifiers undefined. The frontend gives an object's
-  alignment, not its specifiers. More defined than C; the intake refuses
-  an explicit alignment other than the type's own (`Slice.checkAlign`)
-  and every array of arrays (`Slice.checkObjTy`).
+  alignment, not its specifiers. More defined than C. The intake refuses
+  every array of arrays (`Slice.checkObjTy`), but not every such pair:
+  `Slice.checkAlign` admits an alignment equal to the element type's or,
+  for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
+  {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
+  intake and the link check: a difference from C17 that reaches the
+  compiler.
+* The decay of an empty flexible array member asks for one whole
+  element: for `struct S { long n; int r[]; } s;` (size 8, `r` at 8) or
+  `struct S { long n; char c; int rows[][3]; } s;` (size 16, `rows` at
+  12), `s.r` and `s.rows` have no decay step (`arrayExtent` asks the
+  element's size, 4 or 12 bytes, beyond the object), where C17
+  6.7.2.1p18 makes the member behave as an array of one element whose
+  pointer may be formed (only its access, and a pointer past it, are
+  undefined). Less defined than C, for one-dimensional members as for
+  rows; the intake refuses every structure with a flexible array member
+  (`Slice.compShallowOk`). The fix is for `Red.member` to mark a
+  flexible array member's designator so that its decay asks nothing.
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
