@@ -2126,7 +2126,9 @@ pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
 it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
 designate `g.c`). Any other lvalue, a dereferenced
 pointer in particular (`*(unsigned char *)&x`, `*q`, `q[1]`), is
-flagged. Only a flagged byte access is checked against
+flagged (every access rule records it, the register outputs of an
+inline assembly block included, through `AsmItem.repr`). Only a flagged
+byte access is checked against
 the overlapping wider accesses. With `union u { unsigned i; unsigned
 char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,
 `((g.i = 2) != 0) + g.b[1]`, `(g.c = 1) + g.i`, `g.c = (g.i = 2)` and

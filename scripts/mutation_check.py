@@ -9277,6 +9277,11 @@ MUTATIONS += [
                  "Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m\n"
                  "        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₄")],
          test=(C_TESTS_CM, "fcompound_deref_touch")),
+    dict(id="cm-asm-repr",
+         what="asmItems: every output operand is recorded as a possible representation access",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("ty := e.ty, res := r, repr := lvRepr e } : AsmItem)) ++", "ty := e.ty, res := r, repr := true } : AsmItem)) ++")],
+         test=("VerifiedCC/C/SemTestsAsm.lean", "asm_rw_read_conflict_ub")),
     dict(id="cm-load-repr",
          what="Red.load: the read is recorded as a member access whatever its lvalue",
          file=C_EXPR,
