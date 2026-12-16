@@ -302,6 +302,18 @@ theorem pre_blocks_cases {f : Func} {P : IR.Label × Block → Prop} (h : ∀ lb
   · exact h _ hb
   · exact he l
 
+/-- **A property of blocks that renaming keeps holds of every block of
+`func f`** when it holds of `f`'s and of an added entry. -/
+theorem func_blocks {f : Func} {P : Block → Prop} (hf : ∀ lb ∈ f.blocks, P lb.2) (he : P (entryBlock f))
+    (hr : ∀ c l b, P b → P (rwBlock c l b)) : ∀ lb ∈ (func f).blocks, P lb.2 := by
+  intro lb hlb
+  cases hk : ok f with
+  | false => rw [func_not_ok hk] at hlb; exact hf lb hlb
+  | true =>
+    obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
+    rw [e]
+    exact hr _ _ b (pre_blocks_cases (P := fun lb => P lb.2) hf (fun _ => he) _ hb)
+
 theorem pre_params (f : Func) : (pre f).params = f.params := by unfold pre; split <;> rfl
 
 theorem rwBlock_params_nodup {f : Func} (h : ok f = true) {l : IR.Label} {b : Block}

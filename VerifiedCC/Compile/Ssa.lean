@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Live
+import VerifiedCC.Compile.Linearise
 
 /-!
 # SSA construction
@@ -399,5 +400,32 @@ end Ssa
 
 /-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
 def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
+
+/-- A function through the middle end: linearised, then in SSA form. -/
+def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (lineariseFunc f)
+
+/-- **The middle end**: linearisation, then SSA construction. -/
+def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (linearise lc)
+
+theorem middle_eq (lc : IR.Lc.Unit) :
+    middle lc =
+      ({ target := lc.target, syms := lc.syms, globals := lc.globals, decls := lc.decls, funcs := lc.funcs.map middleFunc } :
+        IR.Cfg.Unit) := by
+  simp [middle, ssa, linearise, middleFunc, List.map_map, Function.comp_def]
+
+theorem mem_middle_funcs {lc : IR.Lc.Unit} {F : IR.Cfg.Func} :
+    F ∈ (middle lc).funcs ↔ ∃ fn ∈ lc.funcs, middleFunc fn = F := by
+  rw [middle_eq]; exact List.mem_map
+
+theorem mem_middle_of {lc : IR.Lc.Unit} {fn : IR.Lc.Func} (h : fn ∈ lc.funcs) : middleFunc fn ∈ (middle lc).funcs :=
+  mem_middle_funcs.2 ⟨fn, h, rfl⟩
+
+theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.Cfg.syms (lcs.map linearise) := by
+  simp only [IR.Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
+
+@[simp] theorem middleFunc_name (f : IR.Lc.Func) : (middleFunc f).name = f.name := rfl
+@[simp] theorem middleFunc_sig (f : IR.Lc.Func) : (middleFunc f).sig = f.sig := rfl
+@[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := rfl
+@[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := rfl
 
 end VerifiedCC.Compile

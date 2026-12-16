@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
+import VerifiedCC.Compile.Ssa
 import VerifiedCC.Backend.X64
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.Select.Ok
@@ -14,9 +15,12 @@ import VerifiedCC.Proof.Select.Ok
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
-CFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit
+CFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
   ──B.select──▶ B.Mach ──B.emit──▶ B.Obj          (B : Backend)
 ```
+
+The middle end (`middle`) is linearisation followed by SSA construction
+(docs/design/SSA.md).
 
 `compileUnit` (the x86-64 instance) is the function both main theorems
 are about. Only `lower` rejects (on the named source predicates).
@@ -33,7 +37,7 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   composition independent of which `lower` is in place;
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
-* after `linearise`, lane D's `ShapeExtra` of the linearised unit
+* after the middle end (`linearise`, then `ssa`), lane D's `ShapeExtra` of its output
   (`ShapeExtra.check`, `Proof/Select/Ok.lean`), the premise of
   `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
   takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` is lane C's
@@ -43,10 +47,12 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   the function's result type. Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes,
-  and `ShapeExtra` from the lowering (`Main.total_of_passes`);
+  and `ShapeExtra` from the lowering (`Main.total_of_passes`); SSA
+  construction keeps both (`Proof.Ssa.ssa_shapeExtra`,
+  `Proof.Ssa.ssa_progExtra`);
 * emission's internal error branch (for x86-64, the asm library's
   checker, proved to pass). Milestones 7 and 8 insert `Cfg.Unit → Cfg.Unit`
-passes between `linearise` and `B.select` (SSA construction,
+passes between `linearise` and `B.select` (SSA construction, here, and
 optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
 
@@ -89,7 +95,7 @@ def progExtra (g : IR.Cfg.Unit) : Bool :=
   g.funcs.all fun fn => fn.slots.all (fun d => decide (0 < d.size) && decide (0 < d.align ∧ 16 % d.align = 0)) &&
     fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
-/-- The checks after linearisation (see the module documentation):
+/-- The checks after the middle end (see the module documentation):
 `ShapeExtra` and `progExtra`. -/
 def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
   if X64.Select.ShapeExtra.check g then
@@ -100,7 +106,7 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
 def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := linearise lc
+  let g := ssa (linearise lc)
   checkLinearised g
   B.emit o (B.select g)
 
@@ -136,13 +142,13 @@ theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
-and after linearisation pass, and emission succeeds on the allocated, destructed selection of the linearisation (the shape the
+and after the middle end pass, and emission succeeds on the allocated, destructed selection of the middle end's output (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
 theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
-        X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧
-        X64.emit o (X64.prepare (X64.select (linearise lc))) X64.spillAll = .ok obj := by
+        X64.Select.ShapeExtra (middle lc) ∧ progExtra (middle lc) = true ∧
+        X64.emit o (X64.prepare (X64.select (middle lc))) X64.spillAll = .ok obj := by
   unfold compileUnit compileWith
   constructor
   · intro hc
@@ -155,7 +161,7 @@ theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised (linearise lc) with
+        cases hg : checkLinearised (ssa (linearise lc)) with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
           cases u
@@ -164,6 +170,7 @@ theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
           rw [x64_select, x64_emit] at hc
           exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, hc⟩
   · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
+    unfold middle at h₄ h₅ he
     simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
     rw [x64_select, x64_emit]
     exact he
