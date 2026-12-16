@@ -813,6 +813,17 @@ def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
     ∀ i, g.init = some i → (∀ s off, DataItem.addr s off ∈ i.flat.toList → declLinkage P s ≠ some .internal) ∧
       ∀ e ∈ staticScalars i.typed, ∀ s ∈ exprRefs e, declLinkage P s ≠ some .internal
 
+/-- A symbol is spelt as the ELF symbol GNU as makes of it: it does not
+begin with `.` (an assembler name such as `__asm__(".text")`: GNU as
+predefines the section symbols `.text`, `.data`, `.bss` and keeps `.L`
+names local, so such a symbol may collide with one the AST does not
+show, which resolution could then erase), and it has no quote or
+backslash (GNU as reads `__asm__("\"x\"")` as the symbol `x`, which
+the frontend keeps with its quotes, so two spellings of one ELF symbol
+would be two symbols of the AST). -/
+def symSpellOK (s : String) : Bool :=
+  s.front != '.' && !s.toList.any fun c => c == '"' || c == '\\'
+
 /-- The symbols GNU ld gives its own value over any definition in an
 object file: those its default x86-64 ELF script (`ld --verbose`)
 assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
@@ -1052,14 +1063,12 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   copyInj : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, ∀ f' ∈ P.functions.toList,
     f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →
     f.symbol = f'.symbol
-  /-- No entity has a symbol that begins with `.` (an assembler name such
-  as `__asm__(".text")`): GNU as predefines section symbols (`.text`,
-  `.data`, `.bss`) and keeps `.L` names local, so such a symbol may
-  collide with one the AST does not show, which resolution could then
-  erase (an alias named `.text`) (**model restriction**; units with
-  nothing to resolve are as without attributes). -/
-  dotSyms : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, (g.symbol.front == '.') = false) ∧
-    ∀ f ∈ P.functions.toList, (f.symbol.front == '.') = false
+  /-- Every entity's symbol is spelt as GNU as names it (`symSpellOK`):
+  not beginning with `.`, and with no quote or backslash (**model
+  restriction**; units with nothing to resolve are as without
+  attributes). -/
+  symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symSpellOK g.symbol = true) ∧
+    ∀ f ∈ P.functions.toList, symSpellOK f.symbol = true
   /-- No entity has a symbol GNU ld's script assigns over any definition
   (`ldAssigned`): ld would give `_end` its own value, so the unit's
   references to it would not bind to the unit's entity, nor an alias's to

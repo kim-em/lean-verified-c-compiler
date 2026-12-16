@@ -9352,9 +9352,9 @@ MUTATIONS += [
          hunks=[("g.definition == .inlineOnly && !usesVaPack g\n", "g.definition == .inlineOnly && !usesVaPack g && !g.type.variadic\n")],
          test=(C_TESTS_LA, "inline_variadic_never")),
     dict(id="la-dot-syms",
-         what="ResolveOK.dotSyms: a function's symbol may begin with '.'",
+         what="symSpellOK: a symbol may begin with '.'",
          file=C_LINK_ATTRS,
-         hunks=[("    ∀ f ∈ P.functions.toList, (f.symbol.front == '.') = false", "    ∀ f ∈ P.functions.toList, True")],
+         hunks=[("  s.front != '.' && !s.toList.any", "  !s.toList.any")],
          test=(C_TESTS_LA, "dot_sym_refused")),
     dict(id="la-ld-assign",
          what="ldAssigned: _end is not among the symbols GNU ld assigns",
@@ -9371,6 +9371,16 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[('"_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"]', '"_end", "_GLOBAL_OFFSET_TABLE_"]')],
          test=(C_TESTS_LA, "ld_dynamic_refused")),
+    dict(id="la-quote-syms",
+         what="symSpellOK: a symbol may have a quote",
+         file=C_LINK_ATTRS,
+         hunks=[("fun c => c == '\"' || c == '\\\\'", "fun c => c == '\\\\'")],
+         test=(C_TESTS_LA, "quote_sym_refused")),
+    dict(id="la-sym-spell-glob",
+         what="ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it",
+         file=C_LINK_ATTRS,
+         hunks=[("(∀ g ∈ P.globals.toList, symSpellOK g.symbol = true) ∧", "(∀ g ∈ P.globals.toList, True) ∧")],
+         test=(C_TESTS_LA, "quote_sym_refused")),
 ]
 
 if __name__ == "__main__":

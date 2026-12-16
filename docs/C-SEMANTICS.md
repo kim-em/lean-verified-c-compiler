@@ -4652,9 +4652,10 @@ meets.
   a unit's own `static int w` does not count, `Linked.typedRefExt`,
   `static_typed_ref_not_ext`), in any unit, since resolution removes the symbol with all
   its declarations (6.7.1p3: they must agree on `_Thread_local`;
-  `null_tls_other_refused`); a declaration of a symbol nothing refers to
-  is not
-  is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
+  `null_tls_other_refused`). A thread-local declaration of a symbol
+  that nothing in the link refers to (and no typed initialiser refers to
+  as an external identifier) is not refused on its own (`ResolveOK.nullTls`,
+  `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
 
   **Restriction on the program**: only `&w` itself and the decay of `xs`
@@ -4755,9 +4756,15 @@ symbols such as `end`, `etext` and `__init_array_start`, and
 `__ehdr_start`; `ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to
 `end` is not null with GNU ld.
 
-In a unit with attributes or inline-only definitions, no entity may
-have a symbol that begins with `.` (`ResolveOK.dotSyms`,
-`dot_sym_refused`): GNU as predefines the section symbols `.text`,
+In a unit with attributes or inline-only definitions, every entity's
+symbol must be spelt as the ELF symbol GNU as makes of it
+(`ResolveOK.symSpell`, `symSpellOK`). A quote or backslash is refused
+(`quote_sym_refused`, `frontend_asm_quoted`): GNU as reads
+`extern int a __asm__("\"x\"") __attribute__((alias("t")));` as an alias
+`x`, while the frontend keeps the symbol `"x"` with its quotes, so
+another unit's `int x = 4;` would be a second symbol where GNU ld
+rejects a duplicate definition (**model restriction**). A symbol may not
+begin with `.` either (`dot_sym_refused`): GNU as predefines the section symbols `.text`,
 `.data` and `.bss` and keeps `.L` names local, so `int h(void)
 __asm__(".text") __attribute__((alias("g")));` does not assemble, though
 resolution would erase the alias (**model restriction**).
@@ -4923,6 +4930,10 @@ choice, so these checks leave no choice that calls it. The
   through a pointer, is the external definition's: the inline
   definition provides no function of its own (`frontend_inline_copy`:
   with every call position choosing the copy, `&sq` is still `sq`).
+  This excludes a choice GCC makes: with an inline-only `f` returning 1
+  and an external `f` returning 2, `int (*p)(void) = f; return p();` in
+  the inline definition's unit returns 1 at `-O2` (GCC sees through `p`)
+  and 2 at `-O0`; the semantics allows only 2.
 
 **Model choice**: the choice is made per call position, not per
 evaluation. 6.7.4p7 allows a different choice at each evaluation of a
@@ -5153,7 +5164,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
-| an entity whose symbol begins with `.`, in a unit that is not plain | `dotSyms` | `dot_sym_refused` |
+| an entity whose symbol begins with `.` or has a quote or backslash, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`), in a unit that is not plain | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |

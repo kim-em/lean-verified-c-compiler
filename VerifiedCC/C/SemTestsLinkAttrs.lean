@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -1826,16 +1826,29 @@ theorem section_sym_refused : ¬ ∃ ch, LSecSym.ResolveOK LinkEnv.plain ch := b
   exact absurd ((h.sectionSyms _ List.mem_cons_self "s" (by decide)).1 _
     (List.mem_cons_of_mem _ List.mem_cons_self)) (by decide)
 
-/-- **An entity whose symbol begins with `.` is refused** (`dotSyms`):
+/-- **An entity whose symbol begins with `.` is refused** (`symSpell`):
 `int h(void) __asm__(".text") __attribute__((alias("g")));` names the
 section symbol GNU as predefines, so it does not assemble, though
 resolution would erase the alias. -/
 def LDotSym : Linked := LOf [unitOf #[] #[{ hAlias with symbol := ".text" }, gFun]]
 
-/-- `LDotSym` is refused (`dotSyms`). -/
+/-- `LDotSym` is refused (`symSpell`). -/
 theorem dot_sym_refused : ¬ ∃ ch, LDotSym.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd ((h.dotSyms (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self) (by decide)
+  exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self) (by decide)
+
+/-- **A quoted assembler name is refused** (`symSpell`): GNU as reads
+`extern int a __asm__("\"x\"") __attribute__((alias("t")));` as an
+alias `x`, so another unit's `int x = 4;` is a second strong definition
+GNU ld rejects, where the AST's symbol `"x"` (with its quotes) differs
+from `x`. -/
+def LQuoteSym : Linked :=
+  LOf [unitOf #[{ aAlias with symbol := "\"x\"" }, tDef] #[], unitOf #[gv "x" .external .definition] #[]]
+
+/-- `LQuoteSym` is refused (`symSpell`). -/
+theorem quote_sym_refused : ¬ ∃ ch, LQuoteSym.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- **An alias named like a symbol GNU ld assigns is refused**
 (`ldAssign`): with `extern int _end __attribute__((alias("t")));` ld
