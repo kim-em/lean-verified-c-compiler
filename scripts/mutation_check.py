@@ -1781,6 +1781,14 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  v.source.isEmpty && v.name.startsWith \"__range.\"", "  v.name.startsWith \"__range.\"")],
          test=(INTAKE_TESTS, "user_range_name_accepted")),
+    dict(id="s1-range-replicated",
+         what="Slice.adjacentOffset?: a GNU range value that reads an object, stored once per element "
+              "without a temporary, is in the slice, so another initialiser's side effect may come "
+              "between its evaluations",
+         file=SLICE,
+         hunks=[("  | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)\n",
+                 "  | a :: b :: rest => if a.offset == b.offset then none else adjacentOffset? (b :: rest)\n")],
+         test=(INTAKE_TESTS, "range_replicated_rejected")),
     dict(id="s1-r1-fun-align",
          what="Slice.checkFunction: GNU aligned(N) is rejected on a declaration only, not on a defined "
               "function",
@@ -3890,22 +3898,21 @@ MUTATIONS += [
          hunks=[("      (holdsComp lv.type.ty = false ∨ wholeInit steps = true) →\n", "      (holdsComp lv.type.ty = false ∨ True) →\n")],
          test=(C_TESTS_STRUCTS, "union_init_zeroes")),
     dict(id="m4s-r1-compmatch-name",
-         what="C.compMatch: members are matched across units by position, not name",
+         what="C.memberMatch: members are matched across units by position, not name",
          file=C_VAL,
-         hunks=[("          mm.1.name == mm.2.name && mm.1.offset == mm.2.offset &&",
-                 "          mm.1.offset == mm.2.offset &&")],
+         hunks=[("  m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&",
+                 "  m.offset == m'.offset && m.bitField == m'.bitField &&")],
          test=(STRUCTS_TESTS, "link_structural")),
     dict(id="m4s-r1-compmatch-offset",
-         what="C.compMatch: members at different offsets match across units",
+         what="C.memberMatch: members at different offsets match across units",
          file=C_VAL,
-         hunks=[("          mm.1.name == mm.2.name && mm.1.offset == mm.2.offset &&",
-                 "          mm.1.name == mm.2.name &&")],
+         hunks=[("  m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&",
+                 "  m.name == m'.name && m.bitField == m'.bitField &&")],
          test=(STRUCTS_TESTS, "link_structural")),
     dict(id="m4s-r1-compmatch-type",
-         what="C.compMatch: members of incompatible types match across units",
+         what="C.memberMatch: members of incompatible types match across units",
          file=C_VAL,
-         hunks=[("            mm.1.align == mm.2.align && qtCompatIn R E mm.1.type mm.2.type))",
-                 "            mm.1.align == mm.2.align))")],
+         hunks=[("    qtCompatIn R E m.type m'.type", "    true")],
          test=(C_TESTS_STRUCTS, "compat_members_deep")),
     dict(id="m4s-r1-compatby-diag",
          what="Linked.CompatBy: within one unit, two table entries with the same members are one type",
@@ -5642,13 +5649,26 @@ def copied_files(root, env=None):
     `git ls-files` lists (tracked, and untracked but not ignored) that are
     regular files, links to them followed (a tracked link to a directory
     is one entry, not its files, so none is copied). The list is read as
-    bytes and each path decoded as the file system does. None if ROOT is
-    not itself the top of a Git checkout (an extracted archive, also one
-    inside another checkout); a checkout whose files Git cannot list
-    (a corrupt index, say) exits."""
+    bytes and each path decoded as the file system does. ROOT is a
+    checkout when Git names it as the top of its worktree (a .git there, or
+    GIT_DIR and GIT_WORK_TREE set to it). None if it is not, has no .git
+    and neither variable is set (an extracted archive, also one inside
+    another checkout). A .git, or a GIT_DIR or GIT_WORK_TREE, that Git does
+    not take for ROOT's (an empty directory, a dangling link: Git would
+    list an enclosing checkout instead; a malformed external Git
+    directory), and a checkout whose files
+    Git cannot list (a corrupt index, a malformed configuration, an owner
+    Git distrusts), exit with Git's message."""
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
-    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
-        return None
+    out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
+        genv = os.environ if env is None else env
+        explicit = "GIT_DIR" in genv or "GIT_WORK_TREE" in genv  # set, even empty
+        if not explicit and not os.path.lexists(os.path.join(root, ".git")):
+            return None
+        sys.exit(f"mutation-check: {root} has a .git, or GIT_DIR or GIT_WORK_TREE is set, but Git does not "
+                 "take it for that checkout:\n"
+                 + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
     if r.returncode != 0:
@@ -6049,12 +6069,30 @@ def pinned_source(pins, skipped, unpinned, copied=None):
             raise SourceError(f"{repo} cannot be reached: {e}")
         if not os.path.isdir(repo):
             raise SourceError(f"{repo} is not a directory")
-        if not fetch_safe:
-            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
-            return ""
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        # The pin must be a full object ID in the checkout's object format
+        # (read from its configuration, no object): anything else could make
+        # Git resolve, and so fetch, objects, or name a ref that moves. A Git
+        # without --show-object-format (older than 2.25) echoes the option
+        # and is refused.
+        fmt = git(gitdir, "rev-parse", "--show-object-format").decode("utf-8", "replace").strip()
+        hexlen = {"sha1": 40, "sha256": 64}.get(fmt)
+        if hexlen is None:
+            raise SourceError(f"{repo}: Git reports no known object format ({fmt!r})")
+        if not isinstance(rev, str) or not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
+            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full {fmt} object ID")
+        # Some ref-store failures (a corrupt packed-refs) fail here, as they
+        # would fail ls-tree: resolving a full object ID looks up the refs
+        # that could collide with it (ambiguity warnings forced on), and no
+        # object. This is no general validation of the refs: a ref no
+        # lookup touches (a corrupt loose branch) goes unnoticed, as it does
+        # for ls-tree.
+        git(gitdir, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify", rev)
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
         entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
             return None
@@ -6381,21 +6419,6 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →", "      m₁.Load c 8 (.blk bo o') bq oq m₂ v →")],
          test=(VA_TESTS, "va_arg_ovf_commits")),
-    dict(id="va-inexact-union",
-         what="VaInexact: unions, whose members tyCompatIn compares in order, are not covered",
-         file=C_VARARGS,
-         hunks=[("  | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)\n", "")],
-         test=(VA_TESTS, "ok_union_ptr")),
-    dict(id="va-inexact-atomic",
-         what="VaInexact: atomic types, which tyCompatIn relates to nothing, are not covered",
-         file=C_VARARGS,
-         hunks=[("  | atomic {t s a} : VaInexact L u (.atomic t s a)\n", "")],
-         test=(VA_TESTS, "ok_atomic_ptr")),
-    dict(id="va-inexact-complex",
-         what="VaInexact: complex types, which tyCompatIn relates to nothing, are not covered",
-         file=C_VARARGS,
-         hunks=[("  | complex {k} : VaInexact L u (.complex k)\n", "")],
-         test=(VA_TESTS, "ok_complex_ptr")),
     dict(id="va-arg-env-cursor",
          what="Red.vaArgReg: a register read from an area of the environment's needs a resolvable overflow_arg_area",
          file=C_EXPR,
@@ -6429,10 +6452,15 @@ MUTATIONS += [
          hunks=[("      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →\n        vaLayout L.target gp o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)\n          (vs.drop body.params.size)) = none) ∨\n", "      False ∨\n")],
          test=(VA_TESTS, "call_va_nullptr_out")),
     dict(id="va-inexact-flexible",
-         what="VaInexact: a structure with a flexible array member, whose flag compMatch compares, is not covered",
+         what="VaInexact: a structure with a flexible array member, whose flag CompMatch compares, is not covered",
          file=C_VARARGS,
          hunks=[("  | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)\n", "")],
          test=(VA_TESTS, "ok_flexible_ptr")),
+    dict(id="va-inexact-atomic-base",
+         what="VaInexact: does not reach through an atomic type (an _Atomic(struct F) * with a flexible array member)",
+         file=C_VARARGS,
+         hunks=[("  | atomic {t s a} : VaInexact L u t → VaInexact L u (.atomic t s a)\n", "")],
+         test=(VA_TESTS, "ok_atomic_flexible_ptr")),
     dict(id="va-field-unwritten",
          what="VaPtrField: a pointer member never written leaves no reading of the va_list",
          file=C_VARARGS,
@@ -6496,11 +6524,6 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("    (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧\n", "")],
          test=(VA_TESTS, "vaCallOut_binds")),
-    dict(id="va-inexact-vla",
-         what="VaInexact: variable length arrays of unspecified size are not covered",
-         file=C_VARARGS,
-         hunks=[("(n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)", "(∃ x, n = .variable x) → VaInexact L u (.array q n)")],
-         test=(VA_TESTS, "ok_vla_fn_ptr")),
     dict(id="va-inexact-aligned",
          what="VaInexact: an aligned typedef's pointed-to type, which qtCompatIn compares with the qualifiers, is not covered",
          file=C_VARARGS,
@@ -8479,7 +8502,7 @@ MUTATIONS += [
     dict(id="sg-cast-ptr",
          what="Conv.castPtr: a cast of a pointer to its own type has no result",
          file=C_VAL,
-         hunks=[("  | castPtr {src dst q p} : src = .pointer q → (CType.same src dst = true ∨ tyCompat src dst = true) →",
+         hunks=[("  | castPtr {src dst q p} : src = .pointer q → tyCompat src dst = true →",
                  "  | castPtr {src dst q p} : src = .pointer q → False →")],
          test=(C_TESTS_SG, "cast_ptr_identity")),
     dict(id="sg-slice-cast",
@@ -8640,12 +8663,6 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →", "      True →")],
          test=(C_TESTS_SG, "intPtrAdd_funPtr_no_step")),
-    dict(id="sg-cast-ptr-same",
-         what="Conv.castPtr: only types tyCompat relates (a pointer to an atomic type is stuck)",
-         file=C_VAL,
-         hunks=[("  | castPtr {src dst q p} : src = .pointer q → (CType.same src dst = true ∨ tyCompat src dst = true) →",
-                 "  | castPtr {src dst q p} : src = .pointer q → (False ∨ tyCompat src dst = true) →")],
-         test=(C_TESTS_SG, "cast_ptr_identity_atomic")),
     dict(id="sg-intptradd-read",
          what="Red.intPtrAdd: the read of l is not in the conflict check (i += (i = 0, p) is defined)",
          file=C_EXPR,
@@ -9012,6 +9029,78 @@ MUTATIONS += [
          file=TYPED,
          hunks=[("  | .conv .toVoid _ _ _ => false\n", "")],
          test=(LOWER_TESTS, "typed_flt_nodes")),
+]
+
+# Type compatibility follows C17 6.2.7p1 (docs/C-SEMANTICS.md, *Type
+# compatibility*): union members in any order, atomic, complex and
+# variable length array types (enumerated types: the sg-enum-* mutations).
+C_TESTS_COMPAT = "VerifiedCC/C/SemTestsCompat.lean"
+MUTATIONS += [
+    dict(id="sg-enum-tag",
+         what="enumMatch: the tags not compared (a forward `enum e;` matches `enum d`)",
+         file=C_SG,
+         hunks=[("  e.tag == e'.tag &&\n", "  true &&\n")],
+         test=(C_TESTS_SG, "enum_match")),
+    dict(id="tc-union-order",
+         what="CompMatch: union members matched in order, as a structure's",
+         file=C_VAL,
+         hunks=[("        if c.isUnion then MembersCorrespond R E c.members.toList c'.members.toList",
+                 "        if false then MembersCorrespond R E c.members.toList c'.members.toList")],
+         test=(C_TESTS_COMPAT, "compat_union_any_order")),
+    dict(id="tc-union-perm",
+         what="MembersCorrespond: any list of members, not a reordering of the other union's",
+         file=C_VAL,
+         hunks=[("  ∃ σ, σ.Perm ms' ∧ ms.length = σ.length ∧", "  ∃ σ, True ∧ ms.length = σ.length ∧")],
+         test=(C_TESTS_COMPAT, "compat_union_any_order")),
+    dict(id="tc-union-onto",
+         what="MembersCorrespond: each member of the other union's in the list, not one to one",
+         file=C_VAL,
+         hunks=[("  ∃ σ, σ.Perm ms' ∧ ms.length = σ.length ∧", "  ∃ σ, (∀ x ∈ σ, x ∈ ms') ∧ ms.length = σ.length ∧")],
+         test=(C_TESTS_COMPAT, "compat_union_one_to_one")),
+    dict(id="tc-atomic",
+         what="tyCompatIn: an atomic type compatible with nothing",
+         file=C_VAL,
+         hunks=[("  | .atomic a _ _, .atomic b _ _ => tyCompatIn R E a b\n", "")],
+         test=(C_TESTS_COMPAT, "compat_atomic")),
+    dict(id="tc-atomic-promo",
+         what="promoChanges: an atomic parameter is never changed by the promotions",
+         file=C_VAL,
+         hunks=[("  | .atomic b _ _ => promoChanges b\n", "")],
+         test=(C_TESTS_COMPAT, "compat_atomic_promo")),
+    dict(id="tc-vla",
+         what="arrayLenCompat: lengths compared as written, a variable or [*] one only with itself",
+         file=C_VAL,
+         hunks=[("  | .fixed n, .fixed n' => n == n'\n  | _, _ => true",
+                 "  | .fixed n, .fixed n' => n == n'\n  | n, n' => n == n' || n == .incomplete || n' == .incomplete")],
+         test=(C_TESTS_COMPAT, "compat_vla")),
+    dict(id="tc-vla-elem",
+         what="tyCompatIn: the element types of arrays not compared",
+         file=C_VAL,
+         hunks=[("  | .array a n, .array b n' => qtCompatIn R E a b && arrayLenCompat n n'",
+                 "  | .array a n, .array b n' => arrayLenCompat n n'")],
+         test=(C_TESTS_COMPAT, "compat_vla")),
+    dict(id="tc-complex",
+         what="tyCompatIn: a complex type compatible with nothing",
+         file=C_VAL,
+         hunks=[("  | .complex a, .complex b => a == b\n  | .pointer a, .pointer b => qtCompatIn R E a b",
+                 "  | .pointer a, .pointer b => qtCompatIn R E a b")],
+         test=(C_TESTS_COMPAT, "compat_complex")),
+    dict(id="tc-packed",
+         what="CompMatch: whether GCC's packed attribute was written is compared, not only the layout",
+         file=C_VAL,
+         hunks=[("      c.size = c'.size ∧ c.align = c'.align ∧\n", "      c.size = c'.size ∧ c.align = c'.align ∧ c.packed = c'.packed ∧\n")],
+         test=(C_TESTS_COMPAT, "compat_packed_layout")),
+    dict(id="tc-member-align",
+         what="memberMatch: a member's recorded alignment is compared, not only the layout",
+         file=C_VAL,
+         hunks=[("  m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&\n    qtCompatIn",
+                 "  m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&\n    m.align == m'.align && qtCompatIn")],
+         test=(C_TESTS_COMPAT, "compat_member_align")),
+    dict(id="tc-knr-atomic",
+         what="Linked.WF.knrProto: an old-style definition's _Atomic short parameter not refused",
+         file=C_PROG,
+         hunks=[("        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true\n", "        True\n")],
+         test=(C_TESTS_COMPAT, "knr_atomic_unlinkable")),
 ]
 
 # Milestone 4, structures and unions as values (the ABI step): whole
