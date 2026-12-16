@@ -152,14 +152,25 @@ def KidsConflict (kids : List RExpr) : Prop :=
   ∃ (i j : Nat) (ki kj : RExpr), i ≠ j ∧ kids[i]? = some ki ∧ kids[j]? = some kj ∧ Conflict ki.touched kj.touched
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps and
-bit counts at this slice's widths, `bitWidthOk`; `__builtin_unreachable`;
-and `__builtin_trap`, which has none:
+bit counts at this slice's widths, `bitWidthOk`; the overflow-checking
+builtins; `__builtin_unreachable`; and `__builtin_trap`, which has none:
 it unfolds so that `Step.trap` sees it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
 behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
-  | .unreachable, args | .trap, args => some args.toList
+  | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
+
+/-- The object an overflow-checking builtin stores to: the third operand
+is a pointer to an integer type other than `_Bool` (lean-c-frontend
+refuses the others, and enumerated types), whose kind and pointee type
+this gives. -/
+def ovfTarget : List Ast.Expr → Option (IntKind × QualType)
+  | [_, _, .mk _ (.mk (.pointer pq) _ _) _ _] =>
+    match pq with
+    | .mk (.int k) _ _ => if k = .bool then none else some (k, pq)
+    | _ => none
+  | _ => none
 
 /-- The operands of a node, in order, that are evaluated before the node
 itself (for a sequenced operator, only the first). `none` for the leaves,
@@ -283,6 +294,26 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   `Step.retInternal`), and `x = __builtin_popcount(x++)` is defined. -/
   | builtin {b args ty a fp m r} : bitBuiltin b a = some r →
       Red X (.op (.builtin b args) ty [.val (.int a) fp]) m (.val (.int r) fp.settle) m
+  /-- `__builtin_add_overflow(a, b, p)`, `sub` and `mul` (GCC's manual,
+  *Integer Overflow Builtins*): the infinitely precise result `ovfOp o x y`
+  is wrapped into the type of `*p` (`convInt`) and stored there, and the
+  value, a `_Bool`, is whether it did not fit (`InRange`). Undefined if the
+  store is (`Mem.Store`: a null, dead, misaligned or out-of-bounds pointer,
+  a read-only object) or an operand is not an integer. The operands are
+  unsequenced with each other, as a call's arguments are, and settled when
+  the builtin returns (C17 6.5.2.2p10). The builtin is a function call in
+  the syntax and in GCC's manual, so we read its store as a callee's
+  access: indeterminately sequenced with every evaluation of the caller
+  not otherwise sequenced before or after the call (6.5.2.2p10; the
+  operands come before it, an operation using its value after it), not
+  unsequenced, so it is not in the value's footprint. `x = __builtin_add_overflow(a, b, &x)` is defined, and in
+  `*p + __builtin_add_overflow(a, b, p)` the read of `*p` may come before
+  or after the store (either plug order). -/
+  | overflow {o args ty x y p f₁ f₂ f₃ m k pq c al b off m'} : ovfTarget args.toList = some (k, pq) →
+      pq.quals.volatile = false → accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂, f₃] →
+      m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →
+      Red X (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
+        (.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -438,6 +469,10 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- unfold it), and `__builtin_unreachable()`, which has no rule: reaching
   -- it is undefined.
   | .builtin .unreachable _, _ => True
+  -- An overflow-checking builtin storing to a non-volatile integer object
+  -- (`Red.overflow`).
+  | .builtin (.overflow _) args, _ =>
+      ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   | .builtin b _, _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>

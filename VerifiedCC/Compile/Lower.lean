@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
+import VerifiedCC.Compile.Overflow
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
@@ -107,6 +108,11 @@ def fresh (t : Sty) : LM (Temp t) := do
 def emit (st : Lc.Stmt) : LM Unit := modify fun s => { s with out := s.out.push st }
 
 def emitI (i : Instr) : LM Unit := emit (.instr i)
+
+/-- Append statements, in order. -/
+def emitList : List Lc.Stmt → LM Unit
+  | [] => pure ()
+  | st :: sts => do emit st; emitList sts
 
 /-- A list of statements in sequence. -/
 def seqList : List Lc.Stmt → Lc.Stmt
@@ -507,6 +513,27 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     -- `__builtin_trap()` traps (`C.Step.trap`): `Lc.Stmt.trap`.
     emit .trap
     pure none
+  | .builtin (.overflow o) args => do
+    -- `__builtin_add_overflow(a, b, p)` and `sub` (`Red.overflow`): the
+    -- operands, then one `set` per intermediate of the two-word
+    -- arithmetic (`Overflow.sets`), the store to `*p`, and the `_Bool`
+    -- result in the last temporary.
+    match C.ovfTarget args.toList with
+    | none => fail "an overflow builtin of an unexpected form"
+    | some (_, pq) =>
+      let vs ← rvalueArgs X args
+      let t ← styOf X.T pq
+      let al ← alignOfQ X.T pq
+      match vs, t with
+      | [⟨.int _ _, ea⟩, ⟨.int _ _, eb⟩, ⟨.ptr, ep⟩], .int wk sk =>
+        let n := (← get).next
+        match Overflow.sets o ea eb wk sk n with
+        | none => fail "an overflow builtin outside the lowering's scope"
+        | some es =>
+          modify fun s => { s with next := n + es.length }
+          emitList (Overflow.code n es wk sk (Overflow.rkOff o) ep al)
+          pure (some ⟨.int .b8 false, .temp ⟨n + es.length - 1⟩⟩)
+      | _, _ => fail "an overflow builtin with operands of unexpected types"
   | .var _ => fail "a designator used as a value"
   | .deref _ => fail "a dereference used as a value"
   | .floatConst _ | .stringLit _ | .member _ _ _ | .bitField _ _ _ | .builtin _ _ | .vaArg _

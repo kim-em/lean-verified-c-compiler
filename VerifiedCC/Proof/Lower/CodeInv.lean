@@ -764,6 +764,51 @@ theorem inv_fail {n ty c l} (h : ∀ s, ∀ p : Option AExpr × LState, (rvalueN
   rw [rvalue] at h'
   exact (h s _ h').elim
 
+theorem inv_overflow {o a b p ty c l} (iha : AInv X [a, b, p]) :
+    RInv X (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  rotate_left
+  · intro e he; simp at he
+  split at h
+  · exact (run_fail h).elim
+  · rename_i k pq hov
+    obtain ⟨vs, s₁, h₁, k₁⟩ := run_bind h
+    rw [rvalueArgs_eq] at h₁
+    obtain ⟨ca, hema, hla⟩ := iha _ _ _ h₁
+    obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
+    obtain ⟨ht, rfl⟩ := run_styOf h₂
+    obtain ⟨al, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨hal, rfl⟩ := run_alignOfQ h₃
+    split at k₃
+    · have k₄ := run_get_bind k₃
+      dsimp only at k₄
+      split at k₄
+      · exact (run_fail k₄).elim
+      · rename_i es hes
+        have k₅ := run_modify_bind k₄
+        obtain ⟨u, s₆, h₆, k₆⟩ := run_bind k₅
+        obtain ⟨hn₆, hem₆⟩ := run_emitList h₆
+        obtain ⟨rfl, rfl⟩ := run_pure k₆
+        refine ⟨_, hema.trans ((Em.refl rfl).trans hem₆), ?_⟩
+        rw [hn₆]
+        exact .overflow hov hla ht hal hes
+    · exact (run_fail k₃).elim
+
+/-- A builtin with two operands or more: an overflow-checking one with
+three is `inv_overflow`, every other fails. -/
+theorem inv_many {b x y tail ty c l} (iha : AInv X (x :: y :: tail)) :
+    RInv X (.mk (.builtin b ⟨x :: y :: tail⟩) ty c l) := by
+  cases b
+  case overflow o =>
+    match tail with
+    | [p] => exact inv_overflow iha
+    | [] => exact inv_fail (fun _ _ h => by
+        rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
+    | _ :: _ :: _ => exact inv_fail (fun _ _ h => by
+        rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
+  all_goals exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+
 /-! ### The induction over expressions -/
 
 mutual
@@ -821,8 +866,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
     | unreachable => exact inv_unreachable
     | trap => exact inv_trap
     | _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
-  | _, _, _, .builtin _ ⟨_ :: _ :: _⟩ =>
-    inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .builtin _ ⟨x :: y :: tail⟩ => inv_many (list_inv (x :: y :: tail))
   | _, _, _, .vaArg _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)

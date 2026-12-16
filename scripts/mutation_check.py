@@ -1038,6 +1038,7 @@ MUTATIONS += [
 # --- PR 10 review 1, C semantics ---
 C_CLOSED = "VerifiedCCSpec/C/Closed.lean"
 C_TESTS_R1 = "VerifiedCC/C/SemTestsR1.lean"
+C_TESTS_OVF = "VerifiedCC/C/SemTestsOverflow.lean"
 MUTATIONS += [
     dict(id="c-r1-comma-settle",
          what="Red.commaL: the comma's sequence point does not settle its first operand's accesses",
@@ -6628,8 +6629,7 @@ MUTATIONS += [
     dict(id="m4-bi-unreachable-outside",
          what="NodeInSlice: __builtin_unreachable is outside the slice (so reaching it is not undefined)",
          file=C_EXPR,
-         hunks=[("  | .builtin .unreachable _, _ => True\n  | .builtin b _, _ =>",
-                 "  | .builtin b _, _ =>")],
+         hunks=[("  | .builtin .unreachable _, _ => True\n", "")],
          test=(C_TESTS, "unreachable_inSlice")),
     dict(id="m4-bi-slice1-memcpy",
          what="Slice: __builtin_memcpy is not refused",
@@ -6766,8 +6766,8 @@ MUTATIONS += [
     dict(id="m4-trap-c-kids",
          what="builtinKids: __builtin_trap() does not unfold (stuck instead of trapping)",
          file=C_EXPR,
-         hunks=[("  | .unreachable, args | .trap, args => some args.toList\n",
-                 "  | .unreachable, args => some args.toList\n")],
+         hunks=[("  | .unreachable, args | .trap, args | .overflow _, args => some args.toList\n",
+                 "  | .unreachable, args | .overflow _, args => some args.toList\n")],
          test=(C_TESTS_R1, "trap_unfolds")),
     dict(id="m4-trap-c-lts",
          what="openLTS: the trapped state is not a trap",
@@ -6850,6 +6850,111 @@ MUTATIONS += [
                  "  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the slice\"\n"
                  "  | .builtin .trap _ => some \"__builtin_trap is outside the slice\"\n")],
          test=(INTAKE_TESTS, "trap_accepted")),
+    # Milestone 4, the overflow-checking builtins (docs/design/MUTATIONS.md).
+    dict(id="m4-ovf-sub-op",
+         what="ovfOp: sub adds",
+         file=C_VAL,
+         hunks=[("  | .sub, x, y => x - y\n", "  | .sub, x, y => x + y\n")],
+         test=(C_TESTS_OVF, "ovf_values")),
+    dict(id="m4-ovf-flag",
+         what="Red.overflow: the value is whether the result fit",
+         file=C_EXPR,
+         hunks=[("(.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1))",
+                 "(.val (.int (if InRange X.L.target k (ovfOp o x y) then 1 else 0))")],
+         test=(C_TESTS_OVF, "ovf_add_step")),
+    dict(id="m4-ovf-range-kind",
+         what="Red.overflow: the result is checked against long, not the type of *p",
+         file=C_EXPR,
+         hunks=[("(.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1))",
+                 "(.val (.int (if InRange X.L.target .long (ovfOp o x y) then 0 else 1))")],
+         test=(C_TESTS_OVF, "ovf_add_step")),
+    dict(id="m4-ovf-settle",
+         what="Red.overflow: the operands' accesses stay unsettled",
+         file=C_EXPR,
+         hunks=[("then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'", "then 0 else 1)) (f₁ ++ f₂ ++ f₃)) m'")],
+         test=(C_TESTS_OVF, "ovf_add_step")),
+    dict(id="m4-ovf-store-in-footprint",
+         what="Red.overflow: the store is in the value's footprint, unsettled",
+         file=C_EXPR,
+         hunks=[("then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'",
+                 "then 0 else 1)) ((f₁ ++ f₂ ++ f₃).settle ++ [⟨true, b, off, c.size, false⟩])) m'")],
+         test=(C_TESTS_OVF, "ovf_assign_same_ok")),
+    dict(id="m4-ovf-initialise",
+         what="Red.overflow: the store may write a read-only object",
+         file=C_EXPR,
+         hunks=[("      m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →",
+                 "      m.Initialise c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →")],
+         test=(C_TESTS_OVF, "ovf_readonly_ub")),
+    dict(id="m4-ovf-noconflict",
+         what="Red.overflow: the operands may conflict",
+         file=C_EXPR,
+         hunks=[("      pq.quals.volatile = false → accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂, f₃] →",
+                 "      pq.quals.volatile = false → accessOf X.L.target pq = some (c, al) → True →")],
+         test=(C_TESTS_OVF, "ovf_operands_conflict_ub")),
+    dict(id="m4-ovf-noconflict-dest",
+         what="Red.overflow: the destination may conflict with the operands",
+         file=C_EXPR,
+         hunks=[("accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂, f₃] →",
+                 "accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂] →")],
+         test=(C_TESTS_OVF, "ovf_dest_conflict_ub")),
+    dict(id="m4-ovf-nis-volatile",
+         what="NodeInSlice: an overflow builtin storing to a volatile object is in the slice",
+         file=C_EXPR,
+         hunks=[("      ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome",
+                 "      ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ (accessOf T pq).isSome")],
+         test=(C_TESTS_OVF, "ovf_volatile_stuck")),
+    dict(id="m4-ovf-kids",
+         what="builtinKids: the overflow builtins do not unfold",
+         file=C_EXPR,
+         hunks=[("  | .unreachable, args | .trap, args | .overflow _, args => some args.toList",
+                 "  | .unreachable, args | .trap, args => some args.toList")],
+         test=(C_TESTS_OVF, "ovf_unfolds")),
+]
+
+# Milestone 4, the overflow-checking builtins, lowered (B-3, add and sub):
+# the two-word sets (Compile/Overflow), the intake (Slice, Typed).
+OVF_LOWER = "VerifiedCC/Compile/Overflow.lean"
+MUTATIONS += [
+    dict(id="m4-ovf-lower-carry",
+         what="Overflow.sets: the carry of an addition compares the operands the wrong way round",
+         file=OVF_LOWER,
+         hunks=[("(.conv (.cmp .lt (u (n + 4)) (u n)) : U64)", "(.conv (.cmp .lt (u n) (u (n + 4))) : U64)")],
+         test=(LOWER_TESTS, "lower_ovf_values")),
+    dict(id="m4-ovf-lower-borrow",
+         what="Overflow.sets: a subtraction borrows when the low words are equal",
+         file=OVF_LOWER,
+         hunks=[("(.conv (.cmp .lt (u n) (u (n + 2))) : U64)", "(.conv (.cmp .le (u n) (u (n + 2))) : U64)")],
+         test=(LOWER_TESTS, "lower_ovf_values")),
+    dict(id="m4-ovf-lower-high",
+         what="Overflow.highOf: zero has the high word of a negative operand",
+         file=OVF_LOWER,
+         hunks=[("(.conv (.cmp .lt e (.const 0)))", "(.conv (.cmp .le e (.const 0)))")],
+         test=(LOWER_TESTS, "lower_ovf_values")),
+    dict(id="m4-ovf-lower-fit-hi",
+         what="Overflow.fit: only the low words are compared",
+         file=OVF_LOWER,
+         hunks=[("(.conv (.cmp .ne (u hi) (u (b + 2)))) : U64)", "(c64 0) : U64)")],
+         test=(LOWER_TESTS, "lower_ovf_values")),
+    dict(id="m4-ovf-lower-store-lo",
+         what="Overflow.rkOff: the store is of the unconverted low word's temporary",
+         file=OVF_LOWER,
+         hunks=[("  | _ => 7\n", "  | _ => 4\n")],
+         test=("VerifiedCC/Proof/Lower/ExprOverflow.lean", "ovf_tail")),
+    dict(id="m4-ovf-slice-mul",
+         what="Slice: __builtin_mul_overflow is accepted",
+         file=SLICE,
+         hunks=[("  | .builtin (.overflow .mul) _ => some \"__builtin_mul_overflow is outside the slice\"\n", "")],
+         test=(INTAKE_TESTS, "overflow_builtins")),
+    dict(id="m4-ovf-typed-mul",
+         what="Typed: an overflow-checking multiplication is typed",
+         file=TYPED,
+         hunks=[("=> o != .mul && expr X a", "=> expr X a")],
+         test=(LOWER_TESTS, "typed_overflow_builtins")),
+    dict(id="m4-ovf-typed-target",
+         what="Typed: the object of an overflow-checking builtin need not be of a slice type",
+         file=TYPED,
+         hunks=[("isPtr p && ovfTargetOk [a, b, p] && qIsBool ty", "isPtr p && qIsBool ty")],
+         test=("VerifiedCC/Proof/Lower/Rvalue.lean", "node_overflow")),
 ]
 
 # --- Issue #109: the layout without stack growth, one labels' map for the
@@ -7480,7 +7585,7 @@ MUTATIONS += [
     dict(id="m4s-r4-enum-link",
          what="CLinkCheck.wfCheck: the declarations of a linked symbol are not checked for enumerated members",
          file="Driver/CLinkCheck.lean",
-         hunks=[("  wfCore L && enumUnitsOK L\n", "  wfCore L && true\n")],
+         hunks=[("  core && enumUnitsOK L\n", "  core && true\n")],
          test=("tests/lean/DriverTests.lean", "link_enum_unused")),
     dict(id="m4s-r4-enum-link-fun",
          what="CLinkCheck.enumUnitsOK: a function's declarations are not checked for enumerated members",
@@ -7513,14 +7618,15 @@ MUTATIONS += [
 ]
 
 
-# Issue #91 (Codex round 1 on PR #90): the alignment specifiers of an
-# object's declarations agree across units (CLinkCheck.alignSpecOK).
+# Issue #91 (Codex rounds on PR #90 and PR #102): wfCheck is the whole
+# link check (C.Linked.WF and the enumerated-type guard), the guard walks
+# each unit's table once, and the member-alignment scan names a brace.
 MUTATIONS += [
     dict(id="i91-wfcheck-ast",
          what="CLinkCheck.wfCheck: units whose structures hold different enumerated types at one index pass the link check an AST caller runs",
          file="Driver/CLinkCheck.lean",
-         hunks=[("def wfCheck (L : Linked) : Bool :=\n  wfCore L && enumUnitsOK L\n",
-                 "def wfCheck (L : Linked) : Bool :=\n  wfCore L && (enumUnitsOK L || true)\n")],
+         hunks=[("def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && enumUnitsOK L\n",
+                 "def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && (enumUnitsOK L || true)\n")],
          test=(DTESTS, "link_check_ast")),
     dict(id="i91-enum-per-decl",
          what="CLinkCheck.enumWalks: one walk per root (declaration type), not one per unit",
@@ -7540,6 +7646,25 @@ MUTATIONS += [
          hunks=[("          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a br",
                  "          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a false")],
          test=(DTESTS, "aligned_brace_reason")),
+]
+
+# Issue #111 (Codex round 2 on PR #102): problem runs wfCore once, and the
+# walks counted are the guard's own.
+MUTATIONS += [
+    dict(id="i111-problem-core-twice",
+         what="CLinkCheck.problem: when wfCore passes and the enumerated-type guard fails, symOK is searched over every symbol again",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  else if core then some (enumProblem L)\n",
+                 "  else if core then (match L.syms.find? (!symOK L ·) with\n"
+                 "      | some s => some s!\"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)\"\n"
+                 "      | none => some (enumProblem L))\n")],
+         test=(DTESTS, "problem_core_once")),
+    dict(id="i111-walks-bypass",
+         what="CLinkCheck.enumUnitsOK: walks enumWalks itself, not through enumUnitsOKBy, so the counted walks are not the guard's",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)",
+                 "  (enumWalks L).all fun (cs, roots) => enumWalk cs roots")],
+         test=(DTESTS, "enumUnitsOK_eq")),
 ]
 
 

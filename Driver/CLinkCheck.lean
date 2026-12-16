@@ -260,8 +260,9 @@ def symOK (L : Linked) (s : Sym) : Bool :=
   (L.objDefs s).all (initOKB L)
 
 /-- **`C.Linked.WF`, decided.** It does not see what `C.Linked.WF` cannot
-compare (enumerated types, alignment specifiers): `wfCheck` is the link
-check, which refuses those too. -/
+compare (enumerated types, which it compares by table index):
+`wfCheck` is the link check, which also refuses enumerated types reached
+through structures and unions. -/
 def wfCore (L : Linked) : Bool :=
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L)
 
@@ -354,6 +355,18 @@ def enumWalks (L : Linked) : List (Array Composite × List Nat) :=
         (P.functions.toList.filter fun f => decide (symOf u f.symbol f.linkage ∈ syms)).flatMap
           (fun f => VerifiedCC.Frontend.Slice.FunType.comps f.type))
 
+/-- One walk of `enumUnitsOK`: every structure or union reachable from
+`roots` in the table `cs` has no enumerated member. -/
+def enumWalk (cs : Array Composite) (roots : List Nat) : Bool :=
+  VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.enumFree roots
+
+/-- `enumUnitsOK` with its walk `walk` in a monad, so that a test can
+count the walks the link check makes (issue #111): `enumUnitsOK` is it
+with `enumWalk` in `Id` (DriverTests `enum_units_once`). -/
+def enumUnitsOKBy {m : Type → Type} [Monad m] (walk : Array Composite → List Nat → m Bool)
+    (L : Linked) : m Bool :=
+  (enumWalks L).allM fun (cs, roots) => walk cs roots
+
 /-- `enumOK` of every symbol of the linked program, with one walk of each
 unit's table (`enumWalks`), not one per declaration: each `reachAll`
 folds over its whole table, so walking per declaration cost symbols
@@ -361,8 +374,13 @@ times table entries (1,000 globals over 4,000 structures: 2.5 s against
 0.2 s, measured). `enumOK`, one walk per declaration, names the symbol
 at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
-  (enumWalks L).all fun (cs, roots) =>
-    VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.enumFree roots
+  Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
+
+/-- `wfCheck` given `wfCore`'s result: the one place that combines it
+with the enumerated-type guard, so that `problem`, which has computed
+`wfCore` already, runs neither test twice (issue #111). -/
+def wfCheckWith (core : Bool) (L : Linked) : Bool :=
+  core && enumUnitsOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -372,6 +390,16 @@ linked symbol reaches an enumerated member (`enumUnitsOK`, `enumOK`;
 `C.Linked.WF` compares enumerated types by their table indices, so two
 units whose `struct in` holds different enumerated types at one index
 would pass it).
+
+Enumerated types elsewhere in a declaration's type are compared by
+index too, and this does not refuse them (issue #111): a prototype
+returning `enum e { A }` passes against a definition returning
+`enum d { B, C }` at the same index. The intake does: an enumerated type
+is not a type of the slice (`Slice.QualType.slice?`), so every unit the
+driver compiles has none in the type of a symbol it defines or uses,
+and a symbol of the link is one some unit defines or uses. A caller
+with elaborated units that have not passed the intake
+(`Slice.check`) must not rely on this check for them.
 
 Not checked (issue #91): that the alignment specifiers of an object's
 declarations agree, as C17 6.7.5p7 asks of `_Alignas`. The elaborated
@@ -384,12 +412,28 @@ alignment. Every link `C.Linked.WF` accepts (each declaration's
 alignment divides the definition's, which is what the program needs)
 could therefore be valid GNU C, so none is refused for its specifiers. -/
 def wfCheck (L : Linked) : Bool :=
-  wfCore L && enumUnitsOK L
+  wfCheckWith (wfCore L) L
 
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
-  simp only [wfCheck, Bool.and_eq_true] at h
+  simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
   exact wfCore_sound h.1
+
+/-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
+declaration of which reaches an enumerated member (`enumOK`). -/
+def enumProblem (L : Linked) : String :=
+  match L.syms.find? (!enumOK L ·) with
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated type; enumerated types in structures and unions are outside the slice"
+  | none => "the link check fails"
+
+/-- Why units fail `wfCore`: a target, or the first symbol whose
+declarations do not agree (`symOK`). -/
+def coreProblem (L : Linked) : Option String :=
+  if !L.units.all (fun P => decide (P.target = L.target.name)) then
+    some "a unit was not elaborated for x86_64-linux"
+  else match L.syms.find? (!symOK L ·) with
+    | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
+    | none => some "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -398,22 +442,29 @@ not pass the link check (`wfCheck`), if they do not: they do not link
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, units := progs }
-  if wfCheck L then none
-  else if !L.units.all (fun P => decide (P.target = L.target.name)) then
-    some "a unit was not elaborated for x86_64-linux"
-  else match L.syms.find? (!symOK L ·) with
-    | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => match L.syms.find? (!enumOK L ·) with
-      | some s => some s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated type; enumerated types in structures and unions are outside the slice"
-      | none => some "the link check fails"
+  -- `wfCore` once (issue #111): its result decides which diagnosis runs,
+  -- so that `symOK` is not run again when only the enumerated-type guard
+  -- fails.
+  let core := wfCore L
+  if wfCheckWith core L then none
+  else if core then some (enumProblem L)
+  else coreProblem L
+
+theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
+  unfold coreProblem
+  split
+  · simp
+  · split <;> simp
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by
+  -- Through `wfCheckWith` unopened, so that `problem` follows any
+  -- change to it.
   unfold problem
-  by_cases h : wfCheck { target := Target.x86_64_linux, units := progs } = true
-  · simp [h]
-  · simp only [h, if_false, Bool.false_eq_true, iff_false]
-    split <;> (try split) <;> (try split) <;> (try split) <;> simp
+  simp only [wfCheck]
+  generalize wfCore { target := Target.x86_64_linux, units := progs } = c
+  cases h : wfCheckWith c { target := Target.x86_64_linux, units := progs } <;>
+    cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
 main(void)` (or `int main()`), the form `C.MainDef` boots and

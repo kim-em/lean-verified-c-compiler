@@ -62,6 +62,13 @@ theorem ptrAddR_jf {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : JFr
 theorem offR_jf {base off n c a n'} (h : OffR base off n c a n') : JFree c := by
   cases h <;> rfl
 
+theorem setsFrom_jf : ∀ (n : Nat) (es : List AExpr), JFree (Overflow.setsFrom n es)
+  | _, [] => .nil
+  | n, ⟨_, _⟩ :: es => (JFree.instr _).append (setsFrom_jf (n + 1) es)
+
+theorem ovfCode_jf (n : Nat) (es : List AExpr) (wk sk rk ep al) : JFree (Overflow.code n es wk sk rk ep al) :=
+  (setsFrom_jf n es).append (.instr _)
+
 mutual
 theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .intConst _ => .nil
@@ -76,6 +83,7 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .builtin h _ => (lowR_jf h).append (.instr _)
   | .unreachable => .nil
   | .trap => rfl
+  | .overflow _ ha _ _ _ => (lowArgs_jf ha).append (ovfCode_jf _ _ _ _ _ _ _)
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)

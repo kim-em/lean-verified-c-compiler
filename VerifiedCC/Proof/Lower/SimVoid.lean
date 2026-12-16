@@ -63,6 +63,10 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
     rw [hk] at ht
     cases b <;> simp [Typed.bitBuiltinOk] at ht
+  | _, _, _, _, _, .overflow .., ht, hv => by
+    simp only [Ast.Expr.ty] at hv
+    have hs := slice_none_of_void hv
+    simp [Typed.expr, Typed.node', Typed.qIsBool, hs] at ht
   | _, _, _, _, _, .comma (b := b) _ hb, ht, hv => by
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht

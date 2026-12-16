@@ -73,6 +73,25 @@ theorem run_emit {st : St} {s u s'} (h : (emit st).run s = .ok (u, s')) :
 theorem run_emitI {i : Instr} {s u s'} (h : (emitI i).run s = .ok (u, s')) :
     s'.next = s.next ∧ s'.out = s.out.push (.instr i) := run_emit h
 
+theorem run_emitList : ∀ {sts : List St} {s u s'}, (emitList sts).run s = .ok (u, s') →
+    s'.next = s.next ∧ Em s s' sts
+  | [], s, u, s', h => by
+    obtain ⟨-, rfl⟩ := run_pure (show (pure () : LM Unit).run s = .ok (u, s') from h)
+    exact ⟨rfl, Em.refl rfl⟩
+  | st :: sts, s, u, s', h => by
+    obtain ⟨u₁, s₁, h₁, k₁⟩ := run_bind (show (emit st >>= fun _ => emitList sts).run s = .ok (u, s') from h)
+    obtain ⟨hn₁, ho₁⟩ := run_emit h₁
+    obtain ⟨hn, hem⟩ := run_emitList k₁
+    exact ⟨hn.trans hn₁, (Em.push ho₁).trans hem⟩
+
+theorem run_get_bind {f : LState → LM β} {s b s'} (h : (get >>= f).run s = .ok (b, s')) :
+    (f s).run s = .ok (b, s') := by
+  simpa [StateT.run_bind, StateT.run_get] using h
+
+theorem run_modify_bind {g : LState → LState} {f : PUnit → LM β} {s b s'}
+    (h : (modify g >>= f).run s = .ok (b, s')) : (f ⟨⟩).run (g s) = .ok (b, s') := by
+  simpa [StateT.run_bind, StateT.run_modify] using h
+
 theorem run_sub {x : LM α} {s st a s'} (h : (sub x).run s = .ok ((st, a), s')) :
     ∃ s₁, x.run { s with out := #[] } = .ok (a, s₁) ∧ st = seqList s₁.out.toList ∧ s'.next = s₁.next ∧
       s'.out = s.out := by

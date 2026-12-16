@@ -244,6 +244,20 @@ theorem offR_good {base : IR.Expr .ptr} {off n c a n'} (h : OffR base off n c a 
   · refine ⟨CodeGood.cons ?_ CodeGood.nil, trivial⟩
     exact ⟨⟨hb, trivial⟩, trivial⟩
 
+theorem setsFrom_good : ∀ (n : Nat) (es : List AExpr), (∀ e ∈ es, ESyms (SymGood P S) e.2) →
+    CodeGood P S (Overflow.setsFrom n es)
+  | _, [], _ => CodeGood.nil
+  | n, ⟨t, e⟩ :: es, h => by
+    simp only [Overflow.setsFrom]
+    exact CodeGood.cons ⟨h ⟨t, e⟩ (by simp), trivial⟩
+      (setsFrom_good (n + 1) es (fun e' he' => h e' (List.mem_cons_of_mem _ he')))
+
+theorem ovfSets_good {o : OverflowOp} {wa sa wb sb} {ea : IR.Expr (.int wa sa)} {eb : IR.Expr (.int wb sb)}
+    {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) (ha : ESyms (SymGood P S) ea)
+    (hb : ESyms (SymGood P S) eb) : ∀ e ∈ es, ESyms (SymGood P S) e.2 := by
+  cases o <;> simp only [Overflow.sets, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
+    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf, ESyms, BitOps.c64]
+
 end
 
 /-! ### Expressions -/
@@ -324,6 +338,16 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
+  case overflow =>
+    intro o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es _ hA _ _ hs iha ht hr
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
+    have h2 := iha (by simp [ht.2.1, ht.2.2.1, ht.2.2.2.1])
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
+    have g₁ := h2.2 ⟨_, ea⟩ (by simp)
+    have g₂ := h2.2 ⟨_, eb⟩ (by simp)
+    have g₃ := h2.2 ⟨_, ep⟩ (by simp)
+    exact ⟨h2.1.append ((setsFrom_good _ _ (ovfSets_good hs g₁ g₂)).append
+      (CodeGood.one ⟨⟨g₃, trivial⟩, trivial⟩)), RGood.temp⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>

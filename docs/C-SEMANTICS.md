@@ -27,7 +27,7 @@ summarised here, not re-argued.
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -529,6 +529,7 @@ expression are discarded, so `sizeof(__builtin_popcount(x % 2))`, or a
 | `__builtin_popcount`, `popcountl`, `popcountll` | the number of one bits, an `int` | `bitBuiltin` (`BitVec.cpop`) |
 | `__builtin_unreachable()` | none: reaching it is undefined | no `Red` rule, in `NodeInSlice` |
 | `__builtin_trap()` | none: the program ends abnormally, a trap (`Beh.trap`) | `Step.trap`, to the state `trapped` |
+| `__builtin_add_overflow(a, b, p)`, `sub`, `mul` | stores `a op b`, computed in infinite precision and wrapped into the type of `*p`, to `*p`; the value, a `_Bool`, is whether it did not fit | `Red.overflow`, `ovfOp`, `convInt`, `InRange` |
 
 `clz` and `ctz` of zero, and `__builtin_unreachable()`, are undefined as
 any redex of the slice with no step is (*Redex rules and undefined
@@ -551,7 +552,7 @@ example by exhausting its stack, which is a permitted fault.
 evaluate at its position (it has no operands), unless an unsequenced
 conflict makes the expression undefined first. `kidsOf` (`builtinKids`)
 unfolds it, with no operands, so that `Step.trap` sees it. The other
-builtins (the varargs, floating, `memcpy` and overflow-checking ones) are
+builtins (the varargs, floating and `memcpy` ones) are
 outside the slice (`Slice`, `slice.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
@@ -560,7 +561,42 @@ count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
 unfold it and `NodeInSlice` excludes it, so it is stuck
-(`bswap128_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
+(`bswap128_stuck`). 
+The overflow-checking builtins follow GCC's manual (*Integer Overflow
+Builtins*), for the untyped forms only (`__builtin_add_overflow`,
+`__builtin_sub_overflow`, `__builtin_mul_overflow`; the frontend refuses
+the typed forms such as `__builtin_sadd_overflow`, and the `_p` forms).
+The frontend promotes `a` and `b`, gives the call type `_Bool`, and
+requires `p` to point to a non-`const` integer type other than `_Bool`
+or an enumerated type. The operation is on the values of `a` and `b` as
+mathematical integers (`ovfOp`). Its result, converted to the type of
+`*p` modulo `2^N` (`convInt`), is stored to `*p`. The value is 1 if the
+result is not representable in that type (`InRange`), else 0. The
+operands are unsequenced with each other, like a call's arguments, and
+are settled when the builtin returns (`Footprint.settle`, as for the bit
+counts). Storing is undefined as any store is (`Mem.Store`: a null,
+dead, misaligned or out-of-bounds pointer, or a read-only object;
+`ovf_null_ub`, `ovf_readonly_ub`). A pointer to a `volatile` object is
+outside the slice (`NodeInSlice`), so that redex is stuck
+(`ovf_volatile_stuck`). C17 does not say how the builtin's store is
+sequenced. This is our reading: the builtin is a function call, both in
+the syntax and in GCC's manual, so its store is a callee's access. It is
+indeterminately sequenced with every evaluation in the calling function
+that is not otherwise sequenced before or after the call (C17
+6.5.2.2p10), not unsequenced with them, and it is not in the value's
+footprint. Its operands are evaluated before it, and an operation that
+uses its value (an assignment of it, say) comes after it. So `x = __builtin_add_overflow(a, b, &x)` is defined, and the
+assignment's store comes last (`ovf_assign_same_ok`). In
+`*p + __builtin_add_overflow(a, b, p)`, both plug orders are allowed:
+the read of `*p` may come before the store or after it, and neither
+order is undefined (`ovf_both_orders`). Semantics tests:
+`VerifiedCC/C/SemTestsOverflow.lean` (values at the 32- and 64-bit edges
+and with operands of mixed signs, `ovf_values`; the steps, `ovf_add_step`
+and `ovf_unsigned_step`). The addition and subtraction are in the
+compiler's slice; the multiplication is not yet (`Slice`, `slice.expr`;
+`docs/design/SLICES.md`, *The overflow-checking builtins*).
+
+Semantics tests: `VerifiedCC/C/SemTests.lean`
 (*Byte swaps and bit counts*); end to end, `tests/intake/accept/builtins.c`
 and `tests/intake/accept/trap.c`, which prints where it is before it
 traps. tests/run.sh checks from the wait status that lean-cc's programs
@@ -797,8 +833,8 @@ operand is skipped, so `x = (x++ && 1)` is defined,
 `and_short_circuit_settles`), and a call's designator and arguments
 (6.5.2.2p10: the sequence point before the call; settled when the call's
 value fills its `hole`, `Step.retInternal`, `Step.extRet`), and likewise
-the operand of a byte swap or bit count when it returns (`Red.builtin`,
-*Builtins*).
+the operands of a byte swap, a bit count or an overflow-checking builtin
+when it returns (`Red.builtin`, `Red.overflow`, *Builtins*).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -1626,7 +1662,13 @@ which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
 does not run it, as it does not run the rest of the link check:
 `Driver/CheckImage.lean`; `Linked.WF` alone, decided by `wfCore`, does
-not see it; issue #91). For a
+not see it; issue #91). An enumerated type elsewhere in a declaration's
+type is compared by index too, and the link check does not refuse it (a
+prototype returning `enum e { A }` passes against a definition returning
+`enum d { B, C }` at the same index): the intake does, as an enumerated
+type is not a type of the slice, so a caller with elaborated units that
+have not passed the intake (`Slice.check`) must not rely on the link
+check for them (issue #111). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does

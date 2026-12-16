@@ -10,6 +10,14 @@ compiles C in the first language slice through the milestone-3 pipeline
 (`Compile.compileUnit`), the function the main theorems are about; see
 `STATUS.md` for what is proved.
 
+## Lean toolchain
+
+Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.37.0`, tracking every Lean release
+candidate and stable release. This repository, lean-hardware-float, lean-verified-asm,
+lean-c-frontend and Kraken share one toolchain and are bumped together (PLAN.md,
+*Ground rules*). The bumps are kept current by an AI agent, see
+[kim-em/toolchain-bumps](https://github.com/kim-em/toolchain-bumps).
+
 ## Building
 
 Requires [elan](https://github.com/leanprover/elan) (the toolchain is

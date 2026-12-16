@@ -256,6 +256,17 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
       · exact .inl (hqf hq).2
       · exact .inr fun k hk => (quiet_isSrc (hq k hk)).2
 
+  | _, _, _, _, _, .overflow _ ha .. => by
+    obtain ⟨hhf, hul, -⟩ := MArgs.good ha
+    exact ⟨⟨hf_op hhf, uc_op hul⟩, fun h => by simp [Overflow.code] at h⟩
+  | _, _, _, _, _, .ovfTail .. => by
+    refine ⟨⟨hf_op ?_, uc_op (ucl_cons quiet_val.good.2 (ucl_cons quiet_val.good.2
+      (ucl_cons quiet_val.good.2 ucl_nil (.inl quiet_val.2)) (.inl quiet_val.2)) (.inl quiet_val.2))⟩,
+      fun h => by simp at h⟩
+    intro k hk
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    rcases hk with rfl | rfl | rfl <;> exact quiet_val.1
+
 theorem ML.good : ∀ {k n code p n'}, ML X G ρ m k n code p n' → Good k ∧ (code = [] → Quiet k)
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .loc .. => ⟨quiet_loc.good, fun _ => quiet_loc⟩

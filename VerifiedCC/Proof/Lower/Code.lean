@@ -122,6 +122,16 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
   | unreachable {ty c l n} : LowR X (.mk (.builtin .unreachable ⟨[]⟩) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/
   | trap {ty c l n} : LowR X (.mk (.builtin .trap ⟨[]⟩) ty c l) n [.trap] none n
+  /-- `__builtin_add_overflow(a, b, p)`, `sub`: the operands, then the
+  `set`s of the two-word arithmetic and the store (`Overflow.code`); the
+  `_Bool` result is in the last temporary. -/
+  | overflow {o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
+      C.ovfTarget [a, b, p] = some (k, pq) →
+      LowArgs X [a, b, p] n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
+      styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      Overflow.sets o ea eb wk sk n₁ = some es →
+      LowR X (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩) ty c l) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+        (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)

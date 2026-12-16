@@ -117,6 +117,24 @@ theorem RB.mono {hi hi' r} (h : RB hi r) (h' : hi ≤ hi') : RB hi' r := fun v e
 theorem WritesIn.set {lo hi} {t : Sty} {x : Nat} {e : Expr t} (h₁ : lo ≤ x) (h₂ : x < hi) :
     WritesIn lo hi [.instr (.set (⟨x⟩ : Temp t) e)] := .instr (by simp [Instr.dst]; omega)
 
+/-- The two-word arithmetic of the overflow builtins sets 11 temporaries. -/
+theorem ovfSets_length {o : OverflowOp} {wa sa wb sb} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
+    {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) : es.length = 11 := by
+  cases o <;> simp [Overflow.sets, Overflow.fit] at h <;> (subst h; rfl)
+
+theorem setsFrom_writes : ∀ (n : Nat) (es : List AExpr), WritesIn n (n + es.length) (Overflow.setsFrom n es)
+  | _, [] => .nil
+  | n, ⟨t, e⟩ :: es => by
+    have := setsFrom_writes (n + 1) es
+    simp only [Overflow.setsFrom, List.length_cons]
+    have h1 : WritesIn n (n + (es.length + 1)) [Lc.Stmt.instr (.set (⟨n⟩ : Temp t) e)] :=
+      WritesIn.set (Nat.le_refl _) (by omega)
+    exact (h1.append (this.mono (by omega) (by omega)) : WritesIn _ _ ([_] ++ _))
+
+theorem ovfCode_writes (n : Nat) (es : List AExpr) (wk sk rk ep al) :
+    WritesIn n (n + es.length) (Overflow.code n es wk sk rk ep al) :=
+  (setsFrom_writes n es).append (.instr (by simp [Instr.dst]))
+
 mutual
 theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
@@ -139,6 +157,11 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .unreachable => ⟨Nat.le_refl _, .nil, .none⟩
   | .trap => ⟨Nat.le_refl _, fun c hc i hi => by simp_all [stWrites], .none⟩
+  | .overflow _ ha _ _ hs => by
+    obtain ⟨h₁, h₂, -⟩ := lowArgs_temps ha
+    have hl := ovfSets_length hs
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
+      .some (.temp (by omega))⟩
   | .logNot h hc | .toBool h hc => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
