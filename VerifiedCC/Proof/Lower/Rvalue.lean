@@ -277,7 +277,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   obtain ⟨kb, hkb⟩ := intTy_of hib
   obtain ⟨τ, hτ⟩ := ptr_of hpp
   rw [rvalueNode]
-  case x_1 => intro e he; simp at he
+  case x_2 => intro e he; simp at he
   simp only [hov]
   refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
     ?_ fun vs hvs => ?_

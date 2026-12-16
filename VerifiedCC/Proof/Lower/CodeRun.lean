@@ -156,7 +156,7 @@ theorem run_symRef {X : ECtx} {g s r s'} (h : (symRef X g).run s = .ok (r, s')) 
 
 theorem run_condOf {v : AExpr} {s a s'} (h : (condOf v).run s = .ok (a, s')) :
     ∃ code, Em s s' code ∧ CondR v s.next code a s'.next := by
-  unfold condOf at h; split at h
+  unfold condOf at h; dsimp only at h; split at h
   · cases h; exact ⟨[], Em.refl rfl, .int⟩
   · obtain ⟨x, s₁, h₁, h⟩ := run_bind h
     obtain ⟨rfl, hn₁, ho₁⟩ := run_fresh h₁
@@ -169,7 +169,7 @@ theorem run_condOf {v : AExpr} {s a s'} (h : (condOf v).run s = .ok (a, s')) :
 
 theorem run_truthInto {x : Temp .cint} {v : AExpr} {s u s'} (h : (truthInto x v).run s = .ok (u, s')) :
     ∃ st, Em s s' [st] ∧ TruthR x v st ∧ s'.next = s.next := by
-  unfold truthInto at h; split at h
+  unfold truthInto at h; dsimp only at h; split at h
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .int, hn⟩
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .ptr, hn⟩
   · exact (run_fail h).elim
