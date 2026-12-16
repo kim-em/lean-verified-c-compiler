@@ -33,8 +33,8 @@ theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : N
     obtain ⟨n', h1, rfl⟩ := Option.map_eq_some_iff.1 h
     rw [elemSize_of_scalar h1]; rfl
   | .array _ .incomplete, h => simp [C.sizeOf, scalarSize] at h
-  | .int _, h | .pointer _, h => simpa [C.sizeOf, objSize, elemSize] using h
-  | .void, h | .enum _, h | .float _, h | .function _, h | .composite _, h | .nullptr, h =>
+  | .int _, h | .pointer _, h | .float _, h => simpa [C.sizeOf, objSize, elemSize] using h
+  | .void, h | .enum _, h | .function _, h | .composite _, h | .nullptr, h =>
     simp [C.sizeOf, scalarSize] at h
 
 /-- `objAlign` is `alignOf` where that has an alignment. -/
@@ -45,8 +45,8 @@ theorem objAlign_of_alignOf {T : Target} {cs : Array Composite} {t : CType} {n :
     simp only [alignOf, objAlign] at h ⊢
     exact elemAlign_of_scalar h
   | .array _ .incomplete, h => simp [alignOf, scalarAlign] at h
-  | .int _, h | .pointer _, h => simpa [alignOf, objAlign, elemAlign] using h
-  | .void, h | .enum _, h | .float _, h | .function _, h | .composite _, h | .nullptr, h =>
+  | .int _, h | .pointer _, h | .float _, h => simpa [alignOf, objAlign, elemAlign] using h
+  | .void, h | .enum _, h | .function _, h | .composite _, h | .nullptr, h =>
     simp [alignOf, scalarAlign] at h
 
 /-- A scalar's size. -/

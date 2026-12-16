@@ -30,8 +30,18 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  rename_i a b
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
+/-- Compatible types have the same ABI width. -/
+theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+    C.abiWidth T t = C.abiWidth T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void ↔ t' = .void := by
@@ -45,7 +55,7 @@ theorem widths_of_paramsCompat (T : CFrontend.Target) :
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompat, Bool.and_eq_true] at h
     rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompat T h.2]
-    simp only [QualType.ty, C.abiWidth, scalarSize_of_compat T h.1]
+    simp only [QualType.ty, abiWidth_of_compat T h.1]
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
@@ -64,7 +74,7 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
   unfold abiSig
   rw [hw]
   have hv := void_of_compat hr
-  have hs := scalarSize_of_compat T hr
+  have hs := abiWidth_of_compat T hr
   by_cases hr0 : r = .void
   · subst hr0; rw [hv.mp rfl]
   · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
@@ -72,7 +82,7 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
         (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
     have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
         (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
-    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by simp only [C.abiWidth, hs]
+    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by rw [hs]
     simp only [e3]
 
 /-- Compatible types have the same scalar size. -/
@@ -80,8 +90,18 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  rename_i a b
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
+/-- Compatible types have the same ABI width. -/
+theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}
+    (h : C.tyCompatIn R t t' = true) : C.abiWidth T t = C.abiWidth T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by
@@ -95,7 +115,7 @@ theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Boo
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompatIn, Bool.and_eq_true] at h
     rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompatIn T (R := R) h.2]
-    simp only [QualType.ty, C.abiWidth, scalarSize_of_compatIn T h.1]
+    simp only [QualType.ty, abiWidth_of_compatIn T h.1]
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompatIn] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
@@ -114,7 +134,7 @@ theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {f 
   unfold abiSig
   rw [hw]
   have hv := void_of_compatIn hr
-  have hs := scalarSize_of_compatIn T hr
+  have hs := abiWidth_of_compatIn T hr
   by_cases hr0 : r = .void
   · subst hr0; rw [hv.mp rfl]
   · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
@@ -122,7 +142,7 @@ theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {f 
         (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
     have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
         (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
-    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by simp only [C.abiWidth, hs]
+    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by rw [hs]
     simp only [e3]
 
 /-- `lookup` finds `v` when every entry at `k` holds `v` and there is one. -/

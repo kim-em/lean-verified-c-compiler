@@ -12,6 +12,14 @@ name = "CFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
 rev = "16f7e47fa58359fba654218f4d0b6c52bb685c57"
 
+# The floating-point model: the C view (C11 Annex F) of binary32 and
+# binary64 that the C semantics uses (docs/C-SEMANTICS.md, *Floating
+# point*). Kraken requires it too; the revision is Kraken's.
+[[require]]
+name = "hardwarefloat"
+git = "https://github.com/kim-em/lean-hardware-float"
+rev = "1863eea3c374c027fd20a667f13ca93f633c9198"
+
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm"

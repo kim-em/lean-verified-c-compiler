@@ -77,6 +77,8 @@ def ValRel (n : Nat) : Val → BitVec n → Prop
   | .mixed bs, w => bs.length * 8 = n ∧ ∀ i (hi : i < bs.length),
       ByteRel ta m bs[i] ((bytesOf w bs.length)[i]'(by simp [bytesOf]; exact hi))
   | .void, _ => True
+  | .f32 b, w => w = BitVec.ofNat n b.toNat
+  | .f64 b, w => w = BitVec.ofNat n b.toNat
 
 end Rel
 
@@ -153,7 +155,7 @@ theorem valRel (h : MemExt ta ta' m m') {n : Nat} {v : Val} {w : BitVec n} (hv :
     ValRel ta' m' n v w := by
   cases v with
   | undef | void => trivial
-  | int => exact hv
+  | int | f32 | f64 => exact hv
   | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
   | mixed bs => exact ⟨hv.1, fun i hi => h.byteRel (hv.2 i hi)⟩
 

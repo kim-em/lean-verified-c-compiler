@@ -34,8 +34,10 @@ at each symbol's address, its object's startup bytes
     address because the loaded word is the directive's bytes
     (`addr_items_sym`).
 
-Floating-point items are outside the slice: `C.initItemBytes` has no
-bytes for them, so no defined object has them.
+Floating-point items (`float32`, `float64`) are their bit patterns'
+four and eight bytes, little-endian, as integers of those widths are
+(`C.initItemBytes`); the intake still refuses floating objects, but that
+is its restriction, not the startup semantics' or this proof's.
 -/
 
 namespace VerifiedCC.Main
@@ -127,6 +129,21 @@ theorem bytesRel_flatten : ∀ {cl : List (List C.AByte)} {tl : List (List UInt8
   | _ :: _, _ :: _, .cons h hs => by
     simp only [List.flatten_cons]; exact bytesRel_append ta m h (bytesRel_flatten hs)
 
+/-- The bytes of an integer (or a floating bit pattern) item. -/
+theorem int_item_rel (w : Nat) (v : Int) :
+    BytesRel ta m ((C.bytesOfInt w v).map .int) (VerifiedAsm.Item.leBytes w v).toList := by
+  refine ⟨?_, fun j c hc => ?_⟩
+  · simp [itemInt_toList, VerifiedCC.C.bytesOfInt]
+  · simp only [List.getElem?_map] at hc
+    obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.1 hc
+    have hj : j < w := by
+      have := (List.getElem?_eq_some_iff.1 hy).1; simpa [VerifiedCC.C.bytesOfInt] using this
+    obtain ⟨x, hx, hxe⟩ := itemInt_byte w v j hj
+    refine ⟨x, hx, ?_⟩
+    show x.toBitVec = y
+    rw [hxe]
+    exact (List.getElem?_eq_some_iff.1 hy).2
+
 theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Opts} {un : Mx.Unit}
     (it : DataItem) {cb : List C.AByte} (hcb : C.initItemBytes S u it = some cb)
     (haddr : ∀ sy off b, it = .addr sy off → S.resolve u sy = some b → 0 ≤ off ∧
@@ -145,18 +162,13 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
     · cases hc
   | int w v =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
-    refine ⟨_, rfl, ?_, fun j c hc => ?_⟩
-    · simp [itemInt_toList, VerifiedCC.C.bytesOfInt]
-    · simp only [List.getElem?_map] at hc
-      obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.1 hc
-      have hj : j < w := by
-        have := (List.getElem?_eq_some_iff.1 hy).1; simpa [VerifiedCC.C.bytesOfInt] using this
-      obtain ⟨x, hx, hxe⟩ := itemInt_byte w v j hj
-      refine ⟨x, hx, ?_⟩
-      show x.toBitVec = y
-      rw [hxe]
-      exact (List.getElem?_eq_some_iff.1 hy).2
-  | float32 _ | float64 _ => simp [C.initItemBytes] at hcb
+    exact ⟨_, rfl, int_item_rel ta m w v⟩
+  | float32 b =>
+    simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
+    exact ⟨_, rfl, int_item_rel ta m 4 b⟩
+  | float64 b =>
+    simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
+    exact ⟨_, rfl, int_item_rel ta m 8 b⟩
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
     split at hcb

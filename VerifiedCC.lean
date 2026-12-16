@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsInts
+import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
@@ -308,4 +309,5 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
+import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.Target.ImageFast

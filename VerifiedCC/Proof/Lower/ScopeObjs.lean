@@ -169,6 +169,7 @@ theorem funBack_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : FunBack 
   | ptrInts _ h => exact (funBack_revealFrags h).trans (.of_blocks rfl)
   | int h => exact funBack_exposeFrags h
   | bool h => exact funBack_exposeFrags h
+  | flt h => exact funBack_exposeFrags h
   | indet _ _ h => exact funBack_exposeFrags h
   | ptrIndet _ h => exact funBack_revealFrags h
   | fnWhole => exact .refl _
@@ -239,6 +240,7 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
   cases h with
   | int => exact .refl _
   | ptr _ h _ => exact funBack_revealPtr h
+  | f32 | f64 => exact .refl _
 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
@@ -380,7 +382,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
-    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this

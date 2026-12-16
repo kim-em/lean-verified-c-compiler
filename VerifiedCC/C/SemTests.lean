@@ -385,6 +385,8 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
         | fresh hb' _ ha =>
           simp only [highObj, mem1, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
           simp [blk0] at ha
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
@@ -421,6 +423,7 @@ theorem unseq_write_read_ub (m : Mem) :
   cases h with
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | farith hk => simp [arithFltOf] at hk
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :

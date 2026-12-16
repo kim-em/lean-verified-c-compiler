@@ -116,6 +116,7 @@ theorem decode {m : Mem} {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h :
   | ptrInts _ hr _ _ => exact (ofGrow (revealFrags_grow hr)).trans (ofEq rfl rfl)
   | int he _ => exact ofGrow (exposeFrags_grow he)
   | bool he _ _ => exact ofGrow (exposeFrags_grow he)
+  | flt he _ => exact ofGrow (exposeFrags_grow he)
   | indet _ _ he _ => exact ofGrow (exposeFrags_grow he)
   | ptrIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
   | fnWhole => exact refl _

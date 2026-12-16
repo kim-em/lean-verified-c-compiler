@@ -58,6 +58,7 @@ theorem objPos_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : ObjPo
   | ptrInts _ h => exact objPos_bumpAmb (objPos_revealFrags h hp)
   | int h => exact objPos_exposeFrags h hp
   | bool h => exact objPos_exposeFrags h hp
+  | flt h => exact objPos_exposeFrags h hp
   | indet _ _ h => exact objPos_exposeFrags h hp
   | ptrIndet _ h => exact objPos_revealFrags h hp
   | fnWhole => exact hp
@@ -152,7 +153,7 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
-    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initVol _ hv =>
