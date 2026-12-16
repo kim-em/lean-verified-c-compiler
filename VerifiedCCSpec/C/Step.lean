@@ -283,13 +283,6 @@ of the link (the same function, 6.2.2p2). -/
 def Linked.NoreturnFn (L : Linked) (f : FunctionDecl) : Prop :=
   f.noreturn = true ∨ (f.linkage = .external ∧ ∃ d ∈ L.funDecls ⟨none, f.symbol⟩, d.2.noreturn = true)
 
-/-- The local `t` of the activation is a temporary of a GNU range
-designator (`isRangeTempVar`): the steps of an initialiser that name it
-are taken in list order (`Step.initStore`). -/
-def Act.rangeTemp (a : Act) (t : String) : Bool :=
-  match a.localVar t with
-  | some v => isRangeTempVar v
-  | none => false
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
@@ -397,31 +390,6 @@ def VolRedex (T : Target) : RExpr → Prop
   | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
-
-/-- The initialisation step `st` of an object of type `ty` writes a
-subobject with a volatile part (`hasVolatile`); for a string step, also
-one inside a volatile object (`volAbove`), so that a later volatile
-store cannot be made before it although it has no rule
-(`Step.initString`). -/
-def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
-  | .store path _ | .zero path => match subobject T cs ty path.toList with
-    | some (_, sty) => hasVolatile sty
-    | none => false
-  | .string path _ _ => match subobject T cs ty path.toList with
-    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList
-    | none => false
-
-/-- The initialisation step `st` of an object of type `ty` writes
-something volatile (a later volatile step waits for it, `Step.initStore`,
-`Step.initZeroVol`): `volStep`, or a store of a structure or union
-subobject with a volatile part (`VolIn`, which `hasVolatile` does not
-look into) or inside a volatile object (`volAbove`). Such a store has no
-rule (`Step.initAggV`, `Step.initStore`), so a later volatile store
-cannot be made before it either. -/
-def VolWrite (T : Target) (cs : Array Composite) (ty : QualType) (st : InitStep) : Prop :=
-  volStep T cs ty st = true ∨
-    ∃ path e off sty c, st = .store path e ∧ subobject T cs ty path.toList = some (off, sty) ∧
-      sty.ty = .composite c ∧ (VolIn cs sty ∨ volAbove cs ty path.toList = true)
 
 /-- A function some parameter of which is a structure or union with a
 volatile part (`VolIn`, with the table `cs` of its unit): binding it
@@ -1099,10 +1067,16 @@ inductive Step : State → Option Event → State → Prop
       (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.stmt (.block xs body) k a stk m) none .wrong
   /-- The initialisation of an automatic object at its declaration (C11
-  6.8p3, 6.7.9): its steps, which initialise disjoint subobjects. The
-  evaluations of an initialiser list are indeterminately sequenced
-  (6.7.9p23), so the steps are taken in any order, each value stored into
-  its own subobject (`initStore`, `initZero`).
+  6.8p3, 6.7.9): its steps, which initialise disjoint subobjects, taken
+  in the order of the frontend's list, the first step first (`initStore`,
+  `initZero`). The initialisation occurs in initialiser list order
+  (6.7.9p19), and the frontend's order is taken as the list's (its steps
+  are in layout order, which differs from the list's only with designators
+  out of order; docs/C-SEMANTICS.md, *Known imprecisions*). Each
+  initialiser is evaluated just before its store: the evaluations, which
+  6.7.9p23 leaves indeterminately sequenced, are made in list order, one
+  of the orders it allows (a refinement, more defined than C17 where
+  another order would be undefined; *Known imprecisions*).
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
@@ -1139,68 +1113,57 @@ inductive Step : State → Option Event → State → Prop
         (.stmt .null (.initRest b lv.type steps.toList k) a stk
           (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0)))))
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
-  /-- Evaluate any remaining initialiser, then store its value into its
-  subobject. One that writes something volatile (`VolWrite`: its
-  subobject has a volatile part, at any depth) is taken only once the
-  steps before it in the list write nothing volatile:
-  the initialisation occurs in initialiser list order (C11 6.7.9p19), and
-  the writes of volatile subobjects are observable, so they are made in
-  that order. Each initialiser is evaluated just before its store, so
-  this also orders the evaluations of those initialisers (a refinement
-  of 6.7.9p23: their evaluation in list order is one of the orders it
-  allows); the others remain in any order. The steps that name one
-  temporary of a GNU range designator (`Act.rangeTemp`) are taken in
-  list order too: the first assigns the temporary and the later ones read
-  it (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it
-  before it is set (GCC evaluates the range's value once, before any of
-  its stores; docs/C-SEMANTICS.md, *Small constructs*). A structure or
+  /-- The first remaining step, a store: evaluate its initialiser, then
+  store the value into its subobject (6.7.9p19: the initialisation occurs
+  in initialiser list order). So the writes of volatile subobjects, which
+  are observable, are made in list order, and the steps that name one
+  temporary of a GNU range designator (`isRangeTempVar`) are taken in
+  order too: the first assigns the temporary and the later ones read it
+  (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it before
+  it is set (GCC evaluates the range's value once, before any of its
+  stores; docs/C-SEMANTICS.md, *Small constructs*). A structure or
   union subobject inside a volatile object (`volAbove`: `.inner` of
   `volatile struct Outer o`, whose member types do not carry the
   qualifier) has no rule: its whole store would be volatile accesses,
   which the rules for structure values leave out (`VolIn`,
   `Step.initAggV`). -/
-  | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
+  | initStore {b ty path e rest k a stk m off sty} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
       (∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false) →
-      (VolWrite L.target (L.comps a.unit) ty (.store path e) → ∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st) →
-      (∀ st ∈ steps.take i, stepsShareTemp a.rangeTemp (.store path e) st = false) →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
+        (.expr (.src e) (.init b off sty) (.initRest b ty rest k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
-  | initZero {b ty steps i path k a stk m off sty n blk} : steps[i]? = some (.zero path) →
+  | initZero {b ty path rest k a stk m off sty n blk} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk
           (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
   /-- Zero initialisation of a volatile scalar subobject (an element of a
   volatile array with fewer initialisers): a volatile write of zero, with
-  its event, at the subobject's address (revealed). Like `initStore` of a
-  volatile subobject, only once the steps before it in the list write
-  nothing volatile. A volatile `nullptr_t` subobject has no rule, as its
+  its event, at the subobject's address (revealed), in list order as every
+  step is. A volatile `nullptr_t` subobject has no rule, as its
   explicit initialisation has none (`initNullptr`; *Small constructs*). -/
-  | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
+  | initZeroVol {b ty path rest k a stk m off sty n blk m₁ base w} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
-      (∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
+        (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
   /-- Zero initialisation of an array with volatile parts (`volatile int
   a[2] = {}`): the zero initialisation of each element in turn, in its
   place (6.7.9p10 zeroes each element; each volatile scalar's is then
   its own volatile write, `initZeroVol`, in order). A zero step over a
   structure or union with volatile parts has no rule (no slice construct
   makes one). -/
-  | initZeroSplit {b ty steps i path k a stk m off sty q n} : steps[i]? = some (.zero path) →
+  | initZeroSplit {b ty path rest k a stk m off sty q n} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       hasVolatile sty = true →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
-          steps.drop (i + 1)) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty ((List.range n).map (fun j => .zero (path.push (.element j))) ++ rest) k) a stk m)
   -- String literals (the strings slice).
   /-- An array initialised from a string literal (C11 6.7.9p14 for a
   character array and a character or UTF-8 literal, p15 for an array of
@@ -1220,30 +1183,29 @@ inductive Step : State → Option Event → State → Prop
   order, which this rule does not make; docs/C-SEMANTICS.md, *String
   literals*). The array's element type is an integer type, whose width
   each unit takes. -/
-  | initString {b ty steps i path units count k a stk m off sty q n ek blk} :
-      steps[i]? = some (.string path units count) →
+  | initString {b ty path units count rest k a stk m off sty q n ek blk} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       q.ty = .int ek → hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+      Step (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk
           (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
   -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
   /-- The store step of a bit-field member (`bfSubobject`): evaluate its
   initialiser, then write it to the field (`initBFV`). The object may be
   `const`: initialisation is no modification (6.7.3p6). -/
-  | initStoreBF {b ty steps i path e k a stk m off bf} : steps[i]? = some (.store path e) →
+  | initStoreBF {b ty path e rest k a stk m off bf} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
+        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty rest k) a stk m)
   /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
   not explicitly initialised): the field becomes zero. -/
-  | initZeroBF {b ty steps i path k a stk m off bf m'} : steps[i]? = some (.zero path) →
+  | initZeroBF {b ty path rest k a stk m off bf m'} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       m.BFWrite bf b off 0 m' →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk m')
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk m')
   /-- A bit-field's initialiser, already converted to the field's declared
   type, is written in the field's width (`Mem.BFWrite`, as by
   assignment, `Red.bfAssign`); a floating initialiser (`fl`,

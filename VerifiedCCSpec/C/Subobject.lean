@@ -146,24 +146,11 @@ inductive FlexPart (cs : Array Composite) : QualType → Prop
   | elem {e n q w} : FlexPart cs e → FlexPart cs (.mk (.array e n) q w)
   | member {c q w i mb} : memberOf cs c i = some mb → FlexPart cs mb.type → FlexPart cs (.mk (.composite c) q w)
 
-/-- Two of an initialiser's stores have the same value expression, as the
-frontend gives each element of a GNU range designator whose value has
-no side effects (`[0 ... 1] = i`: a store per element, each reading `i`
-again). GCC evaluates a range's value once. With the stores taken in
-any order, a sibling's side effect (`[2] = ++i`) could fall between the
-reads and give the elements different values, so a compound literal with
-such stores is outside the domain (`Red.litStart`, `Red.litStartAgg`).
-Two equal expressions written separately differ in their source
-positions (`Expr.loc`). -/
-def SharedValue (steps : List InitStep) : Prop :=
-  ∃ (i j : Nat) (p q : Array SubobjectStep) (e : Ast.Expr),
-    i ≠ j ∧ steps[i]? = some (InitStep.store p e) ∧ steps[j]? = some (InitStep.store q e)
-
 /-- One of the stores assigns a GNU range designator's temporary: for a
 range whose value has side effects (`[0 ... 1] = ++i`) the frontend
 evaluates the value once into an unnamed local `__range.N` (a name with
 a `.`, which no C identifier has), in the range's first store, which the
-others read. With the stores taken in any order a later one could read
+others read. With the evaluations in any order a later one could read
 the temporary before it is assigned, so a compound literal with such a
 store is outside the domain (`Red.litStart`, `Red.litStartAgg`), as the
 intake refuses the temporary (`slice.range`). -/
@@ -218,20 +205,5 @@ def zeroParts (cs : Array Composite) (path : Array SubobjectStep) : CType → Li
     | none => []
   | .array _ (.fixed n) => (List.range n).map fun j => .zero (path.push (.element j))
   | _ => []
-
-/-- The steps `steps` of a literal of type `ty` and size `n` are one
-store, one string step, or one zero step over a scalar or an array of
-them, that covers
-every byte of the object (`stepsCover`): the initialisation is then one
-step, whose order with others cannot be seen, so the literal may be
-evaluated again in its object's lifetime (`Red.litStart`). -/
-def oneStep (T : Target) (cs : Array Composite) (ty : QualType) (n : Nat) : List InitStep → Bool
-  | [st] =>
-    (match st with
-      | .store _ _ | .string _ _ _ => true
-      | .zero path => match subobject T cs ty path.toList with
-        | some (_, sty) => !holdsComp sty.ty
-        | none => false) && (List.range n).all (stepsCover T cs ty [st])
-  | _ => false
 
 end VerifiedCC.C

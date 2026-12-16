@@ -1811,25 +1811,11 @@ theorem init_vol_outer_member_stuck (E : EnvSpec) (log : List Event) (k : Cont) 
       [.store #[.member 8 0] e] k) X.act stk (mObj 24)) l s := by
   intro h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ sty hi hsub hva =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      simp [subobject, X, L, Linked.comps, P, cs2, cs, bComp] at hsub
-      obtain ⟨-, rfl⟩ := hsub
-      exact absurd (hva 7 rfl) (by decide)
-    · simp at hi
-  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi hsub =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      simp [bfSubobject] at hsub
-    · simp at hi
-  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStore _ _ _ _ _ _ _ _ _ _ sty hsub hva =>
+    simp [subobject, X, L, Linked.comps, P, cs2, cs, bComp] at hsub
+    obtain ⟨-, rfl⟩ := hsub
+    exact absurd (hva 7 rfl) (by decide)
+  | initStoreBF hsub => simp [bfSubobject] at hsub
 
 /-- A structure initialised by the missing value of a call
 (`struct pt s = f();`, `f` falling off its end) is undefined (C11
@@ -1865,21 +1851,6 @@ theorem init_agg_offset_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk :
   ⟨.initAggV (c := 7) (n := 8) (al := 4) rfl a_novol rfl rfl
     (padStore_refl (laidOut_flat rfl rfl) fun b hb => by simp [ones8] at hb; exact ⟨1, hb⟩)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide))) rfl rfl), by decide⟩
-
-/-- `struct o { struct vs inner; volatile int n; } x = { make(), 1 };`:
-the store of `inner`, a structure with a volatile member, writes
-something volatile (`VolWrite`), so the volatile store of `n` cannot be
-made before it (`Step.initStore`, C11 6.7.9p19), though the store of
-`inner` itself has no rule (`Step.initAggV`). -/
-def oComp : Composite :=
-  { tag := some "o", isUnion := false,
-    members := #[{ name := some "inner", type := vsTy, offset := 0, align := 4 },
-      { name := some "n", type := vintTy, offset := 4, align := 4 }],
-    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
-
-theorem agg_vol_store_pending (e : Ast.Expr) :
-    VolWrite T (cs2.push oComp) (.mk (.composite 13) {} none) (.store #[.member 13 0] e) :=
-  .inr ⟨_, _, _, _, _, rfl, rfl, rfl, .inl (.member (c := 6) (i := 0) rfl rfl (.here rfl) (.inl rfl))⟩
 
 /-! ### An internal call with a structure argument -/
 
@@ -1976,10 +1947,10 @@ theorem call_va_named_agg_out :
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩
 
 /-- `struct o2 { volatile int x; struct vs inner; } y = { .x = 1, .inner =
-make() };`: the store of `inner`, a structure with a volatile member, is
-a volatile step (`VolWrite`), so it is not taken before the volatile
-store of `x` (`Step.initStore`, C11 6.7.9p19): `make()` is not evaluated
-first. -/
+make() };`: the stores are taken in order (`Step.initStore` takes only
+the first step, C11 6.7.9p19), so the store of `inner`, a structure with
+a volatile member, is not taken before the volatile store of `x`:
+`make()` is not evaluated first. -/
 def o2Comp : Composite :=
   { tag := some "o2", isUnion := false,
     members := #[{ name := some "x", type := vintTy, offset := 0, align := 4 },
@@ -1996,16 +1967,9 @@ theorem init_vol_inner_waits (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
     s ≠ .expr (.src e₂) (.init 0 4 vsTy) (.initRest 0 o2Ty [.store #[.member 13 0] e₁] k) X.act stk m := by
   intro hs
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ sty hi hsub _ hord =>
-    rcases i with _ | _ | i
-    · simp at hi; obtain ⟨rfl, rfl⟩ := hi
-      simp at hs
-    · simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      have hw : VolWrite Lo.target (Lo.comps X.act.unit) o2Ty (.store #[.member 13 1] e₂) :=
-        .inr ⟨_, _, _, _, 6, rfl, rfl, rfl, .inl (.member (c := 6) (i := 0) rfl rfl (.here rfl) (.inl rfl))⟩
-      exact hord hw (.store #[.member 13 0] e₁) (by simp) (.inl rfl)
-    · simp at hi
+  | initStore hsub =>
+    have e : subobject Lo.target (Lo.comps X.act.unit) o2Ty [.member 13 0] = some (0, vintTy) := rfl
+    rw [e] at hsub; cases hsub; simp at hs
   | _ => cases hs
 
 /-! ### Structure variadic arguments to the environment -/

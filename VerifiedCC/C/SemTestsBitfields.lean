@@ -1228,10 +1228,10 @@ theorem bf_init_store (E : EnvSpec) (log : List Event) (k : Cont) :
       (.stmt .null (.initRest 0 s1Ty [] k) actS [] m') ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) ∧
       Mem.BFRead m' bfB 0 0 m' (.int 2) := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · exact .initStoreBF (i := 0) rfl rfl
+  · exact .initStoreBF rfl
   · exact .initBFV ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (by decide) (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
-  exact ⟨_, .initZeroBF (i := 0) rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
+  exact ⟨_, .initZeroBF rfl ⟨_, rfl, rfl, rfl, by decide⟩
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide),
     bfRead_ints rfl rfl (by decide)⟩
 
@@ -1255,7 +1255,7 @@ theorem bf_init_nested (E : EnvSpec) (log : List Event) (k : Cont) :
         (mem1 (blkO [120, 0, 0, 0, 0, 0, 0, 0, 7]))) none (.stmt .null (.initRest 0 outerTy [] k) actS [] m') ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) := by
-  refine ⟨by decide, .initStoreBF (i := 0) rfl rfl, _,
+  refine ⟨by decide, .initStoreBF rfl, _,
     .initBFV ⟨blkO [120, 0, 0, 0, 0, 0, 0, 0, 7], rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
@@ -1295,7 +1295,7 @@ theorem bf_init_zero (E : EnvSpec) (log : List Event) (k : Cont) :
       none (.stmt .null (.initRest 0 s1Ty [] k) actS [] (afterStore [7] bfA 0 [0])) ∧
     Mem.BFRead (afterStore [7] bfA 0 [0]) bfA 0 0 (afterStore [7] bfA 0 [0]) (.int 0) := by
   refine ⟨?_, ?_⟩
-  · exact .initZeroBF (i := 0) rfl rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
+  · exact .initZeroBF rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
 
 /-- **An indeterminate initialiser of a bit-field is copied**
