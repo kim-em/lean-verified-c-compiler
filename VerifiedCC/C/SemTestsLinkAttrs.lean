@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsMainArgv
 
 /-!
 # Regression tests of the C semantics: linkage attributes and inline-only definitions
@@ -968,7 +969,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -977,8 +978,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht)⟩
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P hP; rcases mix_unit hP with rfl | rfl <;> intro s hs Q hQ <;> rcases mix_unit hQ with rfl | rfl <;>
-      revert s <;> decide
+  · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
@@ -1014,7 +1014,13 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     intro s h1 _ _ _; rcases h1 with h1 | h1
     · exact this _ h1
     · first | (rw [funAliasDef_false (L := LMix) (by decide) s] at h1; cases h1) | exact h1.elim
-  · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
+  · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;>
+      first
+        | (exact ⟨rfl, fun Q hQ g hg _ _ => (by rcases mix_fun (mix_unit hQ) hg with rfl | rfl | rfl <;> rfl)⟩)
+        | cases hi
+        | exact ⟨rfl, fun _ _ _ _ _ _ => trivial⟩
+        | trivial
+  · intro P hP f hf _ _; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
   · intro u P hP f hf _ hdr
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
   · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
@@ -1058,7 +1064,7 @@ returned would resume the caller (6.7.4p8 makes it undefined). -/
 theorem inline_noreturn_refused :
     ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with noreturn := true }, mainSq]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl) (by decide)
+  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl).1 (by decide)
 
 /-- An unused inline-only `sq` with no external definition anywhere
 (6.9p5 asks for none) does not fall under `extKept`: `sq` has no
@@ -1120,8 +1126,9 @@ the copy and the one calling the external definition are resolutions of
 the units (`closedInitA` admits each, with `closedInit` of it), and
 `main`'s call is of the copy, whose body returns 3, in one and of the
 external definition (unit 1's, returning 4) in the other. This is a
-statement about the resolutions, not a run. `mix_links` shows that
-both resolutions link (`Linked.WF`). -/
+statement about the resolutions; `mix_links` shows that both
+resolutions link (`Linked.WF`), and `mix_boots` that each starts and
+boots in the closed semantics. -/
 theorem inline_mixed_resolves :
     LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain allInl) ∧
     LMix.Resolves LinkEnv.plain (LMix.resolveWith LinkEnv.plain noInl) ∧
@@ -1225,7 +1232,7 @@ def LBounds : Linked :=
 is refused: the semantics does not place the section's contents. -/
 theorem section_bounds_refused : ¬ ∃ ch, LBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self (by decide)
+  exact absurd (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide)) (by decide)
 
 /-- A hidden reference to a symbol no unit defines is refused: whether it
 binds to the environment's definition depends on which component has it. -/
@@ -1255,6 +1262,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
     fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun P hP f h => (hf hP h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1264,7 +1272,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro u P hP g h t ht; obtain rfl := hg (hu hP) h; cases ht
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P hP; obtain rfl := hidden_unit hP; intro s hs; revert s; decide
+  · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro u P hP
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
   · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
@@ -1334,7 +1342,7 @@ def LTypedBounds : Linked :=
 /-- The same for a section's bounds (`_Bool b = __start_my_sec;`). -/
 theorem typed_bounds_refused : ¬ ∃ ch, LTypedBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self (by decide)
+  exact absurd (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide)) (by decide)
 
 def noopA : SymbolAttrs := { sectionName := some "my_sec", used := true, visibility := some .hidden }
 
@@ -1362,7 +1370,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1376,7 +1384,7 @@ theorem noop_attrs_dropped :
       fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P hP; obtain rfl := noop_unit hP; intro s hs Q hQ; obtain rfl := noop_unit hQ; revert s; decide
+  · intro P hP; obtain rfl := noop_unit hP; decide
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
       fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
@@ -1408,6 +1416,7 @@ theorem noop_attrs_dropped :
     · exact this _ h1
     · first | (rw [funAliasDef_false (L := LNoop) (by decide) s] at h1; cases h1) | exact h1.elim
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
+  · intro P hP f hf _ _; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; first | rfl | trivial
   · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
     simp [Linked.dropped, mainD, mainFd, fd] at hdr
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
@@ -1521,5 +1530,139 @@ theorem mix_resolution_kept (E : EnvSpec) :
   refine ⟨fun s l s' h => ?_, fun c l c' h => ?_⟩ <;>
     · have e : LMix.resolveWith LinkEnv.plain noInl = LMix.resolveWith LinkEnv.plain allInl := h.1
       rw [e, h2] at h1; exact absurd h1 (by decide)
+
+/-- `extern inline __attribute__((weak)) int f(void) { return 1; }`
+against a strong `f` in another unit. -/
+def LWeakInl : Linked := LOf [unitOf #[] #[{ fDef 1 true with isInline := true }], unitOf #[] #[fDef 2 false]]
+
+/-- **A weak inline definition is refused**: GCC ignores `weak` on an
+inline function and emits a strong `f`, so the two units do not link,
+whereas resolution would drop unit 0's body. -/
+theorem weak_inline_refused :
+    defUnits LinkEnv.plain noInl LWeakInl ⟨none, "f"⟩ = [1] ∧ ¬ ∃ ch, LWeakInl.ResolveOK LinkEnv.plain ch := by
+  refine ⟨by decide, ?_⟩
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakInline _ List.mem_cons_self _ List.mem_cons_self (by decide) rfl) (by decide)
+
+/-- **An inline-only definition whose external function another unit
+declares `_Noreturn` is refused**: the copy, an alternative definition
+of that function (6.7.4p7), returns. -/
+theorem inline_noreturn_other_refused :
+    ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with noreturn := true }]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl).2 _
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self rfl rfl) (by decide)
+
+/-- `int c __attribute__((section("my_sec")));` and an object named
+`__start_my_sec` by an assembler name, `static` or not. -/
+def boundUnit (l : Linkage) : Program :=
+  unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+    { gv "x" l .definition with symbol := "__start_my_sec" }] #[]
+
+/-- **A `static` spelled like a section bound is the unit's own
+object**, not the linker's bound (`Linked.boundRef`); an external one is
+the bound. -/
+theorem bound_static_not_ref :
+    (LOf [boundUnit .internal]).boundRef (boundUnit .internal) "__start_my_sec" = false ∧
+      (LOf [boundUnit .external]).boundRef (boundUnit .external) "__start_my_sec" = true := by
+  decide
+
+/-! ### Startup of both resolutions -/
+
+/-- The startup block of the `b`-th symbol `s` of units whose symbols are
+all functions they define: shared, exposed and at `0x1000 * (b + 1)`
+when external. -/
+def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true,
+    addr := if s.unit.isNone then some (4096 * (b + 1)) else none, exposed := s.unit.isNone, born := 0,
+    died := none, shared := s.unit.isNone, kind := .function ((L.funDefs s).head?.map (·.1)) s.name, owner := .unit }
+
+/-- A startup memory of such units: one block per symbol. -/
+def startMem (L : Linked) : Mem :=
+  { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1 }
+
+theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv.Grid (startMem L) := by
+  intro b blk hb
+  simp only [startMem, Option.map_eq_some_iff] at hb
+  obtain ⟨s, hs, rfl⟩ := hb
+  have := (List.getElem?_eq_some_iff.1 hs).1
+  refine ⟨?_, by simp [symBlk], by simp [symBlk], fun a ha => ?_⟩
+  · exact Nat.lt_of_lt_of_le this (by omega)
+  simp only [symBlk] at ha
+  split at ha <;> simp_all
+
+theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
+    (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
+  refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩⟩
+  · intro b s h
+    obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
+    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl, rfl, rfl, rfl⟩
+  · intro b h1 h2; simp [startMem, hstr] at h1 h2; omega
+  · intro b h; simp only [startMem] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h
+  · intro b blk h
+    simp only [startMem, Option.map_eq_some_iff] at h
+    obtain ⟨s, hs, rfl⟩ := h
+    constructor
+    · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh
+    · intro hr
+      cases hr with
+      | sym h' hu => rw [hs] at h'; cases h'; simp [symBlk, hu]
+      | env h' ho => simp [startMem, hs] at h'; subst h'; cases ho
+      | word _ h' _ hw =>
+        simp only [startMem, Option.map_eq_some_iff] at h'
+        obtain ⟨s', -, rfl⟩ := h'
+        obtain ⟨p, hp, -⟩ := hw
+        simp [Mem.getBytes, symBlk, List.range_succ, Mem.wholePtr] at hp
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
+    simp only [symBlk]; cases s.unit <;> rfl
+
+theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
+    (hn : m.next < 1000) (hs : n ≤ 4096) (ha : 4096 % al = 0) (hA : a = 4096 * (m.next + 1)) :
+    SemTestsMainArgv.Grid (m.allocArg n al c a).1 := by
+  intro b blk hb
+  simp only [Mem.allocArg, Mem.update] at hb
+  by_cases hb' : b = m.next
+  · subst hb'; simp only [↓reduceIte] at hb; cases hb; simp [hn, hs, ha, hA]
+  · simp only [hb', ↓reduceIte] at hb; exact h b blk hb
+
+/-- The argument memory of `startMem L` with no arguments: `argv` after
+the symbols' blocks. -/
+def argMem (L : Linked) : Mem := ((startMem L).allocArg 8 8 (argvBytes []) (4096 * (L.syms.length + 1))).1
+
+/-- **Both resolutions of `LMix` start and boot**: from the startup
+memory `startMem` with no arguments, each is an initial state of the
+closed semantics of the units (`closedInitA`, with the resolution it
+carries), and the closed semantics boots `main` from it. -/
+theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) :
+    closedInitA LinkEnv.plain LMix (LMix.resolveWith LinkEnv.plain ch, .start (startMem (LMix.resolveWith LinkEnv.plain ch)) []) ∧
+      ∃ c', (closedLTSA E).step (LMix.resolveWith LinkEnv.plain ch, .start (startMem (LMix.resolveWith LinkEnv.plain ch)) [])
+        none c' := by
+  have hf : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms,
+      ∃ u f body, (LMix.resolveWith LinkEnv.plain ch).funDefs s = [(u, f, body)] := by
+    have h1 : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, ((LMix.resolveWith LinkEnv.plain ch).funDefs s).length = 1 := by
+      rcases hch with rfl | rfl <;> decide
+    intro s hs
+    have := h1 s hs
+    rcases hd : (LMix.resolveWith LinkEnv.plain ch).funDefs s with _ | ⟨⟨u, f, b⟩, _ | _⟩ <;> simp_all
+  have hstr : (LMix.resolveWith LinkEnv.plain ch).strs = [] := by rcases hch with rfl | rfl <;> decide
+  have hl : (LMix.resolveWith LinkEnv.plain ch).syms.length = 3 := by rcases hch with rfl | rfl <;> decide
+  have ho : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
+    rcases hch with rfl | rfl <;> decide
+  have hg := grid_allocArg (startMem (LMix.resolveWith LinkEnv.plain ch)) 8 8 (argvBytes []) _
+    (startMem_grid _ (by omega)) (by simp [startMem, hl]) (by decide) (by decide) rfl
+  have hm : ArgsMem (startMem (LMix.resolveWith LinkEnv.plain ch)) [] (argMem (LMix.resolveWith LinkEnv.plain ch))
+      ((startMem (LMix.resolveWith LinkEnv.plain ch)).next) :=
+    .mk .nil ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩
+  have hs : StartupOK (LMix.resolveWith LinkEnv.plain ch) (argMem (LMix.resolveWith LinkEnv.plain ch)) :=
+    ⟨fun s hs d hd => by simp [ho s hs] at hd, fun s hs d hd => by simp [ho s hs] at hd⟩
+  refine ⟨⟨rfl, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],
+    startMem_init (LMix.resolveWith LinkEnv.plain ch) hf hstr (by omega), by unfold ProgArgs.OK; decide,
+    ⟨_, _, hm⟩, rfl⟩, ?_⟩
+  rcases hch with rfl | rfl
+  all_goals
+    exact ⟨(_, .run _ []), rfl, (CStep.boot (E := E) hm hs ⟨_, _, rfl, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩ .nil :)⟩
 
 end VerifiedCC.C.SemTestsLinkAttrs

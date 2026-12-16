@@ -31,6 +31,9 @@ the forms resolution relies on and its results on them:
   calls (`inlineUsable`);
 * `frontend_weak_override`: a weak definition and a strong one in two
   units resolve to the strong one;
+* `frontend_weak_inline`: the frontend records `weak` on an external
+  inline definition, which GCC makes strong, so resolution would drop it
+  (`Linked.ResolveOK.weakInline` refuses it);
 * `frontend_weak_alias`: glibc's `weak_alias (__g, g)`: another unit's
   call of `g` calls `__g`, and `g` is no symbol of its own;
 * `frontend_weak_null`: `int *p = ((int *)&w) + 0;` is refused and
@@ -152,6 +155,17 @@ theorem frontend_weak_override : True := by
     check "strong prevails" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [1])
     let L' := (linked [a]).resolveWith LinkEnv.plain noInl
     check "weak alone" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [0])
+  trivial
+
+theorem frontend_weak_inline : True := by
+  run_tac do
+    let a ← parseOk (kE ++ " inline __attribute__((weak)) int f(void) { return 1; }")
+    let b ← parseOk "int f(void) { return 2; }"
+    check "weak inline recorded"
+      ((fun? a "f").any fun f => f.definition == .external && f.isInline && f.attrs.weak)
+    -- Resolution would drop it for `b`'s `f`; `ResolveOK.weakInline` refuses the pair.
+    let L' := (linked [a, b]).resolveWith LinkEnv.plain noInl
+    check "would be dropped" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [1])
   trivial
 
 theorem frontend_weak_alias : True := by

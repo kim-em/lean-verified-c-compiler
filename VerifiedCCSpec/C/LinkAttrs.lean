@@ -505,6 +505,12 @@ def cIdent (n : String) : Bool :=
 def boundSyms (Q : Program) : List String :=
   ((sectionNames Q).filter cIdent).flatMap fun n => ["__start_" ++ n, "__stop_" ++ n]
 
+/-- `s` is, in unit `P`, an external identifier that names a bound the
+linker makes for a section of the units (a `static` of that spelling is
+the unit's own object). -/
+def Linked.boundRef (L : Linked) (P : Program) (s : String) : Bool :=
+  declLinkage P s == some .external && L.units.any fun Q => (boundSyms Q).contains s
+
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2). -/
 def Linked.usedExt (L : Linked) (s : String) : Bool :=
@@ -632,7 +638,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
-  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, ∀ Q ∈ L.units, s ∉ boundSyms Q
+  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef P s = false
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -720,11 +726,20 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) →
     (L.anyDef s = true ∨ L.usedExt s = true) → L.nullSym LE s = false → L.aliasOf? LE s = none →
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
-  /-- An inline-only definition is not `_Noreturn`: a call of its copy
-  that returns would resume the caller (`Step.retInternal`), where
-  6.7.4p8 makes the return undefined, which the semantics does not model
-  for any function (the intake refuses `_Noreturn`). -/
-  inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.noreturn = false
+  /-- An inline-only definition is not `_Noreturn`, and no unit
+  declares its external function so: the copy is an alternative
+  definition of that function (6.7.4p7), and a call of it that returns
+  would resume the caller (`Step.retInternal`), where 6.7.4p8 makes the
+  return undefined, which the semantics does not model for any function
+  (the intake refuses `_Noreturn`). -/
+  inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.noreturn = false ∧
+    ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList, g.symbol = f.symbol → g.linkage = .external → g.noreturn = false
+  /-- A function definition declared `inline` is not weak: GCC ignores
+  `weak` on an inline function ("inline function declared weak") and
+  emits a strong symbol, so resolution would drop a definition that the
+  linker keeps, and accept a duplicate it rejects. -/
+  weakInline : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → f.isInline = true →
+    f.attrs.weak = false
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -900,8 +915,10 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       fun f hf' t ht => (by rw [hfa P hP f hf'] at ht; cases ht)⟩
   · intro s hs; exact absurd hs Bool.false_ne_true
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P _ s _ Q hQ hn
-    simp [boundSyms, sectionNames, hsu Q hQ] at hn
+  · intro P _ s _
+    have hb : L.units.any (fun Q => (boundSyms Q).contains s) = false := by
+      rw [List.any_eq_false]; intro Q hQ; simp [boundSyms, sectionNames, hsu Q hQ]
+    simp only [Linked.boundRef, hb, Bool.and_false]
   · intro u P hP
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
@@ -937,6 +954,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · first | (rw [hres]; exact h1) | trivial
     · first | (rw [hna s] at h1; cases h1) | exact h1.elim
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
+  · intro P hP f hf' hd _; first | (rw [hfd P hP f hf' hd]) | trivial
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2

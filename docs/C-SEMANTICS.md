@@ -4457,7 +4457,8 @@ rewriting of the units' declarations and references, not new rules of
 resolutions. `openLTSA E` and `closedLTSA E` are the open and closed
 semantics of the resolution that the state carries, which no step
 changes (`closed_step_carries`, `open_step_carries`, `mix_closed_steps`,
-`mix_resolution_kept`), and `openInitA LE L`
+`mix_resolution_kept`; both resolutions of an inline-only definition
+start and boot, `mix_boots`), and `openInitA LE L`
 and `closedInitA LE L` start from the initial states of any resolution
 of `L`. `closedInitA` also requires that the environment does not
 override `main`. A foreign strong `main` prevailing over the units' weak
@@ -4561,8 +4562,12 @@ meets.
   an earlier unit defines it weakly too. The ELF linker keeps the first
   weak definition in link order, and the order of `L.units` is the link
   order. References to the symbol from the unit of a dropped definition
-  resolve to the kept one, as GCC never binds a reference to a weak
-  definition locally: the definition can be overridden. A dropped object
+  resolve to the kept one: the definition can be overridden. This is a
+  guarantee of the model that GCC does not always give: it may fold a
+  read of a weak `const` object to its own initialiser (at `-O2`, in a
+  non-PIE executable, `return w;` of `__attribute__((weak)) const int w
+  = 1;` returns 1 against another unit's `const int w = 2;`), which the
+  semantics never does. A dropped object
   definition loses its initialiser, and the kept one gives the startup
   value (`weak_obj_overridden`). An alias of a
   definition that is dropped (`aliasable`, `alias_overridden_target_refused`) is refused. The ELF linker
@@ -4744,8 +4749,10 @@ resolution drops them.
   bounds of its contents, which the semantics does not place
   (`boundSyms`, `cIdent`: GNU ld makes none for `.data` or `.text.f`,
   whose `__start_.data` is an ordinary symbol; `bound_syms_ident`). A reference from the units to the
-  bounds of a section of the units is refused (`ResolveOK.noBounds`,
-  `section_bounds_refused`), in code or in a typed static initialiser
+  bounds of a section of the units, by an external identifier, is refused (`ResolveOK.noBounds`,
+  `Linked.boundRef`, `section_bounds_refused`; a `static` spelled
+  `__start_S` by an assembler name is the unit's own object,
+  `bound_static_not_ref`), in code or in a typed static initialiser
   (`typed_bounds_refused`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
@@ -4943,10 +4950,21 @@ This is a known imprecision (*Known imprecisions*; frontend issue
 kim-em/lean-c-frontend#153). `frontend_asm_inline_merge` records the
 merge, and the intake refuses inline-only definitions.
 
-An inline-only definition declared `_Noreturn` is refused
-(`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`): a call of the
-copy that returned would resume its caller, where 6.7.4p8 makes the
-return undefined, which the semantics models for no function.
+An inline-only definition declared `_Noreturn` is refused, and so is
+one whose external function any unit declares `_Noreturn`
+(`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`,
+`inline_noreturn_other_refused`): the copy is an alternative definition
+of that function (6.7.4p7), and a call of it that returned would resume
+its caller, where 6.7.4p8 makes the return undefined, which the
+semantics models for no function.
+
+A function definition declared `inline` and `weak` is refused
+(`ResolveOK.weakInline`, `weak_inline_refused`,
+`frontend_weak_inline`): GCC ignores `weak` on an inline function
+("inline function declared weak") and emits a strong symbol, while the
+frontend records the attribute, so resolution would drop a definition
+that the linker keeps, and accept a duplicate definition the linker
+rejects.
 
 A weak symbol has external linkage (`ResolveOK.weakExt`,
 `weak_static_refused`): GCC rejects a weak `static`, and the frontend
@@ -4968,7 +4986,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| a reference to `__start_S` or `__stop_S` for a section `S` of the units named by a C identifier | `noBounds` (`boundSyms`) | `section_bounds_refused`, `typed_bounds_refused` |
+| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by a C identifier | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
@@ -4993,7 +5011,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
 | a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay or the weak function's decay | `nullTyped` | `null_typed_refused` |
-| an inline-only definition declared `_Noreturn` | `inlineNoreturn` | `inline_noreturn_refused` |
+| an inline-only definition declared `_Noreturn`, or whose function a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused` |
+| a weak inline function definition | `weakInline` | `weak_inline_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
