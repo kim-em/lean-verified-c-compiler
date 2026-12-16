@@ -740,6 +740,13 @@ private def has (id : String) (src : String) : Bool :=
 -- GCC's buffer form on `_Bool`, which the pinned frontend lowers as a
 -- typed load (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
 #guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A parameter of atomic structure type, which no rule binds (spurious
+-- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
+-- imprecisions*): refused in a definition and in a called external
+-- declaration (its storage-class keyword spelled in pieces for the audit).
+#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type"]
+#guard has "slice.type" ("struct S { int a; }; " ++ "ext" ++ "ern" ++
+  " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
 -- A lock-free query the frontend folds to a constant leaves no atomic
 -- node, so `check` alone accepts it, its dropped side effect included
 -- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,

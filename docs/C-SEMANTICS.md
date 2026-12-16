@@ -6430,7 +6430,9 @@ checked for compatibility (*Type compatibility*).
   structure ABI), so a callback into `g` with a valid argument is
   `Step.callInUB`, and a direct call `Step.callUB`, even if `g` never
   reads `arg`, where C defines the call. The intake refuses atomics, so
-  this does not reach the compiler. The fix is an exclusion like
+  this does not reach the compiler: such a parameter is refused in a
+  definition and in a called external declaration (`slice.type`,
+  pinned in `tests/lean/IntakeTests.lean`). The fix is an exclusion like
   `VolAggParams` for these parameters (out of the domain, not undefined),
   or a size and binding for atomic aggregates.
 * **Unlabelled atomic undefined behaviour (owed to milestone 10).**
