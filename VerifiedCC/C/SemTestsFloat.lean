@@ -87,6 +87,7 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f64 (.f64 two31) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The binary32 branch: `(int)-2.5f` is `-2` (toward zero), `(int)2^31f`
 has no value (out of range) and `(unsigned)2^31f` is `2147483648`. -/
@@ -109,6 +110,7 @@ theorem conv_float_toInt (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f32 (.f32 two31f) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
@@ -123,6 +125,7 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   cases h with
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
@@ -143,11 +146,12 @@ theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
   cases h with
   | fltToInt hk => rcases hk with h | h <;> cases h
   | fltToFlt _ _ _ hd => cases hd
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A conversion of a floating value to `_Bool` is not in the slice as a
 truncating conversion (`toBool` is). -/
 theorem slice_toBool_not_trunc : ¬ ConvInSlice T .cast (.float .double) (.int .bool) := by
-  simp [ConvInSlice, IsFlt, IsInt64, fltFmt]
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, fltFmt]
 
 /-! ### Conversions from integers (6.3.1.4p2) -/
 
@@ -169,6 +173,7 @@ theorem int128_toFlt_none (m m' : Mem) (v : Val) :
   | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
   | fltToInt _ hs => cases hs
   | fltToFlt _ hs => cases hs
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- Nor has a floating value a conversion to `__int128` (outside the
 slice, as the other direction): `(__int128)1.0` does not step. -/
@@ -178,6 +183,7 @@ theorem toInt128_none (m m' : Mem) (v : Val) :
   cases h with
   | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
 
@@ -274,6 +280,7 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
     rw [e₂] at hk; cases hk
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
     rw [this] at hn; cases hn; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A `float` unary minus has no step on a binary64 operand: the format
 is the node's kind (`arithFltOf`), not the operand's. -/
@@ -285,6 +292,7 @@ theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
   | fneg hk hn =>
     rw [e₁] at hk; cases hk
     simp [fltNeg] at hn
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A signalling-NaN operand permits any result (F.2.1, the C view's
 reading): `sNaN + 1.0` may be `0.0` or `1.0`, so both outcomes of
@@ -344,6 +352,7 @@ theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   cases h with
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 def fltQT : QualType := .mk (.float .float) {} none
 def one32 : BitVec 32 := 0x3F800000
@@ -373,6 +382,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
           = false := by rw [href]; decide +kernel
       simp only [hs, hz, hx, Bool.false_eq_true, ↓reduceIte, forall_const] at hp
       rw [hp.1, href]; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... and the addition takes that step. -/
 theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
@@ -443,6 +453,7 @@ theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   cases h with
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### The frontend's mixed expressions
 
@@ -561,7 +572,7 @@ theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
     Step L E log (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
       (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr
+  .initZeroVol hs hsub hv (by rw [hd]; exact id) hall hn hb ha hle (by rw [hd, hT]; rfl) hr
 
 /-- The calls and returns outside the domain are those with a floating
 type (`Step.callUB`, `Step.retOutUB`). -/

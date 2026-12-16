@@ -171,6 +171,7 @@ theorem funBack_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : FunBack 
   | int h => exact funBack_exposeFrags h
   | bool h => exact funBack_exposeFrags h
   | flt h => exact funBack_exposeFrags h
+  | cplx h => exact funBack_exposeFrags h
   | indet _ _ h => exact funBack_exposeFrags h
   | ptrIndet _ h => exact funBack_revealFrags h
   | fnWhole => exact .refl _
@@ -205,6 +206,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrRel _ _ hs => exact funBack_sameObj hs
   | ptrAdd => exact funBack_commitAdd _ _ _
   | member => exact funBack_commitAdd _ _ _
+  | complexPartLoc => exact funBack_commitAdd _ _ _
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
   | overflow _ _ _ _ hs => exact funBack_store hs
@@ -378,7 +380,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
   | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
+  | initZeroVol _ _ _ _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))

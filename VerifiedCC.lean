@@ -314,5 +314,6 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsComplex
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

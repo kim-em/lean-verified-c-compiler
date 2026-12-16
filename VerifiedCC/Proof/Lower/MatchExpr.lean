@@ -65,13 +65,14 @@ type or indeterminate values, and a pointer type pointers or
 indeterminate values). -/
 def TyOK : Sty → C.Val → Prop
   | .int w s, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v = .int z → Sty.IntFits w s z) ∧ (∀ x, v ≠ .f32 x) ∧
-      ∀ x, v ≠ .f64 x
+      (∀ x, v ≠ .f64 x) ∧ (∀ x y, v ≠ .c32 x y) ∧ ∀ x y, v ≠ .c64 x y
   | .ptr, v => ∀ z, v ≠ .int z
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
   unfold TyOK
-  exact ⟨fun _ h => (by cases h), (fun _ h' => by cases h'; exact h), (fun _ h => by cases h), fun _ h => by cases h⟩
+  exact ⟨fun _ h => (by cases h), (fun _ h' => by cases h'; exact h), (fun _ h => by cases h), (fun _ h => by cases h),
+    (fun _ _ h => by cases h), fun _ _ h => by cases h⟩
 
 /-- An integer-typed value is not a pointer. -/
 theorem TyOK.notPtr {w : Bits} {s : Bool} {v : C.Val} (h : TyOK (.int w s) v) : ∀ p, v ≠ .ptr p := h.1
@@ -95,7 +96,8 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | indet =>
         unfold TyOK
         exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
-          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
+          (fun _ hz => by split at hz <;> cases hz), (fun _ hz => by split at hz <;> cases hz),
+          (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
     | ptr =>
       intro z hz
       simp only [Cfg.chunkOf] at hd

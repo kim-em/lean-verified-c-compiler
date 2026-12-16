@@ -44,6 +44,7 @@ theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.wi
   | int h1 h2 => exact .int (h1.ext d) h2
   | bool h1 h2 h3 => exact .bool (h1.ext d) h2 h3
   | flt h1 h2 => exact .flt (h1.ext d) h2
+  | cplx h1 h2 => exact .cplx (h1.ext d) h2
   | indet h1 h2 h3 h4 => exact .indet h1 h2 (h3.ext d) h4
   | ptrIndet h1 h2 h3 => exact .ptrIndet h1 (h2.ext d) h3
   | fnWhole h1 => exact .fnWhole h1

@@ -39,7 +39,7 @@ def IntOf : (t : Sty) → BitVec t.width → Int → Prop
 /-- Not a floating value: no temporary holds one (the IR has no floating
 temporaries). -/
 def NoFlt : Val → Prop
-  | .f32 _ | .f64 _ => False
+  | .f32 _ | .f64 _ | .c32 _ _ | .c64 _ _ => False
   | _ => True
 
 /-- Source and flat values of a temporary of type `t` (only a pointer

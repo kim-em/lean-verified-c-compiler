@@ -320,7 +320,7 @@ theorem convPtr_absurd {cf fe : Bool} {ck e ty} {T : Target}
     · exact ⟨_, rfl⟩
   obtain ⟨q, hq⟩ := hp
   rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    simp [C.NodeInSlice, C.ConvInSlice, C.IsFlt, C.IsInt64, hq] at hn
+    simp [C.NodeInSlice, C.ConvInSlice, C.CplxConvInSlice, C.IsCplx, C.IsFlt, C.IsInt64, hq] at hn
 
 
 /-! ### Inversions -/

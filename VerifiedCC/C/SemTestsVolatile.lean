@@ -261,7 +261,7 @@ theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Privat
     | ptrWhole => exact hc
     | ptrInts _ hr => intro b' bk' h'; exact private_revealFrags hc hr b' bk' h'
     | ptrIndet _ hr => exact private_revealFrags hc hr
-    | int | bool | flt | fnWhole | fnInts | fnIndet => cases hk
+    | int | bool | flt | cplx | fnWhole | fnInts | fnIndet => cases hk
     | indet hne => exact absurd hk.symm hne
 
 theorem private_store {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b off} (h : Private m)
@@ -468,7 +468,7 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
         rw [bmem_byte _ _ he] at hi
         cases hi
         exact absurd hv (by decide)
-      | flt => cases hk
+      | flt | cplx => cases hk
       | indet _ _ he hi => rw [bmem_byte _ _ he] at hi; cases hi
       | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
 
@@ -476,7 +476,7 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
 block 1 at `0x1002`). -/
 theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr vbload .discard k a [] bmem) none .wrong :=
-  .volUB (r' := .hole []) (e' := .hole []) .here ⟨rfl, rfl⟩
+  .volUB (r' := .hole []) (e' := .hole []) .here ⟨rfl, rfl, id⟩
     (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl) vol_bool_no_step
 
 /-! ### Stores -/
@@ -529,7 +529,7 @@ theorem consistent16 : (mem).Consistent (fun _ => 16) := by
 1 has no step (`Mem.Load`, `Mem.Resolve`), and the redex is a volatile
 access, so `Step.volUB` makes it undefined. -/
 theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem) ev r' m' := by
-  refine ⟨⟨rfl, rfl⟩, ?_⟩
+  refine ⟨⟨rfl, rfl, id⟩, ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -729,7 +729,7 @@ writes `a[1]`, at 20, with its event. -/
 theorem vol_zero_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arrTy [.zero #[.element 1]] k) a [] (mem 8 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m') :=
-  ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
+  ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl id (by simp) rfl rfl rfl (by decide) rfl
     (.known rfl rfl rfl)⟩
 
 /-- **Nor is it silent** (`Step.initZero` asks a type with no volatile
@@ -777,9 +777,9 @@ theorem vol_zero_all_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (some (.vol true 16 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁) ∧
       Step L E log (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁)
         (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m₂) :=
-  ⟨_, _, .initZeroVol (i := 0) (base := 16) (off := 0) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
+  ⟨_, _, .initZeroVol (i := 0) (base := 16) (off := 0) rfl rfl rfl id (by simp) rfl rfl rfl (by decide) rfl
       (.known rfl rfl rfl),
-    .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
+    .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl id (by simp) rfl rfl rfl (by decide) rfl
       (.known rfl rfl rfl)⟩
 
 /-- **And not `a[1]` first:** every step from the split steps takes the
@@ -799,7 +799,7 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 1] = some (4, vintTy))
       exact absurd hv (by decide)
     · simp at hs
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ hord =>
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ hord =>
     rcases i with _ | _ | i
     · exact ⟨_, rfl⟩
     · have h0 : volStep L.target (L.comps a.unit) arrTy z0 = true := rfl
@@ -883,7 +883,7 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
       exact absurd hv (by decide)
     · simp [t2] at hs
     · simp at hs
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ hord =>
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs
     · exact absurd (hord s0 (by simp)) (by rw [h0]; decide)
@@ -903,7 +903,7 @@ that is the only step: `a[2]`'s store waits for it. -/
 theorem vol_mixed_zero (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arr3Ty [z1, t2] k) a [] (mem 12 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arr3Ty [t2] k) a [] m') :=
-  ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl
+  ⟨_, .initZeroVol (i := 0) (base := 16) (off := 4) rfl rfl rfl id (by simp) rfl rfl rfl (by decide) rfl
     (.known rfl rfl rfl)⟩
 
 theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
@@ -925,7 +925,7 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
       exact absurd hv (by decide)
     · simp [t2] at hs
     · simp at hs
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ hord =>
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ hord =>
     rcases i with _ | _ | i
     · exact ⟨_, rfl⟩
     · simp [t2] at hs

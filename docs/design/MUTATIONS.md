@@ -2664,6 +2664,96 @@ mutations cover them).
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
 
+### Milestone 4, the complex types: the C semantics
+
+`float _Complex` and `double _Complex` in the C semantics
+(`VerifiedCCSpec/C/Complex.lean` and the complex rules of `Mem.lean`,
+`Value.lean`, `Expr.lean`, `Step.lean` and `Float.lean`;
+docs/C-SEMANTICS.md, *Complex types*). One mutation per rule or premise,
+each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsComplex.lean`. A mutation of GCC's multiplication
+and division algorithms is killed by `muldiv` (concrete products and
+quotients, each computed with the x86 result of every operation and so a
+result the semantics permits, `runX86_results`) or by `differential`
+(the same runs against the frontend's interpreter on every combination of
+special parts, the ends of the range and pseudo-random operands). The
+runs measured only the named test; whether the compiler's proofs also
+reject a mutant is not measured. Run once each (`-j 8`): 58 of the 62
+killed in their named tests on the first run; the other four were
+rejected elsewhere and were changed and rerun once (`-j 4`), all killed
+in their named tests: `cx-recover-inf` names `differential` (no example
+of `muldiv` reaches that recovery), `cx-arith-parts` names
+`carith_add_only` (the mutant first breaks the helper `cplxArith_run`),
+`cx-part-whole` checks an offset of 0 instead of dropping the premise
+(which left a variable of the rule unused), and `cx-carith-kind` keeps
+the format complex (with any format, `Red.carith` applied to integer
+kinds and broke `SemTests`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cx-neg-im` | C/Complex | cplxNeg: the imaginary part of a double _Complex is not negated | C/SemTestsComplex `neg` | not measured |
+| `cx-truth-and` | C/Complex | cplxTruth: a double _Complex is true only when both parts are nonzero | C/SemTestsComplex `truth_values` | not measured |
+| `cx-eq-or` | C/Complex | cplxEq: two complex values are equal when either part is | C/SemTestsComplex `eq_values` | not measured |
+| `cx-im-part` | C/Complex | cplxIm: __imag__ of a double _Complex is its real part | C/SemTestsComplex `parts` | not measured |
+| `cx-ofparts-order` | C/Complex | cplxOfParts: __builtin_complex(x, y) of doubles is y + xi | C/SemTestsComplex `ofParts` | not measured |
+| `cx-const-im` | C/Complex | cplxConst: a complex constant's imaginary part is its real part | C/SemTestsComplex `constant` | not measured |
+| `cx-mul-box` | C/Complex | cmul: the recovery does not box an infinite first factor | C/SemTestsComplex `muldiv` | not measured |
+| `cx-mul-r3` | C/Complex | cmul: no recovery of an overflowed product | C/SemTestsComplex `muldiv` | not measured |
+| `cx-mul-sub` | C/Complex | cmul: the real part is ac + bd | C/SemTestsComplex `muldiv` | not measured |
+| `cx-recover-zero-sign` | C/Complex | cdivRecover: a nonzero over zero is +inf times the dividend, whatever the sign of the zero | C/SemTestsComplex `differential` | not measured |
+| `cx-recover-inf` | C/Complex | cdivRecover: an infinite dividend's real part is inf (ac - bd) | C/SemTestsComplex `differential` | not measured |
+| `cx-recover-fin` | C/Complex | cdivRecover: a finite dividend over an infinite divisor has real part 1 (ac + bd) | C/SemTestsComplex `differential` | not measured |
+| `cx-div32-den` | C/Complex | cdiv32: the denominator is c^2 - d^2 | C/SemTestsComplex `muldiv` | not measured |
+| `cx-div64-halve` | C/Complex | cdiv64: no halving of a divisor at the top of the range | C/SemTestsComplex `muldiv` | not measured |
+| `cx-div64-up` | C/Complex | cdiv64: no scaling up of small operands | C/SemTestsComplex `differential` | not measured |
+| `cx-div64-alt` | C/Complex | cdiv64: no alternative formula when the ratio is below DBL_MIN (|c| < |d|) | C/SemTestsComplex `differential` | not measured |
+| `cx-mixed-sub-im` | C/Complex | cplxArithComp: x - (a + bi) for a real x has imaginary part b | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-mixed-add-im` | C/Complex | cplxArithComp: x + (a + bi) for a real x adds +0 to the imaginary part (x as x + 0i) | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-mixed-rdiv` | C/Complex | cplxArithComp: x / (c + di) for a real x is x/c + (x/d)i | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-operand-real` | C/Complex | COperand.of: a real operand takes part as a complex value with a zero imaginary part | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-results-bin` | C/Complex | FComp.Results: an operation may give any result | C/SemTestsComplex `results_nan` | not measured |
+| `cx-results-widen` | C/Complex | FComp.Results: a widening may give any result | C/SemTestsComplex `results_widen` | not measured |
+| `cx-arith-parts` | C/Complex | CplxArith: the result's parts are the computation's in reverse order | C/SemTestsComplex `carith_add_only` | not measured |
+| `cx-encode-order` | C/Mem | Mem.encode: a double _Complex is stored imaginary part first | C/SemTestsComplex `encode_parts` | not measured |
+| `cx-decode-order` | C/Mem | cplxOfBytes: a double _Complex is read imaginary part first | C/SemTestsComplex `decode_parts` | not measured |
+| `cx-decode-rule` | C/Mem | Decode.cplx: the bytes of a complex value read as an indeterminate value | C/SemTestsComplex `decode_parts` | not measured |
+| `cx-chunk-size` | C/Mem | Chunk.size: a complex chunk has the size of one part | C/SemTestsComplex `layout` | not measured |
+| `cx-size` | C/Value | scalarSize: a complex type has the size of its real type | C/SemTestsComplex `layout` | not measured |
+| `cx-align` | C/Value | scalarAlign: a complex type has twice its real type's alignment | C/SemTestsComplex `layout` | not measured |
+| `cx-chunkof` | C/Value | chunkOf: a complex type is accessed as one real part | C/SemTestsComplex `layout` | not measured |
+| `cx-compat` | C/Value | tyCompat: all complex types are compatible | C/SemTestsComplex `compat` | not measured |
+| `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
+| `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
+| `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_to_cplx_none` | not measured |
+| `cx-flt-imag` | C/Value | Conv.fltToCplx: the imaginary part is the real part | C/SemTestsComplex `flt_to_cplx` | not measured |
+| `cx-cplx-parts` | C/Value | Conv.cplxToCplx: the imaginary part is the converted real part | C/SemTestsComplex `cplx_to_cplx` | not measured |
+| `cx-toflt-kind` | C/Value | Conv.cplxToFlt: the usual arithmetic conversions may convert a complex operand to a real type | C/SemTestsComplex `usualArith_keeps_domain` | not measured |
+| `cx-toflt-part` | C/Value | Conv.cplxToFlt: the imaginary part is kept | C/SemTestsComplex `cplx_to_real` | not measured |
+| `cx-toint-bool` | C/Value | Conv.cplxToInt: a complex value converts to _Bool by truncating its real part | C/SemTestsComplex `cplx_to_bool` | not measured |
+| `cx-slice-promote` | C/Value | CplxConvInSlice: a complex value is promoted as a variadic argument | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-slice-bool` | C/Value | CplxConvInSlice: a truncating complex to _Bool conversion is in the slice | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-scalar` | C/Value | IsScalar: a complex type is not a scalar type (no toBool conversion in the slice) | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-const-fmt` | C/Expr | Red.complexConst: the constant's patterns may be of either format | C/SemTestsComplex `complexConst_double` | not measured |
+| `cx-part-offset` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 0 | C/SemTestsComplex `complexPart_lvalue` | not measured |
+| `cx-part-whole` | C/Expr | Red.complexPartLoc: the operand need not designate a whole complex object | C/SemTestsComplex `complexPart_small_ub` | not measured |
+| `cx-partval` | C/Expr | Red.complexPartVal: __imag__ of an rvalue is its real part | C/SemTestsComplex `complexPart_rvalue` | not measured |
+| `cx-builtin-conflict` | C/Expr | Red.builtinComplex: the operands may conflict | C/SemTestsComplex `builtinComplex_conflict_ub` | not measured |
+| `cx-carith-kind` | C/Expr | Red.carith: the format is any complex one, not the node's kind's | C/SemTestsComplex `carith_mismatch` | not measured |
+| `cx-carith-conflict` | C/Expr | Red.carith: the operands may conflict | C/SemTestsComplex `carith_conflict_ub` | not measured |
+| `cx-cneg-kind` | C/Expr | Red.cneg: unary minus negates a value of the other format | C/SemTestsComplex `cneg_mismatch` | not measured |
+| `cx-cmp-sense` | C/Expr | Red.cmpCplx: != is == | C/SemTestsComplex `cmpCplx_nan` | not measured |
+| `cx-nis-part` | C/Expr | NodeInSlice: __real__ and __imag__ are outside the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-builtin` | C/Expr | NodeInSlice: __builtin_complex is outside the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-cmp` | C/Expr | NodeInSlice: the ordered comparisons of complex values are in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-arith` | C/Expr | NodeInSlice: a complex % is in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-neg` | C/Expr | NodeInSlice: a complex ~ is in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-kids-part` | C/Expr | kidsOf: the operand of __real__ and __imag__ is not evaluated | C/SemTestsComplex `kids` | not measured |
+| `cx-kids-builtin` | C/Expr | builtinKids: the operands of __builtin_complex are not evaluated | C/SemTestsComplex `kids` | not measured |
+| `cx-vol-redex` | C/Step | VolRedex: a volatile complex read is a volatile access (so undefined, having no event) | C/SemTestsComplex `vol_cplx_outside` | not measured |
+| `cx-initvolub` | C/Step | Step.initVolUB: the initialisation of a volatile complex object is undefined | C/SemTestsComplex `initVol_cplx_not_ub` | not measured |
+| `cx-initzerovol` | C/Step | Step.initZeroVol: the implicit zero of a volatile complex object is a volatile write | C/SemTestsComplex `initZeroVol_cplx_none` | not measured |
+| `cx-fltty` | C/Float | isFltTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `isFltTy_complex` | not measured |
+
 ## The CFrontend repin (lean-c-frontend's current AST)
 
 The repin binds the frontend's new fields in every rule and refuses its

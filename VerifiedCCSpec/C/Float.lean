@@ -57,11 +57,13 @@ def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
   | .binary64 => some .f64
   | _ => none
 
-/-- A floating type (`float`, `double`, `long double`). The calls and
-returns that pass one to or from the environment have no ABI value yet,
-so they are outside the domain (`FltCallOut`, `Step.retOutUB`). -/
+/-- A floating type (`float`, `double`, `long double`) or a complex type
+(`float _Complex`, ...). The calls and returns that pass one to or from
+the environment have no ABI value yet, so they are outside the domain
+(`FltCallOut`, `Step.retOutUB`). -/
 def isFltTy : CType → Bool
   | .float _ => true
+  | .complex _ => true
   | _ => false
 
 /-- The format of a floating arithmetic kind (`none` for an integer one). -/

@@ -427,6 +427,7 @@ theorem compound_placement_ub :
             | intToFlt _ _ _ hdst => cases hdst
             | fltToInt _ hsrc => cases hsrc
             | fltToFlt _ hsrc => cases hsrc
+            | _ => contradiction
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)

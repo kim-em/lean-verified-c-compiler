@@ -309,6 +309,7 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
   | int he _ => exact exposeFrags_more he
   | bool he _ _ => exact exposeFrags_more he
   | flt he _ => exact exposeFrags_more he
+  | cplx he _ => exact exposeFrags_more he
   | indet _ _ he _ => exact exposeFrags_more he
   | ptrIndet _ hr _ => exact revealFrags_more hr
   | fnWhole => intro N hp; rw [hp.fillAddr_self]; exact .refl
@@ -622,6 +623,14 @@ theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw :
     | indet _ _ he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
+  | cplx he hi =>
+    cases h' with
+    | cplx he' hi' =>
+      obtain rfl := exposeFrags_fill he _ he'
+      rw [hi] at hi'; cases hi'; exact ⟨rfl, rfl⟩
+    | indet _ _ he' hi' =>
+      obtain rfl := exposeFrags_fill he _ he'
+      rw [hi] at hi'; cases hi'
   | indet hne hne' he hi =>
     cases h' with
     | int he' hi' =>
@@ -631,6 +640,9 @@ theorem decode_fill {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (hw :
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
     | flt he' hi' =>
+      obtain rfl := exposeFrags_fill he _ he'
+      rw [hi] at hi'; cases hi'
+    | cplx he' hi' =>
       obtain rfl := exposeFrags_fill he _ he'
       rw [hi] at hi'; cases hi'
     | indet _ _ he' _ =>

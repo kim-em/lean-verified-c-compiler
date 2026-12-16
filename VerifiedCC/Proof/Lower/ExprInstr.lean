@@ -230,6 +230,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
           cases hr with
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
+          | cmpCplx _ hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpCplxOf] at hf
       | _ => simp [IR.asInt] at he
     | _ => simp [IR.asInt] at he
 
@@ -261,6 +262,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
   | ptrRel hop' =>
     exfalso
     rcases hop with rfl | rfl <;> simp [cmpOf] at hop'
@@ -293,6 +295,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
 
 /-! ### Integer to pointer -/
 
@@ -453,7 +456,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | commaL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
-  | localVar | globalVar | deref | member => exact .loc
+  | localVar | globalVar | deref | member | complexPartLoc => exact .loc
+  | complexConst | complexPartVal | builtinComplex | carith | cneg | cmpCplx => exact .val
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val

@@ -79,6 +79,8 @@ def ValRel (n : Nat) : Val → BitVec n → Prop
   | .void, _ => True
   | .f32 b, w => w = BitVec.ofNat n b.toNat
   | .f64 b, w => w = BitVec.ofNat n b.toNat
+  | .c32 a b, w => w = ofBytes n (C.bytesOfInt 4 a.toNat ++ C.bytesOfInt 4 b.toNat)
+  | .c64 a b, w => w = ofBytes n (C.bytesOfInt 8 a.toNat ++ C.bytesOfInt 8 b.toNat)
 
 end Rel
 
@@ -155,7 +157,7 @@ theorem valRel (h : MemExt ta ta' m m') {n : Nat} {v : Val} {w : BitVec n} (hv :
     ValRel ta' m' n v w := by
   cases v with
   | undef | void => trivial
-  | int | f32 | f64 => exact hv
+  | int | f32 | f64 | c32 | c64 => exact hv
   | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
   | mixed bs => exact ⟨hv.1, fun i hi => h.byteRel (hv.2 i hi)⟩
 

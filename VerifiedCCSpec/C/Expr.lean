@@ -161,6 +161,7 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  | .complex, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -185,6 +186,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
+  | .complexPart _ e => some [e]
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
@@ -520,6 +522,49 @@ format has no rule). -/
       m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
+  -- The complex slice (C11 6.2.5p11–p13, 6.5.5–6.5.9, Annex G;
+  -- docs/C-SEMANTICS.md, *Complex types*).
+  /-- A complex constant (`complexConst re im`, a GNU imaginary constant
+  or a folded constant): the frontend's two bit patterns, in the format
+  of the type's parts (`cplxConst`). -/
+  | complexConst {re im ty cat loc m fk f v} : ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
+      cplxConst f re im = some v → Red X (.src (.mk (.complexConst re im) ty cat loc)) m (.val v []) m
+  /-- `__real__ e` and `__imag__ e` of a complex lvalue (GNU C; lean-c-frontend
+  `docs/AST.md`, *Parts*): the part's object, the real part at offset 0
+  and the imaginary part after it (C11 6.2.5p13: a complex object is an
+  array of two elements of the real type). As for a member (`Red.member`),
+  the part is found by pointer arithmetic within the object, and `e` must
+  designate a whole complex object (`Mem.PtrAdd` by its size): undefined
+  otherwise. Whether the part may be accessed is decided by the access. -/
+  | complexPartLoc {imag e ty p fp m fk f sz q p'} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
+      scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
+      m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
+      Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p (if imag then f.bytes else 0))
+  /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/
+  | complexPartVal {imag e ty v fp m r} : (if imag then cplxIm v else cplxRe v) = some r →
+      Red X (.op (.complexPart imag e) ty [.val v fp]) m (.val r fp) m
+  /-- `__builtin_complex(re, im)` (GCC's manual, *Other Builtins*): the
+  complex value with these parts, without any arithmetic. The operands
+  are those of an operator: unsequenced, so a conflict between them is
+  undefined (C11 6.5p2). -/
+  | builtinComplex {args nm fe ty x y f₁ f₂ m r} : NoConflict [f₁, f₂] → cplxOfParts x y = some r →
+      Red X (.op (.builtin .complex args nm fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+  /-- Complex arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2, `CplxArith`): the
+  result is chosen among those the C view permits for GCC's computation,
+  and is then an ordinary value (PLAN.md, *Nondeterminism*). Never
+  undefined, except on an indeterminate operand. -/
+  | carith {o k a b fe ty x y f₁ f₂ m f r} : cplxArithOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      CplxArith f o x y r →
+      Red X (.op (.arith o k a b fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+  /-- `-z` (C11 6.5.3.3p3, `cplxNeg`): both parts negated. -/
+  | cneg {k e ty v fp m f r} : cplxArithOf X.L.target k = some f → f.partsOf v ≠ none → cplxNeg v = some r →
+      Red X (.op (.unary .neg k e) ty [.val v fp]) m (.val r fp) m
+  /-- `z == w` and `z != w` (C11 6.5.9p3, G.5.2, `cplxEq`): equal when both
+  parts are. -/
+  | cmpCplx {o k a b fe ty x y f₁ f₂ m f t} : (o = .eq ∨ o = .ne) → cmpCplxOf X.L.target k = some f →
+      NoConflict [f₁, f₂] → cplxEq f x y = some t →
+      Red X (.op (.cmp o k a b fe) ty [.val x f₁, .val y f₂]) m
+        (.val (.int (if t = (o == .eq) then 1 else 0)) (f₁ ++ f₂)) m
   /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
   same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
@@ -535,9 +580,17 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
   | .conv .functionDecay .., _ | .conv .arrayDecay .., _ => True
   | .conv k e _ _, ty => ConvInSlice T k e.ty.ty ty.ty
-  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome)
-  | .arith o k _ _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome)
-  | .cmp _ k _ _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome
+  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome) ∨
+      (o = .neg ∧ (cplxArithOf T k).isSome)
+  | .arith o k _ _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome) ∨
+      ((fltBinOp o).isSome ∧ (cplxArithOf T k).isSome)
+  | .cmp o k _ _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome ∨
+      ((o = .eq ∨ o = .ne) ∧ (cmpCplxOf T k).isSome)
+  -- The complex slice: the parts of a complex operand, and
+  -- `__builtin_complex` (`Red.complexPartLoc`, `complexPartVal`,
+  -- `builtinComplex`).
+  | .complexPart _ e, _ => IsCplx T e.ty.ty
+  | .builtin .complex .., _ => True
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref .., _ | .addrOf _, _ => True
   -- The byte swap and bit counts at this slice's widths (`Red.builtin`,

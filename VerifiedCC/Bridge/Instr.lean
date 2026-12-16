@@ -563,6 +563,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       | int i => exact (hra.2.1 i rfl).elim
       | f32 _ => exact hra.2.2.2.elim
       | f64 _ => exact hra.2.2.2.elim
+      | c32 _ _ | c64 _ _ => exact hra.2.2.2.elim
       | undef => simp [truth] at ht
       | mixed => simp [truth] at ht
       | void => simp [truth] at ht

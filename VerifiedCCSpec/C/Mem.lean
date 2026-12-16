@@ -137,6 +137,11 @@ inductive Chunk where
   | ptr
   | fnPtr
   | flt (f : FFmt)
+  -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
+  /-- A complex value whose parts are of format `f` (`float _Complex`,
+  `double _Complex`): the two parts, real first (C11 6.2.5p13), `2 *
+  f.bytes` bytes in all. -/
+  | cplx (f : FFmt)
   deriving DecidableEq, Repr
 
 def Chunk.size : Chunk → Nat
@@ -144,6 +149,7 @@ def Chunk.size : Chunk → Nat
   | .bool => 1
   | .ptr | .fnPtr => 8
   | .flt f => f.bytes
+  | .cplx f => 2 * f.bytes
 
 /-- A character-sized chunk: reading an indeterminate byte through it
 yields an indeterminate value rather than a partly indeterminate one. -/
@@ -170,6 +176,13 @@ inductive Val where
   | f32 (b : BitVec 32)
   /-- A value of type `double`: its binary64 bit pattern. -/
   | f64 (b : BitVec 64)
+  -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
+  /-- A value of type `float _Complex`: the binary32 bit patterns of its
+  real and imaginary parts (C11 6.2.5p13). -/
+  | c32 (re im : BitVec 32)
+  /-- A value of type `double _Complex`: the binary64 bit patterns of its
+  parts. -/
+  | c64 (re im : BitVec 64)
   deriving DecidableEq, Repr, Inhabited
 
 /-- An indeterminate or partly indeterminate value. Using it other than
@@ -185,6 +198,13 @@ canonicalisation, so every NaN keeps its sign and payload. -/
 def fltOfBytes : FFmt → List (BitVec 8) → Val
   | .f32, bs => .f32 (BitVec.ofNat 32 (natOfBytes bs))
   | .f64, bs => .f64 (BitVec.ofNat 64 (natOfBytes bs))
+
+/-- A complex value from its little-endian bytes (C11 6.2.5p13: an array
+of two elements of the real type, the real part first): the two bit
+patterns, unchanged. -/
+def cplxOfBytes : FFmt → List (BitVec 8) → Val
+  | .f32, bs => .c32 (BitVec.ofNat 32 (natOfBytes (bs.take 4))) (BitVec.ofNat 32 (natOfBytes (bs.drop 4)))
+  | .f64, bs => .c64 (BitVec.ofNat 64 (natOfBytes (bs.take 8))) (BitVec.ofNat 64 (natOfBytes (bs.drop 8)))
 
 structure Mem where
   blocks : BlockId → Option Block
@@ -576,6 +596,11 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   non-pointer read of a pointer's representation). -/
   | flt {f bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →
       Decode m (.flt f) bs m' (fltOfBytes f ints)
+  -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
+  /-- Bytes read as a complex value (C11 6.2.5p13, 6.2.6.1p4): the two
+  parts' bit patterns, unchanged, as for `flt`. -/
+  | cplx {f bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →
+      Decode m (.cplx f) bs m' (cplxOfBytes f ints)
   /-- Any indeterminate byte makes the value indeterminate: a byte-sized
   read yields `undef`, a wider read the partly indeterminate value of its
   bytes read as integers. -/
@@ -602,6 +627,8 @@ def encode : Chunk → Val → Option (List AByte)
   | .ptr, .ptr p | .fnPtr, .ptr p => some ((List.range 8).map (fun i => (.frag p i : AByte)))
   | .flt .f32, .f32 b => some ((bytesOfInt 4 b.toNat).map .int)
   | .flt .f64, .f64 b => some ((bytesOfInt 8 b.toNat).map .int)
+  | .cplx .f32, .c32 a b => some ((bytesOfInt 4 a.toNat ++ bytesOfInt 4 b.toNat).map .int)
+  | .cplx .f64, .c64 a b => some ((bytesOfInt 8 a.toNat ++ bytesOfInt 8 b.toNat).map .int)
   | c, .undef => some (List.replicate c.size .undef)
   | c, .mixed bs => if bs.length = c.size then some bs else none
   | _, _ => none

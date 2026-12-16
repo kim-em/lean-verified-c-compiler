@@ -338,10 +338,14 @@ def ExprConflict (e : RExpr) : Prop :=
 *Volatile accesses*): the lvalue conversion of a volatile-qualified
 lvalue, or a simple assignment to one, at a type with an access
 (`accessOf`). Its steps are `VolStep`, which make an event; one with no
-step is undefined (`Step.volUB`). -/
+step is undefined (`Step.volUB`). A volatile access of a complex object
+is not one: it has no event yet, so it is outside the domain (stuck), not
+undefined (docs/C-SEMANTICS.md, *Complex types*). -/
 def VolRedex (T : Target) : RExpr → Prop
-  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
-  | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
+  | .op (.conv .lvalue e _ _) _ [.loc _ _] =>
+      e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+  | .op (.assign l _) _ [.loc _ _, .val _ _] =>
+      l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _ => False
 
 /-- The object type `t` has a volatile-qualified part: it is volatile,
@@ -831,9 +835,11 @@ inductive Step : State → Option Event → State → Prop
   volatile array with fewer initialisers): a volatile write of zero, with
   its event, at the subobject's address (revealed). Like `initStore` of a
   volatile subobject, only once the steps before it in the list write
-  nothing volatile. -/
+  nothing volatile. Not of a complex subobject, whose volatile accesses
+  have no event yet (outside the domain, `VolRedex`). -/
   | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      ¬ IsCplx L.target sty.ty →
       (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
@@ -1029,8 +1035,11 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- The initialisation of a volatile object with a value that has no
   ABI value (an indeterminate value, a pointer to a dead object) is
-  undefined, as storing it by assignment is (`VolStep.store`). -/
+  undefined, as storing it by assignment is (`VolStep.store`). A volatile
+  complex object has no event yet: its initialisation is outside the
+  domain (no rule), as its accesses are (`VolRedex`). -/
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
+      ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
         VolAbi L.target m₂ ty.ty v m₃ av) →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong

@@ -1,0 +1,981 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Closed
+import VerifiedCC.C.SemTests
+import CFrontend.Float.Complex
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Semantics tests of the complex types (`float _Complex`, `double _Complex`)
+
+One test, or a positive and a negative one, per rule of
+`docs/C-SEMANTICS.md`, *Complex types*, on concrete bit patterns, like
+`SemTestsFloat.lean`.
+
+GCC's multiplication and division (`cmul`, `cdiv`) are computations whose
+floating operations may each give any result the C view permits
+(`FComp.Results`). `FComp.runX86` runs one with the x86 result of every
+operation (`X86Float.C.BinOp.eval`, which the C view permits:
+`runX86_results`), so a concrete product or quotient is a permitted
+result once `runX86` computes it. `runX86` is checked against the
+frontend's interpreter (`CFrontend.Float.Complex`, the agreed profile
+entry, validated against GCC 13 and 15) on the operands of the
+frontend's `tests/interp/progs/complex_muldiv.c`: every combination of
+special parts, the ends of the range, and pseudo-random operands from
+the program's generator (`differential`, run in the interpreter when the
+file is elaborated).
+
+The last section runs the pinned frontend on C source and checks the
+shapes the rules above take (`frontend_mixed`, `frontend_ops`,
+`frontend_parts`, `frontend_convs`, `frontend_static`), and what it
+refuses (`frontend_refused`).
+-/
+
+namespace VerifiedCC.C.SemTestsComplex
+
+open CFrontend CFrontend.Ast VerifiedCC.C IEEEFloat
+open VerifiedCC.C.SemTests (blk0 mem1)
+
+abbrev T : Target := Target.x86_64_linux
+
+/-! ### Running a computation with the x86 results -/
+
+/-- The computation with the x86 result of every operation. -/
+def _root_.VerifiedCC.C.FComp.runX86 {α : Type} : FComp α → α
+  | .ret a => a
+  | .bin f o a b k => (k (X86Float.C.BinOp.eval f.format o a b)).runX86
+  | .widen a k => (k (X86Float.C.convertEval .binary32 .binary64 a)).runX86
+  | .narrow a k => (k (X86Float.C.convertEval .binary64 .binary32 a)).runX86
+
+theorem fmt_wf : ∀ f : FFmt, f.format.WF
+  | .f32 => Format.binary32_wf
+  | .f64 => Format.binary64_wf
+
+/-- **The x86 run is a result the semantics permits.** -/
+theorem runX86_results {α : Type} : ∀ c : FComp α, c.Results c.runX86
+  | .ret _ => rfl
+  | .bin f o a b k => ⟨_, X86Float.C.BinOp.eval_permitted (fmt_wf f) o a b, runX86_results (k _)⟩
+  | .widen a k => ⟨_, X86Float.C.convertEval_permitted .binary32 .binary64 Format.binary64_wf (by decide) a, runX86_results (k _)⟩
+  | .narrow a k => ⟨_, X86Float.C.convertEval_permitted .binary64 .binary32 Format.binary32_wf (by decide) a, runX86_results (k _)⟩
+
+/-! ### The x86 run against the frontend's interpreter -/
+
+section Differential
+
+open Lean Elab Tactic
+open CFrontend.Float.Complex (mul divFloat divDouble)
+
+/-- Whether a part of the x86 run is the interpreter's: the same bit
+pattern, or both NaNs (the C view leaves a NaN result's sign and payload
+open). -/
+def same (f : FFmt) (x : f.Bits) (y : FloatBits) : Bool :=
+  match f, y with
+  | .f32, .binary32 b => if x.isNaN then IEEEFloat.Bits.isNaN (f := Format.binary32) b else x == b
+  | .f64, .binary64 b => if x.isNaN then IEEEFloat.Bits.isNaN (f := Format.binary64) b else x == b
+  | _, _ => false
+
+def fb : (f : FFmt) → f.Bits → FloatBits
+  | .f32, x => .binary32 x
+  | .f64, x => .binary64 x
+
+/-- One product or quotient: the x86 run of the semantics' computation
+against the interpreter's result, as a mismatch message. -/
+def check (tag : String) (f : FFmt) (c : FComp (f.Bits × f.Bits)) (r : FloatBits × FloatBits) :
+    Option String :=
+  let (x, y) := c.runX86
+  if same f x r.1 && same f y r.2 then none
+  else some s!"{tag}: semantics {repr (fb f x)} {repr (fb f y)}, interpreter {repr r.1} {repr r.2}"
+
+def bits32 : FloatBits → FFmt.f32.Bits
+  | .binary32 b => b
+  | _ => 0
+
+def bits64 : FloatBits → FFmt.f64.Bits
+  | .binary64 b => b
+  | _ => 0
+
+/-- The checks of `(a + bi)·(c + di)`, `(a + bi)/(c + di)` and, when
+`real`, `a/(c + di)`, in format `f`. -/
+def checks (tag : String) (f : FFmt) (a b c d : FloatBits) (real : Bool) : List String :=
+  match f with
+  | .f32 =>
+    let (a', b', c', d') := (bits32 a, bits32 b, bits32 c, bits32 d)
+    [check s!"{tag} f*" .f32 (cmul .f32 a' b' c' d') (mul false a b c d),
+     check s!"{tag} f/" .f32 (cdiv .f32 a' b' c' d') (divFloat false a b c d)] ++
+    (if real then [check s!"{tag} fr/" .f32 (cdiv .f32 a' FFmt.f32.zero c' d')
+      (divFloat false a (.binary32 0) c d)] else [])
+    |>.filterMap id
+  | .f64 =>
+    let (a', b', c', d') := (bits64 a, bits64 b, bits64 c, bits64 d)
+    [check s!"{tag} *" .f64 (cmul .f64 a' b' c' d') (mul false a b c d),
+     check s!"{tag} /" .f64 (cdiv .f64 a' b' c' d') (divDouble false a b c d)] ++
+    (if real then [check s!"{tag} r/" .f64 (cdiv .f64 a' FFmt.f64.zero c' d')
+      (divDouble false a (.binary64 0) c d)] else [])
+    |>.filterMap id
+
+/-- `0, -0, 1, -1, ∞, -∞, NaN, 3` (`special` of `complex_muldiv.c`). -/
+def special64 : List FloatBits :=
+  [0, 0x8000000000000000, 0x3FF0000000000000, 0xBFF0000000000000, 0x7FF0000000000000,
+   0xFFF0000000000000, 0x7FF8000000000000, 0x4008000000000000].map .binary64
+
+def special32 : List FloatBits :=
+  [0, 0x80000000, 0x3F800000, 0xBF800000, 0x7F800000, 0xFF800000, 0x7FC00000,
+   0x40400000].map .binary32
+
+/-- Every combination of special parts (all of them, not the program's
+third). -/
+def specialChecks : List String := Id.run do
+  let mut out := []
+  for f in [FFmt.f32, FFmt.f64] do
+    let sp := if f matches .f32 then special32 else special64
+    for a in sp do for b in sp do for c in sp do for d in sp do
+      out := out ++ checks s!"{repr a} {repr b} {repr c} {repr d}" f a b c d true
+  return out
+
+def dmul (x y : FloatBits) : FloatBits := FloatBits.mul false x y
+def ddiv (x y : FloatBits) : FloatBits := FloatBits.div false x y
+def tof (x : FloatBits) : FloatBits := FloatBits.convert false .binary32 x
+
+/-- `DBL_MAX, -DBL_MAX, DBL_MAX/3, DBL_MIN, 2^-1074, -2^-1060, 2^-60,
+2^600, 1, 1.5·2^-1023` (`edge` of `complex_muldiv.c`). -/
+def edge : Array FloatBits :=
+  let m : FloatBits := .binary64 0x7FEFFFFFFFFFFFFF
+  #[m, .binary64 0xFFEFFFFFFFFFFFFF, ddiv m (.binary64 0x4008000000000000),
+    .binary64 0x0010000000000000, .binary64 1, .binary64 0x8000000000004000,
+    .binary64 0x3C30000000000000, .binary64 0x6570000000000000,
+    .binary64 0x3FF0000000000000, .binary64 0x000C000000000000]
+
+/-- The program's checks at the ends of the range. -/
+def edgeChecks : List String := Id.run do
+  let mut out := []
+  for i in [0:10] do
+    for j in [0:10] do
+      out := out ++ checks s!"edge {i} {j}" .f64 edge[i]! edge[j]! edge[j]! edge[(i + j) % 10]! false
+      -- `(float)(edge[i]·2^-900) + 1i` over `FLT_MAX + (float)edge[j] i`
+      let a := tof (dmul edge[i]! (.binary64 0x07B0000000000000))
+      out := out ++ (checks s!"edgef {i} {j}" .f32 a (.binary32 0x3F800000)
+        (.binary32 0x7F7FFFFF) (tof edge[j]!) false).filter (·.startsWith s!"edgef {i} {j} f/")
+  return out
+
+/-- The program's generator (xorshift64, then a ratio of small integers,
+sometimes scaled by `2^1000`, `2^-1040` or `2^-500`). -/
+def next (s : UInt64) : UInt64 :=
+  let s := s ^^^ (s <<< 13)
+  let s := s ^^^ (s >>> 7)
+  s ^^^ (s <<< 17)
+
+def pick (s : UInt64) : FloatBits × UInt64 :=
+  let s1 := next s
+  let s2 := next s1
+  let s3 := next s2
+  let n := FloatBits.ofInt .binary64 ((s1 % 2000001).toNat - 1000000 : Int)
+  let v := ddiv n (FloatBits.ofInt .binary64 ((s2 % 1000).toNat + 1))
+  let v := match (s3 % 8).toNat with
+    | 0 => dmul v (.binary64 0x7E70000000000000)
+    | 1 => dmul v (.binary64 0x0000000400000000)
+    | 2 => dmul v (.binary64 0x20B0000000000000)
+    | _ => v
+  (v, s3)
+
+def randChecks : List String := Id.run do
+  let mut out := []
+  let mut s : UInt64 := 88172645463325252
+  for i in [0:300] do
+    let mut v := #[]
+    for _ in [0:8] do
+      let (x, s') := pick s
+      v := v.push x
+      s := s'
+    out := out ++ checks s!"rand {i}" .f64 v[0]! v[1]! v[2]! v[3]! false
+    out := out ++ checks s!"rand {i}" .f32 (tof v[4]!) (tof v[5]!) (tof v[6]!) (tof v[7]!) false
+  return out
+
+def expectNone (l : List String) : TacticM Unit :=
+  unless l.isEmpty do throwError m!"{l.length} mismatches: {l.take 5}"
+
+/-- **The x86 run of `cmul` and `cdiv` is the interpreter's**, on every
+combination of special parts in both formats (including a real dividend),
+at the ends of the range, and on 300 pseudo-random operands of each
+format. -/
+theorem differential : True := by
+  run_tac do
+    expectNone specialChecks
+    expectNone edgeChecks
+    expectNone randChecks
+  trivial
+
+end Differential
+
+/-! ### Bit patterns -/
+
+def z64 : BitVec 64 := 0
+def nz64 : BitVec 64 := 0x8000000000000000
+def one64 : BitVec 64 := 0x3FF0000000000000
+def two64 : BitVec 64 := 0x4000000000000000
+def three64 : BitVec 64 := 0x4008000000000000
+def four64 : BitVec 64 := 0x4010000000000000
+def six64 : BitVec 64 := 0x4018000000000000
+def negOne64 : BitVec 64 := 0xBFF0000000000000
+def negTwo64 : BitVec 64 := 0xC000000000000000
+def inf64 : BitVec 64 := 0x7FF0000000000000
+def qnan64 : BitVec 64 := 0x7FF8000000000000
+def negQnan64 : BitVec 64 := 0xFFF8000000000000
+def twoPt5 : BitVec 64 := 0x4004000000000000
+def seven64 : BitVec 64 := 0x401C000000000000
+def threeE9 : BitVec 64 := 0x41E65A0BC0000000  -- 3e9
+def tenth64 : BitVec 64 := 0x3FB999999999999A  -- 0.1
+def tenth32 : BitVec 32 := 0x3DCCCCCD          -- 0.1f
+def one32 : BitVec 32 := 0x3F800000
+def two32 : BitVec 32 := 0x40000000
+def nz32 : BitVec 32 := 0x80000000
+
+/-! ### Types (C11 6.2.5p11–p13) -/
+
+/-- `float _Complex` is 8 bytes aligned to 4, `double _Complex` 16 aligned
+to 8, each with its chunk of two parts; `long double _Complex` has no
+values (no size, alignment or chunk here). -/
+theorem layout :
+    sizeOf T (.complex .float) = some 8 ∧ alignOf T (.complex .float) = some 4 ∧
+      sizeOf T (.complex .double) = some 16 ∧ alignOf T (.complex .double) = some 8 ∧
+      chunkOf T (.complex .float) = some (.cplx .f32) ∧ chunkOf T (.complex .double) = some (.cplx .f64) ∧
+      (Chunk.cplx .f32).size = 8 ∧ (Chunk.cplx .f64).size = 16 ∧
+      sizeOf T (.complex .longDouble) = none ∧ chunkOf T (.complex .longDouble) = none := by
+  decide
+
+/-- Two complex types are compatible only when their real types are
+(6.2.7): `float _Complex` is not `double _Complex`. -/
+theorem compat :
+    tyCompat (.complex .double) (.complex .double) = true ∧
+      tyCompat (.complex .float) (.complex .double) = false ∧
+      tyCompat (.complex .double) (.float .double) = false := by
+  decide
+
+/-! ### Representation (6.2.5p13, 6.2.6.1) -/
+
+/-- A `double _Complex` is stored as its two parts' little-endian bit
+patterns, the real part first. -/
+theorem encode_parts :
+    Mem.encode (.cplx .f64) (.c64 one64 two64) =
+      some (([0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] : List (BitVec 8)).map .int) ∧
+      Mem.encode (.cplx .f32) (.c32 one32 nz32) =
+        some (([0, 0, 0x80, 0x3F, 0, 0, 0, 0x80] : List (BitVec 8)).map .int) ∧
+      Mem.encode (.cplx .f32) (.c64 one64 two64) = none := by
+  decide
+
+/-- A load decodes the bytes as the two parts, real first, through the
+decoding rule (`Decode.cplx`): the bytes of `1 + 2i` read back as it. -/
+theorem decode_parts (m m' : Mem) (v : Val)
+    (h : Mem.Decode m (.cplx .f64) (([0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] :
+      List (BitVec 8)).map .int) m' v) :
+    v = .c64 one64 two64 := by
+  have e : ∀ m'' : Mem, Mem.intBytes m'' (([0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] :
+      List (BitVec 8)).map .int) = some [0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] :=
+    fun _ => rfl
+  cases h with
+  | cplx _ hi => rw [e] at hi; cases hi; decide
+  | indet _ _ _ hi => rw [e] at hi; cases hi
+
+/-- And a `float _Complex`'s bytes read back as its parts, NaN bits
+included. -/
+theorem decode_float_parts :
+    cplxOfBytes .f32 [0x01, 0, 0xC0, 0xFF, 0, 0, 0x80, 0x3F] = .c32 0xFFC00001 one32 := by
+  decide
+
+/-! ### Values -/
+
+/-- `__real__` and `__imag__` of a value are its parts; a value of
+another type has none. -/
+theorem parts :
+    cplxRe (.c64 one64 two64) = some (.f64 one64) ∧ cplxIm (.c64 one64 two64) = some (.f64 two64) ∧
+      cplxRe (.c32 one32 two32) = some (.f32 one32) ∧ cplxIm (.c32 one32 two32) = some (.f32 two32) ∧
+      cplxIm (.f64 one64) = none := by
+  decide
+
+/-- `__builtin_complex` pairs two values of one format, real first; two
+formats have no pair. -/
+theorem ofParts :
+    cplxOfParts (.f64 one64) (.f64 two64) = some (.c64 one64 two64) ∧
+      cplxOfParts (.f32 one32) (.f32 two32) = some (.c32 one32 two32) ∧
+      cplxOfParts (.f32 one32) (.f64 two64) = none := by
+  decide
+
+/-- A complex constant's parts are the frontend's patterns in the part
+format; patterns of another format have no value. -/
+theorem constant :
+    cplxConst .f64 (.binary64 one64) (.binary64 two64) = some (.c64 one64 two64) ∧
+      cplxConst .f32 (.binary32 one32) (.binary32 two32) = some (.c32 one32 two32) ∧
+      cplxConst .f64 (.binary32 one32) (.binary32 two32) = none := by
+  decide
+
+/-- Unary minus negates both parts, each a sign flip: `-(0 + 0i)` is `-0
+- 0i` (G.5.1 is silent; GCC flips both signs), and a NaN part keeps its
+payload. -/
+theorem neg :
+    cplxNeg (.c64 z64 z64) = some (.c64 nz64 nz64) ∧
+      cplxNeg (.c64 one64 qnan64) = some (.c64 negOne64 negQnan64) ∧
+      cplxNeg (.c32 one32 0) = some (.c32 0xBF800000 nz32) := by
+  decide +kernel
+
+/-- A complex value is true when either part is nonzero (6.3.1.2): `0 +
+1i` and `NaN + 0i` are true, `-0 - 0i` is false. -/
+theorem truth_values (m : Mem) :
+    truth m (.c64 z64 one64) = some true ∧ truth m (.c64 qnan64 z64) = some true ∧
+      truth m (.c64 nz64 nz64) = some false ∧ truth m (.c32 0 one32) = some true ∧
+      truth m (.c32 nz32 0) = some false := by
+  simp only [truth]; decide +kernel
+
+/-- Equality is of both parts (6.5.9p3, G.5.2): `-0 + 0i == 0 - 0i`, `1 +
+2i != 1 + 1i`, and a NaN part is unequal to itself. -/
+theorem eq_values :
+    cplxEq .f64 (.c64 nz64 z64) (.c64 z64 nz64) = some true ∧
+      cplxEq .f64 (.c64 one64 two64) (.c64 one64 one64) = some false ∧
+      cplxEq .f64 (.c64 one64 two64) (.c64 two64 two64) = some false ∧
+      cplxEq .f64 (.c64 one64 qnan64) (.c64 one64 qnan64) = some false ∧
+      cplxEq .f32 (.c32 one32 two32) (.c32 one32 two32) = some true ∧
+      cplxEq .f32 (.c64 one64 two64) (.c64 one64 two64) = none := by
+  decide +kernel
+
+/-! ### Conversions (C11 6.3.1.6, 6.3.1.7) -/
+
+/-- An integer converts to a complex type as to the real type, with an
+imaginary part of `+0` (6.3.1.7p1): `3` to `double _Complex` is `3 + 0i`,
+`1u` to `float _Complex` `1 + 0i`. -/
+theorem int_to_cplx (m : Mem) :
+    Conv T m .usualArith (.int .int) (.complex .double) (.int 3) m (.c64 three64 z64) ∧
+      Conv T m .cast (.int .uint) (.complex .float) (.int 1) m (.c32 one32 0) :=
+  ⟨.intToCplx (.inl rfl) rfl (by decide) rfl rfl rfl (by decide +kernel),
+   .intToCplx (.inr (.inr rfl)) rfl (by decide) rfl rfl rfl (by decide +kernel)⟩
+
+/-- A `unsigned __int128` has no conversion to a complex type here (as to
+a real floating type: the slice's integers are of at most 64 bits). -/
+theorem int128_to_cplx_none (m m' : Mem) (v : Val) :
+    ¬ Conv T m .cast (.int .uint128) (.complex .double) (.int 1) m' v := by
+  intro h
+  cases h with
+  | intToCplx _ hs hw => cases hs; exact absurd hw (by decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- A real floating value converts with an imaginary part of `+0`:
+`(double _Complex)1.0f` is `1 + 0i`, and `-0.0` stays `-0 + 0i`. -/
+theorem flt_to_cplx (m : Mem) :
+    Conv T m .usualArith (.float .float) (.complex .double) (.f32 one32) m (.c64 one64 z64) ∧
+      Conv T m .assign (.float .double) (.complex .double) (.f64 nz64) m (.c64 nz64 z64) :=
+  ⟨.fltToCplx (.inl rfl) rfl rfl rfl rfl (.f32f64 (by decide +kernel)) rfl,
+   .fltToCplx (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (by simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte]; rfl)) rfl⟩
+
+/-- Between the complex types each part converts (6.3.1.6): `(float
+_Complex)(0.1 + 1i)` is `0.1f + 1i`, the real part rounded. -/
+theorem cplx_to_cplx (m : Mem) :
+    Conv T m .cast (.complex .double) (.complex .float) (.c64 tenth64 one64) m (.c32 tenth32 one32) :=
+  .cplxToCplx (.inr (.inr rfl)) rfl rfl rfl rfl rfl rfl (.f64f32 (by decide +kernel))
+    (.f64f32 (by decide +kernel)) rfl
+
+/-- To a real type the imaginary part is discarded (6.3.1.7p2):
+`(double)(1 + 2i)` is `1`, `(int)(2.5 + 7i)` is `2`. -/
+theorem cplx_to_real (m : Mem) :
+    Conv T m .cast (.complex .double) (.float .double) (.c64 one64 two64) m (.f64 one64) ∧
+      Conv T m .assign (.complex .double) (.int .int) (.c64 twoPt5 seven64) m (.int 2) :=
+  ⟨.cplxToFlt (.inr rfl) rfl rfl rfl rfl rfl (.f64f64 (by simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte]; rfl)),
+   .cplxToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) rfl (by decide +kernel)⟩
+
+/-- `(int)(3e9 + 0i)` has no conversion: the real part is out of range,
+undefined (6.3.1.4p1). -/
+theorem cplx_to_int_ub (m m' : Mem) (v : Val) :
+    ¬ Conv T m .cast (.complex .double) (.int .int) (.c64 threeE9 z64) m' v := by
+  intro h
+  cases h with
+  | cplxToInt _ hs hf hd _ _ hr hi =>
+    cases hs; cases hd
+    have e : cplxFmt T .double = some .f64 := rfl
+    rw [e] at hf; cases hf
+    simp only [cplxRe, Option.some.injEq] at hr; subst hr
+    rw [show fltToInt T .int .f64 (.f64 threeE9) = none by decide +kernel] at hi; cases hi
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- To `_Bool` a complex value is not truncated: `(_Bool)(0 + 1i)` is not
+`0` by a conversion of the real part; it is `1` by `toBool` (6.3.1.2:
+either part nonzero), the frontend's conversion for it. -/
+theorem cplx_to_bool (m m' : Mem) :
+    ¬ Conv T m .cast (.complex .double) (.int .bool) (.c64 z64 one64) m' (.int 0) ∧
+      Conv T m .toBool (.complex .double) (.int .bool) (.c64 z64 one64) m (.int 1) := by
+  refine ⟨fun h => ?_, .toBool (t := true) (by simp only [truth]; decide +kernel)⟩
+  cases h with
+  | cplxToInt _ _ _ hd hb => cases hd; exact hb rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- The usual arithmetic conversions keep the domain (6.3.1.8p1): they
+never convert a complex operand to a real type. -/
+theorem usualArith_keeps_domain (m m' : Mem) (v : Val) :
+    ¬ Conv T m .usualArith (.complex .double) (.float .double) (.c64 one64 z64) m' v := by
+  intro h
+  cases h with
+  | cplxToFlt hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- The conversions of the slice: to a complex type from an integer, real
+or complex type by the usual arithmetic conversions, assignment or a
+cast; from one to a real or integer type by assignment or a cast; to
+`_Bool` by `toBool`. A complex value is not promoted as a variadic
+argument (6.5.2.2p6 promotes only `float`), and the frontend gives
+`(_Bool)z` as `toBool`, not a cast. -/
+theorem slice_convs :
+    ConvInSlice T .usualArith (.int .int) (.complex .float) ∧
+      ConvInSlice T .assign (.complex .float) (.float .double) ∧
+      ConvInSlice T .toBool (.complex .double) (.int .bool) ∧
+      ¬ ConvInSlice T .defaultArgPromotion (.complex .float) (.complex .double) ∧
+      ¬ ConvInSlice T .cast (.complex .double) (.int .bool) ∧
+      ¬ ConvInSlice T .usualArith (.complex .double) (.float .double) ∧
+      ¬ ConvInSlice T .cast (.complex .longDouble) (.complex .double) := by
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsScalar, fltFmt] <;> decide
+
+/-! ### Evaluation -/
+
+def cdTy : QualType := .mk (.complex .double) {} none
+def cfTy : QualType := .mk (.complex .float) {} none
+def dblTy : QualType := .mk (.float .double) {} none
+def intQT : QualType := .mk (.int .int) {} none
+
+theorem noConflict_nil : NoConflict [[], []] := by
+  intro i j f g _ hi _ hc
+  obtain ⟨x, hx, -⟩ := hc
+  have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
+  subst this; cases hx
+
+/-- A complex constant is the frontend's two patterns in the type's
+format (`Red.complexConst`): `1 + 2i` as a `double _Complex`; binary32
+patterns under `double _Complex` have no rule. -/
+theorem complexConst_double (X : Ctx) (hX : X.L.target = T) (c : ValueCat) (l : SrcPos) (m m' : Mem)
+    (r : RExpr) :
+    Red X (.src (.mk (.complexConst (.binary64 one64) (.binary64 two64)) cdTy c l)) m (.val (.c64 one64 two64) []) m ∧
+      ¬ Red X (.src (.mk (.complexConst (.binary32 one32) (.binary32 two32)) cdTy c l)) m r m' := by
+  have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  refine ⟨.complexConst rfl e (by decide), fun h => ?_⟩
+  cases h with
+  | complexConst hty hf hv =>
+    cases hty
+    rw [e] at hf; cases hf
+    rw [show cplxConst .f64 (.binary32 one32) (.binary32 two32) = none from rfl] at hv; cases hv
+  | unfold hk => simp [kidsOf] at hk
+
+/-- The parts of a complex rvalue (`Red.complexPartVal`): `__imag__ (1 +
+2i)` is `2`, `__real__` is `1`. -/
+theorem complexPart_rvalue (X : Ctx) (e : Ast.Expr) (m : Mem) :
+    Red X (.op (.complexPart true e) dblTy [.val (.c64 one64 two64) []]) m (.val (.f64 two64) []) m ∧
+      Red X (.op (.complexPart false e) dblTy [.val (.c64 one64 two64) []]) m (.val (.f64 one64) []) m :=
+  ⟨.complexPartVal rfl, .complexPartVal rfl⟩
+
+def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
+
+def zLv : Ast.Expr := ex (.var (.local "z")) cdTy
+
+def cObj (size : Nat) : Mem := mem1 (blk0 size 8 (.object true) .unit none false)
+
+/-- `__imag__ z` of a `double _Complex` object is the object at offset 8
+(C11 6.2.5p13: the second element; `Red.complexPartLoc`), `__real__ z`
+the one at offset 0. -/
+theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
+    Red X (.op (.complexPart true zLv) dblTy [.loc (.blk 0 0) []]) (cObj 16)
+      (.loc (.blk 0 8) []) ((cObj 16).commitAdd (.blk 0 0) 8) ∧
+      Red X (.op (.complexPart false zLv) dblTy [.loc (.blk 0 0) []]) (cObj 16)
+        (.loc (.blk 0 0) []) (cObj 16) := by
+  have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
+  exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+      (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
+    .complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+      (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
+
+/-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
+`double _Complex`) is undefined, though the real part would fit: `*p`
+designates no complex object. -/
+theorem complexPart_small_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.complexPart false zLv) dblTy [.loc (.blk 0 0) []]) (cObj 8) r m' := by
+  intro h
+  cases h with
+  | complexPartLoc _ _ hsz hp =>
+    rw [hX] at hsz
+    have e : scalarSize T zLv.ty.ty = some 16 := rfl
+    rw [e] at hsz; cases hsz
+    cases hp with
+    | blk hb _ _ _ _ h₂ =>
+      simp only [cObj, mem1, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      simp [blk0] at h₂
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- `__builtin_complex(1.0, 2.0)` is `1 + 2i`, without arithmetic
+(`Red.builtinComplex`). -/
+theorem builtinComplex_pair (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
+    Red X (.op (.builtin .complex args nm false) cdTy [.val (.f64 one64) [], .val (.f64 qnan64) []]) m
+      (.val (.c64 one64 qnan64) []) m :=
+  .builtinComplex noConflict_nil rfl
+
+/-- An unsequenced write and read of one object in its two operands are
+undefined (6.5p2). -/
+theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.builtin .complex args nm false) cdTy
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | builtinComplex hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-! ### Arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2) -/
+
+/-- `x op y` with every floating operation's x86 result (a result the
+semantics permits, `cplxArith_run`). -/
+def cplxArithRun (f : FFmt) (o : ArithOp) (x y : Val) : Option Val :=
+  match COperand.of f x, COperand.of f y with
+  | some ox, some oy => (cplxArithComp f o ox oy).map fun c => f.cplx c.runX86.1 c.runX86.2
+  | _, _ => none
+
+theorem cplxArith_run {f o x y r} (h : cplxArithRun f o x y = some r) : CplxArith f o x y r := by
+  unfold cplxArithRun at h
+  split at h
+  · rename_i ox oy hx hy
+    cases hc : cplxArithComp f o ox oy with
+    | none => simp [hc] at h
+    | some c =>
+      simp only [hc, Option.map_some, Option.some.injEq] at h
+      exact ⟨ox, oy, c, _, hx, hy, hc, runX86_results c, h.symm⟩
+  · simp at h
+
+/-- `(1 + 2i) + (3 + 4i)` is `4 + 6i` through the expression rule
+(`Red.carith`). -/
+theorem carith_add (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
+    Red X (.op (.arith .add .complexDouble a b false) cdTy [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m
+      (.val (.c64 four64 six64) []) m := by
+  have e : cplxArithOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
+  exact .carith e noConflict_nil (cplxArith_run (by decide +kernel))
+
+/-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
+the reference result is not a NaN, the C view permits exactly the
+reference result. -/
+theorem permitted_det {o : IEEEFloat.C.BinOp} {a b r : Bits FFmt.f64.format}
+    (hs : (IEEEFloat.Bits.isSNaN (f := Format.binary64) a ||
+      IEEEFloat.Bits.isSNaN (f := Format.binary64) b) = false)
+    (hz : o.zeroTie (f := Format.binary64) a b = false)
+    (hx : IEEEFloat.Bits.isNaN (f := Format.binary64) (IEEEFloat.C.BinOp.ref Format.binary64 o a b) = false) :
+    IEEEFloat.C.BinOp.Permitted (f := Format.binary64) o a b r ↔ r = IEEEFloat.C.BinOp.ref Format.binary64 o a b := by
+  simp only [IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy, hs, hz,
+    Bool.false_eq_true, ↓reduceIte, IEEEFloat.C.QuietRel, hx, forall_const]
+  constructor
+  · exact fun h => h.1
+  · intro h; exact ⟨h, fun h' => absurd h' (by simp)⟩
+
+/-- ... and nothing else: the sum's parts are each one correctly rounded
+addition, not chosen. -/
+theorem carith_add_only (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' : Mem) (r : RExpr)
+    (h : Red X (.op (.arith .add .complexDouble a b false) cdTy
+      [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m r m') :
+    r = .val (.c64 four64 six64) [] := by
+  have h₁ : IEEEFloat.C.BinOp.ref .binary64 .add one64 three64 = four64 := BitVec.eq_of_toNat_eq (by decide +kernel)
+  have h₂ : IEEEFloat.C.BinOp.ref .binary64 .add two64 four64 = six64 := BitVec.eq_of_toNat_eq (by decide +kernel)
+  cases h with
+  | carith hk _ ha =>
+    rw [hX] at hk
+    have e : cplxArithOf T .complexDouble = some .f64 := rfl
+    rw [e] at hk; cases hk
+    obtain ⟨ox, oy, c, p, hx, hy, hc, hr, rfl⟩ := ha
+    simp only [COperand.of, FFmt.partsOf, Option.some.injEq] at hx hy; subst hx; subst hy
+    simp only [cplxArithComp, Option.some.injEq] at hc; subst hc
+    obtain ⟨x, hpx, y, hpy, rfl⟩ := hr
+    have ex := (permitted_det (o := .add) (a := one64) (b := three64) (by decide +kernel) (by decide)
+      (by rw [h₁]; decide +kernel)).1 hpx
+    have ey := (permitted_det (o := .add) (a := two64) (b := four64) (by decide +kernel) (by decide)
+      (by rw [h₂]; decide +kernel)).1 hpy
+    rw [h₁] at ex; rw [h₂] at ey
+    subst ex; subst ey; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- The kind is the format: a `float _Complex` sum of `double _Complex`
+values has no step. -/
+theorem carith_mismatch (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' : Mem) (r : RExpr) :
+    ¬ Red X (.op (.arith .add .complexFloat a b false) cfTy
+      [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m r m' := by
+  intro h
+  cases h with
+  | carith hk _ ha =>
+    rw [hX] at hk
+    have e : cplxArithOf T .complexFloat = some .f32 := rfl
+    rw [e] at hk; cases hk
+    obtain ⟨ox, oy, c, p, hx, _⟩ := ha
+    simp [COperand.of, FFmt.partsOf, FFmt.bitsOf] at hx
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- An unsequenced write and read of one object in the operands of a
+complex `*` are undefined (6.5p2). -/
+theorem carith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
+    ¬ ∃ r' m', Red X (.op (.arith .mul .complexDouble a b false) cdTy
+      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false⟩]]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | carith _ hnc _ =>
+    exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- A real operand takes part as a real value, not as a complex value
+with a zero imaginary part (G.5.1, G.5.2; lean-c-frontend `docs/AST.md`,
+*Complex arithmetic*): `1.0 + (2 - 0i)` keeps the imaginary part `-0`,
+where `(1 + 0i) + (2 - 0i)` has `+0`; `1.0 - (2 + 0i)` has `-0`
+(`-b`); `(2 + 0i) - 1.0` keeps `+0`; `x * z` and `z / x` are part by
+part; `x / z` is `(x + 0i) / z`. -/
+theorem mixed_table :
+    cplxArithRun .f64 .add (.f64 one64) (.c64 two64 nz64) = some (.c64 three64 nz64) ∧
+      cplxArithRun .f64 .add (.c64 one64 z64) (.c64 two64 nz64) = some (.c64 three64 z64) ∧
+      cplxArithRun .f64 .add (.c64 two64 nz64) (.f64 one64) = some (.c64 three64 nz64) ∧
+      cplxArithRun .f64 .sub (.f64 one64) (.c64 two64 z64) = some (.c64 negOne64 nz64) ∧
+      cplxArithRun .f64 .sub (.c64 two64 z64) (.f64 one64) = some (.c64 one64 z64) ∧
+      cplxArithRun .f64 .mul (.f64 two64) (.c64 one64 three64) = some (.c64 two64 six64) ∧
+      cplxArithRun .f64 .mul (.c64 one64 three64) (.f64 two64) = some (.c64 two64 six64) ∧
+      cplxArithRun .f64 .div (.c64 two64 six64) (.f64 two64) = some (.c64 one64 three64) ∧
+      cplxArithRun .f64 .div (.f64 one64) (.c64 z64 z64) = some (.c64 inf64 negQnan64) ∧
+      cplxArithRun .f64 .add (.f64 one64) (.f64 two64) = none ∧
+      cplxArithRun .f64 .rem (.c64 one64 z64) (.c64 one64 z64) = none := by
+  decide +kernel
+
+/-- The product and quotient of two complex values (GCC's algorithms,
+lean-c-frontend `docs/INTERP.md`), on the values where they differ from
+the textbook formulas:
+* `(1 + 2i)(3 + 4i) = -5 + 10i`, `(1 + 2i)/(3 + 4i) = 0.44 + 0.08i`;
+* `(∞ + NaN i)(1 + 0i)` is infinite (G.5.1 Example 1's recovery of an
+  infinite factor), not `NaN + NaN i`;
+* `(NaN + 10^300 i)(10^300 + 10^300 i)` is `-∞ + ∞i` (the recovery of an
+  overflowed product);
+* `(1 + 1i)/(0 + 0i)` is `∞ + ∞i` (G.5.1 Example 2: a nonzero over zero);
+* `(∞ + 1i)/(1 + 1i)` is `∞ - ∞i` (an infinite dividend);
+* `(DBL_MAX + DBL_MAX i)/(DBL_MAX + DBL_MAX i)` is `1 + 0i`, by the
+  scaling (without it, the denominator overflows and the result is NaN);
+* `(FLT_MAX + FLT_MAX i)/(FLT_MAX + FLT_MAX i)` is `1 + 0i`, computed in
+  binary64. -/
+theorem muldiv :
+    cplxArithRun .f64 .mul (.c64 one64 two64) (.c64 three64 four64) =
+        some (.c64 0xC014000000000000 0x4024000000000000) ∧
+      cplxArithRun .f64 .div (.c64 one64 two64) (.c64 three64 four64) =
+        some (.c64 0x3FDC28F5C28F5C29 0x3FB47AE147AE147B) ∧
+      cplxArithRun .f64 .mul (.c64 inf64 qnan64) (.c64 one64 z64) = some (.c64 inf64 negQnan64) ∧
+      cplxArithRun .f64 .mul (.c64 qnan64 0x7E37E43C8800759C) (.c64 0x7E37E43C8800759C 0x7E37E43C8800759C) =
+        some (.c64 0xFFF0000000000000 inf64) ∧
+      cplxArithRun .f64 .div (.c64 one64 one64) (.c64 z64 z64) = some (.c64 inf64 inf64) ∧
+      cplxArithRun .f64 .div (.c64 inf64 one64) (.c64 one64 one64) = some (.c64 inf64 0xFFF0000000000000) ∧
+      cplxArithRun .f64 .div (.c64 0x7FEFFFFFFFFFFFFF 0x7FEFFFFFFFFFFFFF) (.c64 0x7FEFFFFFFFFFFFFF 0x7FEFFFFFFFFFFFFF) =
+        some (.c64 one64 z64) ∧
+      cplxArithRun .f32 .div (.c32 0x7F7FFFFF 0x7F7FFFFF) (.c32 0x7F7FFFFF 0x7F7FFFFF) = some (.c32 one32 0) := by
+  decide +kernel
+
+/-! ### The NaN choice rule in a computation -/
+
+/-- Each operation of a computation may give any result its operation
+permits: `∞·0` (in `(∞ + NaN i)(1 + 0i)`'s imaginary part) any quiet NaN
+of either sign, and no number. -/
+theorem results_nan :
+    (FComp.op .f64 .mul inf64 z64).Results qnan64 ∧ (FComp.op .f64 .mul inf64 z64).Results negQnan64 ∧
+      ¬ (FComp.op .f64 .mul inf64 z64).Results z64 := by
+  refine ⟨⟨_, show X86Float.C.Double.BinPermitted .mul inf64 z64 qnan64 by decide +kernel, rfl⟩,
+    ⟨_, show X86Float.C.Double.BinPermitted .mul inf64 z64 negQnan64 by decide +kernel, rfl⟩, ?_⟩
+  rintro ⟨x, hx, rfl⟩
+  exact absurd (show X86Float.C.Double.BinPermitted .mul inf64 z64 z64 from hx) (by decide +kernel)
+
+/-- A widening of a quiet NaN may give a quiet NaN of either sign. -/
+theorem results_widen :
+    (FComp.widen (0x7FC00000 : BitVec 32) .ret).Results negQnan64 ∧
+      ¬ (FComp.widen (0x7FC00000 : BitVec 32) .ret).Results one64 := by
+  refine ⟨⟨_, by decide +kernel, rfl⟩, ?_⟩
+  rintro ⟨x, hx, rfl⟩
+  exact absurd hx (by decide +kernel)
+
+/-! ### Negation and comparison -/
+
+/-- `-(0 + 0i)` is `-0 - 0i` through the expression rule (`Red.cneg`). -/
+theorem cneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m : Mem) :
+    Red X (.op (.unary .neg .complexDouble e) cdTy [.val (.c64 z64 z64) []]) m (.val (.c64 nz64 nz64) []) m := by
+  have e' : cplxArithOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
+  exact .cneg e' (by decide) (by decide +kernel)
+
+/-- A `float _Complex` minus has no step on a `double _Complex` value. -/
+theorem cneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r : RExpr) :
+    ¬ Red X (.op (.unary .neg .complexFloat e) cfTy [.val (.c64 z64 z64) []]) m r m' := by
+  intro h
+  cases h with
+  | cneg hk hp _ =>
+    rw [hX] at hk
+    have e : cplxArithOf T .complexFloat = some .f32 := rfl
+    rw [e] at hk; cases hk
+    exact hp rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+
+/-- `(1 + NaN i) == (1 + NaN i)` is `0`, and `!=` is `1`
+(`Red.cmpCplx`). -/
+theorem cmpCplx_nan (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
+    Red X (.op (.cmp .eq .complexDouble a b false) intQT [.val (.c64 one64 qnan64) [], .val (.c64 one64 qnan64) []]) m
+        (.val (.int 0) []) m ∧
+      Red X (.op (.cmp .ne .complexDouble a b false) intQT [.val (.c64 one64 qnan64) [], .val (.c64 one64 qnan64) []]) m
+        (.val (.int 1) []) m := by
+  have e : cmpCplxOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
+  exact ⟨.cmpCplx (t := false) (.inl rfl) e noConflict_nil (by decide +kernel),
+    .cmpCplx (t := false) (.inr rfl) e noConflict_nil (by decide +kernel)⟩
+
+/-- `(-0 + 0i) == (0 - 0i)` is `1`. -/
+theorem cmpCplx_zero (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
+    Red X (.op (.cmp .eq .complexDouble a b false) intQT [.val (.c64 nz64 z64) [], .val (.c64 z64 nz64) []]) m
+      (.val (.int 1) []) m := by
+  have e : cmpCplxOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
+  exact .cmpCplx (t := true) (.inl rfl) e noConflict_nil (by decide +kernel)
+
+/-! ### The slice -/
+
+def vcdTy : QualType := .mk (.complex .double) { volatile := true } none
+
+/-- The complex operations of the slice: the four arithmetic operators,
+unary minus, `==` and `!=`, the parts, `__builtin_complex`. Not `%`, `~`
+(GCC's conjugation, which the frontend refuses), the ordered comparisons
+(constraints, 6.5.8p2), and not compound assignment, `++` and `--` (the
+frontend gives no `++` on a complex lvalue; a complex compound assignment
+is outside the domain). -/
+theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm : String) :
+    NodeInSlice T (.arith .mul .complexDouble a b false) ty ∧
+      NodeInSlice T (.arith .div .complexFloat a b false) ty ∧
+      NodeInSlice T (.unary .neg .complexDouble a) ty ∧
+      NodeInSlice T (.cmp .ne .complexFloat a b false) ty ∧
+      NodeInSlice T (.complexPart true zLv) ty ∧
+      NodeInSlice T (.builtin .complex args nm false) ty ∧
+      ¬ NodeInSlice T (.arith .rem .complexDouble a b false) ty ∧
+      ¬ NodeInSlice T (.unary .bitNot .complexDouble a) ty ∧
+      ¬ NodeInSlice T (.cmp .lt .complexDouble a b false) ty ∧
+      ¬ NodeInSlice T (.compoundAssign .add .complexDouble zLv b cdTy .usualArith .assign false) ty := by
+  have hd : fltFmt T .double = some .f64 := rfl
+  have hf : fltFmt T .float = some .f32 := rfl
+  have hz : zLv.ty.ty = .complex .double := rfl
+  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, cmpCplxOf, cmpFltOf, cmpIsInt, hd, hf,
+    IsCplx, cplxFmt, hz]
+
+/-- The operands of a part and of `__builtin_complex` are evaluated first
+(`Plug` unfolds them). -/
+theorem kids (a b : Ast.Expr) : kidsOf (.complexPart true a) = some [a] ∧
+    kidsOf (.builtin .complex #[a, b] "__builtin_complex" false) = some [a, b] := ⟨rfl, rfl⟩
+
+/-- A volatile access of a complex object has no event yet: it is no
+volatile redex (so not undefined by `Step.volUB`), and not a redex of the
+slice (so not undefined by `Step.exprUB`): outside the domain. A
+volatile `double`'s is a volatile redex. -/
+theorem vol_cplx_outside (p : Ptr) (fp : Footprint) :
+    ¬ VolRedex T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) dblTy [.loc p fp]) ∧
+      ¬ RedInSlice T (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy [.loc p fp]) ∧
+      VolRedex T (.op (.conv .lvalue (ex (.var (.local "d")) (.mk (.float .double) { volatile := true } none))
+        false false) dblTy [.loc p fp]) := by
+  refine ⟨fun h => h.2.2 rfl, fun h => ?_, ⟨rfl, rfl, fun h => h⟩⟩
+  exact absurd h.2.1 (by decide)
+
+/-- The calls and returns that pass a complex value to or from the
+environment are outside the domain, as a floating one's are
+(`isFltTy`; docs/C-SEMANTICS.md, *Complex types*). -/
+theorem isFltTy_complex : isFltTy (.complex .double) = true ∧ isFltTy (.complex .float) = true := ⟨rfl, rfl⟩
+
+/-- The initialisation of a volatile `double _Complex` is not undefined
+for want of an event (`Step.initVolUB` does not apply: outside the
+domain): its only undefined behaviour is a value that cannot be stored
+(`Step.initUB`). -/
+theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    {v fp b off k a stk m} (h : Step L E log (.expr (.val v fp) (.init b off vcdTy) k a stk m) none .wrong) :
+    ¬ ∃ m', m.Initialise (.cplx .f64) 8 (.blk b off) v b off m' := by
+  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  cases h with
+  | initUB ha hi => rw [hacc] at ha; cases ha; exact hi
+  | initVolUB _ _ hc _ => exact absurd (by rw [hT]; exact rfl) hc
+  | _ => first
+    | (simp_all; done)
+    | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice])))
+    | cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
+
+/-- The implicit zero of a volatile `double _Complex` (`volatile double
+_Complex z = {};`'s) has no event (`Step.initZeroVol` does not apply). -/
+theorem initZeroVol_cplx_none (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    {b k a stk m ev s} :
+    ¬ Step L E log (.stmt .null (.initRest b vcdTy [.zero #[]] k) a stk m) (some ev) s := by
+  intro h
+  cases h with
+  | initZeroVol hs hsub _ hc =>
+    have e : ∀ (i : Nat) (path : Array SubobjectStep), [InitStep.zero #[]][i]? = some (InitStep.zero path) → path = #[] := by
+      intro i path h; rcases i with _ | i <;> simp_all
+    cases e _ _ hs
+    simp only [subobject, Array.toList_empty, Option.some.injEq, Prod.mk.injEq] at hsub
+    obtain ⟨-, rfl⟩ := hsub
+    exact hc (by rw [hT]; exact rfl)
+  | _ => first | contradiction | simp_all
+
+/-! ### The frontend's complex expressions -/
+
+section Frontend
+
+open Lean Elab Tactic
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def tyName : Ast.CType → String
+  | .float .float => "float"
+  | .float .double => "double"
+  | .complex .float => "cfloat"
+  | .complex .double => "cdouble"
+  | .int .int => "int"
+  | .int .bool => "_Bool"
+  | _ => "?"
+
+/-- The last component of a qualified name. -/
+def short (s : String) : String := (s.splitOn ".").getLast!
+
+def fbits : FloatBits → String
+  | .binary32 b => s!"f{b.toNat}"
+  | .binary64 b => s!"d{b.toNat}"
+  | _ => "?"
+
+/-- The shape of an expression: its operators with their kinds, its
+conversions with their result types, its constants and parts, and its
+variables' reads (`x`). -/
+partial def shape (e : Ast.Expr) : String :=
+  match e.node with
+  | .var _ => "x"
+  | .intConst v => s!"{v}"
+  | .floatConst b => fbits b
+  | .complexConst re im => s!"c({fbits re}, {fbits im})"
+  | .complexPart imag x => s!"{if imag then "im" else "re"}({shape x}):{tyName e.ty.ty}"
+  | .builtin .complex args _ _ => s!"cmplx({", ".intercalate (args.toList.map shape)})"
+  | .conv .lvalue x _ _ => s!"lv({shape x})"
+  | .conv k x _ _ => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
+  | .unary op k a => s!"{short (reprStr op)}.{short (reprStr k)}({shape a})"
+  | .logNot a => s!"not({shape a})"
+  | .arith op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | .cmp op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | _ => "?"
+
+/-- The shape of the expression `f` returns. -/
+def retShape (src : String) : Except String String :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? fun | .ret (some e) => some e | _ => none with
+      | some e => .ok (shape e)
+      | none => .error "no return"
+    | _ => .error "no function f with a block body"
+
+def expectShape (src want : String) : TacticM Unit :=
+  match retShape src with
+  | .ok s => unless s == want do throwError m!"got {s}, want {want}"
+  | .error e => throwError m!"{e}"
+
+def expectRejected (src : String) : TacticM Unit :=
+  match parse src with
+  | .ok _ => throwError m!"accepted"
+  | .error _ => pure ()
+
+/-- The usual arithmetic conversions keep each operand's domain (C11
+6.3.1.8p1): in `x + z` (`float x`, `double _Complex z`) `x` becomes a
+`double`, not a complex value, and the sum is a `complexDouble` one with
+a real operand (`mixed_table`); `i * z` (`int i`, `float _Complex z`)
+converts `i` to `float` (`int_to_cplx` has the conversion to a complex
+type); `w - d` (`float _Complex w`, `double d`) converts `w` to `double
+_Complex` (`cplx_to_cplx`). -/
+theorem frontend_mixed : True := by
+  run_tac do
+    expectShape "double _Complex f(float x, double _Complex z) { return x + z; }"
+      "add.complexDouble(usualArith(lv(x)):double, lv(x))"
+    expectShape "float _Complex f(int i, float _Complex z) { return i * z; }"
+      "mul.complexFloat(usualArith(lv(x)):float, lv(x))"
+    expectShape "double _Complex f(float _Complex w, double d) { return w - d; }"
+      "sub.complexDouble(usualArith(lv(x)):cdouble, lv(x))"
+    expectShape "double _Complex f(double x, double _Complex z) { return x / z; }"
+      "div.complexDouble(lv(x), lv(x))"
+  trivial
+
+/-- `z == 1` converts `1` to `double _Complex` (6.5.9p4: both operands
+complex in a comparison; `cmpCplx_zero`), `-z` is a complex negation
+(`cneg_zero`), and `!z` takes the truth value of `z` (`truth_values`). -/
+theorem frontend_ops : True := by
+  run_tac do
+    expectShape "int f(double _Complex z) { return z == 1; }" "eq.complexDouble(lv(x), usualArith(1):cdouble)"
+    expectShape "double _Complex f(double _Complex z) { return -z; }" "neg.complexDouble(lv(x))"
+    expectShape "int f(double _Complex z) { return !z; }" "not(lv(x))"
+  trivial
+
+/-- `__imag__ z` is an lvalue of type `double`, read by an lvalue
+conversion (`complexPart_lvalue`); `2.0i` and `1.5if` are complex
+constants with a `+0` real part (`complexConst_double`);
+`__builtin_complex(x, y)` pairs its operands (`builtinComplex_pair`). -/
+theorem frontend_parts : True := by
+  run_tac do
+    expectShape "double f(double _Complex z) { return __imag__ z; }" "lv(im(x):double)"
+    expectShape "double _Complex f(void) { return 2.0i; }" "c(d0, d4611686018427387904)"
+    expectShape "float _Complex f(void) { return 1.5if; }" "c(f0, f1069547520)"
+    expectShape "double _Complex f(double x, double y) { return __builtin_complex(x, y); }"
+      "cmplx(lv(x), lv(x))"
+  trivial
+
+/-- The conversions: a `return` converts as by assignment (`cplx_to_cplx`),
+`(double)z` is a cast (`cplx_to_real`), and `(_Bool)z` a `toBool`
+(`cplx_to_bool`). -/
+theorem frontend_convs : True := by
+  run_tac do
+    expectShape "float _Complex f(double _Complex z) { return z; }" "assign(lv(x)):cfloat"
+    expectShape "double f(double _Complex z) { return (double)z; }" "cast(lv(x)):double"
+    expectShape "_Bool f(double _Complex z) { return (_Bool)z; }" "toBool(lv(x)):_Bool"
+  trivial
+
+/-- The frontend refuses `~z` (GCC's conjugation), `z++`, the ordered
+comparisons and `long double _Complex` values. -/
+theorem frontend_refused : True := by
+  run_tac do
+    expectRejected "double _Complex f(double _Complex z) { return ~z; }"
+    expectRejected "double _Complex f(double _Complex z) { return z++; }"
+    expectRejected "int f(double _Complex z) { return z < z; }"
+    expectRejected "long double _Complex f(long double _Complex z) { return z; }"
+  trivial
+
+/-- The flat initialiser of the global `x`. -/
+def flatOf (src : String) : Except String (List DataItem) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.globals.toList.find? (·.name == "x") with
+    | some { init := some i, .. } => .ok i.flat.toList
+    | _ => .error "no initialised x"
+
+/-- **`static double _Complex x = 1.0 + 2.0i;` is the two parts' items**,
+real first (`init_complex_bytes` has its startup bytes, which a load
+reads back as `1 + 2i`, `decode_parts`). -/
+theorem frontend_static : True := by
+  run_tac do
+    match flatOf "static double _Complex x = 1.0 + 2.0i; int f(void) { return 0; }" with
+    | .ok items => unless items == [.float64 0x3FF0000000000000, .float64 0x4000000000000000] do
+        throwError m!"items {repr items}"
+    | .error e => throwError m!"{e}"
+  trivial
+
+end Frontend
+
+/-- The startup bytes of `static double _Complex x = 1.0 + 2.0i;`: the
+bytes `decode_parts` reads as `1 + 2i`. -/
+theorem init_complex_bytes (L : Linked) (u : Nat) :
+    (initItemBytes L u (.float64 one64)).bind (fun a => (initItemBytes L u (.float64 two64)).map (a ++ ·)) =
+      some (([0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] : List (BitVec 8)).map .int) := by
+  simp only [initItemBytes]; decide
+
+/-- A `double _Complex` parameter is bound as any scalar is
+(`BindParams`): 16 bytes, its chunk, aligned to 8, the argument
+unchanged. -/
+theorem bind_complex_param (v : Val) :
+    sizeOf T cdTy.ty = some 16 ∧ accessOf T cdTy = some (.cplx .f64, 8) ∧
+      entryVal T cdTy.ty cdTy.ty v = v := by
+  refine ⟨rfl, rfl, ?_⟩
+  cases v <;> rfl
+
+end VerifiedCC.C.SemTestsComplex
