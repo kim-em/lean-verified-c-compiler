@@ -729,6 +729,14 @@ private def has (id : String) (src : String) : Bool :=
 -- `sizeof` of one and pointer arithmetic on a pointer to one.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
+-- An inline type name whose bound has a side effect, unsequenced with the
+-- other operand (docs/C-SEMANTICS.md, Known imprecisions: its synthesised
+-- statement expression drops the sequencing): refused.
+#guard has "slice.vla" "int f(int i) { return sizeof(int[i++]) + i; }"
+-- A `goto` out of a statement expression in a `return` inside a VLA's
+-- scope, to a label still in it (C-SEMANTICS.md, Not covered, stuck):
+-- refused.
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0]; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.

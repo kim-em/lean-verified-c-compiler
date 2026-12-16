@@ -2592,7 +2592,9 @@ Not covered, stuck:
   that frame, frees them though it stays in their scope, and the next
   `vlaExit` has no step (its arrays are dead). GCC returns `a[0]`.
   Keeping the pending return's cleanup apart from the scopes jumps
-  leave needs a frame of its own;
+  leave needs a frame of its own, a queued follow-up (a dedicated `Cont`
+  frame for a `return`'s VLA cleanup). The intake refuses the program
+  (tests/lean/IntakeTests.lean: it is `slice.vla`);
 * `__builtin_alloca_with_align`, like any embedder builtin other than
   `__builtin_alloca`;
 
@@ -6306,7 +6308,10 @@ checked for compatibility (*Type compatibility*).
   (`vla_typename_footprint_dropped`). Keeping the accesses needs the
   synthesised statement expressions told apart from GNU ones, whose end
   the statement-expression rules make a sequence point (a frontend
-  node, or a flag on the node). The compiler's intake refuses both. For the same
+  node, or a flag on the node: lean-c-frontend issue
+  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). The
+  compiler's intake refuses both (tests/lean/IntakeTests.lean,
+  `sizeof(int[i++]) + i` is `slice.vla`). For the same
   reason the bound's evaluation is not interleaved with the enclosing
   expression: in `sizeof(int[f() + g()]) + h()` the statement
   expression suspends the enclosing expression until the bound is done,
@@ -6315,7 +6320,8 @@ checked for compatibility (*Type compatibility*).
   behaviours than C here, so the compiler is held to GCC's order, as for
   the dimensions of one declarator above: a model choice, against
   PLAN.md's policy of keeping C's nondeterminism, until the synthesised
-  statement expressions are told apart. `p++`, `p--`, `p += n` and `p -= n` on a pointer
+  statement expressions are told apart (lean-c-frontend
+  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). `p++`, `p--`, `p += n` and `p -= n` on a pointer
   to a VLA are, from the frontend, an assignment of a `vmPtrAdd` to `p`:
   a load, the addition and a store, with a call able to run between the
   load and the store. C17 makes each one evaluation with respect to an
