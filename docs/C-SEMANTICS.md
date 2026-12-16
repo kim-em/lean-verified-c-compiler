@@ -1485,14 +1485,15 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   the initialisers' evaluations are indeterminately sequenced (p23).
   The frontend's steps are not in list order: it emits them in layout
   order, so `(struct S){.y = a, .x = b}`, with `x` declared first, is the
-  store to `x` and then the store to `y`. *Model choice:* the steps are
-  taken one at a time in the frontend's order, each value evaluated and
-  stored before the next step (`Red.litPick`, `Red.litZero`;
-  `lit_list_order`, `lit_first_pick`). Unlike a declared object
-  (`Step.initStore`, any order), the order is fixed. The effects of the
-  steps taken are settled before the next one (they are sequenced before
-  it), so `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined. The
-  order of the steps can be seen only when the literal is evaluated
+  store to `x` and then the store to `y`. The steps are taken one at a
+  time, the stores in any order, as for a declared object
+  (`Step.initStore`), each value evaluated and stored before the next
+  step (`Red.litPick`, `Red.litZero`; `lit_any_order`,
+  `lit_both_picks`). So `int i = 0; ((int[2]){i++, i++})[0]` is 0 or 1,
+  as p23 allows. The effects of the steps taken are settled before the
+  next one (they are sequenced before it), so
+  `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined. The order of
+  the stores can be seen only when the literal is evaluated
   again in its object's lifetime (a backward `goto`, 6.5.2.5p15, or a
   loop header, above), through a pointer to the earlier instance. It can
   be seen by an initialiser, as in `(struct S){.y = p->x, .x = n++}` with
@@ -1507,9 +1508,12 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   undefined (`Red.litStart`, `Red.litStartAgg`;
   `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
   taken as evaluated before when one of its bytes is no longer
-  indeterminate (`AllocLocals` leaves every byte indeterminate). If
-  every store so far wrote indeterminate bytes, no order can be seen
-  either. 6.5.2.5p15's `(struct s){ j++ }` has one covering store, so it
+  indeterminate (`AllocLocals` leaves every byte indeterminate).
+  *Known imprecision:* copying indeterminate bytes over the whole of an
+  earlier instance (`__builtin_memcpy` from an uninitialised object)
+  makes it look fresh, so a multi-step literal evaluated again after
+  that starts, and its store order can be seen. Telling evaluations
+  apart exactly would need a per-block history of evaluations. 6.5.2.5p15's `(struct s){ j++ }` has one covering store, so it
   runs (`lit_reeval_one_store`, `lit_goto_same_object`). The general fix
   is the queued initialiser-store-order pull request (evaluate the
   values, then store them in source list order), which will lift this
@@ -1520,9 +1524,10 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   value, and positions from macro expansions need not follow the list.
   So the frontend will have to record each step's place in the list. A
   GNU range designator with side effects (`[0 ... 1] = ++i`), whose first
-  store assigns a temporary that the later ones read, runs in the
-  frontend's order. The intake still refuses that temporary
-  (`slice.range`; `frontend_lit_range_temp`).
+  store assigns a temporary that the later ones read, could have a later
+  store read the temporary before it is assigned, so the intake refuses
+  that temporary, as for a declared object (`slice.range`;
+  `frontend_lit_range_temp`).
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
@@ -1531,9 +1536,12 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   step over a scalar, or an array of them, zeroes its subobject
   (6.7.9p10, p21; `Red.litZero`, `lit_zero_step`). Its writes are
   recorded byte by byte (`byteWrites`), so that they meet an access to
-  any scalar they cover: `((struct pt){.y = 1}).y + p->x`, with `p`
-  pointing to the literal's earlier instance, is undefined
-  (`lit_zero_conflicts_alias`). A zero step over a subobject that holds a
+  any scalar they cover: `lit_zero_conflicts_alias` and
+  `lit_zero_array_alias` start from the footprint after a zero step and
+  check that it conflicts with an unsequenced read of a covered member or
+  element. These are footprint tests. A source run reaching them would
+  need a pointer to an earlier instance of a multi-step literal, which is
+  refused (*Order*). A zero step over a subobject that holds a
   structure or union first sets all its bytes to zero. Its padding is no
   scalar, so these writes are not in the footprint. The step is then
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
@@ -2879,6 +2887,14 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* A compound literal counts as evaluated before when one of its bytes
+  is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).
+  Copying indeterminate bytes over the whole of an earlier instance makes
+  it look fresh, so a multi-step literal evaluated again after that
+  starts, and the order of its stores, which may differ from 6.7.9p19's
+  list order, can be seen through a pointer to that instance (*Compound
+  literals and statement expressions*, *Order*). The queued
+  initialiser-store-order pull request is the general fix.
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined
   in the semantics. C17 defines it: the compound assignment is a single
@@ -3043,8 +3059,8 @@ discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
 `VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
 statement expressions (*Compound literals and statement expressions*):
-the initialisation of a literal in the frontend's fixed step order
-(unlike a declared object's, taken in any order), the refusal of a
+the initialisation of a literal with its stores in any order (as a
+declared object's), the refusal of a
 literal evaluated again with more than one step (and the single
 covering step it allows, as in 6.5.2.5p15), its aggregate zeroing and
 the splitting of a zero step into scalars, a new object for each

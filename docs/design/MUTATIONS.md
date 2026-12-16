@@ -874,7 +874,7 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-callext-defined` | C/Step | CallStep.external: a call to a function another unit defines is an external call (linking does not make it internal) | C/SemTests `call_add_silent` | none |
 | `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
 | `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
-| `c-subobject-offset` | C/Step | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
+| `c-subobject-offset` | C/Subobject | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
 
 With the milestone-3 branches together on `main`'s semantics (Kraken
 `b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
@@ -2054,9 +2054,9 @@ already compiles.
 | `m4s-objsize-array` | C/Value | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-elemsize-comp` | C/Value | elemSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-memberof-index` | C/Value | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
-| `m4s-subobject-member-offset` | C/Step | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
-| `m4s-subobject-elem-rest` | C/Step | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
-| `m4s-subobject-bitfield` | C/Step | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
+| `m4s-subobject-member-offset` | C/Subobject | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-elem-rest` | C/Subobject | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-bitfield` | C/Subobject | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
 | `m4s-red-member-offset` | C/Expr | Red.member: the member at offset 0 | C/SemTestsStructs `member_offset` | not measured |
 | `m4s-red-member-bounds` | C/Expr | Red.member: the member need not lie in the object | C/SemTestsStructs `member_beyond_ub` | not measured |
 | `m4s-member-lvalue` | C/Expr | NodeInSlice: a member of a non-lvalue | C/SemTestsStructs `member_needs_lvalue` | not measured |
@@ -2369,7 +2369,7 @@ mutations (*Scope*).
 | `m4v-init-silent` | C/Step | Step.initV: initialising a volatile object is silent | C/SemTestsVolatile `vol_init_not_silent` | not measured |
 | `m4v-init-noevent` | C/Step | Step.initVol: the initialisation makes no event | C/SemTestsVolatile `vol_init_event` | not measured |
 | `m4v-zero-silent` | C/Step | Step.initZero: zeroing an element of a volatile array is silent | C/SemTestsVolatile `vol_zero_not_silent` | not measured |
-| `m4v-zero-array` | C/Step | hasVolatile: an array of volatile elements has no volatile part, so it is zeroed silently in one step | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-zero-array` | C/Subobject | hasVolatile: an array of volatile elements has no volatile part, so it is zeroed silently in one step | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-param-entry` | C/Step | CallStep.internalVol: the call enters the body without writing the volatile parameters | C/SemTestsVolatile `call_vol_param_entry` | not measured |
 | `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
 | `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
@@ -2793,8 +2793,8 @@ still refuses both.
 | `cl-zero-bytes` | C/Expr | byteWrites: a zeroing is one write of the whole range, which a smaller scalar access does not meet | VerifiedCC/C/SemTestsCompLit `lit_zero_array_alias` | not measured |
 | `cl-pick-aligned` | C/Expr | Red.litPick: a misaligned (packed) member's store is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_packed_stuck` | not measured |
 | `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
-| `cl-pick-order` | C/Expr | Red.litPick: any pending store may be evaluated, not only the first | VerifiedCC/C/SemTestsCompLit `lit_list_order` | not measured |
-| `cl-pick-settle` | C/Expr | Red.litPick: the effects of the steps taken are not sequenced before the next one | VerifiedCC/C/SemTestsCompLit `lit_list_order` | not measured |
+| `cl-pick-order` | C/Expr | Red.litPick: only the first pending store may be evaluated, not any (6.7.9p23) | VerifiedCC/C/SemTestsCompLit `lit_both_picks` | not measured |
+| `cl-pick-settle` | C/Expr | Red.litPick: the effects of the steps taken are not sequenced before the next one | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
 | `cl-pick-access` | C/Expr | Red.litPick: a store with no access (a structure value, an atomic) is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_no_access_stuck` | not measured |
 | `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
 | `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |

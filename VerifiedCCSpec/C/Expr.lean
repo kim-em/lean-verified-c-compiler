@@ -552,18 +552,19 @@ format has no rule). -/
   the enclosing expression's footprint and are unsequenced with its other
   operands (6.5p2). Among themselves they are indeterminately sequenced
   (6.7.9p23), and the initialisation is made in list order (p19): this
-  semantics takes the frontend's steps one at a time, in its order, each
-  value evaluated and stored before the next step, the effects of the
-  earlier steps settled (sequenced before the later ones). `.op (.compoundLit x
+  semantics takes the frontend's steps one at a time, its stores in any
+  order (as `Step.initStore`), each value evaluated and stored before the
+  next step, the effects of the earlier steps settled (sequenced before
+  the later ones). `.op (.compoundLit x
   pending) ty [k]` holds the steps not yet taken and one operand `k`,
   either `.val .void fp` (no step in progress; `fp` is the footprint so
   far, with the writes of the initialisation, which are settled: the
   object is initialised before the literal's value computation, so
   `++(int){1}` is defined, while the writes still conflict with
   unsequenced siblings, `Conflict`) or `.seqd (.compoundLit x [st]) ty fp
-  e`, the store `st` evaluating its value `e`. The frontend's order is
-  the layout order, not always the list's (a designator may name an
-  earlier member). The order can be seen only when the literal is
+  e`, the store `st` evaluating its value `e`. The order of the stores,
+  which need not be the list's (the frontend's steps are in layout
+  order, and the semantics takes them in any), can be seen only when the literal is
   evaluated again in its object's lifetime (a backward `goto`,
   6.5.2.5p15, or a loop's controlling expression), through a pointer to
   the earlier instance: by an initialiser, or a call in a sibling
@@ -571,7 +572,10 @@ format has no rule). -/
   pointer to the object exists before `Red.litDone`. So a literal
   evaluated again starts only if it has a single step that covers the
   whole object, which is taken at once (`oneStep`); otherwise it is
-  stuck (`Red.litStart`, `Red.litStartAgg`), and no order is seen.
+  stuck (`Red.litStart`, `Red.litStartAgg`), and no order is seen. A
+  literal is taken as evaluated before when one of its bytes is no longer
+  indeterminate; indeterminate bytes copied over a whole earlier
+  instance hide that (a known imprecision).
   A literal with a volatile part, or a store the semantics cannot make
   (no access of the subobject's type, a misaligned packed member, a
   bit-field, a flexible array member), is stuck (outside the domain), not undefined. -/
@@ -600,18 +604,19 @@ format has no rule). -/
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []])
         (m.update b (Mem.setBytes blk 0 ((List.range n).map fun j =>
           if stepsCover X.L.target (X.L.comps X.act.unit) lv.type steps.toList j then blk.contents j else .int 0)))
-  /-- Evaluate the value of the first pending step, a store (in the
-  frontend's order; the effects of the steps before it settled). Its
+  /-- Evaluate the value of a pending store, any of them (6.7.9p23: the
+  initialisers' evaluations are indeterminately sequenced; the effects
+  of the steps taken settled before it). Its
   subobject has no volatile part, has an access (`accessOf`: not an
   atomic or a structure value, which `Red.litStore` cannot store) and is
   aligned for it (not a member of a packed structure placed off its
   alignment). -/
-  | litPick {x steps rest ty fp m lv path e off sty} : X.act.localVar x = some lv →
-      steps.toList = .store path e :: rest →
+  | litPick {x steps pre rest ty fp m lv path e off sty} : X.act.localVar x = some lv →
+      steps.toList = pre ++ .store path e :: rest →
       (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target sty = some (c, al) ∧ m.Aligned (.blk b off) al) →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨rest⟩) ty [.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e)]) m
+        (.op (.compoundLit x ⟨pre ++ rest⟩) ty [.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e)]) m
   /-- Store the value of the store being evaluated into its subobject
   (6.7.9p11, p17), as an initialisation (`Mem.Initialise`: also into a
   `const` literal, whose block is read-only, 6.7.3p6 forbidding only its

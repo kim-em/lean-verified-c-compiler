@@ -104,8 +104,19 @@ theorem frontend_lit_in_loop_block : True := by
     expectOk ((bodyOf src).map fun b => (blockLocals b).take 2) [["p"], ["i"]]
   trivial
 
+/-- The locals of the innermost block that holds a `for` statement
+directly among its statements. -/
+partial def forBlockLocals : Stmt → Option (List String)
+  | .block xs ss =>
+    (ss.toList.findSome? forBlockLocals).orElse fun _ =>
+      if ss.toList.any (fun | .for .. => true | _ => false) then some xs.toList else none
+  | .ite _ t e => (forBlockLocals t).orElse fun _ => forBlockLocals e
+  | .while _ s | .doWhile s _ | .for _ _ s _ | .label _ s => forBlockLocals s
+  | _ => none
+
 /-- A compound literal in a `for` loop's controlling expression is not a
-local of the body's block but of a block around the loop, so every test
+local of the body's block but of the block immediately around the loop
+(with `i`, not the function body's, with `s`), so every test
 of the condition evaluates it again in the same object's lifetime: the
 semantics refuses that for a literal of more than one step
 (`SemTestsCompLit.lit_reeval_multi_stuck`). -/
@@ -117,8 +128,11 @@ theorem frontend_lit_loop_header_block : True := by
     | .ok b =>
       unless (firstForBody b).map blockLocals == some [[]] do
         throwError m!"the body's blocks: {(firstForBody b).map blockLocals}"
-      unless (blockLocals b).any (·.contains "__compound_literal.0") do
-        throwError m!"no block holds the literal: {blockLocals b}"
+      match forBlockLocals b with
+      | some xs =>
+        unless xs.contains "__compound_literal.0" && !xs.contains "s" do
+          throwError m!"the block around the loop: {xs}"
+      | none => throwError m!"no block around the loop: {blockLocals b}"
   trivial
 
 /-- The compound literal after `L:` is a local of the block holding the
@@ -267,10 +281,10 @@ theorem frontend_stmt_expr_jump_into : True := by
 /-- A GNU range designator with side effects in a compound literal,
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
-the second. The semantics takes a literal's stores in the frontend's
-order (`Red.litPick`), so the assigning store comes first, but a declared
-object's in any order (`Step.initStore`), and the intake refuses the
-temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
+the second. The semantics takes a literal's stores in any order
+(`Red.litPick`), as a declared object's (`Step.initStore`), so a store
+could read the temporary before it is assigned, and the intake refuses
+the temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
 declarations. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do

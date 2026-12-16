@@ -23,8 +23,8 @@ Compound literals:
   write, settled, in the footprint, and the literal designates it),
   `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
-* `lit_list_order`, `lit_first_pick` (the steps in the frontend's
-  order, each evaluated and stored before the next);
+* `lit_any_order`, `lit_both_picks` (the stores in any order, 6.7.9p23,
+  each evaluated and stored before the next);
 * `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck` (a literal
   evaluated again in its object's lifetime with more than one step, or
   one step that does not cover it: outside the domain, as the order of
@@ -150,7 +150,7 @@ theorem lit_int_runs :
         (.val .void [⟨true, 0, 0, 4, true⟩]) m') ∧
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m :=
-  ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl), .litPick rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
+  ⟨.litStart (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl (noVol_int _) rfl rfl (.inl fun _ _ => rfl), .litPick (pre := []) rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
     fun _ => .litDone rfl⟩
@@ -197,28 +197,43 @@ theorem lit_ptr_runs :
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
       (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
-/-- The steps are taken in the frontend's order, each initialiser
-evaluated and stored in turn: in `(int[2]){a, b}` the only step
-evaluates `a`, the store to element 0, the effects before it settled,
-and leaves the store to element 1 pending. (The order could be seen
-only when the literal is evaluated again, which is refused,
+theorem single_eq {α : Type} {a b : α} {pre rest : List α} (h : [a] = pre ++ b :: rest) :
+    pre = [] ∧ a = b ∧ rest = [] := by
+  rcases pre with _ | ⟨c, pre⟩
+  · simp at h; exact ⟨rfl, h.1, h.2⟩
+  · simp at h
+
+/-- The stores are evaluated in any order (6.7.9p23: the initialisers'
+evaluations are indeterminately sequenced), each stored before the next
+step, the effects before it settled: in `(int[2]){a, b}` the first step
+evaluates `a` or `b`, leaving the other store pending. So `int i = 0;
+((int[2]){i++, i++})[0]` is 0 or 1. (The order of the stores could be
+seen only when the literal is evaluated again, which is refused,
 `lit_reeval_multi_stuck`.) -/
-theorem lit_list_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
+theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     (h : Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void fp])
       (litMem) r' m') :
-    r' = .op (litN ⟨[.store #[.element 1] b]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 0] a]⟩) int2Ty fp.settle (.src a)] ∧
+    (r' = .op (litN ⟨[.store #[.element 1] b]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 0] a]⟩) int2Ty fp.settle (.src a)] ∨
+      r' = .op (litN ⟨[.store #[.element 0] a]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 1] b]⟩) int2Ty fp.settle (.src b)]) ∧
       m' = litMem := by
   cases h with
-  | litPick _ hs _ _ _ => simp at hs; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨rfl, rfl⟩
+  | @litPick x steps pre rest ty fp m lv path e off sty _ hs =>
+    rcases pre with _ | ⟨c, _ | ⟨d, pre⟩⟩ <;> simp at hs
+    · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inl rfl, rfl⟩
+    · obtain ⟨rfl, ⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inr rfl, rfl⟩
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
 
-/-- The step itself, for `a = 1`. -/
-theorem lit_first_pick (a b : Ast.Expr) :
+/-- Both steps, for `a = 1`: the first store's value or the second's. -/
+theorem lit_both_picks (a b : Ast.Expr) :
     Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void []]) (litMem)
       (.op (litN ⟨[.store #[.element 1] b]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 0] a]⟩) int2Ty [] (.src a)])
+      (litMem) ∧
+    Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void []]) (litMem)
+      (.op (litN ⟨[.store #[.element 0] a]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 1] b]⟩) int2Ty [] (.src b)])
       (litMem) :=
-  .litPick rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl
+  ⟨.litPick (pre := []) rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
+    .litPick (pre := [.store #[.element 0] a]) rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl⟩
 
 def ptTy : QualType := SemTestsStructs.ptTy
 
@@ -272,8 +287,9 @@ theorem lit_zero_step :
       ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
   .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
 
-/-- `((struct pt){.y = 1}).y + p->x`, with `p` pointing to the literal's
-earlier instance (a backward `goto`): the zero step of the literal's `x`
+/-- A footprint test (the source shape `((struct pt){.y = 1}).y +
+p->x`, with `p` pointing to the literal's earlier instance, is refused on
+its second evaluation, `lit_reeval_partial_stuck`): the zero step of the literal's `x`
 writes bytes 4 to 7, unsequenced with the read of `p->x` in the other
 operand, so the expression is undefined (6.5p2), already while the
 literal is under the member access and the lvalue conversion of `.y`.
@@ -341,8 +357,7 @@ theorem lit_zero_parts :
       zeroParts #[famComp] #[] (.composite 0) = [.zero #[.member 0 0]] :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `((int[2]){}) ... + p[1]`, with `p` pointing to the literal's
-earlier instance: the zero step over the whole array writes its 8 bytes
+/-- A footprint test, as `lit_zero_conflicts_alias`: the zero step over the whole array writes its 8 bytes
 in the footprint, byte by byte, so they meet the 4-byte read of element
 1 (bytes 4 to 7), unsequenced with it: undefined (6.5p2). -/
 theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
@@ -361,12 +376,13 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     ¬ ∃ r' m', Red (XL ptTy) (.op (litN #[.store #[] e]) ptTy [.val .void []]) (litMem) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | @litPick x steps rest ty fp m lv path e' off sty hl hs hal hsub hv =>
+  | @litPick x steps pre rest ty fp m lv path e' off sty hl hs hal hsub hv =>
     have el : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [el] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
     simp at hs
-    obtain ⟨⟨h1, h2⟩, h3⟩ := hs
-    subst h1 h2 h3
+    obtain ⟨h1, h2⟩ := hs
+    subst h1 h2
     simp [subobject, lvOf] at hsub
     obtain ⟨h1, h2⟩ := hsub
     subst h1 h2
@@ -424,11 +440,12 @@ theorem lit_packed_stuck (e : Ast.Expr) :
   rintro ⟨r', m', h⟩
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
-  | @litPick x steps rest ty fp m lv path e' off sty hl hs hal hsub hv =>
+  | @litPick x steps pre rest ty fp m lv path e' off sty hl hs hal hsub hv =>
     rw [el] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
     simp at hs
-    obtain ⟨⟨h1, h2⟩, h3⟩ := hs
-    subst h1 h2 h3
+    obtain ⟨h1, h2⟩ := hs
+    subst h1 h2
     have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) pkTy [.member 1 1] =
         some (1, intTy) := rfl
     simp only [lvOf] at hsub
@@ -652,12 +669,13 @@ theorem lit_volatile_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
-  | @litPick x steps rest ty fp m lv path e off sty hl hs _ hsub hv =>
+  | @litPick x steps pre rest ty fp m lv path e off sty hl hs _ hsub hv =>
     have e : (XL volIntTy).act.localVar litName = some (lvOf volIntTy) := rfl
     rw [e] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
     simp at hs
-    obtain ⟨⟨h1, h2⟩, h3⟩ := hs
-    subst h1 h2 h3
+    obtain ⟨h1, h2⟩ := hs
+    subst h1 h2
     simp [subobject, lvOf] at hsub
     obtain ⟨h1, h2⟩ := hsub
     subst h1 h2
