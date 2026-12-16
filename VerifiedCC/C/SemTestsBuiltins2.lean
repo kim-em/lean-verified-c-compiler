@@ -28,7 +28,7 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * the checking functions: `chk_table`, `chk_baseArgs`,
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
   unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_fits_no_abort`,
-  `chk_content_known`, `chk_flag`;
+  `chk_content_known`, `chk_content_zero`, `chk_snprintf_flag`, `chk_flag`;
 * `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
   bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
   `fabs_step`, `sqrt_domain`, `sqrt_step` (a domain error is stuck),
@@ -234,9 +234,10 @@ theorem chk_unknown_never_fires (c : Contract) (ty : FunType) (log hist : List E
   have h3 : ¬ ((sizeUnknown : Nat) : Int) < (n : Int) := by unfold sizeUnknown; omega
   have h4 : abiNat (a64 sizeUnknown) = sizeUnknown := by rw [ha]; rfl
   have h5 : abiNat (a32 0) = 0 := rfl
+  have h6 : sizeUnknown ≠ 0 := by unfold sizeUnknown; omega
   refine ⟨?_, ?_, ?_, ?_⟩ <;>
     simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, ChkSpec.baseArgs, ChkSpec.extra, memcpyK,
-      strcpyK, sprintfK, List.zipIdx, h1, h2, h3, h4, h5]
+      strcpyK, sprintfK, List.zipIdx, h1, h2, h3, h4, h5, h6]
 
 /-- The unchecked function's contract sees the call of a checking function
 as the call of the unchecked function, with its own arguments; other
@@ -287,6 +288,33 @@ theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
       ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.envStep []) ∧
       ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkLate, sizeUnknown]
+
+/-- `__strcpy_chk(d, s, 0)` and `__sprintf_chk(d, 0, 0, fmt)`: each
+writes at least its terminating null character, so an `os` of 0 is
+decided by the argument. The call is defined, and may only abort early,
+not return. -/
+theorem chk_content_zero (ty : FunType) (log hist : List Event) (m : Mem) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
+    (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 0] m ∧
+      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort []) ∧
+      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) ∧
+      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
+      (c.chk sprintfK ty).pre log [.int 16, .int 0, .int 0, .int 64] m ∧
+      ¬ (c.chk sprintfK ty).allowed log [a64 16, a32 0, a64 0, a64 64] hist (.extRet (some (a32 0)) []) := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, sprintfK, abiNat, a32, a64, ChkAbort]
+
+/-- `__snprintf_chk(d, n, flag, os, fmt)`: the size check and the flag
+check are separate. With `os` unknown and `flag` 1 the call may still
+abort late; with `flag` 0 it may not. When the size check fires
+(`os < n`), only an early abort is allowed, whatever `flag` is. -/
+theorem chk_snprintf_flag (ty : FunType) (log hist : List Event) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 sizeUnknown, a64 64] hist (.abort [.write 16 65]) ∧
+      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 0, a64 sizeUnknown, a64 64] hist (.abort []) ∧
+      (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort []) ∧
+      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.abort [.write 16 65]) ∧
+      ¬ (c.chk snprintfK ty).allowed log [a64 16, a64 8, a32 1, a64 4, a64 64] hist (.extRet (some (a32 0)) []) := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, snprintfK, abiNat, a32, a64, ChkAbort, ChkLate, sizeUnknown]
 
 /-- A nonzero `flag` may ask for further checks: `__printf_chk(1, fmt)`
 may abort, `__printf_chk(0, fmt)` behaves as `printf`. -/

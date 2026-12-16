@@ -634,7 +634,10 @@ unfold it and `NodeInSlice` excludes it, so it is stuck
 The overflow-checking builtins follow GCC's manual (*Integer Overflow
 Builtins*), for the untyped forms only (`__builtin_add_overflow`,
 `__builtin_sub_overflow`, `__builtin_mul_overflow`; the frontend refuses
-the typed forms such as `__builtin_sadd_overflow`, and the `_p` forms).
+the typed forms such as `__builtin_sadd_overflow`). The frontend accepts
+the `_p` forms, `__builtin_add_overflow_p` and the others; they have a
+rule of their own (*Object sizes, overflow predicates and the checking
+functions*), and the compiler's intake refuses them (`slice.builtin`).
 The frontend promotes `a` and `b`, gives the call type `_Bool`, and
 requires `p` to point to a non-`const` integer type other than `_Bool`
 or an enumerated type. The operation is on the values of `a` and `b` as
@@ -783,8 +786,10 @@ or from the width of its bit-field. Nothing is stored.
   external-call ABI covers its arguments. A call with a floating
   variadic argument, such as `__builtin___printf_chk(0, "%f", 1.0)`, is
   outside it, as for any external call with a floating argument
-  (`FltCallOut`, *Floating point*): it is stuck, and the contract is
-  never consulted.
+  (`FltCallOut`, *Floating point*). `FltCallOut` still requires the
+  contract's precondition: a call that meets it is stuck, and its
+  responses are never consulted, while one that does not is undefined
+  (`Step.callUB`).
 - **The contract shape** is `Contract.chk c k ty`, built from the contract
   `c` of the unchecked function (`memcpy`, ...), the description `k` of
   the check (`chkSpec?`), and the prototype `ty`. `ChkSpec.baseArgs`
@@ -813,7 +818,13 @@ or from the width of its bit-field. Nothing is stored.
   bytes needed depend on the contents of memory: the lengths of strings,
   or of the formatted output (`ChkNeed.content`). A contract does not see
   the memory when it judges a response.
-  - The precondition is the unchecked function's, so a call whose
+  - Each of them writes at least one byte, its terminating null
+    character (C17 7.24.2.3p2, 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
+    7.21.6.9p2). So an `os` of 0 is decided by the argument: the check
+    fires (`Fires`), the call is defined, and its only response is an
+    early abort, as for `os < n` above (`chk_content_zero`). glibc's
+    `__sprintf_chk` aborts on it before it reads the format.
+  - Otherwise the precondition is the unchecked function's, so a call whose
     destination is too small is undefined if the unchecked call is.
   - The environment may respond as the unchecked function does. When
     `os` is known (not `(size_t)-1`), it may instead abort (`MayFire`).

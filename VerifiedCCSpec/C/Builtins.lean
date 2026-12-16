@@ -86,9 +86,11 @@ for implementation-specific further checks (GCC's manual, *Object Size
 Checking*). The checking function behaves as the unchecked function,
 except that it terminates the program abnormally when it detects that
 the destination would overflow (glibc's `__chk_fail` writes a diagnostic
-and aborts). GCC replaces the call by the unchecked function when `os` is
-`(size_t)-1`: with an unknown size the check never fires
-(`Contract.chk`). -/
+and aborts). With an unknown size, `(size_t)-1`, the size check never
+fires (`Contract.chk`), and GCC calls the unchecked function instead
+unless further checks are asked for: a formatted output call with a
+nonzero `flag` may still be a checking call, and may still abort
+(`ChkSpec.MayFire`). -/
 
 /-- How a checking function decides that its destination would overflow:
 by an argument (`arg i`: the function writes at most the value of
@@ -96,7 +98,8 @@ argument `i` bytes, and the check fires exactly when `os` is smaller:
 `memcpy`'s `n`, C17 7.24.2.1p2; `memset`'s `n`, 7.24.6.1p2; `strncpy`'s
 `n`, which it always writes, 7.24.2.4p2-3; `snprintf`'s `n`, 7.21.6.5p2),
 or by the contents of memory (`content`: the length of a string or of the
-formatted output, `strcpy`, `strcat`, `sprintf`). -/
+formatted output, `strcpy`, `strcat`, `sprintf`; at least one byte, the
+terminating null character, so an `os` of 0 is decided by the argument). -/
 inductive ChkNeed where
   | arg (i : Nat)
   | content
@@ -152,17 +155,22 @@ def abiNat : AbiVal → Nat
 def sizeUnknown : Nat := 2 ^ 64 - 1
 
 /-- The check fires for these ABI arguments: it is decided by an argument
-(`ChkNeed.arg`), and `os` is smaller than it. Then the destination would
-overflow, and the function aborts instead. -/
+(`ChkNeed.arg`), and `os` is smaller than it; or it is decided by memory
+(`ChkNeed.content`) and `os` is 0, smaller than the one byte every such
+function writes, its terminating null character (C17 7.24.2.3p2,
+7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2, 7.21.6.9p2), whatever memory holds.
+Then the destination would overflow, and the function aborts instead. -/
 def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, args[i]? = some os ∧ args[j]? = some n ∧ abiNat os < abiNat n
+  | some (i, .content) => ∃ os, args[i]? = some os ∧ abiNat os = 0
   | _ => False
 
 /-- The same, for the units' arguments (`Contract.pre`). -/
 def ChkSpec.FiresV (k : ChkSpec) (vs : List Val) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, vs[i]? = some (.int os) ∧ vs[j]? = some (.int n) ∧ os < n
+  | some (i, .content) => vs[i]? = some (.int 0)
   | _ => False
 
 /-- The check may fire for these arguments, though it is not decided by

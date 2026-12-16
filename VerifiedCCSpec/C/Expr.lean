@@ -648,9 +648,11 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       RedUB X r m
   -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
   /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
-  indeterminate one, `.undef` or `.mixed`) is undefined, as any use of an
-  indeterminate value is (C17 6.2.4p6, 6.7.9p10; `fltBuiltin` has no step
-  there, as for `fabs`). `sqrt` is kept out of `NodeInSlice` only so that
+  indeterminate one, `.undef` or `.mixed`) is undefined. This is the
+  model's rule that every use of an indeterminate value other than a copy
+  is undefined (docs/design/FLOATS.md, *Indeterminate values*; C17 6.2.4p6
+  and 6.7.9p10 say when an object's value is indeterminate), applied as
+  `fltBuiltin` applies it to `fabs` by having no step. `sqrt` is kept out of `NodeInSlice` only so that
   a domain error on a `double` value, which sets `errno`, is stuck rather
   than undefined. -/
   | sqrtOperand {args nm fe ty v fp m} : (∀ a, v ≠ .f64 a) →
