@@ -565,29 +565,43 @@ try:
     check("setup_errors: after the build, a package's missing target is reported though the package is absent",
           any(e.startswith("pinned:") and "no file" in e for e in post))
 
+    # --- pinned_source: a package's files at its pin, in a fetched pin a
+    #     missing file is reported, an unfetched pin skipped.
+    import subprocess  # noqa: E402
+    prepo = os.path.join(hdir, ".lake", "packages", "R")
+    os.makedirs(prepo)
+    git = ["git", "-C", prepo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", prepo], check=True)
+    with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8") as f:
+        f.write("def pinned := 1\n")
+    subprocess.run(git + ["add", "A.lean"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "pin"], check=True)
+    rev = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8") as f:
+        f.write("def later := 1\n")
+    at_pin = hm("at-pin", ("def pinned := 1", "def pinned := 2"), file=".lake/packages/R/A.lean")
+    drifted = hm("drifted", ("def later := 1", "def later := 2"), file=".lake/packages/R/A.lean")
+    renamed = hm("renamed", ("x", "y"), file=".lake/packages/R/Gone.lean")
+    unfetched = hm("unfetched", ("x", "y"), file=".lake/packages/U/X.lean")
+    sk = set()
+    errs = mc.hunk_errors(hdir, [at_pin, drifted, renamed, unfetched],
+                          source=mc.pinned_source({"R": rev, "U": "0" * 40}, sk))
+    check("pinned_source: a hunk is checked at the pin, not the package's working tree",
+          not any(e.startswith("at-pin:") for e in errs) and any(e.startswith("drifted:") for e in errs))
+    check("pinned_source: a file the fetched pin does not have is reported",
+          any(e.startswith("renamed:") and "no file" in e for e in errs))
+    check("pinned_source: an unfetched pin is skipped, and said so", sk == {"U"})
+
     # --- Every mutation's hunks apply: the repository's files as checked
     #     out, a package's at the manifest's pin (its Git blob, whatever
     #     revision the package's checkout is at now), so that the check
     #     needs no Lean build; a package whose pinned blob is unavailable
     #     (never fetched) is skipped, and said so.
     import json  # noqa: E402
-    import subprocess  # noqa: E402
     with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
         pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
     skipped = set()
-
-    def pinned_source(base, file):
-        if not mc.in_package(file):
-            return mc.read_file(base, file)
-        parts = file.split("/")
-        name, rest = parts[2], "/".join(parts[3:])
-        r = subprocess.run(["git", "-C", os.path.join(base, ".lake", "packages", name), "show",
-                            f"{pins.get(name)}:{rest}"], capture_output=True, text=True)
-        if r.returncode != 0:
-            skipped.add(name)
-            return ""
-        return r.stdout
-    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=pinned_source)
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped))
     drift = [e for e in drift if not any(f".lake/packages/{n}/" in e for n in skipped)]
     for e in drift:
         check("hunk_errors: a hunk does not apply: " + e, False)

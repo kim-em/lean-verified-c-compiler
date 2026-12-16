@@ -5924,6 +5924,31 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
     return bad
 
 
+def pinned_source(pins, skipped):
+    """A `source` for `hunk_errors` that reads a package's file as its Git
+    blob at the pin PINS gives the package (name to revision: the
+    manifest's), whatever revision the package's checkout is at, and the
+    repository's files as they are. A package whose pinned commit is not
+    in its checkout (never fetched, or no checkout) is added to SKIPPED
+    and its files read as empty; a file the pinned commit does not have
+    is missing (None)."""
+    def source(base, file):
+        if not in_package(file):
+            return read_file(base, file)
+        parts = file.split("/")
+        name, rest = parts[2], "/".join(parts[3:])
+        repo = os.path.join(base, ".lake", "packages", name)
+        rev = pins.get(name)
+        have = rev is not None and os.path.isdir(repo) and subprocess.run(
+            ["git", "-C", repo, "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True).returncode == 0
+        if not have:
+            skipped.add(name)
+            return ""
+        r = subprocess.run(["git", "-C", repo, "show", f"{rev}:{rest}"], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+    return source
+
+
 def setup_errors(base, muts, built):
     """The setup errors before the baseline build (`built` false: the
     hunks outside packages, and the named tests' spans) or after it

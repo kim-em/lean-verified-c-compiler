@@ -55,7 +55,10 @@ replaces a short distinctive piece of text in one definition, runs
   manifest's pin; and caught on the merge path by
   `tests/mutation_check_test.py`, which checks every mutation's hunks,
   the repository's against the checkout and a package's against its
-  Git blob at the manifest's pin, so without a build);
+  Git blob at the manifest's pin, so without a build; the post-build
+  check reads the package's working tree, which Lake leaves as it is
+  when it is at the pin with local edits, so the two can disagree on a
+  locally edited package);
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
