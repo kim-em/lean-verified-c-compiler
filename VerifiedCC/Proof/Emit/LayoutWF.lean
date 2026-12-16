@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Compile.Pipeline
-import VerifiedCC.Proof.Alloc.Keep
+import VerifiedCC.Proof.Destruct.Prepare
 
 /-!
 # The layout emission gives the linked image is well formed
@@ -138,8 +138,8 @@ under `LayoutGaps`. -/
 theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ((gs.map select).map Regalloc.unit)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hl : os.length = ((gs.map select).map Regalloc.unit).length) (hb : bases.length = objs.length)
+    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
     (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
@@ -158,9 +158,9 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
   have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl hFL u
-    (Regalloc.unit (select g)) fi (Regalloc.func (Select.selFunc f))
-    (by show ((gs.map select).map Regalloc.unit)[u]? = _; rw [List.getElem?_map, List.getElem?_map, hg]; rfl)
-    (by show ((g.funcs.map Select.selFunc).map Regalloc.func)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
+    (prepare (select g)) fi (prepareFunc (Select.selFunc f))
+    (by show ((gs.map select).map prepare)[u]? = _; rw [List.getElem?_map, List.getElem?_map, hg]; rfl)
+    (by show ((g.funcs.map Select.selFunc).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
   refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ ?_⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds

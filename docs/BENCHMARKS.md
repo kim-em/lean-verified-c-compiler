@@ -523,6 +523,17 @@ started, although each compilation runs in its source's directory.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 
+Recorded changes, each on the `8460710b` corpus, both compilers run from
+one directory on the shared development host:
+
+| PR | Base | `.text` bytes, base → PR | `compileUnit`, base → PR | Status changes |
+|---|---|---|---|---|
+| SSA destruction (SSA.md 10, PR 4) | `58b175cd` | 7 043 287 → 7 036 161 (−7 126, −0.10 %; 117 files smaller, none larger; `tests/` 254 401 → 252 903, generated 6 788 886 → 6 783 258) | 8.26 s → 8.36 s (+1.2 %, within the host's noise) | none (182 ok, 28 rejected in both) |
+
+Destruction's saving is the 64-bit self-moves the coalescing leaves,
+which it drops; `Linearise` produces no block parameters yet, so no
+corpus file has an edge copy.
+
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its
