@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Step
+import VerifiedCC.Proof.CStep.Plug
 
 /-!
 # Evaluation contexts of the C semantics
@@ -61,22 +61,61 @@ section Steps
 
 variable {L : Linked} {E : EnvSpec}
 
-/-- One redex step somewhere in `x`, in activation `a`. -/
+/-- A redex other than a builtin's fills its position by `Plug`. -/
+theorem plugRed_of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
+  rw [PlugRed, if_neg (by simp [hb])]; exact h
+
+/-- A builtin's redex fills its position by `PlugRet`. -/
+theorem plugRed_of_plugRet {e r r' e' : RExpr} (hb : r.isBuiltin = true) (h : PlugRet e r r' e') :
+    PlugRed e r r' e' := by
+  rw [PlugRed, if_pos hb]; exact h
+
+/-- One redex step somewhere in `x`, in activation `a`, other than a
+builtin's (whose value fills its position by `PlugRet`; `RStepA`). -/
 def RStep (L : Linked) (a : Act) (x : RExpr) (m : Mem) (x' : RExpr) (m' : Mem) : Prop :=
-  ∃ r r', Plug x r r' x' ∧ Red ⟨L, a⟩ r m r' m'
+  ∃ r r', Plug x r r' x' ∧ r.isBuiltin = false ∧ Red ⟨L, a⟩ r m r' m'
+
+/-- One redex step somewhere in `x`, any redex (`Step.exprStep`). -/
+def RStepA (L : Linked) (a : Act) (x : RExpr) (m : Mem) (x' : RExpr) (m' : Mem) : Prop :=
+  ∃ r r', PlugRed x r r' x' ∧ Red ⟨L, a⟩ r m r' m'
 
 /-- Redex steps, in sequence. -/
 inductive RStar (L : Linked) (a : Act) : RExpr → Mem → RExpr → Mem → Prop
   | refl {x m} : RStar L a x m x m
   | step {x m x₁ m₁ x₂ m₂} : RStep L a x m x₁ m₁ → RStar L a x₁ m₁ x₂ m₂ → RStar L a x m x₂ m₂
 
-theorem RStep.red {a : Act} {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') : RStep L a r m r' m' :=
-  ⟨r, r', .here, h⟩
+theorem RStep.red {a : Act} {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m')
+    (hb : r.isBuiltin = false := by first | rfl | simp_all [VerifiedCC.C.RExpr.isBuiltin]) : RStep L a r m r' m' :=
+  ⟨r, r', .here, hb, h⟩
 
 theorem RStep.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} {m m' : Mem}
     (h : RStep L a x m x' m') : RStep L a (K x) m (K x') m' := by
+  obtain ⟨r, r', hp, hb, hr⟩ := h
+  exact ⟨r, r', Plug.trans (hK x x') hp, hb, hr⟩
+
+theorem RStep.toA {a : Act} {x x' : RExpr} {m m' : Mem} (h : RStep L a x m x' m') : RStepA L a x m x' m' := by
+  obtain ⟨r, r', hp, hb, hr⟩ := h
+  exact ⟨r, r', plugRed_of_plug hb hp, hr⟩
+
+theorem RStepA.red {a : Act} {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') : RStepA L a r m r' m' := by
+  refine ⟨r, r', ?_, h⟩
+  cases hb : r.isBuiltin
+  · exact plugRed_of_plug hb .here
+  · exact plugRed_of_plugRet hb .here
+
+/-- A redex step in a context: the context's sequenced operators on the
+way to it keep their footprints (`Plug`), or, for a builtin's, have
+them settled (`PlugRet`), and so the step reaches the context's result
+up to `SeqEq`. -/
+theorem RStepA.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} {m m' : Mem}
+    (h : RStepA L a x m x' m') : ∃ y, RStepA L a (K x) m y m' ∧ SeqEq (K x') y := by
   obtain ⟨r, r', hp, hr⟩ := h
-  exact ⟨r, r', Plug.trans (hK x x') hp, hr⟩
+  cases hb : r.isBuiltin
+  · rw [PlugRed, if_neg (by simp [hb])] at hp
+    exact ⟨_, ⟨r, r', plugRed_of_plug hb (Plug.trans (hK x x') hp), hr⟩, SeqEq.refl _⟩
+  · rw [PlugRed, if_pos hb] at hp
+    obtain ⟨y, hy, hs⟩ := (hK x x').plugRetEq
+    exact ⟨y, ⟨r, r', plugRed_of_plugRet hb (hy.trans hp), hr⟩, hs⟩
 
 theorem RStar.single {a : Act} {x x' : RExpr} {m m' : Mem} (h : RStep L a x m x' m') : RStar L a x m x' m' :=
   .step h .refl
@@ -118,21 +157,27 @@ theorem RStar.star {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Con
   | @step x m x₁ m₁ x₂ m₂ h _ ih =>
     by_cases hc : ExprConflict x
     · exact .inr (silentBad_of_conflict hc)
-    obtain ⟨r, r', hp, hr⟩ := h
+    obtain ⟨r, r', hp, hb, hr⟩ := h
     have hs : (openLTS L E).step (.expr x c k a stk m, log) none (.expr x₁ c k a stk m₁, log) :=
-      ⟨Step.exprStep hc hp hr, by simp⟩
+      ⟨Step.exprStep hc (plugRed_of_plug hb hp) hr, by simp⟩
     rcases ih with ih | ih
     · exact .inl (Star.step (l := none) hs ih)
     · exact .inr (silentBad_prepend hs ih)
 
-theorem RStep.plus {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {log : List Event} (h : RStep L a x m x' m') :
+theorem RStepA.plus {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {log : List Event} (h : RStepA L a x m x' m') :
     Plus (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) ∨
       SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
   by_cases hc : ExprConflict x
   · exact .inr (silentBad_of_conflict hc)
   obtain ⟨r, r', hp, hr⟩ := h
   exact .inl (Plus.step (l := none) ⟨Step.exprStep hc hp hr, by simp⟩ (.refl _))
+
+theorem RStep.plus {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {log : List Event} (h : RStep L a x m x' m') :
+    Plus (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) ∨
+      SilentBad (openLTS L E) (.expr x c k a stk m, log) :=
+  h.toA.plus
 
 /-- A silent execution before a state that silently goes bad. -/
 theorem silentBad_of_star {s s' : State × List Event} (h : Star (openLTS L E) s [] s')
@@ -149,6 +194,42 @@ theorem RStar.plus_of_step {a : Act} {x x₁ x' : RExpr} {m m₁ m' : Mem} {c : 
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
   · rcases h'.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with h' | h'
     · exact .inl (by simpa using Star.trans_plus h h')
+    · exact .inr (silentBad_of_star h h')
+  · exact .inr h
+
+/-- Redex steps other than a builtin's (`RStar`), then perhaps one of
+any redex (`RStepA`): the C steps of one step of the lowered code. -/
+def RStarB (L : Linked) (a : Act) (x : RExpr) (m : Mem) (x' : RExpr) (m' : Mem) : Prop :=
+  ∃ x₁ m₁, RStar L a x m x₁ m₁ ∧ (x₁ = x' ∧ m₁ = m' ∨ RStepA L a x₁ m₁ x' m')
+
+theorem RStar.toB {a : Act} {x x' : RExpr} {m m' : Mem} (h : RStar L a x m x' m') : RStarB L a x m x' m' :=
+  ⟨x', m', h, .inl ⟨rfl, rfl⟩⟩
+
+theorem RStarB.pre {a : Act} {x x₁ x' : RExpr} {m m₁ m' : Mem} (h : RStar L a x m x₁ m₁)
+    (h' : RStarB L a x₁ m₁ x' m') : RStarB L a x m x' m' := by
+  obtain ⟨x₂, m₂, hs, ht⟩ := h'
+  exact ⟨x₂, m₂, h.trans hs, ht⟩
+
+theorem RStarB.red {a : Act} {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') : RStarB L a r m r' m' :=
+  ⟨r, m, .refl, .inr (RStepA.red h)⟩
+
+/-- `RStarB` in a context, up to `SeqEq` (`RStepA.ctx`). -/
+theorem RStarB.ctx {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x x' : RExpr} {m m' : Mem}
+    (h : RStarB L a x m x' m') : ∃ y, RStarB L a (K x) m y m' ∧ SeqEq (K x') y := by
+  obtain ⟨x₁, m₁, hs, ⟨rfl, rfl⟩ | ht⟩ := h
+  · exact ⟨_, (hs.ctx hK).toB, SeqEq.refl _⟩
+  · obtain ⟨y, hy, he⟩ := ht.ctx hK
+    exact ⟨y, ⟨_, _, hs.ctx hK, .inr hy⟩, he⟩
+
+theorem RStarB.star {a : Act} {x x' : RExpr} {m m' : Mem} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {log : List Event} (h : RStarB L a x m x' m') :
+    Star (openLTS L E) (.expr x c k a stk m, log) [] (.expr x' c k a stk m', log) ∨
+      SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
+  obtain ⟨x₁, m₁, hs, ⟨rfl, rfl⟩ | ht⟩ := h
+  · exact hs.star
+  rcases hs.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
+  · rcases ht.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with h' | h'
+    · exact .inl (by simpa using h.trans h'.star)
     · exact .inr (silentBad_of_star h h')
   · exact .inr h
 

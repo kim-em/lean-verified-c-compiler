@@ -277,8 +277,8 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
-/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call, which
-also settles, as that call's (`Footprint.settleCall`), the evaluated
+/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
+of a builtin, `PlugRed`), which also settles, as that call's (`Footprint.settleCall`), the evaluated
 first operand of each sequenced operator on the path from the root of
 `e` to `r` whose remaining operand is running (a `.seqd`). The call is
 evaluated within that remaining operand, after the sequence point that
@@ -297,6 +297,19 @@ inductive PlugRet : RExpr → RExpr → RExpr → RExpr → Prop
   | kid {n ty kids i k r r' k'} : kids[i]? = some k → PlugRet k r r' k' →
       PlugRet (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : PlugRet e r r' e' → PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')
+
+/-- A builtin's redex: a builtin is sequenced as a call is (GCC documents
+the builtins as functions; *Builtins*), so its value fills its position
+as a returning call's does (`PlugRed`). -/
+def RExpr.isBuiltin : RExpr → Bool
+  | .op (.builtin _ _ _ _) _ _ => true
+  | _ => false
+
+/-- `PlugRed e r r' e'`: the result `r'` of the redex `r` fills its
+position in `e`: a builtin's value as a returning call's does
+(`PlugRet`: `x += (x = 3, __builtin_popcount(15u))` is defined), any
+other result by `Plug`. -/
+def PlugRed (e r r' e' : RExpr) : Prop := if r.isBuiltin then PlugRet e r r' e' else Plug e r r' e'
 
 /-- An integer comparison kind. -/
 def cmpIsInt : CmpKind → Bool

@@ -144,7 +144,7 @@ theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {t
           have hvp : vp.eval G (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int z)) = some (.ptr q) := by
             rw [← eval_agree hag _ hrp']; exact hv₁.1
           obtain ⟨hpt, hn₃, hw, hxr⟩ := htail z hf.1 hf.2 q hvp
-          exact .inr ⟨_, hpre, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
+          exact .inr ⟨_, hpre.toB, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
         | _ => exact .inl ((ptrAdd_wrongs_of (.inl fun _ h => by cases h)).pre hpre)
   · obtain ⟨-, hno⟩ := h
     refine Wrongs.op2 hcp hci fun pv f₁ yv f₂ _ hv₂ => ptrAdd_wrongs_of (.inr fun z hz => ?_)
@@ -182,7 +182,7 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
         rw [hneg] at he; cases he
         subst hsub
         have hag : AgreeBelow n₀ ρ (ρ.set ⟨.offset, ⟨o + 1⟩⟩ (.int (-j))) := agree_set hwo.1 _
-        refine .inr ⟨_, .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
+        refine .inr ⟨_, RStar.toB .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
           (.last (by simpa using eval_temp_set)) hn ?_ hxr⟩
         exact fun c hc' => hw c (List.mem_cons_of_mem _ hc')
   · exact absurd ⟨_, _, .set hneg⟩ h.2

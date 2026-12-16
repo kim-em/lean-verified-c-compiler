@@ -151,7 +151,7 @@ theorem image_start_witness (s₀ : MachineState) :
   have h3 : Step (Main.srcOf unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
-    .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) .here .intConst
+    .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) (.of_plug (by rfl) .here) .intConst
   have h4 : Step (Main.srcOf unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=

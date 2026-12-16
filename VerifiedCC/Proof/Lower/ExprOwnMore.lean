@@ -109,7 +109,7 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
         cases hi with
         | @ptrTruth _ _ _ v₀ b₀ he htr =>
           rw [hv.1] at he; cases he
-          refine .inr ⟨_, hs.ctx (isCtx_one nd ty), ?_⟩
+          refine .inr ⟨_, (hs.ctx (isCtx_one nd ty)).toB, ?_⟩
           exact hmrR _ w fp ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩ (by omega)
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
