@@ -573,6 +573,16 @@ theorem decls_of (hq : lower p = .ok q) :
   rw [sig_params_length hsig]
   exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
 
+/-- **`unitChecks`: no defined function has a floating type** (`sigOf?`
+has none). -/
+theorem funcsFlt_of (hq : lower p = .ok q) :
+    ∀ f ∈ (select (linearise q)).funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true := by
+  obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
+  intro f hf
+  obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
+  have hsig := (Proof.Lower.func_inv hfb).2.1
+  simpa [Select.selFunc, lineariseFunc, Select.sigFltFree] using Proof.Lower.sigOf?_fltFree hsig
+
 /-- **`unitChecks`: no declaration has a floating type** (`sigOf?` has
 none). -/
 theorem declsFlt_of (hq : lower p = .ok q) :
@@ -733,6 +743,7 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
     (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good hq hf lb hlb).1 i hi).2)
     (decls_of hq) (declsFlt_of hq) (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
+    (funcsFlt_of hq)
 
 end assemble
 

@@ -873,10 +873,10 @@ Not yet:
   grows `spillAll`'s area only when an argument register has the
   highest number. On main, the pipeline runs the register allocator
   (`Regalloc.unit`) before emission, and it renames the registers.
-  Emission refuses a floating signature: `Mx.Func.Ok`'s `sigNoFlt`
-  covers defined functions, and `unitChecks` covers declarations. It
-  must refuse them because it passes everything in the INTEGER
-  registers;
+  Emission refuses a floating signature, because it passes everything
+  in the INTEGER registers. `unitChecks` checks defined functions and
+  declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
+  states the same;
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.

@@ -23,7 +23,8 @@ floating part:
   `double(double)` function, whose arguments and result emission would
   pass in the INTEGER registers, and accepts `long(long)`; and emission's
   `unitChecks` refuses a declaration `double g(double)`
-  (`mx_flt_decl_refused`).
+  (`mx_flt_decl_refused`), and `emit` itself refuses a unit defining
+  `double f(double)` and accepts one defining `long f(long)`.
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -77,5 +78,11 @@ def declUnit (t : Sty) : Mx.Unit :=
 
 theorem mx_flt_decl_refused :
     unitChecks (declUnit (.int .b64 true)) [] = true ∧ unitChecks (declUnit (.flt .f64)) [] = false := by decide
+
+/-- A unit defining `mxId t`. -/
+def defUnit (t : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId t] }
+
+#guard (emit { unitTag := "t" } (defUnit (.int .b64 true)) spillAll).toOption.isSome
+#guard (emit { unitTag := "t" } (defUnit (.flt .f64)) spillAll).toOption.isNone
 
 end VerifiedCC.Proof.Select.OkTests

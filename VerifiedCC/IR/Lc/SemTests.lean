@@ -18,7 +18,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_ftoi_f32_u64`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
   `lc_itof`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
-  `lc_farith_sub` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
+  `lc_farith_sub`, `lc_farith_nan_choice` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
   (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
@@ -172,6 +172,15 @@ theorem lc_farith_add (m : Mem) :
     InstrStep ctx ρ₀ (.farith ⟨0⟩ .add (cd 0x3FF0000000000000) (cd 0x4000000000000000)) m
       (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x4008000000000000)) m :=
   .farith rfl rfl (.f64 rfl (by decide +kernel))
+
+/-- `0.0 / 0.0` may give either of two different quiet NaNs, the x86
+default NaN `0xFFF8000000000000` and `0x7FF8000000000000`: the block
+semantics is the C view's relation, not one machine's result
+(`InstrStep.farith`, as `C.FltArith`; C11 F.2.1, FLOATS.md F3). -/
+theorem lc_farith_nan_choice (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .div (cd 0) (cd 0)) m (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0xFFF8000000000000)) m ∧
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .div (cd 0) (cd 0)) m (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF8000000000000)) m :=
+  ⟨.farith rfl rfl (.f64 rfl (by decide +kernel)), .farith rfl rfl (.f64 rfl (by decide +kernel))⟩
 
 /-- `1.0 - 2.0` is `-1.0`: the operands are taken in order
 (`InstrStep.farith`, as `C.FltArith`). -/

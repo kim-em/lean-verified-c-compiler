@@ -15,6 +15,7 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * floating arithmetic keeps its operands' order (`farith_noncommutative`,
   and `farith_nan_first`: of two NaNs, the first operand's),
   a conversion to the same format copies every bit (`fconv_same_bits`),
+  one between the formats keeps a NaN's payload (`fconv_nan_payload`),
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
   return (`flt_param_roundtrip`);
@@ -259,6 +260,18 @@ theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1
 
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+
+/-- A conversion between the formats keeps a quiet NaN's payload, as
+`cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123` widens to the
+`double` payload `0x123 << 29` and narrows back (`fconvBits` through
+`FAct.instr`). -/
+theorem fconv_nan_payload :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f64)) (.fconst (f := .f32) 0x7FC00123))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8002460000000 ∧
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8002460000000))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00123 := by decide +kernel
 
 /-- Of two quiet NaNs, flat addition returns the first operand's
 (`addsd` keeps its destination's NaN): either is permitted by the C view,
