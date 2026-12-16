@@ -1954,7 +1954,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `void`, and leaves no `stmtExpr` node for the intake to refuse, while
   GCC gives 4 (`frontend_stmt_expr_labelled_sizeof`). lean-cc thus
   compiles that program to a different result. This is a frontend
-  mistyping, outside these rules.
+  mistyping, outside these rules, reported upstream as
+  [lean-c-frontend#155](https://github.com/kim-em/lean-c-frontend/issues/155).
   Only a use that takes a `void` operand accepts that value: a cast to
   `void`, an expression statement, or the left operand of a comma; or a
   use that passes it on (`Red.valR`): the right operand of a comma,

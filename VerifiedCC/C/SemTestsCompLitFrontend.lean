@@ -446,7 +446,7 @@ under `sizeof`: `sizeof(({ goto L; L: 42; }))` is folded by the frontend
 to `1` (GNU's size of `void`, the type it gives that statement
 expression), with no `stmtExpr` node left for the intake to refuse,
 while GCC gives `sizeof (int)`, 4 (docs/C-SEMANTICS.md, *Frontend
-limitation*). -/
+limitation*; kim-em/lean-c-frontend#155). -/
 theorem frontend_stmt_expr_labelled_sizeof : True := by
   run_tac do
     match bodyOf "int f(void) { return sizeof(({ goto L; L: 42; })); }" with
