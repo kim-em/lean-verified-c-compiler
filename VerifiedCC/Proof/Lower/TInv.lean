@@ -52,6 +52,7 @@ def TypedK (Y : Typed.Ctx) (ret : QualType) : C.Cont → Prop
   | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) = true ∧ TypedK Y ret k
   | .endSwitch k => TypedK Y ret k
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st = true) ∧ TypedK Y ret k
+  | .stmtExpr .. => False
 
 /-- What is done with the value of the full expression `e`, with the
 typing facts of `Typed`. For `return e`, `Typed`'s check of the
@@ -66,6 +67,7 @@ def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .doCond body c => Typed.stmt Y ret (.doWhile body c) = true
   | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) = true
   | .switchCond body => Typed.stmt Y ret body = true
+  | .stmtVal => False
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) : Prop :=

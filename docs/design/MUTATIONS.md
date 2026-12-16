@@ -2758,3 +2758,38 @@ selection and one inside an inner list, which are.
 |---|---|---|---|---|
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
+
+## Compound literals and statement expressions (the C semantics)
+
+Compound literals (`Red.litStart` to `Red.litDone`, C17 6.5.2.5) and GNU
+statement expressions (`Step.stmtExprS` to `Step.gotoInUB`, and their
+cases of `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`, `Cont.base`
+and `Cont.seekIn`); docs/C-SEMANTICS.md, *Compound literals and statement
+expressions*. One mutation per rule, each killed by a definitions-only
+test in `VerifiedCC/C/SemTestsCompLit.lean`. The frontend's
+representation is checked by `SemTestsCompLitFrontend.lean`; the intake
+still refuses both.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cl-start-comp` | C/Expr | Red.litStart: a structure literal starts without its zeroing | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-start-agg-zero` | C/Expr | Red.litStartAgg: a structure literal's bytes are left indeterminate, not zeroed | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
+| `cl-pick-order` | C/Expr | Red.litPick: only the first pending step may be evaluated | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
+| `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
+| `cl-done-footprint` | C/Expr | Red.litDone: the literal designates its object without the initialisation's footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
+| `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
+| `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
+| `se-val-footprint` | C/Step | Step.stmtExprVal: the value's footprint leaks into the enclosing expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_no_leak` | not measured |
+| `se-loc-free` | C/Step | Step.stmtExprLoc: an lvalue result does not end the objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue` | not measured |
+| `se-void-value` | C/Step | Step.stmtExprVoid: a statement expression without a value gives 0, not void | VerifiedCC/C/SemTestsCompLit `stmt_expr_void_comma` | not measured |
+| `se-goto-in-leave` | C/Step | Step.gotoInLeave: the blocks left are not ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside_leave` | not measured |
+| `se-goto-in-frame` | C/Step | Step.gotoInS: the jump continues after the function body, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
+| `se-goto-in-ub` | C/Step | Step.gotoInUB: undefined only when the path's first frames cannot be entered | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside_ub` | not measured |
+| `se-scopes` | C/Step | Cont.scopes: a statement expression's objects are not ended by a return | VerifiedCC/C/SemTestsCompLit `stmt_expr_return_frees` | not measured |
+| `se-break-out` | C/Step | Cont.breakOut: a break does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_break_outer` | not measured |
+| `se-continue-at` | C/Step | Cont.continueAt: a continue does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_continue_outer` | not measured |
+| `se-base` | C/Step | Cont.base: a jump out of a statement expression keeps its continuation | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_out` | not measured |
+| `se-seek-in` | C/Step | Cont.seekIn: a label inside continues after the outer frames, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |

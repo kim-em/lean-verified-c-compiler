@@ -32,6 +32,24 @@ theorem goodK_of {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
 
 macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; done) | (cases h2; done)))
 
+/-- A good continuation has no statement expression, so a `goto` finds
+no label inside one (`Cont.seekIn`). -/
+theorem goodK_seekIn {P : Program} {a : Act} {l : String} :
+    ∀ {B : List String} {k : Cont}, GoodK P a B k → k.seekIn l = none
+  | _, .stop, _ => rfl
+  | _, .seq _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
+  | _, .loopWhile _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
+  | _, .loopDo _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
+  | _, .loopFor _ _ _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
+  | _, .initRest _ _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2.2
+  | _, .endSwitch k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h
+  | _, .endBlock _ k, h => by
+    simp only [Cont.seekIn]
+    obtain ⟨xs, B', -, -, h | h⟩ := h
+    · rw [h.1]; rfl
+    · exact goodK_seekIn (k := k) h
+  | _, .stmtExpr .., h => h.elim
+
 /-- A new full expression: `Typed`-typed, scoped, using the unit's
 globals. -/
 theorem src_ok (hU : Units L) {P : Program} {a : Act} {B : List String} {k : Cont}
@@ -312,6 +330,25 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm', hact', hu, -, -, B', ht, hk'⟩ := enter_good hen hp₁ hk₁ hm₁ hact
     exact ⟨hm', hact', P, B', by rw [hu]; exact hP, ht, .inl hk'⟩
   | gotoUB => trivial
+  | gotoInLeave hf _ _ | gotoInS hf _ _ _ =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    rw [goodK_seekIn hk] at hf; cases hf
+  | gotoInUB => trivial
+  | stmtExprS _ hp _ =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    cases (plug_GR hp he).1 with
+    | src he => cases he with
+      | node hk => simp [kidsOf] at hk
+  | stmtExprUB => trivial
+  | stmtExprEnd | stmtExprVoid =>
+    obtain ⟨-, -, P, B, -, -, hk⟩ := hs
+    rcases hk with hk | ⟨h, -⟩
+    · exact hk.elim
+    · cases h
+  | stmtExprVal | stmtExprLoc =>
+    obtain ⟨_, _, P, B, _, _, _, _, hc, _⟩ := hs
+    exact hc.elim
   | nullSwitch =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)

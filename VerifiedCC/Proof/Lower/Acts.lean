@@ -109,6 +109,8 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     · exact hs f (List.mem_cons_of_mem _ hf)
   | gotoS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | switchV _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
+  | stmtExprS _ _ hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
+  | gotoInS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | _ => first | trivial | exact hs | (split <;> exact hs)
 
 end VerifiedCC.Proof.Lower

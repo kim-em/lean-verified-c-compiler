@@ -9,6 +9,7 @@ import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.Closed

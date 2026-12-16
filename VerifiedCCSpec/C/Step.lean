@@ -60,6 +60,10 @@ inductive ExprCont where
   | init (b : BlockId) (off : Nat) (ty : QualType)
   /-- The controlling expression of `switch (e) body` (C11 6.8.4.2). -/
   | switchCond (body : Stmt)
+  -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
+  /-- The value of a statement expression, its last expression statement:
+  it fills the hole of the enclosing expression (`Cont.stmtExpr`). -/
+  | stmtVal
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -84,12 +88,22 @@ inductive Cont where
   /-- After the body of a `switch` (C11 6.8.4.2): `break` inside it
   continues with `k` (6.8.6.3p2). -/
   | endSwitch (k : Cont)
+  -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
+  /-- After the statements `body` of a statement expression, whose objects
+  are the blocks `bs`: evaluate its value, if any (`value`, `none` once it
+  is being evaluated or if there is none), end the blocks, and fill the
+  hole of the enclosing full expression `e`, which waits, as for a call,
+  with its own continuation `c` and `k`. `body` is kept for the jumps
+  inside it (`Cont.seekIn`). -/
+  | stmtExpr (bs : List BlockId) (value : Option Ast.Expr) (body : List Stmt) (e : RExpr) (c : ExprCont)
+      (k : Cont)
 
 /-- The blocks whose lifetimes end when the activation returns. -/
 def Cont.scopes : Cont → List BlockId
   | .stop => []
   | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k | .endSwitch k => k.scopes
   | .endBlock bs k => bs ++ k.scopes
+  | .stmtExpr bs _ _ _ _ k => bs ++ k.scopes
 
 /-- `break` (C11 6.8.6.3): the blocks it leaves, and the continuation
 after the innermost loop or `switch`. -/
@@ -98,6 +112,7 @@ def Cont.breakOut : Cont → Option (List BlockId × Cont)
   | .seq _ k | .initRest _ _ _ k => k.breakOut
   | .endBlock bs k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
   | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => some ([], k)
+  | .stmtExpr bs _ _ _ _ k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
 
 /-- `continue` (C11 6.8.6.2): the blocks it leaves, and the innermost
 loop's continuation, as at the end of its body. A `switch` is no loop:
@@ -107,6 +122,7 @@ def Cont.continueAt : Cont → Option (List BlockId × Cont)
   | .seq _ k | .initRest _ _ _ k | .endSwitch k => k.continueAt
   | .endBlock bs k => k.continueAt.map fun (bs', k') => (bs ++ bs', k')
   | k@(.loopWhile ..) | k@(.loopDo ..) | k@(.loopFor ..) => some ([], k)
+  | .stmtExpr bs _ _ _ _ k => k.continueAt.map fun (bs', k') => (bs ++ bs', k')
 
 /-! ### Jumps: `goto`, and the `case` labels of a `switch`
 
@@ -155,7 +171,9 @@ the source, and the frames of its continuation there, outermost first.
 The `case` and `default` labels of a nested `switch` are that
 `switch`'s (6.8.4.2p3), so only a `goto` looks inside one; a label is
 in scope in the whole function (6.2.1p3), so a `goto` looks everywhere.
-Statement expressions are outside the slice, so not inside them. -/
+Nor inside a statement expression, which is in an expression: a jump to
+a label in one comes from inside it (`Cont.seekIn`, `Step.gotoInS`); the
+frontend refuses a jump into one. -/
 def seek (J : JumpTo) : Stmt → Option (List PathFrame × Stmt)
   | .label l t => if J.hits (.label l t) then some ([], .label l t) else seek J t
   | .case lo hi t => if J.hits (.case lo hi t) then some ([], .case lo hi t) else seek J t
@@ -197,6 +215,7 @@ def Cont.base : Cont → Cont
   | .endBlock bs .stop => .endBlock bs .stop
   | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
   | .endSwitch k => k.base
+  | .stmtExpr _ _ _ _ _ k => k.base
 
 /-- The blocks of the objects `xs` of a block, if they are among the
 blocks `keep` of the scopes the jump starts in: the block encloses the
@@ -222,29 +241,23 @@ def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont 
     | some bs => keptPart a keep fs (.endBlock bs k)
     | none => (k, .block xs :: fs)
 
-/-- The offset and type of the subobject at `path` of an object of type
-`ty`, with the unit's composite table `cs`: an element of a
-one-dimensional array (C11 6.2.5p20, 6.5.2.1p2: element `i` is `i`
-elements' size from the start), or a member of a structure or union, at
-the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
-of that. A bit-field member is not a subobject here: its initialisation
-is a bit-field write, outside the slice. -/
-def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
-  | ty, [] => some (0, ty)
-  | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
-      if i < n then
-        match elemSize T cs q.ty, subobject T cs q rest with
-        | some sz, some (o, t) => some (i * sz + o, t)
-        | _, _ => none
-      else none
-  | .mk (.composite c) _ _, .member c' i :: rest =>
-      if c' = c then
-        match memberOf cs c i with
-        | some mb => if mb.bitField.isNone then
-            (subobject T cs mb.type rest).map fun (o, t) => (mb.offset + o, t) else none
-        | none => none
-      else none
-  | _, _ => none
+/-- A `goto l` inside statement expressions (GNU): the innermost frame
+`f` of a statement expression enclosing the jump whose statements have
+the label `l`, the path to it there and its statement (`seekList`). A
+jump from inside a statement expression to a label in it continues
+there, as if the labelled statement had been reached in order, from the
+end of the statement expression's statements (`f`) instead of the end
+of the function body. The frontend gives every label of a function a
+unique name (C17 6.8.1p3), and the function body's `seek` does not look
+inside expressions, so a label is found by exactly one of `seek` and
+`seekIn`. -/
+def Cont.seekIn (l : String) : Cont → Option (List PathFrame × Stmt × Cont)
+  | .stop => none
+  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
+  | .endSwitch k => k.seekIn l
+  | f@(.stmtExpr _ _ body _ _ k) => match seekList (.label l) body with
+    | some (fs, t) => some (fs, t, f)
+    | none => k.seekIn l
 
 /-- Call-stack frames. -/
 inductive Frame where
@@ -337,16 +350,6 @@ def VolRedex (T : Target) : RExpr → Prop
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
 
-/-- The object type `t` has a volatile-qualified part: it is volatile,
-or an array (of arrays) of volatile elements (the frontend keeps an
-array's qualifiers on its element type). The members of a structure or
-union are not looked at: the slice has no volatile member
-(`Slice.compositeOk`). -/
-def hasVolatile : QualType → Bool
-  | .mk t q _ => q.volatile || match t with
-    | .array e _ => hasVolatile e
-    | _ => false
-
 /-- The initialisation step `st` of an object of type `ty` writes a
 subobject with a volatile part (`hasVolatile`). -/
 def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
@@ -387,12 +390,6 @@ def localAlign (T : Target) (cs : Array Composite) (lv : LocalVar) : Nat :=
   match lv.type.ty, objSize T cs lv.type.ty with
   | .array _ _, some n => if 16 ≤ n then max lv.align 16 else lv.align
   | _, _ => lv.align
-
-/-- A structure or union, or an array of them (`Step.initAgg`). -/
-def holdsComp : CType → Bool
-  | .composite _ => true
-  | .array (.mk (.composite _) _ _) _ => true
-  | _ => false
 
 /-- The initialisation steps of an object of type `ty`, as the lowering
 runs them: for a structure or union, or an array of them, the zeroing of
@@ -1131,6 +1128,64 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
+  /-- A statement expression `({ ... })` at an evaluable position (GCC's
+  manual, *Statement Exprs*): as with a function call, its evaluation is
+  not interleaved with the rest of the enclosing expression, which waits
+  with a hole for its value (`Cont.stmtExpr`), as `CallStep` makes it
+  wait for a call's. Its objects are allocated on entry, as a block's
+  are (`AllocLocals`, C17 6.2.4p6), and its statements run in order in
+  the same activation, so a `return`, `break`, `continue` or `goto` in
+  them may leave it (the enclosing expression is then abandoned, and the
+  statement expression's objects end with the blocks the jump leaves,
+  `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`). -/
+  | stmtExprS {e xs body v ty cat loc e' c k a stk m a' m' bs} : ¬ ExprConflict e →
+      Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' → AllocLocals L a m xs.toList a' m' bs →
+      Step (.expr e c k a stk m) none (.stmt .null (.seq body.toList (.stmtExpr bs v body.toList e' c k)) a' stk m')
+  /-- A statement expression whose objects cannot be placed (explicit
+  restriction, as `blockUB`). -/
+  | stmtExprUB {e xs body v ty cat loc e' c k a stk m} : ¬ ExprConflict e →
+      Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' →
+      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
+      (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.expr e c k a stk m) none .wrong
+  /-- After its statements, the value of a statement expression, its last
+  expression statement, is evaluated, a full expression (6.8p4), while
+  its objects are alive. -/
+  | stmtExprEnd {bs v body e c k a stk m} :
+      Step (.stmt .null (.stmtExpr bs (some v) body e c k) a stk m) none
+        (.expr (.src v) .stmtVal (.stmtExpr bs none body e c k) a stk m)
+  /-- The value fills the hole of the enclosing expression, after the
+  statement expression's objects end. Its accesses are in no footprint of
+  the enclosing expression: they were made in full expressions of their
+  own, not interleaved with the rest of it. -/
+  | stmtExprVal {v fp bs body e c k a stk m e'} : Plug e (.hole []) (.val v []) e' →
+      Step (.expr (.val v fp) .stmtVal (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
+  /-- An lvalue result (GCC, and the frontend, give a statement expression
+  whose body is only an lvalue expression of a type other than an array,
+  function or bit-field that lvalue) designates its object. -/
+  | stmtExprLoc {p fp bs body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
+      Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
+  /-- A statement expression whose last statement is not an expression
+  statement has type `void` (GCC's manual): its value is `.void`, which
+  only a discarding use accepts. -/
+  | stmtExprVoid {bs body e c k a stk m e'} : Plug e (.hole []) (.val .void []) e' →
+      Step (.stmt .null (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
+  /-- `goto l` from inside statement expressions to the label `l` in the
+  statements of one of them (`Cont.seekIn`), first leaving the blocks
+  inside it that do not enclose the label, as `gotoLeave`. -/
+  | gotoInLeave {l k a stk m fs t f k₁ rest} : k.seekIn l = some (fs, t, f) → keptPart a k.scopes fs f = (k₁, rest) →
+      (∃ b ∈ k.scopes, b ∉ k₁.scopes) →
+      Step (.stmt (.goto l) k a stk m) none (.stmt (.goto l) k₁ a stk (m.freeAll (k.scopes.filter (· ∉ k₁.scopes))))
+  /-- Such a `goto` that leaves no block enters the rest of the path, as
+  `gotoS`. -/
+  | gotoInS {l k a stk m fs t f k₁ rest a' m' k'} : k.seekIn l = some (fs, t, f) →
+      keptPart a k.scopes fs f = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) →
+      Enter L a m rest k₁ a' m' k' → Step (.stmt (.goto l) k a stk m) none (.stmt t k' a' stk m')
+  /-- Such a `goto` into blocks whose objects cannot be placed (explicit
+  restriction, as `gotoUB`). -/
+  | gotoInUB {l k a stk m fs t f k₁ rest} : k.seekIn l = some (fs, t, f) →
+      keptPart a k.scopes fs f = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
+      (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
 
 end Semantics
 

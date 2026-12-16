@@ -25,11 +25,12 @@ summarised here, not re-argued.
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Subobject.lean` | the subobject at an initialiser's path, volatile parts, the aggregate types an initialisation zeroes first |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsFloatFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -149,8 +150,9 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), varargs, volatile compound assignment and `++`/`--`
-(volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
-statement expressions, the builtins other than those of *Builtins*,
+(volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals and
+statement expressions in the intake (the semantics has their rules: *Compound literals and statement
+expressions*), the builtins other than those of *Builtins*,
 TLS, atomics.
 
 ## Values
@@ -1288,6 +1290,144 @@ integers.
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
 
+## Compound literals and statement expressions (`Expr.lean`, `Step.lean`)
+
+The semantics gives rules to compound literals (C17 6.5.2.5) and to GNU
+statement expressions (GCC's manual, *Statement Exprs*) ahead of the
+compiler: the intake still refuses both (`Slice`), so no proof uses them
+yet. The tests are `VerifiedCC/C/SemTestsCompLit.lean` (definitions
+only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
+
+### Compound literals (`Red.litStart` to `Red.litDone`)
+
+* **Storage** (6.5.2.5p5). At block scope the frontend makes the
+  literal's unnamed object a local `__compound_literal.N` of the
+  innermost enclosing block, and a loop body a block of its own. So the
+  object is allocated on entry to that block, like the block's other
+  objects (`AllocLocals`, 6.2.4p6), and freed on leaving it. Each
+  iteration of a loop gets a new instance
+  (`frontend_lit_in_loop_block`). A backward `goto` that stays in the
+  block keeps the instance, so evaluating the literal again designates
+  the same object (6.5.2.5p16; `frontend_lit_goto_same_block`). At file
+  scope the frontend makes the literal a global with no linkage and a
+  static initialiser (`frontend_lit_file_scope`). The startup memory
+  initialises it like any other object of static storage duration
+  (`InitMem`, *The startup state*), so no rule is needed for it.
+* **Evaluation** (6.5.2.5p4). Evaluating the literal initialises its
+  object with the frontend's steps, then designates it (`.loc`, an
+  lvalue; `lit_int_runs`). An rvalue use is the lvalue conversion the
+  frontend puts around it, and `&(T){...}` is its address. The runtime
+  form is `.op (.compoundLit x pending) ty [k]`. Here `k` is
+  `.val .void fp` when no step is in progress (`fp` holds the
+  initialisation's accesses so far), or `.seqd (.compoundLit x [st]) ty
+  fp e` while the value of the store `st` is evaluated. The initialisers
+  are indeterminately sequenced (6.7.9p23), so any pending step may go
+  next (`Red.litPick`, `Red.litZero`; `lit_any_order`). Each store's
+  value is evaluated in full before the next step begins, as for an
+  `init` (*Statements*).
+* **Stores and zeroing.** A store converts nothing, because the frontend
+  has already converted the value. It writes the value into its
+  subobject as an initialisation (`Mem.Initialise`). A value that cannot
+  be stored (`.void`, for instance) is undefined, as `Step.initUB` is:
+  the redex is in the slice and has no step (`lit_void_store_ub`). A zero
+  step zeroes its subobject (6.7.9p10, p21; `lit_zero_step`). A literal
+  of structure or union type, or an array of them, is first zeroed whole
+  (`Red.litStartAgg`), as `Step.initAgg` does for a declared object. The
+  padding and the other members' bytes take unspecified values
+  (6.2.6.1p6, p7), and zero is the model's choice (`lit_agg_zeroes`).
+* **Sequencing with the enclosing expression.** A literal's initialisers
+  are not full expressions (6.8p4 lists the initialisers that are, and a
+  compound literal's are not among them). So their accesses, and the
+  writes of the initialisation, are in the footprint of the literal's
+  node, and that node is unsequenced with its siblings (6.5p2).
+  `(int){i++} + i` is undefined (`lit_init_conflict_ub`). Among
+  themselves, the initialisers are indeterminately sequenced, not
+  unsequenced: the footprint of the steps already taken sits in the
+  `.seqd` node, which `KidsConflict` does not compare with the store in
+  progress. So `(int[2]){i++, i++}` is defined (`lit_inits_no_conflict`).
+* **`const`.** A `const` literal's block is read-only (`localKind`). Its
+  initialisation is no modification. A later store through a pointer to
+  it is undefined (6.7.3p6; `lit_const_init`). *Model choice:* 6.5.2.5p7
+  allows const literals with equal values to share storage. Here every
+  literal is a distinct object, so the addresses of two such literals
+  never compare equal. That is one of the outcomes C allows.
+* **The frontend's literals.** For `++*q`, where `q` points to a pointer
+  to a VLA, the frontend makes the literal `(T **){&*q}`
+  (`frontend_lit_vla_incr`), which these rules run (`lit_ptr_runs`).
+* **Refused (stuck, outside the domain):**
+  * A literal with a volatile subobject (`hasVolatile`). Its stores are
+    never picked (`lit_volatile_stuck`): its writes would be volatile
+    accesses with events (*Volatile accesses*), which these rules do not
+    make. The refusal is to be lifted once blocks carry a per-byte
+    volatile mask.
+  * A `.string` step (a character array initialised by a string
+    literal), which has no rule, as for `init`.
+  * A structure with volatile members is zeroed whole like any other,
+    because `hasVolatile` does not look into members (the slice has no
+    volatile member; *Volatile accesses*).
+* **Re-evaluation of an aggregate literal.** The whole-object zeroing
+  comes before every store, so an initialiser that reads the literal's
+  previous value (a backward `goto` that reaches the literal again)
+  reads zeros. This is the order issue of the declared aggregate
+  (*`switch`, labels and `goto`*, `slice.goto-reinit`, issue #78). gcc
+  may read the old value there instead.
+
+### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
+
+* **Entry.** A statement expression `({ ... })` at an evaluable
+  position starts when no conflict is pending (`Step.stmtExprS`). Its
+  objects are allocated as a block's are (`AllocLocals`; objects that
+  cannot be placed are undefined, `Step.stmtExprUB`, restriction 1;
+  `stmt_expr_alloc_ub`). Its statements run in the same activation, and
+  the enclosing full expression waits in the continuation
+  `Cont.stmtExpr bs value body e c k` with a hole for the value, as it
+  waits for a call (`stmt_expr_enters`).
+* **Sequencing.** *Model choice*, from GCC's documentation ("as with a
+  function call, the evaluation of a statement expression is not
+  interleaved with the evaluation of other parts of the containing
+  expression"): a statement expression is indeterminately sequenced with
+  the rest of the enclosing expression. Its statements and its value are
+  full expressions of their own (6.8p4), with sequence points between
+  them. None of its accesses are in the enclosing expression's
+  footprint: the value fills the hole with an empty footprint. So
+  `i++ + ({ i; })` is defined (`stmt_expr_no_leak`), as `i++ + f()` is
+  when `f` reads `i` (6.5.2.2p10).
+* **The value.** After the statements, the last expression statement
+  is evaluated (`Step.stmtExprEnd`, a full expression, with the objects
+  still alive). Then the objects end, and the value fills the hole
+  (`Step.stmtExprVal`; `stmt_expr_value`). An lvalue result, a body
+  that is only an lvalue expression, designates its object
+  (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
+  The value of a statement expression whose last statement is not an
+  expression statement is `.void` (GCC: its type is `void`;
+  `Step.stmtExprVoid`). Only a discarding use accepts that value, like
+  the VLA bound `(({ __vla_bound.0 = n; }), rest)` the frontend emits
+  for a VLA type name (`frontend_stmt_expr_vla_sizeof`,
+  `stmt_expr_void_comma`).
+* **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
+  `goto` to a label outside leave the statement expression. Its objects
+  end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,
+  `Cont.continueAt`, `keptPart`), and the enclosing expression is
+  abandoned: its accesses so far have happened, and its later operands
+  are never evaluated (`stmt_expr_goto_out`, `stmt_expr_return_frees`).
+  A `break` or `continue` in a statement expression in a loop's
+  controlling expression or `for` step belongs to the enclosing loop or
+  `switch`, not to that loop (GCC; `stmt_expr_break_outer`,
+  `stmt_expr_continue_outer`). The `cleanup` attribute and VLAs
+  allocated inside a statement expression are outside this semantics.
+* **Jumps inside.** A `goto` to a label in the statements of an
+  enclosing statement expression finds it with `Cont.seekIn` and enters
+  the path to it, as `goto` does in a function body
+  (`Step.gotoInLeave`, `Step.gotoInS`, `Step.gotoInUB`;
+  `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave`). The function
+  body's `seek` does not look into expressions, and the frontend gives
+  every label a unique name (6.8.1p3), so a label is found by one of
+  the two only (`frontend_stmt_expr_label_inside`).
+* **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
+  `case` or `default` label, is refused by the frontend
+  (`stmt.jump-into-stmt-expr`; `frontend_stmt_expr_jump_into`). So no
+  rule has to enter an expression.
+
 ## Calls (`CallStep`)
 
 A call node whose operands are all evaluated is either:
@@ -2020,7 +2160,8 @@ Each is undefined behaviour in the semantics without a clause of the
 standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
-1. **An object that no placement can hold** (block-scope object or
+1. **An object that no placement can hold** (block-scope object,
+   compound literal or object of a statement expression, or
    parameter): "object too large to place" (the spike's rule). Kept: such
    an object has no address in any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
@@ -2412,3 +2553,14 @@ and the functions they call (the nearest pending call only);
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
+statement expressions (*Compound literals and statement expressions*):
+the initialisation of a literal in any order, its aggregate zeroing, a
+`const` literal, the initialisers' conflicts with the enclosing
+expression and their absence among themselves, refused volatile
+literals, the value, lvalue and `void` results of a statement
+expression, jumps out of it and inside it, and its objects;
+`SemTestsCompLitFrontend.lean` checks the frontend's representation
+of both (the block a literal belongs to, file-scope literals, the
+frontend's own literals and statement expressions, refused jumps into
+a statement expression).

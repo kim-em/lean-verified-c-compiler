@@ -311,5 +311,7 @@ import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsCompLit
+import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

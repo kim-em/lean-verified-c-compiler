@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Subobject
 
 /-!
 # Expressions
@@ -529,6 +530,78 @@ format has no rule). -/
       ¬ WriteClash fp ⟨true, b, off, 8, false⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
         (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂
+  /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
+
+  A block-scope compound literal is the automatic object `x` that the
+  frontend makes a local of the enclosing block (6.5.2.5p5: its lifetime
+  is the enclosing block's), allocated on entry to that block like any
+  other of its objects (`AllocLocals`). Evaluating the literal
+  initialises it (6.5.2.5p4: "the value of the compound literal is that
+  of an unnamed object initialized by the initializer list") and
+  designates it. Its initialisers are not full expressions (6.8p4), so
+  their accesses are in the enclosing expression's footprint and are
+  unsequenced with its other operands (6.5p2); among themselves they are
+  indeterminately sequenced (6.7.9p23), so they are evaluated one at a
+  time, in any order: `.op (.compoundLit x pending) ty [k]` holds the
+  steps not yet taken and one operand `k`, either `.val .void fp` (no
+  step in progress; `fp` is the footprint so far, with the writes of the
+  initialisation) or `.seqd (.compoundLit x [st]) ty fp e`, the store
+  `st` evaluating its value `e`, sequenced after the steps before it. A
+  subobject with a volatile part is never initialised here: such a
+  literal is stuck (outside the domain), not undefined. -/
+  /-- Start evaluating a compound literal of a type that is not a
+  structure or union (or an array of them): its steps are all pending. -/
+  | litStart {x steps ty cat loc m b lv} : X.act.locals x = some b → X.act.localVar x = some lv →
+      holdsComp lv.type.ty = false →
+      Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []]) m
+  /-- Start evaluating a compound literal of a structure or union type (or
+  an array of them): first every byte of the object is set to zero, as
+  `Step.initAgg` does for a declared object (the padding and the bytes of
+  other members of a union take unspecified values, 6.2.6.1p6, p7, and
+  zero is this semantics' choice), a write of the whole object. -/
+  | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
+      holdsComp lv.type.ty = true → hasVolatile lv.type = false →
+      objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
+      n ≤ blk.size →
+      Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m
+        (.op (.compoundLit x steps) ty [.val .void [⟨true, b, 0, n, false⟩]])
+        (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0))))
+  /-- Choose any pending store and evaluate its value (6.7.9p23: the
+  initialisers are indeterminately sequenced, so in any order, one at a
+  time). Its subobject has no volatile part. -/
+  | litPick {x steps ty fp m lv i path e off sty} : X.act.localVar x = some lv →
+      steps.toList[i]? = some (.store path e) →
+      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.src e)]) m
+  /-- Store the value of the store being evaluated into its subobject
+  (6.7.9p11, p17), as an initialisation (`Mem.Initialise`: also into a
+  `const` literal, whose block is read-only, 6.7.3p6 forbidding only its
+  modification), with the write in the footprint. A value that cannot be
+  stored is undefined, as `Step.initUB` (the redex is in the slice,
+  `RedInSlice`, and has no step). -/
+  | litStore {x path e ty fp v fp' m b lv off sty c al m'} : X.act.locals x = some b →
+      X.act.localVar x = some lv →
+      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
+      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
+      m.Initialise c al (.blk b off) v b off m' →
+      Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
+        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, false⟩])) m'
+  /-- Zero any pending zero step's subobject (6.7.9p10, p21: every byte
+  zero, which is arithmetic zero and the null pointer), with the write in
+  the footprint. -/
+  | litZero {x steps ty fp m b lv i path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
+      steps.toList[i]? = some (.zero path) →
+      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
+      off + n ≤ blk.size →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.val .void (fp ++ [⟨true, b, off, n, false⟩])])
+        (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
+  /-- Every step taken: the literal designates its object (an lvalue,
+  6.5.2.5p4), with the footprint of its initialisation. -/
+  | litDone {x ty fp m b} : X.act.locals x = some b →
+      Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0) fp) m
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop

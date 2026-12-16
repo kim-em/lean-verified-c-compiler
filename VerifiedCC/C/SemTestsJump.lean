@@ -237,6 +237,7 @@ theorem goto_in_enters (E : EnvSpec) (stk : List Frame) (m : Mem) (s' : State)
     rw [goto_dead_instance_not_kept] at h₂; cases h₂
     exact .inr ⟨_, _, _, hen, rfl⟩
   | gotoUB => exact .inl rfl
+  | gotoInLeave h₁ | gotoInS h₁ | gotoInUB h₁ => simp [kOuter, Cont.seekIn] at h₁
 
 /-- The continuation at the `goto B` inside the inner block, with `y`
 in block 1. -/
@@ -297,6 +298,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
           refine .inr ⟨rfl, ?_⟩
           simp [Mem.alloc, Mem.update]
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   all_goals first | exact .inl rfl | skip
   case exprStep hp hr => cases plug_val hp; cases hr
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
@@ -341,6 +343,8 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
+  case stmtExprUB => cases plug_val ‹Plug _ _ _ _›
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›

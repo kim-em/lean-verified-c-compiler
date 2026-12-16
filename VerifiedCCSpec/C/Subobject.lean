@@ -1,0 +1,61 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Value
+
+/-!
+# Subobjects of an object
+
+The subobject at a path of the frontend's initialisation steps
+(`InitStep`), and the facts about an object type that its initialisation
+needs. They are used by the initialisation of a declared automatic
+object (`Step.initS`, `VerifiedCCSpec/C/Step.lean`) and of a compound
+literal (`Red.litStart` and the rules after it, `VerifiedCCSpec/C/Expr.lean`).
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-- The offset and type of the subobject at `path` of an object of type
+`ty`, with the unit's composite table `cs`: an element of a
+one-dimensional array (C11 6.2.5p20, 6.5.2.1p2: element `i` is `i`
+elements' size from the start), or a member of a structure or union, at
+the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
+of that. A bit-field member is not a subobject here: its initialisation
+is a bit-field write, outside the slice. -/
+def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
+  | ty, [] => some (0, ty)
+  | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
+      if i < n then
+        match elemSize T cs q.ty, subobject T cs q rest with
+        | some sz, some (o, t) => some (i * sz + o, t)
+        | _, _ => none
+      else none
+  | .mk (.composite c) _ _, .member c' i :: rest =>
+      if c' = c then
+        match memberOf cs c i with
+        | some mb => if mb.bitField.isNone then
+            (subobject T cs mb.type rest).map fun (o, t) => (mb.offset + o, t) else none
+        | none => none
+      else none
+  | _, _ => none
+
+/-- The object type `t` has a volatile-qualified part: it is volatile,
+or an array (of arrays) of volatile elements (the frontend keeps an
+array's qualifiers on its element type). The members of a structure or
+union are not looked at: the slice has no volatile member
+(`Slice.compositeOk`). -/
+def hasVolatile : QualType → Bool
+  | .mk t q _ => q.volatile || match t with
+    | .array e _ => hasVolatile e
+    | _ => false
+
+/-- A structure or union, or an array of them (`Step.initAgg`). -/
+def holdsComp : CType → Bool
+  | .composite _ => true
+  | .array (.mk (.composite _) _ _) _ => true
+  | _ => false
+
+end VerifiedCC.C

@@ -215,6 +215,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | litStartAgg _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litStore _ _ _ _ _ hi => exact funBack_initialise hi
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -331,6 +334,11 @@ theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') →
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
     cases he
     simp [Cont.scopes, breakOut_scopes h]
+  | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
+    simp only [Cont.breakOut, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    simp [Cont.scopes, breakOut_scopes h]
   | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h | .endSwitch _, _, _, h => by cases h; rfl
 
 theorem continueAt_scopes : ∀ {k : Cont} {bs k'}, k.continueAt = some (bs, k') → k.scopes = bs ++ k'.scopes
@@ -339,6 +347,11 @@ theorem continueAt_scopes : ∀ {k : Cont} {bs k'}, k.continueAt = some (bs, k')
   | .initRest _ _ _ k, _, _, h => continueAt_scopes (k := k) h
   | .endSwitch k, _, _, h => continueAt_scopes (k := k) h
   | .endBlock bs₀ k, bs, k', h => by
+    simp only [Cont.continueAt, Option.map_eq_some_iff] at h
+    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
+    cases he
+    simp [Cont.scopes, continueAt_scopes h]
+  | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
     simp only [Cont.continueAt, Option.map_eq_some_iff] at h
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
     cases he
@@ -428,6 +441,25 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hb, new, hsc, hn⟩ := enter_objs hen
     rw [hsc, List.append_assoc]
     exact hn.append (by simpa [Cont.scopes] using hs.back hb)
+  | stmtExprS _ _ hal =>
+    obtain ⟨hk, hn⟩ := allocLocals_objs hal
+    simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid =>
+    exact ScopeObjs.leave (by simpa [StateObjs, Cont.scopes, List.append_assoc] using hs) _
+  | gotoInLeave hf hkp _ =>
+    simp only [StateObjs] at hs ⊢
+    exact (hs.sub fun b hb => by
+      rcases List.mem_append.1 hb with hb | hb
+      · exact List.mem_append_left _ (gotoIn_kept hf hkp b hb)
+      · exact List.mem_append_right _ hb).back (funBack_freeAll _ _)
+  | gotoInS hf hkp _ hen =>
+    simp only [StateObjs] at hs ⊢
+    obtain ⟨hb, new, hsc, hn⟩ := enter_objs hen
+    rw [hsc, List.append_assoc]
+    exact hn.append ((hs.sub fun b hb => by
+      rcases List.mem_append.1 hb with hb | hb
+      · exact List.mem_append_left _ (gotoIn_kept hf hkp b hb)
+      · exact List.mem_append_right _ hb).back hb)
   | _ => first | trivial | exact hs | (simpa [StateObjs, Cont.scopes] using hs)
 
 end VerifiedCC.Proof.Lower

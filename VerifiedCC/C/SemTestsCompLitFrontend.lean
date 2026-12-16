@@ -1,0 +1,223 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Compound literals and statement expressions at the frontend boundary
+
+The C semantics' compound literals (`Red.litStart` to `Red.litDone`) and
+statement expressions (`Step.stmtExprS` to `Step.gotoInUB`) rest on how the
+pinned frontend represents them (docs/C-SEMANTICS.md, *Compound literals
+and statement expressions*). These tests run it on C source and check that
+representation:
+
+* a block-scope compound literal is a `compoundLit x steps` whose object
+  `x` is a local of the innermost enclosing block, a loop body being a
+  block of its own (`frontend_lit_in_loop_block`: so a new object for each
+  iteration, C17 6.5.2.5p5), and of the block holding a label a `goto`
+  goes back to (`frontend_lit_goto_same_block`: the jump keeps it, so the
+  literal designates the same object, 6.5.2.5p16);
+* a file-scope compound literal is a global `__compound_literal.N` with no
+  linkage and a static initialiser, which the program's start
+  initialises as any other object of static storage duration
+  (`frontend_lit_file_scope`, 6.5.2.5p5);
+* the frontend's own compound literal, in `++*q` with `q` a pointer to a
+  pointer to a VLA (`frontend_lit_vla_incr`), and the statement
+  expression that a VLA type name in an expression becomes
+  (`frontend_stmt_expr_vla_sizeof`), have the shapes the semantics runs;
+* a statement expression is `stmtExpr locals body value`: its objects,
+  its statements and its last expression statement
+  (`frontend_stmt_expr_shape`), an lvalue when that is
+  (`frontend_stmt_expr_lvalue`), with no value when the last statement is
+  no expression statement (`frontend_stmt_expr_void`);
+* a label in a statement expression is found by `seekList` in its
+  statements (`Cont.seekIn`), not by the function body's `seek`
+  (`frontend_stmt_expr_label_inside`), and a jump into a statement
+  expression, by `goto` or `switch`, is refused
+  (`frontend_stmt_expr_jump_into`).
+
+The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsCompLitFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+/-- The body of the function `f` of a C source. -/
+def bodyOf (src : String) : Except String Stmt :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some fb, .. } => .ok fb.body
+    | _ => .error "no function f"
+
+def expectOk {α : Type} [BEq α] [Repr α] (r : Except String α) (want : α) : TacticM Unit :=
+  match r with
+  | .ok a => unless a == want do throwError m!"got {repr a}, want {repr want}"
+  | .error e => throwError m!"{e}"
+
+/-- The locals of the blocks of a statement, outermost first, in order. -/
+partial def blockLocals : Stmt → List (List String)
+  | .block xs ss => xs.toList :: ss.toList.flatMap blockLocals
+  | .ite _ t e => blockLocals t ++ blockLocals e
+  | .while _ s | .doWhile s _ | .for _ _ s _ | .switch _ s | .case _ _ s | .default s | .label _ s => blockLocals s
+  | _ => []
+
+/-- The first `for` statement's body. -/
+partial def firstForBody : Stmt → Option Stmt
+  | .for _ _ s _ => some s
+  | .block _ ss => ss.toList.findSome? firstForBody
+  | .ite _ t e => (firstForBody t).orElse fun _ => firstForBody e
+  | .while _ s | .doWhile s _ | .label _ s => firstForBody s
+  | _ => none
+
+/-- The compound literal of `p = &(int){i};` in a `for` body is a local
+of the body's block, not of an enclosing one: each iteration enters the
+block, so allocates a new object (C17 6.5.2.5p5, 6.2.4p6). -/
+theorem frontend_lit_in_loop_block : True := by
+  run_tac do
+    let src := "int f(int n) { int *p; for (int i = 0; i < n; i++) { p = &(int){i}; } return 0; }"
+    expectOk ((bodyOf src).map fun b => (firstForBody b).map blockLocals)
+      (some [["__compound_literal.0"]])
+    expectOk ((bodyOf src).map fun b => (blockLocals b).take 2) [["p"], ["i"]]
+  trivial
+
+/-- The compound literal after `L:` is a local of the block holding the
+label, so the `goto L` back keeps its block (`Step.gotoS`, `keptPart`):
+it designates the same object when evaluated again (6.5.2.5p16, whose
+example has `p == q` hold). -/
+theorem frontend_lit_goto_same_block : True := by
+  run_tac do
+    let src := "int f(void) { int *p, *q = 0; L: p = &(int){1}; if (!q) { q = p; goto L; } return p == q; }"
+    expectOk ((bodyOf src).map blockLocals) [["p", "q", "__compound_literal.0"], []]
+  trivial
+
+/-- A file-scope compound literal is an object of static storage duration
+(6.5.2.5p5): a global with no linkage, a definition, and a static
+initialiser, which the program's start writes (`InitMem`) as for any
+global; the global initialised with its address refers to it by name. -/
+theorem frontend_lit_file_scope : True := by
+  run_tac do
+    match parse "int *p = (int[]){1, 2}; int f(void) { return p[1]; }" with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      match p.globals.toList.find? (·.name == "__compound_literal.0") with
+      | some g =>
+        unless g.linkage == .none && g.status == .definition && g.init.isSome do
+          throwError m!"the literal's global: {repr g.linkage}, {repr g.status}, {g.init.isSome}"
+      | none => throwError "no global for the literal"
+  trivial
+
+/-- `++*q`, `q` a pointer to a pointer to a VLA: the frontend makes the
+compound literal `(T **){&*q}` and increments through it,
+`((void)(T **){&*q}, *t = *t + n)`, one expression statement: a `comma`
+whose first operand discards the lvalue conversion of a compound literal
+of one `store` step at the empty path. -/
+theorem frontend_lit_vla_incr : True := by
+  run_tac do
+    let shape : Stmt → Option (String × Nat)
+      | .expr ⟨.comma ⟨.conv .toVoid ⟨.conv .lvalue ⟨.compoundLit x steps, _, _, _⟩ _ _, _, _, _⟩ _ _, _, _, _⟩ _,
+          _, _, _⟩ => match steps.toList with
+        | [.store path _] => some (x, path.size)
+        | _ => none
+      | _ => none
+    expectOk ((bodyOf "int f(int n, int (**q)[n]) { ++*q; return 0; }").map fun
+        | .block _ ss => ss.toList.findSome? shape
+        | _ => none) (some ("__atomic_val.1", 0))
+  trivial
+
+/-- A VLA type name in an expression, `sizeof(int[n])`, becomes
+`(({ __vla_bound.0 = n; }), sizeof)`: a `comma` whose first operand is a
+statement expression with no objects and no value (so `void`, whose value
+the comma discards, `Red.commaL`). -/
+theorem frontend_stmt_expr_vla_sizeof : True := by
+  run_tac do
+    let shape : Stmt → Option (Nat × Nat × Bool)
+      | .ret (some ⟨.conv _ ⟨.comma ⟨.stmtExpr xs body v, _, _, _⟩ _, _, _, _⟩ _ _, _, _, _⟩) =>
+          some (xs.size, body.size, v.isSome)
+      | _ => none
+    expectOk ((bodyOf "int f(int n) { return sizeof(int[n]); }").map fun
+        | .block _ ss => ss.toList.findSome? shape
+        | _ => none) (some (0, 1, false))
+  trivial
+
+/-- `({ int x = 1; x + 1; })`: its object `x`, the statement before the
+value, and the value, an rvalue. -/
+theorem frontend_stmt_expr_shape : True := by
+  run_tac do
+    expectOk ((bodyOf "int f(void) { return ({ int x = 1; x + 1; }); }").map fun
+        | .block _ #[.ret (some ⟨.stmtExpr xs body (some v), _, cat, _⟩)] =>
+            some (xs.toList, body.size, v.cat == .rvalue, cat == .rvalue)
+        | _ => none) (some (["x"], 1, true, true))
+  trivial
+
+/-- `({ x; }) = 3` is accepted: a statement expression whose body is an
+lvalue expression only is that lvalue (GCC), with no statements before
+it (`Step.stmtExprLoc`). -/
+theorem frontend_stmt_expr_lvalue : True := by
+  run_tac do
+    expectOk ((bodyOf "int f(int x) { ({ x; }) = 3; return x; }").map fun
+        | .block _ ss => ss.toList.findSome? fun
+          | .expr ⟨.assign ⟨.stmtExpr xs body (some v), _, cat, _⟩ _, _, _, _⟩ =>
+              some (xs.size, body.size, v.cat == .lvalue, cat == .lvalue)
+          | _ => none
+        | _ => none) (some (0, 0, true, true))
+  trivial
+
+/-- `({ x++; ; })`: the last statement is not an expression statement,
+so there is no value (GCC: the type is `void`, `Step.stmtExprVoid`). -/
+theorem frontend_stmt_expr_void : True := by
+  run_tac do
+    expectOk ((bodyOf "int f(int x) { ({ x++; ; }); return x; }").map fun
+        | .block _ ss => ss.toList.findSome? fun
+          | .expr ⟨.stmtExpr _ _ v, _, _, _⟩ => some v.isSome
+          | .expr ⟨.conv _ ⟨.stmtExpr _ _ v, _, _, _⟩ _ _, _, _, _⟩ => some v.isSome
+          | _ => none
+        | _ => none) (some false)
+  trivial
+
+/-- `({ L: x++; if (x < 3) goto L; x; })`: the label `L` is in the
+statement expression's statements, where `seekList` (so `Cont.seekIn`)
+finds it, and the function body's `seek` does not look into the
+expression (`Step.gotoS` does not apply; `Step.gotoInS` does). -/
+theorem frontend_stmt_expr_label_inside : True := by
+  run_tac do
+    let src := "int f(int x) { ({ L: x++; if (x < 3) goto L; x; }); return x; }"
+    let inner : Stmt → Option Bool
+      | .expr ⟨.stmtExpr _ body _, _, _, _⟩ | .expr ⟨.conv _ ⟨.stmtExpr _ body _, _, _, _⟩ _ _, _, _, _⟩ =>
+          some (seekList (.label "L") body.toList).isSome
+      | _ => none
+    expectOk ((bodyOf src).map fun b => ((seek (.label "L") b).isSome, match b with
+      | .block _ ss => ss.toList.findSome? inner
+      | _ => none)) (false, some true)
+  trivial
+
+/-- A jump into a statement expression is refused (GCC: "Jumping into a
+statement expression with goto or using a switch statement outside the
+statement expression with a case or default label inside the statement
+expression is not permitted"), by `goto` and by `switch`. -/
+theorem frontend_stmt_expr_jump_into : True := by
+  run_tac do
+    for src in ["int f(int x) { goto L; ({ L: x++; x; }); return x; }",
+        "int f(int x) { switch (x) { case 0: ({ case 1: x++; x; }); } return x; }"] do
+      match parse src with
+      | .error ids => unless ids.contains "stmt.jump-into-stmt-expr" do throwError m!"{src}: {ids}"
+      | .ok _ => throwError m!"{src}: the jump into is accepted"
+  trivial
+
+end VerifiedCC.C.SemTestsCompLitFrontend
