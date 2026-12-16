@@ -788,6 +788,15 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badrunner.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'the runner did not complete' < "$cb/badrunner.err" \
     && pass "codegen-baseline: a runner failure after a rejection is a failure" \
     || fail "codegen-baseline took a runner failure for a rejection (rc=$rc)"
+  # A runner that fails at startup, before opening the compiler's stderr
+  # file: the row fails, the run completes with its table.
+  mkdir -p "$cb/deadrunner"
+  printf '#!/usr/bin/env bash\ncase "${2-}" in */run.py) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" > "$cb/deadrunner/python3"
+  chmod +x "$cb/deadrunner/python3"
+  rc=0; PATH="$cb/deadrunner:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/deadrunner.tsv" 2> "$cb/deadrunner.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/deadrunner.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'the runner did not complete' < "$cb/deadrunner.err" \
+    && pass "codegen-baseline: a runner that fails at startup fails the rows, and the table is written" \
+    || fail "codegen-baseline with a runner failing at startup (rc=$rc)"
   # A data-only unit compiles: its row is ok with 0 bytes of .text.
   printf '\t.data\nd:\t.byte 1\n' > "$cb/data.s"; as -o "$cb/data.o" "$cb/data.s"
   stub dataonly "cp '$cb/data.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -1080,6 +1089,14 @@ for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2
     && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
     || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
 done
+# GNUTARGET=binary would make ld take the malformed symbol table as raw
+# bytes: the check pins the input format, so badsym still fails.
+if [ -n "${have_as-}" ]; then
+  rc=0; GNUTARGET=binary cbrun badsym --seeds 0 --reps 1 --out "$cb/gnutarget.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/gnutarget.tsv" | sed '1d;$d' | sort -u)" = failed ] \
+    && pass "codegen-baseline: GNUTARGET does not change the object check" \
+    || fail "codegen-baseline accepted a malformed object under GNUTARGET=binary (rc=$rc)"
+fi
 # Only regular files are sources (not a directory named `sample.c`), and
 # a source path that reads like a bug report is not one: the driver's
 # own rejection naming it is a rejection.

@@ -409,14 +409,17 @@ at, not filed with the slice's refusals); not
 `[decl.array-size-overflow]`, an array
 bound whose constant expression overflows, C17 6.6p4, which is a
 rejection): the frontend's
-or the target's own limit: C17 5.2.4.1 sets only minimums that a hosted
-implementation must reach, so a source past one is the compiler unable
-to take it, not the slice refusing it) or an unreadable source
+or the target's own limit. C17 5.2.4.1 asks only that an implementation
+translate and execute one program reaching all its minima (the
+65 535-byte object minimum for hosted implementations only); it sets no
+cutoff. A row is `failed` when the compiler actually diagnoses one of
+its own limits, which is the compiler unable to take the source, not
+the slice refusing it) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
-its end, or that `ld -m elf_x86_64 -r` refuses (a malformed symbol or relocation
+its end, or that `ld -m elf_x86_64 -b elf64-x86-64 -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
 running after `--timeout` seconds (default 600; the compiler's process

@@ -414,6 +414,9 @@ while IFS= read -r f; do
     rm -f "$obj" "$rep"
     rc=0
     rm -f "$work/timedout"
+    # Fresh for each attempt: a runner that fails before opening it must
+    # not leave the previous file's diagnostics, or none, to be scanned.
+    : > "$work/err"
     launching=1
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$work/timedout" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" &
@@ -467,7 +470,8 @@ while IFS= read -r f; do
       # The checks above are of what the size needs; ld checks the rest
       # (symbol and relocation tables, ...), so a malformed object fails.
       # x86-64 explicitly: ld would otherwise follow LDEMULATION.
-      if ! ld -m elf_x86_64 -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
+      # The input format too (-b): it would otherwise follow GNUTARGET.
+      if ! ld -m elf_x86_64 -b elf64-x86-64 -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
         fail "ld -r refuses the object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then
