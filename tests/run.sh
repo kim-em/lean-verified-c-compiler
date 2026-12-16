@@ -1578,9 +1578,10 @@ done
 printf '#pragma GCC system_header\n#define FREM_N (1 + (7 %% 3))\n' > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
 # The pragma makes GCC flag the expansion's tokens as a system header's
-# (flag 3), which is what this test is about; since the repin (#147) the
-# frontend no longer counts the whole header as a system file
-# (kim-em/lean-c-frontend#139), which it does not need.
+# (flag 3), which is what this test is about. Since the repin (#147) the
+# frontend no longer counts the header as a system file from the pragma's
+# same-file "3" marker (kim-em/lean-c-frontend#139), which this test does
+# not need.
 gcc -E "$out/frem5.c" | has -Fx "# 2 \"$out/frem5.c\" 3" && pass "intake: frem5.c's macro expansion is flagged as a system header's" \
   || fail "intake: frem5.c: gcc no longer flags the system-header macro's expansion (test setup)"
 if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "intake: a folded remainder from a system-header macro (frem5.c) must be refused"
@@ -1619,10 +1620,12 @@ done
 # overflow_fail_closed). In a system file the frontend accepts sizeof
 # (void) as a GNU extension, also under -std=c17, and the second pass,
 # without that leniency, rejects it. The header is entered by a line
-# marker with flags "1 3 4": since the repin (#147) the frontend no longer
-# counts a quoted header with '#pragma GCC system_header' as a system file
-# (kim-em/lean-c-frontend#139).
-printf '# 1 "sysvoid.h" 1 3 4\n_Bool flags[sizeof(void)] = {1};\n# 2 "sysvoid.c" 2\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
+# marker with flags "1 3 4", and left by one naming the file as gcc is
+# given it. Since the repin (#147) the frontend counts a file as a system
+# file only from an entering or returning marker with flag 3 ("1 3",
+# "2 3"), not from the same-file "3" marker '#pragma GCC system_header'
+# makes at the pragma (kim-em/lean-c-frontend#139).
+printf '# 1 "sysvoid.h" 1 3 4\n_Bool flags[sizeof(void)] = {1};\n# 2 "%s" 2\nint main(void) { return flags[0]; }\n' "$out/sysvoid.c" > "$out/sysvoid.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: sizeof (void) in a system header (sysvoid.c, -std=c17) must be refused"
 else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed" "$out/s1.err" \
   && pass "intake: sizeof (void) in a system header fails the overflow check closed (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
