@@ -1302,7 +1302,9 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
     ¬ Step LS E log (.expr (.loc (.blk 1 0) []) .stmtVal
         (.stmtExpr [5] (some vLval) [] (.op n intTy [.hole [], .val (.int 3) []]) c k) a stk m) ev s' := by
   intro h
-  cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
+  cases h
+  case exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
+  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
@@ -1329,7 +1331,9 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
     ¬ Step LS E log (.expr (.loc (.blk 5 0) []) .stmtVal
         (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk m) ev s' := by
   intro h
-  cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
+  cases h
+  case exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
+  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
@@ -1343,7 +1347,7 @@ theorem stmt_expr_void_comma (E : EnvSpec) (log : List Event) (body : List Stmt)
       (.expr (.op (.comma a b) intTy [.val .void []]) c k act stk (m.freeAll [])) ∧
     Step LS E log (.expr (.op (.comma a b) intTy [.val .void []]) c k act stk (m.freeAll [])) none
       (.expr (.seqd (.comma a b) intTy [] (.src b)) c k act stk (m.freeAll [])) := by
-  refine ⟨.stmtExprVoid (.kid (i := 0) rfl .here), .exprStep ?_ .here (.commaL (fp := []) rfl)⟩
+  refine ⟨.stmtExprVoid (.kid (i := 0) rfl .here), .exprStep ?_ (.of_plug (by rfl) .here) (.commaL (fp := []) rfl)⟩
   rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hne, hi, hj, -⟩
   cases hp with
   | here => rcases i with _ | i <;> rcases j with _ | j <;> simp_all
