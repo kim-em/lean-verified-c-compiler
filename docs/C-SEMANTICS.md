@@ -5946,11 +5946,23 @@ checked for compatibility (*Type compatibility*).
   f(_Atomic short);` is accepted in one unit and refused across two;
   aligning the frontend is
   https://github.com/kim-em/lean-c-frontend/issues/159.
+* Less defined than C17 where the frontend gives one atomic structure
+  type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
+  `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
+  completed records `A`'s alignment as 4, after it as 8, so with `union
+  U { A x; }` the two units' `union U` have alignments 4 and 8.
+  `CompMatch` asks for the same alignment (the layout is a requirement
+  of the model), so the units do not link, and a `va_arg` read of a
+  `union U *` from one in the other is undefined (no case of
+  `VaInexact`), though the types are compatible (6.2.7p1). The model
+  does not paper over the frontend's layout: the fix is the frontend's.
+  The intake refuses atomic types, so lean-cc does not reach this
+  (DriverTests `link_compat_c17`).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
-  alignment, so `struct S { _Alignas(8) int x; int y; }` in an
-  elaborated unit and the same without the specifier, if their layouts
-  agree, are compatible here, where 6.2.7p1 makes them incompatible (and
+  alignment, so `struct S { _Alignas(8) int x; long y; }` in an
+  elaborated unit and the same without the specifier (both of size 16
+  and alignment 8) are compatible here, where 6.2.7p1 makes them incompatible (and
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations

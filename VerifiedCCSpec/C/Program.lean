@@ -399,10 +399,12 @@ structure Linked.WF (L : Linked) : Prop where
   (`compat`), and its alignment divide the definition's (`align`). -/
   objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
   defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
-  /-- The declarations of an object that have a size agree on it (C11
-  6.2.7p2: they have compatible types, which have one layout, as
-  `CompMatch` asks of structures and unions; stated of the sizes the
-  units' tables give, which the proofs use). -/
+  /-- The declarations of an object that have a size agree on it: a
+  requirement of this model, beyond C11 6.2.7p2's compatible types, so
+  that the object is one block at startup (compatible types need not
+  have one size: a structure ending in `char data[]` and one ending in
+  `char data[1]` can have compatible members and sizes 1 and 2; stated
+  of the sizes the units' tables give, which the proofs use). -/
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
     objSize L.target (L.comps d.1) d.2.type.ty = some n →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'

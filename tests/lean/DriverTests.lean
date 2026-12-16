@@ -1967,6 +1967,18 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [
     "struct S; typedef _Atomic struct S A; struct S { int a, b; }; union U { A x; long y; }; union U *get(void); int main(void) { return get() != 0; }",
     "struct S { int a, b; }; typedef _Atomic struct S A; union U { A x; long y; }; union U *get(void) { return 0; }"]) (some (true, false))
+  -- With `A` the only member, the union's own alignment differs (4 and
+  -- 8): a layout difference from the frontend (kim-em/lean-c-frontend#162),
+  -- which `C.CompMatch` refuses (docs/C-SEMANTICS.md, Known imprecisions).
+  run_tac expectEq (wfLinks? [
+    "struct S; typedef _Atomic struct S A; struct S { int a, b; }; union U { A x; }; union U *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; typedef _Atomic struct S A; union U { A x; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- Structure members correspond in order, even where a swap leaves the
+  -- layout alone: two zero-width bit-fields at one offset.
+  run_tac expectEq (wfLinks? ["struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a; unsigned : 0; signed : 0; }; struct S *get(void) { return 0; }"]) (some (false, false))
   -- Two anonymous atomic structures whose members share a name: the
   -- frontend makes no name visible through an atomic member, so it
   -- accepts the union; they have one key, so the check pairs them in
