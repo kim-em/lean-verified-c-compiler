@@ -293,6 +293,13 @@ of these hold:
 * the first loadable segment's `p_vaddr` is 0, so that the kernel's
   bias is the base it chose: a multiple of `Elf.File.loadAlign` (at least
   the page), and not negative;
+* every loadable segment's pages end by `2 ^ 44` (`Elf.File.pieSpan`):
+  the kernel's base for a PIE is at most `ELF_ET_DYN_BASE`
+  (`0x555555554aaa`) plus a random offset below `2 ^ 44` (at most 32 bits
+  of pages, `arch_mmap_rnd`), so every segment then ends below
+  `0x755555555000`, under `2 ^ 47` and the stack (`BiasOk`). A segment
+  ending at `0x400000000000` passes the link-time bound of `2 ^ 47` but
+  not the run-time one, and the kernel refuses to map it;
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
   no symbol. Its field is 8 bytes, under the same rules as the others:
   inside one writable non-executable section, not in the loader's
@@ -433,7 +440,9 @@ Each implementation PR links with GCC's toolchain and runs the result:
   as rule 2 does), also with `-z ibtplt`, are linked by gcc with `-pie
   -Wl,-z,now,--emit-relocs` and checked. So is a unit holding the
   address of a copied object (`int *p = &optind;` with a direct use of
-  `optind`, section 2). `dynMain`, `addr-data` and the copied object's
+  `optind`, section 2). `addr-data` is also linked without
+  `--emit-relocs` and checked in full, and its changed addend refused
+  there too. `dynMain`, `addr-data` and the copied object's
   PIE each run twice with randomisation, and the two runs' `AT_ENTRY`
   (`LD_SHOW_AUXV`), so their biases, must differ when ASLR is on. Each
   also runs under `setarch -R` (no randomisation) where the host allows
@@ -450,7 +459,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
   and 3 cannot be reached from lean-cc's output (it emits no absolute
   code relocation, and `loadAlign` is at least the page, above any
   alignment our units ask), so they are tested on hand-built models;
-* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file,
+* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file
+  (with a segment ending past `pieSpan`, `pie_span`),
   the bias relocations, the view at bias 0 and the memory at a bias
   (`dataByteAt`), and the four rules on hand-built models. The transfer,
   `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
@@ -489,16 +499,22 @@ landed, and reported before any implementation.
 Taken for milestone 6 (the coordinator, on #169), with what each leaves
 open:
 
-1. **PIE is the driver's default**, as GCC's is on most distributions:
-   hosted links are `-pie -Wl,-z,now -Wl,--emit-relocs`, and `-no-pie`
-   keeps today's `ET_EXEC` link. Both are checked. Freestanding links
+1. **PIE is to be the driver's default** (PR 3, pending), as GCC's is
+   on most distributions: hosted links become `-pie -Wl,-z,now
+   -Wl,--emit-relocs`, and `-no-pie` keeps today's `ET_EXEC` link, both
+   checked. Until then the driver links `-no-pie` and leaves an
+   explicit `-pie` link unchecked; this PR adds only the check, run by
+   hand with `lean-cc --check-image` (section 7). Freestanding links
    stay static and non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
    documented where they arise: an address-only reference to a shared
    library's object with no copy in the link (`LinkError.undefinedRef`),
-   a weak or `SHN_ABS` copy, and a PIE without a lookup table. The PIC
+   a weak or `SHN_ABS` copy, and a symbolic `R_X86_64_64` bias
+   relocation in a PIE without a lookup table (`DT_HASH` or
+   `DT_GNU_HASH`; a PIE whose address words have only
+   `R_X86_64_RELATIVE` relocations needs none). The PIC
    slice needs the GOT for every preemptible symbol, so the GOT is
    designed once, there.
 3. **Read-only objects holding addresses go in `.data`** for every code

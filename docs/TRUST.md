@@ -1202,7 +1202,11 @@ at its link addresses, together with the reader's PIE rules
   be 0. It maps every loadable segment at `p_vaddr + β`, below `2 ^ 47`,
   apart from the stack. `Elf.File.BiasOk` states what the model assumes
   of `β`: a multiple of `Elf.File.loadAlign`, with every segment's pages
-  ending by `2 ^ 47` after the shift.
+  ending by `2 ^ 47` after the shift. The reader makes the second part
+  hold for every base the kernel may choose: every segment ends by
+  `2 ^ 44` (`Elf.File.pieSpan`), and the base is at most
+  `ELF_ET_DYN_BASE` plus a random offset below `2 ^ 44` (`arch_mmap_rnd`,
+  at most 32 bits of pages on x86-64).
 - **The dynamic loader** computes the bias from `PT_PHDR`, which the
   reader requires to be the first program header, before it reads any
   address from a later one; adds the bias in place to the pointer

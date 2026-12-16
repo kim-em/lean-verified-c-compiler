@@ -465,6 +465,7 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
 "$cc" -c "$fxa/a.c" -o "$out/ad-a.o" && "$cc" -c "$fxa/b.c" -o "$out/ad-b.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie" \
   && pie -Wl,-z,ibtplt "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-ibt" \
+  && gcc -pie -Wl,-z,now "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-norel" \
   && pie "$out/dynMain.o" -o "$out/dynm-pie" \
   && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie "$out/opt.o" -o "$out/optpie" \
   && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
@@ -520,6 +521,18 @@ else fail "addr-data's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "addr-data's PIE (relative relocations)" "$out/adpie" ad_ok
 if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
 else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
+# Without --emit-relocs (#169's third review): no retained relocations,
+# so the check reads our address words from the bytes and the relative
+# relocations alone; it passes silently and runs, and a changed addend
+# is still refused.
+LC_ALL=C readelf -S "$out/adpie-norel" > "$out/norel.S" 2>&1 || fail "readelf -S of addr-data's PIE without --emit-relocs"
+if grep -q '\.rela\.\(text\|data\)' "$out/norel.S"; then
+  fail "addr-data's PIE without --emit-relocs must keep no static relocations"
+elif checka "$out/adpie-norel" > "$out/norel.out" 2>"$out/err" && [ ! -s "$out/norel.out" ] && runad "$out/adpie-norel"; then
+  pass "addr-data's PIE without --emit-relocs passes (no output) and runs"
+else fail "addr-data's PIE without --emit-relocs must pass silently and run: $(head -5 "$out/err")"; fi
+corrupt_from adpie-norel adpie-norel-addend reladdat .rela.dyn cursor 4 \
+  && reject "PIE without --emit-relocs: a relative relocation's addend changed" "a bias relocation at 0x" checka "$out/adpie-norel-addend"
 if checkd "$out/dynm-pie" 2>"$out/err"; then pass "dynMain (libc.so.6's labs and environ) as a PIE passes"
 else fail "dynMain's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok

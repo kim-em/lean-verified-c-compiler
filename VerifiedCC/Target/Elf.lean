@@ -832,8 +832,9 @@ value of every bias relocation (`biasRelocs`) into its field before
 at bias 0: at its link addresses, with each bias relocation's field
 holding its value at bias 0 (`RawSection.withBias`). `dataByteAt` and
 `codeByteAt` below are the memory the loader makes of it at a bias `β`.
-Static PIEs, PIEs whose first loadable segment is not at 0, and shared
-libraries (`ET_DYN` without `DF_1_PIE`) are refused. -/
+Static PIEs, PIEs whose first loadable segment is not at 0 or whose
+segments end past `pieSpan`, and shared libraries (`ET_DYN` without
+`DF_1_PIE`) are refused. -/
 
 def R_X86_64_RELATIVE := 8
 /-- `DT_FLAGS_1`'s `DF_1_PIE`. -/
@@ -902,7 +903,9 @@ The kernel's bias is `ELF_PAGESTART(A − v₀)` for a base `A` that is a
 multiple of `loadAlign` and the first loadable segment's `p_vaddr` `v₀`,
 which the reader requires to be 0 (`toRawImage`), so the bias is `A`;
 `maximum_alignment` counts only powers of two, and the reader requires
-every `p_align` above 1 to be one. -/
+every `p_align` above 1 to be one. The segments' bound holds for every
+base the kernel may choose because the reader keeps them within
+`pieSpan` (`pieLayoutErrors`). -/
 def BiasOk (β : Nat) : Prop :=
   if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
 
@@ -1487,6 +1490,30 @@ def _root_.VerifiedCC.Target.LinkCheck.RawSection.withBias (rel : List (Nat × I
         (List.range 8).foldl (fun b i => b.set! (o - s.addr + i) ((X86Asm.Encode.leBytes 8 v).getD i 0)) bs
       else bs) s.bytes }
 
+/-- The span a PIE's loadable segments may take, from 0: `2 ^ 44`. The
+kernel's base for a PIE is at most `ELF_ET_DYN_BASE` (`0x555555554aaa`
+on x86-64) plus a random offset below `2 ^ 44` (`arch_mmap_rnd`, at most
+32 bits of pages), so every segment ending by `pieSpan` ends below
+`0x755555555000`, under `2 ^ 47` and the stack (`BiasOk`;
+docs/design/CODE-MODELS.md, section 4). -/
+def pieSpan : Nat := 2 ^ 44
+
+/-- A PIE's layout (docs/design/CODE-MODELS.md, section 4). The kernel's
+bias is its chosen base minus the first loadable segment's `p_vaddr`
+(`load_elf_binary`): with it 0, as `ld` lays out a PIE, the bias is the
+base, a multiple of `loadAlign` and never negative. Every loadable
+segment's pages end by `pieSpan`, so that every base the kernel may
+choose keeps them below `2 ^ 47` (`BiasOk`; #169's third review). -/
+def pieLayoutErrors : R Unit := do
+  if f.isPie then
+    match f.loads.head? with
+    | some g => unless g.vaddr == 0 do
+        throw (.unsupported s!"a PIE whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
+    | none => pure ()
+    for g in f.loads do
+      if g.pages.2 > pieSpan then
+        throw (.unsupported s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for")
+
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
 def toRawImage : R RawImage := do
@@ -1494,15 +1521,7 @@ def toRawImage : R RawImage := do
   -- A PIE without an interpreter (`-static-pie`) relocates itself before
   -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
   if f.isPie && !f.isDynamic then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE)")
-  -- The kernel's bias is its chosen base minus the first loadable
-  -- segment's `p_vaddr` (`load_elf_binary`): with it 0, as `ld` lays out
-  -- a PIE, the bias is the base, a multiple of `loadAlign` and never
-  -- negative (`BiasOk`).
-  if f.isPie then
-    match f.loads.head? with
-    | some g => unless g.vaddr == 0 do
-        throw (.unsupported s!"a PIE whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
-    | none => pure ()
+  f.pieLayoutErrors
   if f.isDynamic then f.dynamicErrors
   -- A PIE's view is its memory at bias 0 (`RawSection.withBias`).
   let R : RawImage := { sections := (← f.rawSections).map (·.withBias f.biasRelocs), symbols := ← f.rawSymbols }

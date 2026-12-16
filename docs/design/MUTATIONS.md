@@ -3446,10 +3446,10 @@ the transfer (`Target/PieTransfer/Data`), which needs every address word
 to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
 and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
 came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
-with its second. The first review also moved the anchors of
-`img-dyn-reloc`, `img-dyn-relro` and `elf-relacount` to the PIE code,
-and retired `elf-dynreloc-type`. All 29, and those three, were run once
-locally: 32 KILLED.
+with its second, and `m6-pie-span` with its third. The first review
+also moved the anchors of `img-dyn-reloc`, `img-dyn-relro` and
+`elf-relacount` to the PIE code, and retired `elf-dynreloc-type`. All
+30, and those three, were run once locally: 33 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3459,7 +3459,8 @@ locally: 32 KILLED.
 | `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
 | `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
 | `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
-| `m6-vaddr0` | Target/Elf | toRawImage: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
+| `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
+| `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
 | `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
 | `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |

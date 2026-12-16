@@ -1365,6 +1365,25 @@ theorem pie_static : True := by
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
   trivial
 
+/-- `pieF` laid out from 0, with a further loadable segment of `0x1000`
+bytes at `far`. -/
+def pieAt0 (far : Nat) : Elf.File :=
+  { pieF with segments := (pieF).segments.map (fun g => if g.type == Elf.PT_LOAD then { g with vaddr := 0 } else g) ++
+      [{ index := 4, type := 1, flags := 6, offset := 0, vaddr := far, filesz := 0, memsz := 0x1000, align := 0x1000 }] }
+
+def layoutErr (f : Elf.File) : Option Elf.Error :=
+  match f.pieLayoutErrors with | .ok _ => none | .error e => some e
+
+/-- **A PIE's span** (#169's third review): a loadable segment ending by
+`2 ^ 44` passes; one ending past it (here at `0x400000000000`, which
+Linux's PIE base puts above the user address space) is refused. -/
+theorem pie_span : True := by
+  run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0x1000))) none
+  run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0xfff))) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
+  run_tac expectEq (layoutErr (pieAt0 0x400000000000)) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
+  run_tac expectEq (layoutErr { pieAt0 0x400000000000 with header := { (pieF).header with type := 2 } }) none
+  trivial
+
 /-- `ImageTests.relocFile` as a PIE with the relative relocations `rels`. -/
 def pieRelFile (rels : List Elf.Reloc) : Elf.File :=
   let f := ImageTests.relocFile 2
@@ -1412,7 +1431,8 @@ def fastOk (rs : List Elf.Reloc) (L : Link.Linked := LinkTests.fixtureL) : Bool 
 /-- **Rule 2 in one pass** (`relativeFastOk`): it holds for the
 fixture's word with its relative relocation, so the check takes the fast
 path, and fails in each refused case of `pie_relative`, where
-`relativeProblemsFast` reports `relativeProblems`'s problems. -/
+`relativeProblemsFast` reports `relativeProblems`'s problems; a bias
+relocation meets `.bss` from the page before it as from its own. -/
 theorem pie_relative_fast : True := by
   run_tac expectEq (fastOk [relAt 0x403000 0x402000]) true
   run_tac expectEq (fastOk [relAt 0x403000 0x402008]) false
@@ -1422,6 +1442,13 @@ theorem pie_relative_fast : True := by
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x405000 1]) true
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403004 0]) false
   run_tac expectEq (fastOk [relAt 0x403000 0x402000] narrowWord) false
+  -- by page (`pageMeets`): a field from the page before `.bss`
+  -- (`0x404000`) that reaches into it, one at its end, and ones just
+  -- clear of it
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ffc 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x40400c 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ff8 1]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x404010 1]) true
   run_tac expectEq ((ImageCheck.relativeProblemsFast (ImageCheck.labelMap LinkTests.fixtureL) (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
   trivial
 

@@ -1193,34 +1193,122 @@ theorem spaced_apart : ∀ {l : List Nat}, spaced l = true → ∀ a ∈ l, ∀ 
     · subst hb'; exact .inr (.inr (spaced_head h a ha'))
     · exact spaced_apart (spaced_tail h) a ha' b hb'
 
+/-- Our address words (`ourAbsWordsFast`), each with its piece's bounds
+`(base, hi)`, summed once per piece (#169's third review: no scan of the
+pieces for each word). -/
+def ourAbsWordsIn (L : Linked) : List ((Nat × Nat) × (Nat × Nat × ConstExpr)) :=
+  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p =>
+    let b := (p.base, p.hi)
+    ((addrsOf p.base p.dirs).filterMap fun (a, d) =>
+      match d.directive with
+      | .word n e => if biasFreeWord n e then none else some (a, n, e)
+      | _ => none).map fun w => (b, w)
+
+theorem ourAbsWordsIn_map (L : Linked) : (ourAbsWordsIn L).map (·.2) = ourAbsWordsFast L := by
+  simp only [ourAbsWordsIn, ourAbsWordsFast, ourAbsWordsWith, List.map_flatMap, List.map_map,
+    Function.comp_def, List.map_id']
+
+theorem ourAbsWordsIn_mem {L : Linked} {x : (Nat × Nat) × (Nat × Nat × ConstExpr)} (h : x ∈ ourAbsWordsIn L) :
+    ∃ p ∈ L.pieces.filter (!·.foreign), x.1 = (p.base, p.hi) := by
+  simp only [ourAbsWordsIn, List.mem_flatMap, List.mem_map, List.mem_filter, Bool.and_eq_true] at h
+  obtain ⟨p, ⟨hp, hf, _⟩, w, _, rfl⟩ := h
+  exact ⟨p, List.mem_filter.mpr ⟨hp, hf⟩, rfl⟩
+
+/-- The 4 KiB pages an interval `(lo, hi)` is indexed under: from `lo`'s
+to `max lo hi`'s. An 8-byte field at `o` that meets it meets it at
+`max o lo`, on the page of `o` or of `o + 7` (`pageMeets_of`). -/
+def pagesOf (b : Nat × Nat) : List Nat := List.range' (b.1 / 4096) (max b.1 b.2 / 4096 - b.1 / 4096 + 1)
+
+/-- The intervals `bs` by page (`pagesOf`). -/
+def pageIndex (bs : List (Nat × Nat)) : Std.HashMap Nat (List (Nat × Nat)) :=
+  bs.foldr (fun b m => (pagesOf b).foldr (fun q m => m.insert q (b :: m.getD q [])) m) {}
+
+theorem insertPages_mem (b : Nat × Nat) : ∀ (qs : List Nat) (m : Std.HashMap Nat (List (Nat × Nat))) (q : Nat)
+    (y : Nat × Nat), (y ∈ m.getD q [] ∨ (y = b ∧ q ∈ qs)) →
+    y ∈ (qs.foldr (fun q m => m.insert q (b :: m.getD q [])) m).getD q []
+  | [], _, _, _, h => by simpa using h
+  | q' :: qs, m, q, y, h => by
+    simp only [List.foldr_cons]
+    rw [Std.HashMap.getD_insert]
+    by_cases hq : q' = q
+    · subst hq
+      simp only [beq_self_eq_true, ite_true, List.mem_cons]
+      by_cases hy : y = b
+      · exact .inl hy
+      · refine .inr (insertPages_mem b qs m q' y ?_)
+        rcases h with h | ⟨h, _⟩
+        · exact .inl h
+        · exact absurd h hy
+    · have hne : (q' == q) = false := by simpa using hq
+      simp only [hne, Bool.false_eq_true, ite_false]
+      refine insertPages_mem b qs m q y ?_
+      rcases h with h | ⟨h1, h2⟩
+      · exact .inl h
+      · rcases List.mem_cons.mp h2 with h2 | h2
+        · exact absurd h2.symm hq
+        · exact .inr ⟨h1, h2⟩
+
+theorem pageIndex_mem : ∀ {bs : List (Nat × Nat)} {b : Nat × Nat} {q : Nat}, b ∈ bs → q ∈ pagesOf b →
+    b ∈ (pageIndex bs).getD q []
+  | x :: bs, b, q, hb, hq => by
+    simp only [pageIndex, List.foldr_cons]
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact insertPages_mem _ _ _ _ _ (.inr ⟨rfl, hq⟩)
+    · exact insertPages_mem _ _ _ _ _ (.inl (pageIndex_mem hb hq))
+
+/-- Some interval of the page index `idx` meets the 8-byte field at `o`:
+one of those on the pages of `o` and `o + 7`. -/
+def pageMeets (idx : Std.HashMap Nat (List (Nat × Nat))) (o : Nat) : Bool :=
+  (idx.getD (o / 4096) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) ||
+    (idx.getD ((o + 7) / 4096) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8))
+
+theorem pageMeets_of {bs : List (Nat × Nat)} {o : Nat}
+    (h : bs.any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) = true) : pageMeets (pageIndex bs) o = true := by
+  obtain ⟨b, hb, hc⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+  have hx : (max o b.1) / 4096 ∈ pagesOf b := by
+    simp only [pagesOf, List.mem_range'_1]
+    constructor
+    · exact Nat.div_le_div_right (Nat.le_max_right _ _)
+    · have : max o b.1 ≤ max b.1 b.2 := by omega
+      have := Nat.div_le_div_right (c := 4096) this
+      omega
+  have hm := pageIndex_mem hb hx
+  have hcb : (decide (o < b.2) && decide (b.1 < o + 8)) = true := by simp [hc.1, hc.2]
+  unfold pageMeets
+  rcases (by omega : (max o b.1) / 4096 = o / 4096 ∨ (max o b.1) / 4096 = (o + 7) / 4096) with he | he
+  · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inl (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
+  · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inr (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
+
 /-- **Rule 2 in one pass** (#169's first review: `relativeProblems`
 scans every bias relocation for each word and resolves each word through
 a new layout). Our address words are 8-byte `l + a` words, in increasing
-order at least 8 apart, each in one of our pieces, with exactly one bias
-relocation at its address (`relocIndex`), with the word's link-time
-value in the model `M`; and every bias relocation that meets our pieces
-is at an address word (`wordSet`). It implies `relativeProblems f L = []`
-(`relativeFastOk_sound`); when it fails, `relativeProblemsFast` reports
-`relativeProblems`'s problems. -/
+order at least 8 apart, each in its own piece (`ourAbsWordsIn`), with
+exactly one bias relocation at its address (`relocIndex`), with the
+word's link-time value in the model `M`; and every bias relocation not
+at an address word (`wordSet`) meets none of our pieces (`pageMeets`,
+#169's third review: by page, not by scanning the pieces). It implies
+`relativeProblems f L = []` (`relativeFastOk_sound`); when it fails,
+`relativeProblemsFast` reports `relativeProblems`'s problems. -/
 def relativeFastOk (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : Bool :=
-  -- Our pieces' bounds, each `Piece.hi` summed once (#169's second review).
-  let bounds := (L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi)
-  let words := ourAbsWordsFast L
+  let wsIn := ourAbsWordsIn L
+  let words := wsIn.map (·.2)
   let idx := relocIndex f.biasRelocs
   let ws := wordSet words
+  let pages := pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))
   spaced (words.map (·.1)) &&
-  words.all (fun (a, n, e) =>
+  wsIn.all (fun (b, a, n, e) =>
     (match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false) &&
-    bounds.any (fun b => decide (b.1 ≤ a) && decide (a + 8 ≤ b.2)) &&
+    decide (b.1 ≤ a) && decide (a + 8 ≤ b.2) &&
     match absWordValueWith M n e a with
     | some v => idx.getD a [] == [v]
     | none => false) &&
-  f.biasRelocs.all fun (o, _) => !(bounds.any fun b => o < b.2 && b.1 < o + 8) || ws.contains o
+  f.biasRelocs.all fun (o, _) => ws.contains o || !pageMeets pages o
 
 theorem relativeFastOk_sound {f : Elf.File} {L : Linked} (h : relativeFastOk L.model f L = true) :
     relativeProblems f L = [] := by
   unfold relativeFastOk at h
-  simp only [Bool.and_eq_true, List.all_eq_true, List.any_map, Function.comp_def, ourAbsWordsFast_eq] at h
+  simp only [Bool.and_eq_true, List.all_eq_true, ourAbsWordsIn_map, ourAbsWordsFast_eq] at h
   obtain ⟨⟨hsp, hw⟩, hr⟩ := h
   unfold relativeProblems
   simp only [List.append_eq_nil_iff]
@@ -1230,16 +1318,26 @@ theorem relativeFastOk_sound {f : Elf.File} {L : Linked} (h : relativeFastOk L.m
     rintro ⟨o, v⟩ hx hm
     have := hr (o, v) hx
     simp only at this hm
-    rw [hm, Bool.not_true, Bool.false_or, wordSet_contains] at this
+    have hpm : pageMeets (pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))) o = true :=
+      pageMeets_of (by rw [List.any_map]; exact hm)
+    rw [hpm, Bool.not_true, Bool.or_false, wordSet_contains] at this
     obtain ⟨w, hw, he⟩ := List.any_eq_true.mp this
     exact ⟨w, hw, by simpa using he⟩
   refine ⟨List.filterMap_eq_nil_iff.mpr ?_, List.filterMap_eq_nil_iff.mpr ?_⟩
   · rintro ⟨a, n, e⟩ hmem
-    have hw1 := hw _ hmem
-    simp only at hw1
-    obtain ⟨⟨hshape, hin⟩, hval⟩ := hw1
-    obtain ⟨p, hp, hpa⟩ := List.any_eq_true.mp hin
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hpa
+    have hmem' := hmem
+    rw [← ourAbsWordsFast_eq, ← ourAbsWordsIn_map] at hmem'
+    obtain ⟨⟨b, a', n', e'⟩, hx, hxe⟩ := List.mem_map.mp hmem'
+    simp only [Prod.mk.injEq] at hxe
+    obtain ⟨_, _, _⟩ := hxe
+    subst a' n' e'
+    obtain ⟨p, hp, hb⟩ := ourAbsWordsIn_mem hx
+    simp only at hb
+    subst hb
+    have hw1 := hw _ hx
+    simp only [decide_eq_true_eq] at hw1
+    obtain ⟨⟨⟨hshape, hpa1⟩, hpa2⟩, hval⟩ := hw1
+    have hpa : p.base ≤ a ∧ a + 8 ≤ p.hi := ⟨hpa1, hpa2⟩
     rw [absWordValueWith_model] at hval
     cases hv : absWordValue L n e a with
     | none => rw [hv] at hval; cases hval
