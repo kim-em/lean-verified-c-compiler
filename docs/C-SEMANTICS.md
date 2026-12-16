@@ -1387,8 +1387,12 @@ still running, with the call in it (the outer comma of
 unsequenced node on the path is not marked either. It is only
 indeterminately sequenced with the call's body (6.5.2.2p10), not
 sequenced before it: in `x += (x = 3) + f()` the store to `x` may come
-after the call. A builtin's value marks them as a call's return does,
-under the profile's reading of GCC's builtins as functions, sequenced as
+after the call. A builtin's value marks the same first operands as a
+call's return does, those of the sequenced operators on the path to it
+whose remaining operand is running, and no operand of an unsequenced
+node (`x += (x = 3) + __builtin_popcount(15u)` stays undefined,
+`sibling_before_builtin_ub`), under
+the profile's reading of GCC's builtins as functions, sequenced as
 calls are (*Builtins*): `Step.exprStep` fills the position of a
 builtin's redex by `PlugRet`, and that of any other redex by `Plug`
 (`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
