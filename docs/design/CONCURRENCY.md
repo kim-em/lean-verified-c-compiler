@@ -598,6 +598,11 @@ anyway; section 5.3 and 7.2 give the argument.
    only the runtime, which provides it. It is outside the C17
    corollary (6.2). A test makes that pair and expects no race, and
    the existing empty-`fwrite` test still expects one.
+   The same holds for glibc's stream-list lock, `list_all_lock`, which
+   `fflush(NULL)` holds over its whole traversal and which opening and
+   closing a stream take around the list update (2.6); its channel is
+   the `streamList` key, and its regression has two null flushes over
+   caller-managed streams only.
 23. **A compare-exchange whose `expected` is `const` storage and whose
    comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
    public `atomic_compare_exchange_*` call undefined as soon as
@@ -1135,8 +1140,11 @@ The contracts use them like this:
   it is of the hardware. The `extRet` itself has no memory operations.
   A validation test (8) checks such an early-start trace on both sides.
   `pthread_create` gets a contract of the same shape. Its
-  synchronisation rule comes from POSIX, which is not a recorded source
-  (decision D10). **Its `attr` argument seeds the handle's state**:
+  synchronisation rule comes from POSIX.1-2017, a recorded source since
+  decision D10 (`docs/SOURCES.md`): XBD 4.12, *Memory Synchronization*,
+  lists `pthread_create()` among the functions that synchronise memory,
+  and the `pthread_create` page (XSH) gives the handle write and the
+  start of the new thread. **Its `attr` argument seeds the handle's state**:
   attribute objects are opaque contract objects as in D14
   (`pthread_attr_init` makes one with the default, joinable detach
   state, `pthread_attr_setdetachstate` records `PTHREAD_CREATE_JOINABLE`
@@ -2144,6 +2152,25 @@ gives:
   looks at the stream's state, input-only streams included, so the
   contract performs the `syncAcq` and `syncRel` on every open
   default-mode stream, and the flush accesses only on the eligible ones.
+  **The whole traversal holds the stream-list lock.** The pinned
+  `_IO_flush_all` takes glibc's `list_all_lock` (the `lock cmpxchg` at
+  `0x85b9d`) before it walks the list of open streams and releases it
+  after the walk (`0x85b9d` to `0x85d6e`), whatever the streams'
+  locking modes. The same lock is taken when a stream is linked into the
+  list and unlinked from it (`_IO_link_in`, `_IO_un_link`). The design
+  gives the list lock its own contract-state key, `streamList`, separate
+  from every stream's `obj` key: the `fflush(NULL)` contract performs
+  `syncAcq` on `streamList` before the first stream's steps and
+  `syncRel` on it after the last, and the contracts that open or close a
+  stream (`fopen`, `fdopen`, `freopen`, `tmpfile`, `fclose`) perform the
+  same pair around their list update. Two null flushes are then ordered
+  one after the other even when every stream is caller-managed, so their
+  accesses (with origin `prog`) to a caller-managed stream's state and
+  buffer do not race, as they do not on the hardware (strengthening
+  1.2.22, which covers this lock too). A regression has two threads each
+  call `fflush(NULL)` with only caller-managed output streams open, one
+  with buffered output, and checks that no race is reported and that the
+  output is written once.
   A payload write before one thread's `fgetc` on an input stream is
   then ordered before a read after another thread's later
   `fflush(NULL)` (strengthening 1.2.22, as for the other stream
@@ -3468,10 +3495,18 @@ Steps:
     the new value in between. So its **linearisation point, in S for a
     `seq_cst` store (7.2), is the commit of its buffer entry to memory**,
     not the fence's completion; putting it at the fence would place a
-    load that read the store before the store in S (7.17.3p6). A
-    fixed-schedule test lets a peer's `seq_cst` 16-byte load run between
-    the commit and the fence and checks that the source's S puts the
-    store first. The other
+    load that read the store before the store in S (7.17.3p6). The
+    source cannot schedule a peer between the commit and the fence,
+    since both are inside the helper's one environment step, so that
+    case is checked at the instruction level instead: a `lean-verified-asm`
+    harness test runs the pinned `vmovdqa; mfence` sequence on the TSO
+    model, lets the peer's `seq_cst` 16-byte load run after the buffer
+    entry commits and before the `mfence` retires, and checks that the
+    load returns the new value. The simulation maps that whole target
+    sequence to the helper's one step, placed in S at the commit, so the
+    peer's load, which follows the commit, maps to a source step after
+    the store, and the source's S puts the store first, as the harness
+    trace requires. The other
     dispatch paths are outside the theorem, and the premise keeps out
     two faults they have on supported programs: without AVX the load
     is a `lock cmpxchg16b`, which needs writable memory and so faults on
@@ -4193,8 +4228,8 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
-| `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`: the operand in **bytes**, unscaled, 1.2.16) | `lock xaddq`/`lock addq` with the operand as given | locked |
-| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
+| `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
+| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `+=`/`++`: `lock xaddq` with `k·size`, then the old value plus `k·size` as the expression's value; `-=`/`--`: `lock xaddq` with `-(k·size)`, then the old value minus `k·size` (`p -= 3` on an `_Atomic(int *)`, result used: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; two regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower, and `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
@@ -4607,7 +4642,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
