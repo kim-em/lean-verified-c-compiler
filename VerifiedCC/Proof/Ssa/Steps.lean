@@ -329,7 +329,7 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
     rw [List.map_append, List.zip_append (by simp [hlen])]
     congr 1
     · rw [List.zip_map_left]; rfl
-    · rw [List.zip_map_left, zip_self_map]; simp [RunAt.phiVals, hv, Function.comp_def]
+    · rw [List.zip_map_left, zip_self_map]; simp [hv, Function.comp_def]
   have hskeys : (cb.params.zip vs).map (·.1) = cb.params := List.map_fst_zip (by omega)
   have hsnd : (cb.params.zip vs |>.map (·.1)).Nodup := by rw [hskeys]; exact (List.nodup_append.mp hnd).1
   -- the end of the source block

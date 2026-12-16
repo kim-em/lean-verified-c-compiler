@@ -637,7 +637,7 @@ that implies the first slice (`Proof.Lower.lin_checks_of_lower`). -/
 theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice.InSlice p) :
     ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true :=
-  fun p q hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
+  fun p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
     ⟨Proof.Ssa.ssa_shapeExtra h.1, Proof.Ssa.ssa_progExtra h.2⟩
 
 end VerifiedCC.Main

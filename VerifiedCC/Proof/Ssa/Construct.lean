@@ -88,11 +88,11 @@ theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.bloc
     · exact ⟨b, hb⟩
     · exact hs.blk q hq
   · intro q hq
-    have h1 : l ≠ q := fun e => by subst e; simp [contains_ins] at hq
+    have h1 : l ≠ q := fun e => by subst e; simp at hq
     have h2 : s.kIn.contains q = false := by
       cases h : s.kIn.contains q
       · rfl
-      · simp [contains_ins, h] at hq
+      · simp [h] at hq
     simp only [phiS]; rw [getD_ins_ne h1]; exact hs.unvis q h2
   · simp only [phiS]
     by_cases e : l = f.entry
@@ -172,7 +172,7 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
       · exact join _ _
       · dsimp only
         by_cases hc : (l != f.entry && s.kIn.contains p) = true
-        · rw [if_pos hc]
+        · rw [ite_eq_left hc]
           simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
           obtain ⟨hne, hcp⟩ := hc
           obtain ⟨pb, hpb⟩ := hs.blk p hcp
@@ -187,9 +187,9 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
             split
             · rfl
             · rename_i hfl
-              rw [Std.HashMap.getD_eq_getD_getElem?, inherit_getElem, if_pos ⟨hx, hxp⟩, defsOf_getD hpb]
+              rw [Std.HashMap.getD_eq_getD_getElem?, inherit_getElem, ite_eq_left ⟨hx, hxp⟩, defsOf_getD hpb]
               simp [hfl]
-        · rw [if_neg hc]; exact join _ _
+        · rw [ite_eq_right hc]; exact join _ _
       · exact join _ _
 
 theorem visit_contains (live : Label → List ATemp) (pm : Std.HashMap Label (List Label))
@@ -239,7 +239,7 @@ theorem fold_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) :
     ∀ (L : List Label) (s : St), Inv f bs s →
       Inv f bs (L.foldl (visit f f.index (fun l => liveIn f l) (predsOf f) (defsOf f bs)) s)
   | [], _, h => h
-  | l :: L, s, h => fold_inv hpn L _ (visit_inv hpn h l)
+  | l :: L, _, h => fold_inv hpn L _ (visit_inv hpn h l)
 
 theorem inv_empty (hpn : ∀ l b, f.block l = some b → b.params.Nodup) : Inv f bs ⟨{}, {}, 0⟩ :=
   ⟨fun q h => by simp at h, fun q _ => by simp [phiS], by simp [phiS],
@@ -303,7 +303,7 @@ theorem get_subE {x : ATemp} (hx : x.1.isFlt = false) (kp v : Nat) (σ : Env) (y
   · subst hy
     split
     · rw [get_insert_self, hx]; simp
-    · rename_i h; simp [h]
+    · simp
   · simp only [hy, ↓reduceIte]
     split
     · exact get_insert_ne (Ne.symm hy)
@@ -400,7 +400,7 @@ theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
             rcases hw with h | h
             · rw [h]; simp
             · rw [h]; simp [hvk]
-          · rw [if_neg htl] at hyf
+          · rw [ite_eq_right htl] at hyf
             rw [hc.edge l₁ b₁ hb₁ e he cb hcb y hy hyp hyf]
         · simp only [hyx, ↓reduceIte]
           apply hc.edge l₁ b₁ hb₁ e he cb hcb y hy hyp

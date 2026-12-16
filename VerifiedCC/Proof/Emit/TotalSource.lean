@@ -293,13 +293,13 @@ theorem termGood_rwTerm {ret : Option Sty} (N : Nat) (phi : IR.Label → List AT
     · cases v with
       | none => cases he
       | some v =>
-        simp only [rwTerm, Option.map_some, Option.some.injEq] at he
+        simp only [Option.map_some, Option.some.injEq] at he
         subst he
         exact (esyms_renE _ v.2).2 (hg v rfl)
     · cases v with
       | none => cases he
       | some v =>
-        simp only [rwTerm, Option.map_some, Option.some.injEq] at he
+        simp only [Option.map_some, Option.some.injEq] at he
         subst he
         exact ht v rfl
   | trap => trivial

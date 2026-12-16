@@ -289,7 +289,7 @@ theorem liveBefore_sub {f : Func} {L : Label → List ATemp} {U : List ATemp} (h
     · exact liveBefore_sub hL ht (fun j hj => hi j (List.mem_cons_of_mem _ hj)) v h.1
 
 theorem block_vars_sub {f : Func} {l : Label} {b : Block} (h : f.block l = some b) :
-    ∀ v ∈ b.vars, v ∈ f.vars := fun v hv =>
+    ∀ v ∈ b.vars, v ∈ f.vars := fun _ hv =>
   List.mem_flatMap.mpr ⟨(l, b), Func.block_mem h, hv⟩
 
 theorem transfer_closed (f : Func) : Live.Closed f.vars (transfer f) := by

@@ -249,15 +249,15 @@ def orderGo (all : Std.HashSet Label) (labels : List Label) (hall : ∀ l, all.c
   match st with
   | [] => (acc, vis)
   | l :: st =>
-    if h : all.contains l = true ∧ vis.contains l = false then
+    if _h : all.contains l = true ∧ vis.contains l = false then
       orderGo all labels hall succ cand (vis.insert l) ((succ l).filter cand ++ st) (l :: acc)
     else orderGo all labels hall succ cand vis st acc
 termination_by ((labels.filter fun x => !vis.contains x).length, st.length)
 decreasing_by
-  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall l h.1) ?_ ?_)
+  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall l _h.1) ?_ ?_)
     · simp only [Std.HashSet.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
       exact hx.2
-    · simpa using h.2
+    · simpa using _h.2
     · simp [Std.HashSet.contains_insert]
   · exact Prod.Lex.right _ (by simp)
 

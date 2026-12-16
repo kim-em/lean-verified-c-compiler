@@ -26,7 +26,7 @@ theorem rest_eq (f : Func) (l : Label) (done : List Inst) (i : Inst) (rest : Lis
         rest := by
   rw [RunAt.σAt_snoc]; simp [Nat.add_assoc]
 
-theorem step_fwd (hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Event} {s' : State}
+theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Event} {s' : State}
     (hr : SR 0 t s) (hs : Step instrSem gs E log s lb s') : ∃ t', Step instrSem (gs.map ssa) E log t lb t' := by
   cases hr with
   | run hrr hstk =>

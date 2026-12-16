@@ -548,13 +548,18 @@ what the code does.
   ones (`middle_eq`).
 * **`Cfg.Ssa`** (`IR/Cfg/Ssa.lean`) also asks for distinct block
   parameters (two equal parameters are one definition site holding two
-  values). `Ssa.check` computes the reachable labels and the dominator
-  sets by iterations whose measures are the labels not yet reached and
-  the dominator sets' total size; each dominator step keeps a subset of
-  each set, so the iteration is decreasing and ends at the greatest
-  solution. `check_sound` reads neither iteration, only the facts the
-  check verifies (3.3's two inclusions, the entry in the reachable set,
-  the set closed under edges).
+  values). `Ssa.check` computes the reachable labels by a breadth-first
+  search and the dominator sets from the definition (`d` dominates `b`
+  if `b` is `d` or is not reachable without passing `d`: one search per
+  reachable label), not by the iterative formulation, whose list-based
+  form took minutes on the intake's `memcpy.c` in `#eval`. The search's
+  measure is the labels not yet reached. `check_sound` (through
+  `checkWith_sound`, for any reachable set and dominator sets) reads
+  neither computation, only the facts the check verifies (3.3's two
+  inclusions, the entry in the reachable set, the set closed under
+  edges). The checker is a test aid; the pipeline does not run it.
+* **Liveness is solved once per function** (`cert` binds `liveSol f`):
+  `liveIn f l` reruns the solver at every call.
 * **Tests** (`Compile/SsaTests.lean`): the cases of 3.1, 2 and 6.1
   (loop-carried temporary, trivial parameter, unreachable self-loop
   aliasing, predecessor-free block, unreachable cycle, undefined
