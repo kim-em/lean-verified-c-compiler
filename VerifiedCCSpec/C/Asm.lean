@@ -302,13 +302,13 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       m.Resolve (m.norm p) c.size al b off →
       AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
-        (⟨true, b, off, c.size, false⟩ :: ws) roots
+        (⟨true, b, off, c.size, false, false⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
       m.Load c al p b off m₁ v → ToAbi T m₁ it.ty.ty v m₂ av →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
-        ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)
+        ([⟨false, b, off, c.size, false, false⟩] :: xs) (⟨true, b, off, c.size, false, false⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
