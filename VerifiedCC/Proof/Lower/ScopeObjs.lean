@@ -223,7 +223,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
   cases h with
-  | int => exact .refl _
+  | int | f32 | f64 => exact .refl _
   | ptr _ h => exact funBack_ptrToInt h
 
 theorem funBack_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) : FunBack m m' := by
@@ -235,7 +235,7 @@ theorem funBack_toAbiRet {L : Linked} {m m' : Mem} {t v r} (h : ToAbiRet L m t v
   cases h with
   | void => exact .refl _
   | val h => exact funBack_toAbi h
-  | missing => exact .refl _
+  | missing | missingFlt => exact .refl _
 
 theorem funBack_ofAbi {T : Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) : FunBack m m' := by
   cases h <;> exact .refl _

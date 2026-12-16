@@ -737,13 +737,23 @@ this.
 - the TRUST.md premises of section 3;
 - `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
 
+**Status (floats PR 2b, the ABI on the C side).** Landed: `ToAbi.f32`,
+`ToAbi.f64`, `OfAbi.f32`, `OfAbi.f64` and `ToAbiRet.missingFlt`, so a
+`float` or `double` crosses the boundary as an `AbiVal.sse`. PR 1's
+interim rules narrowed to `long double`, which has no ABI value
+(`noAbiTy`): `FltCallOut`'s first case, `CallStep.external`'s and
+`Step.retOutUB`'s result premises and `ArgsReadable`. `Step.callInFltUB`
+and `ParamsLaidOut` are gone: on the default target a `long double`
+parameter has no size, so they never applied. `long double` is excluded
+by type, not format (`abiFmt`, shared with the target's `abiSlot`): on
+`x86_64_linux_ldbl64` it has a layout and GCC passes it as SSE, but its
+ABI transfer is deliberately unsupported, so a callback with such a
+parameter is outside the domain even where it could not be placed. The K&R `float` parameter stays outside
+the domain where its parameters can otherwise be placed (`FltCallOut`'s
+second case, and a new premise of `Step.callInUB`) until
+the next PR makes `BindParams`' entry conversion relational.
+
 Deferred:
-- to the C side's PR: the C semantics' `ToAbi`/`OfAbi` cases. Until
-  then no successful transfer of the C semantics encodes or decodes a
-  floating value as an `AbiVal.sse` (a rejected environment event,
-  `Step.envBad`, and the event of a callback `Step.callInFltUB` makes
-  undefined, whose floating arguments `ArgsReadable` does not decode,
-  may carry one);
 - to the compiler's ABI PR, which first passes a floating value:
   `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
   link check's per-class bound, and emission's per-class caps. The
