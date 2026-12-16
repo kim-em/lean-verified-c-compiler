@@ -5626,16 +5626,22 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
-def make_copy(dest):
-    """Copy the working tree's files (tracked, and untracked but not
-    ignored) and `.lake` to `dest`, all as private files (copy_private:
-    symlinks are copied through, so no build output is shared)."""
-    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
+def copied_files(root):
+    """The working tree's files the scratch copy holds (`make_copy`): those
+    `git ls-files` lists (tracked, and untracked but not ignored) that are
+    regular files, links to them followed (a tracked link to a directory
+    is one entry, not its files, so none is copied)."""
+    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], root)
     if rc != 0:
         sys.exit("mutation-check: git ls-files failed:\n" + out)
-    for rel in out.split("\0"):
-        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
-            continue
+    return [rel for rel in out.split("\0") if rel and os.path.isfile(os.path.join(root, rel))]
+
+
+def make_copy(dest):
+    """Copy the working tree's files (`copied_files`) and `.lake` to
+    `dest`, all as private files (copy_private: symlinks are copied
+    through, so no build output is shared)."""
+    for rel in copied_files(ROOT):
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
         copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
@@ -5969,11 +5975,13 @@ def git_no_fetch_ok():
     return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
 
 
-def pinned_source(pins, skipped, unpinned):
+def pinned_source(pins, skipped, unpinned, copied=None):
     """A `source` for `hunk_errors` that reads a package's file as its Git
     blob at the pin PINS gives the package (name to revision: the
     manifest's), whatever revision the package's checkout is at, and the
-    repository's files as they are (`read_file`). Git runs in the
+    repository's files as they are (`read_file`), or, given COPIED (the
+    files of `copied_files`), only those the scratch copy would hold, the
+    others missing (None). Git runs in the
     package's own repository (its .git, never an enclosing one), without
     replacement refs, and never fetches (`git_env`). A file of a package
     with no checkout (never built), or that no Git can be kept from
@@ -5995,8 +6003,12 @@ def pinned_source(pins, skipped, unpinned):
             raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
         return r.stdout
 
+    copied = None if copied is None else set(copied)
+
     def source(base, file):
         if not in_package(file):
+            if copied is not None and file not in copied:
+                return None
             return read_file(base, file)
         parts = file.split("/")
         name, rest = parts[2], "/".join(parts[3:])
@@ -6005,9 +6017,13 @@ def pinned_source(pins, skipped, unpinned):
             unpinned.add(name)
             return None
         repo = os.path.join(base, ".lake", "packages", name)
-        if not os.path.lexists(repo):
+        try:
+            os.lstat(repo)
+        except FileNotFoundError:
             skipped[file] = "no package checkout"
             return ""
+        except OSError as e:
+            raise SourceError(f"{repo} cannot be reached: {e}")
         if not os.path.isdir(repo):
             raise SourceError(f"{repo} is not a directory")
         if not fetch_safe:

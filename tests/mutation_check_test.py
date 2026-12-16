@@ -689,9 +689,73 @@ try:
     else:
         check("pinned_source: with a Git older than 2.45 no package file is read (it could fetch), and said so",
               "Git older" in sk.get(".lake/packages/R/A.lean", ""))
+    # The repository's files the scratch copy holds: a file under a
+    # tracked link to a directory is not one of them, so it is missing
+    # for the merge-path check as for the run.
+    trepo = os.path.join(work, "trepo")
+    os.makedirs(os.path.join(trepo, "real"))
+    with open(os.path.join(trepo, "real", "In.lean"), "w", encoding="utf-8") as f:
+        f.write("def via := 1\n")
+    os.symlink("real", os.path.join(trepo, "LD"))
+    subprocess.run(["git", "init", "-q", trepo], check=True, env=genv)
+    g(trepo, "add", "real/In.lean", "LD")
+    terrs = mc.hunk_errors(trepo, [pm("linked-dir", "LD/In.lean", ("def via := 1", "")),
+                                   pm("real", "real/In.lean", ("def via := 1", ""))],
+                           source=mc.pinned_source({}, {}, set(), copied=mc.copied_files(trepo)))
+    check("pinned_source: with the copied files, a file under a tracked directory link is missing, as in the run",
+          any(e.startswith("linked-dir:") and "no file" in e for e in terrs)
+          and not any(e.startswith("real:") for e in terrs))
+    # A package directory that cannot be reached is reported, not skipped.
+    locked = os.path.join(work, "locked")
+    os.makedirs(os.path.join(locked, ".lake", "packages", "L"))
+    os.chmod(os.path.join(locked, ".lake", "packages"), 0)
+    try:
+        lerrs = mc.hunk_errors(locked, [pm("locked", ".lake/packages/L/X.lean")],
+                               source=mc.pinned_source({"L": rev}, lsk := {}, set()))
+        if os.geteuid() != 0:
+            check("pinned_source: an unreachable package checkout is reported, not skipped",
+                  any(e.startswith("locked:") and "cannot be reached" in e for e in lerrs) and lsk == {})
+    finally:
+        os.chmod(os.path.join(locked, ".lake", "packages"), 0o755)
     check("pinned_source: the fixture's commits stay in their own repositories",
           subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%s"], capture_output=True, text=True,
                          env=genv).stdout.strip() not in ("pin", "later"))
+
+    # --- The driver: a package's hunks are checked after the baseline
+    #     build (a stub, which checks the package out at its pin, here
+    #     rewriting the target), and a stale one stops the run (status 2)
+    #     before any mutant.
+    dtree = os.path.join(work, "dtree")
+    os.makedirs(os.path.join(dtree, "T"))
+    os.makedirs(os.path.join(dtree, ".lake", "packages", "D"))
+    with open(os.path.join(dtree, "T", "H.lean"), "w", encoding="utf-8") as f:
+        f.write("theorem t : True := trivial\n")
+    with open(os.path.join(dtree, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
+        f.write("def before := 1\n")
+    calls = []
+    saved = (mc.make_copy, mc.run, mc.check, mc.MUTATIONS)
+
+    def fake_run(cmd, cwd):
+        calls.append(cmd[:2])
+        if cmd[:2] == ["lake", "build"]:
+            with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
+                f.write("def pinned := 1\n")
+        return 0, ""
+    try:
+        mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
+        mc.run = fake_run
+        mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
+        for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
+            calls.clear()
+            mc.MUTATIONS = [dict(id="d", file=".lake/packages/D/X.lean", hunks=[(hunk, "")], test=("T/H.lean", "t"),
+                                 what="")]
+            rc = mc.main(["d"])
+            check(f"main: a package hunk {'at' if want == 0 else 'off'} the pin the build checks out "
+                  f"{'runs' if want == 0 else 'stops the run after the build, before any mutant (status 2)'}",
+                  rc == want and ["lake", "build"] in calls
+                  and (["mutant"] in calls) == (want == 0))
+    finally:
+        mc.make_copy, mc.run, mc.check, mc.MUTATIONS = saved
 
     # --- Every mutation's hunks apply: the repository's files as checked
     #     out, a package's at the manifest's pin (its Git blob, whatever
@@ -703,7 +767,8 @@ try:
     with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
         pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
     skipped, unpinned = {}, set()
-    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned))
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned,
+                                                                       copied=mc.copied_files(ROOT)))
     skipped_ids = {m["id"] for m in mc.MUTATIONS if m["file"] in skipped}
     drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
     for e in drift:
