@@ -206,6 +206,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
   | overflow _ _ _ _ hs => exact funBack_store hs
+  | memcpy _ _ _ hb =>
+    exact ((funBack_commit _ _ _).trans (funBack_commit _ _ _)).trans
+      (funBack_update_of (by rw [commit_blocks, commit_blocks]; exact hb) (by rfl))
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))

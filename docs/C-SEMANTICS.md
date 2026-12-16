@@ -551,8 +551,34 @@ example by exhausting its stack, which is a permitted fault.
 `Step.trap` takes the step once the call is the whole of what is left to
 evaluate at its position (it has no operands), unless an unsequenced
 conflict makes the expression undefined first. `kidsOf` (`builtinKids`)
-unfolds it, with no operands, so that `Step.trap` sees it. The other
-builtins (the varargs, floating and `memcpy` ones) are
+unfolds it, with no operands, so that `Step.trap` sees it.
+
+`__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1) copies the `n`
+bytes at `s` to `d` as abstract bytes (`Mem.getBytes`, `Mem.setBytes`):
+a pointer's fragments keep their provenance, an indeterminate byte stays
+indeterminate, and nothing is exposed (`memcpy_copies`). Its value is
+`d`. Both pointers must reach `n` bytes of a live object (`Mem.Resolve`,
+at alignment 1), also when `n` is 0: C17 7.24.1p2 requires valid
+pointers, so a null or dangling pointer is undefined, and a pointer just
+past an object is not (`memcpy_zero_null_ub`, `memcpy_zero_past_ok`).
+The destination must be writable (6.7.3p6), and the ranges must not
+overlap (7.24.2.1p2; `memcpy_overlap_ub`, `memcpy_adjacent_ok`). Any
+other copy is undefined, as the builtin is in the slice of the semantics
+(`NodeInSlice`, `RedUB.placed`). The operands are unsequenced with each
+other and settled when it returns; the copy is a callee's accesses, as
+the overflow builtins' store is (see above), so it is not in the value's
+footprint. **A deliberate strengthening:** an object defined `volatile`
+is copied as ordinary bytes, as GCC does (`memcpy_volatile_ok`). C17
+6.7.3p6 makes that undefined, since the copy refers to the object through
+non-volatile lvalues; this semantics gives it the defined behaviour of a
+plain copy instead, which a refinement allows (every behaviour of the
+undefined program is permitted). The memory model does not record which
+objects are defined `volatile`, so it could not tell them apart anyway.
+Semantics tests: `VerifiedCC/C/SemTestsMemcpy.lean`. The compiler's slice
+does not accept `__builtin_memcpy` yet (`Slice`, `slice.expr`; its
+lowering is B-4b).
+
+The other builtins (the varargs and floating ones) are
 outside the slice (`Slice`, `slice.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand

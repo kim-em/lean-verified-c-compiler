@@ -153,12 +153,14 @@ def KidsConflict (kids : List RExpr) : Prop :=
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps and
 bit counts at this slice's widths, `bitWidthOk`; the overflow-checking
-builtins; `__builtin_unreachable`; and `__builtin_trap`, which has none:
-it unfolds so that `Step.trap` sees it). Another builtin's operands are
+builtins; `__builtin_memcpy`; `__builtin_unreachable`; and
+`__builtin_trap`, which has none: it unfolds so that `Step.trap` sees
+it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
 behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
+  | .memcpy, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -314,6 +316,31 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →
       Red X (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
         (.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'
+  /-- `__builtin_memcpy(d, s, n)` (C17 7.24.2.1; GCC's manual, *Other
+  Builtins*): the `n` bytes at `s` are copied, as abstract bytes, to `d`,
+  so pointer fragments keep their provenance, indeterminate bytes stay
+  indeterminate and nothing is exposed; the value is `d`. Both pointers
+  must reach `n` bytes of a live object (`Mem.Resolve`, at alignment 1),
+  also when `n` is 0 (7.24.1p2: a null or dangling pointer is undefined,
+  a pointer just past an object is not); the destination is writable
+  (6.7.3p6), and the two ranges do not overlap (7.24.2.1p2). Anything
+  else is undefined (`RedUB.placed`). The operands are unsequenced with
+  each other, as a call's arguments are, and settled when the builtin
+  returns. As for `Red.overflow`, the copy is a callee's accesses,
+  indeterminately sequenced with every evaluation of the caller not
+  otherwise sequenced before or after it (6.5.2.2p10), and not in the
+  value's footprint. An object defined `volatile` is copied as ordinary
+  bytes, as GCC does: 6.7.3p6 makes this undefined (it is a non-volatile
+  access to it), and this semantics gives it a defined behaviour instead,
+  a strengthening, which refinement allows. -/
+  | memcpy {args ty d s n fd fs fn m bd od bs os blkd blks} :
+      NoConflict [fd, fs, fn] →
+      Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
+      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      (bd ≠ bs ∨ od + n.toNat ≤ os ∨ os + n.toNat ≤ od) →
+      Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settle)
+        (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -469,6 +496,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- unfold it), and `__builtin_unreachable()`, which has no rule: reaching
   -- it is undefined.
   | .builtin .unreachable _, _ => True
+  -- `__builtin_memcpy` (`Red.memcpy`; with no step it is undefined).
+  | .builtin .memcpy _, _ => True
   -- An overflow-checking builtin storing to a non-volatile integer object
   -- (`Red.overflow`).
   | .builtin (.overflow _) args, _ =>

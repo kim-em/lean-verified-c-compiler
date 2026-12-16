@@ -323,6 +323,14 @@ theorem store_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : 
     exact (commit_pres m p true).trans
       (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
+/-- `__builtin_memcpy` keeps the invariant: it commits two pointers and
+rewrites the bytes of one block (`Red.memcpy`). -/
+theorem copy_pres (m : Mem) (d s : Ptr) {bd : BlockId} {blkd : Block} (hb : m.blocks bd = some blkd) (od : Nat)
+    (bs : List AByte) : Pres m (((m.commit d true).commit s true).update bd (setBytes blkd od bs)) :=
+  ((commit_pres m d true).trans (commit_pres _ s true)).trans
+    (pres_update (blk := blkd) (blk' := setBytes blkd od bs) (by rw [commit_blocks, commit_blocks]; exact hb)
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
     (h : m.ptrAddr p = some a) : locOf pl p = a := by
   cases p with
