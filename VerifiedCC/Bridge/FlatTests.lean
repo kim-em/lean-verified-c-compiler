@@ -8,10 +8,13 @@ import VerifiedCC.IR.Cfg.Flat
 # Definition-only tests of the flat `Cfg` semantics
 
 Regression tests of `IR/Cfg/Flat.lean` and `IR/Expr/Flat.lean` from the
-definitions alone (no bridge proof), so that a deliberate bug in the
-definitions is caught here (`scripts/mutation-check.sh`, *Milestone 3,
-lane C*):
+definitions alone (no bridge proof). They are ordinary regression tests:
+the compiler's IRs are outside the mutation scope, covered by the proofs
+(docs/design/MUTATIONS.md). They test that:
 
+* floating arithmetic keeps its operands' order (`farith_noncommutative`),
+  and a floating value crosses the ABI as SSE bits of its width
+  (`flt_abi_bits`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -92,6 +95,23 @@ theorem feval_shift_wide :
 theorem feval_conv_sign :
     (Expr.conv (w := .b8) (s := true) (w' := .b32) (s' := false) (.const 0xFF)).feval (fun _ => none)
       (fun _ => none) FTemps.zero = some 0xFFFFFFFF := by decide
+
+/-- Floating arithmetic is the x86 result with its operands in order:
+`1.0 - 2.0` is `-1.0`, `1.0 / 4.0` is `0.25` (`farithBits`). -/
+theorem farith_noncommutative :
+    farithBits .sub .f64 0x3FF0000000000000 0x4000000000000000 = 0xBFF0000000000000 ∧
+    farithBits .div .f64 0x3FF0000000000000 0x4010000000000000 = 0x3FD0000000000000 := by
+  decide +kernel
+
+/-- A `double` crosses the ABI as an SSE value of its bits, a
+noncanonical NaN's payload kept (`FVal.abi`, `ofAbi`); inbound, an
+INTEGER value of the same width, or an SSE value of `float`'s width, is
+no `double` (`ofAbi`). -/
+theorem flt_abi_bits :
+    FVal.abi ⟨.flt .f64, 0x7FF4000000000001⟩ = .sse 64 0x7FF4000000000001 ∧
+    ofAbi (.flt .f64) (.sse 64 0x7FF4000000000001) = some 0x7FF4000000000001 ∧
+    ofAbi (.flt .f64) (.mk 64 0x7FF4000000000001) = none ∧
+    ofAbi (.flt .f64) (.sse 32 0x7FC00001) = none := by decide
 
 /-! ### A program -/
 

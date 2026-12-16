@@ -217,8 +217,9 @@ def selExpr : {t : Sty} → Expr t → Nat → Tile
   | _, .slot s, k => ([.lea (tmpReg k) { base := .slot s }], .reg (tmpReg k), k + 1)
   | _, .null, k => ([], .imm 0, k)
   -- The floats slice: selection does not take floating point yet; the
-  -- pipeline refuses a unit with a floating type before selection
-  -- (`ShapeExtra`'s `noFlt`), so these tiles are never run.
+  -- pipeline refuses a unit with a floating operation before selection
+  -- (`FuncExtra.fltFree`, part of `ShapeExtra`), so these placeholder
+  -- tiles, which compute nothing, are never run on compiled code.
   | _, .fconst _, k | _, .fneg _, k | _, .fcmp .., k | _, .ftruth _, k | _, .itof _, k | _, .ftoi _, k =>
       ([], .imm 0, k)
 
@@ -410,7 +411,13 @@ def selFunc (f : Cfg.Func) : Mx.Func :=
 
 end Select
 
-/-- Select one unit. -/
+/-- Select one unit. Total, and correct only for a unit with
+`ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and
+function names, declared slots, and `FuncExtra`, which includes having
+no floating operation): `Select.correct` assumes it. The compile
+pipeline refuses a unit without it (`checkLinearised`) before
+selecting; called directly on a unit without it, `select` may give wrong
+code, for instance a placeholder for a floating operation. -/
 def select (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map Select.selFunc }
 

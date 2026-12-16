@@ -9,16 +9,16 @@ import VerifiedCC.IR.Lc.Sem
 
 These tests import only the definitions (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`, `IR/Lc.lean`, `IR/Lc/Sem.lean`), like
-`C/SemTests.lean` for the C semantics. `scripts/mutation-check.sh`
-checks that each rejects its mutation (docs/design/MUTATIONS.md,
-*Milestone 3, lane A*):
+`C/SemTests.lean` for the C semantics. They are ordinary regression
+tests: the compiler's IRs are outside the mutation scope, covered by the
+proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
-* floating: `lc_ftoi_truncates`, `lc_fcmp_nan`, `lc_fneg_ftruth`, `lc_itof`,
-  `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`
-  (`InstrStep.farith`), `lc_fconv_demote` (`InstrStep.fconv`);
+* floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
+  `lc_itof`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
+  `lc_farith_sub` (`InstrStep.farith`), `lc_fconv_demote` (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
   `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
@@ -108,6 +108,21 @@ theorem lc_ftoi_truncates :
     (Expr.ftoi (w := .b32) (s := true) (cd 0x7FF8000000000000)).eval ctx ρ₀ = none := by
   decide +kernel
 
+/-- The range of a conversion to an integer type is the destination's
+(C11 6.3.1.4p1: the truncated value must be representable): at `int`,
+`2147483647.0` and `-2147483648.0` convert, `2147483648.0` and
+`-2147483649.0` do not; at `signed char`, `127.0` and `-128.5` (to -128)
+convert, `128.0` does not. -/
+theorem lc_ftoi_range :
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x41DFFFFFFFC00000)).eval ctx ρ₀ = some (.int 2147483647) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0x41E0000000000000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xC1E0000000000000)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
+    (Expr.ftoi (w := .b32) (s := true) (cd 0xC1E0000000200000)).eval ctx ρ₀ = none ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0x405FC00000000000)).eval ctx ρ₀ = some (.int 127) ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0xC060100000000000)).eval ctx ρ₀ = some (.int (-128)) ∧
+    (Expr.ftoi (w := .b8) (s := true) (cd 0x4060000000000000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
 /-- Comparisons with a NaN are unordered (C11 7.12.14, IEEE 754 5.11):
 `NaN == NaN` and `NaN < NaN` are 0, `NaN != NaN` is 1; `-0.0 == +0.0`
 is 1. -/
@@ -127,8 +142,10 @@ theorem lc_fneg_ftruth :
     (Expr.ftruth (cd 0x7FF8000000000000)).eval ctx ρ₀ = some (.int 1) := by
   decide +kernel
 
-/-- An integer converts to the nearest value (C11 6.3.1.4p2, rounding to
-nearest): `(double)3` is 3.0, `(float)4294967295u` is `0x1p32f`. -/
+/-- An integer converts exactly when it can (C11 6.3.1.4p2): `(double)3`
+is 3.0. An inexact conversion may give either adjacent value, chosen in
+an implementation-defined manner; this dialect rounds to nearest, so
+`(float)4294967295u` is `0x1p32f`. -/
 theorem lc_itof :
     (Expr.itof (f := .f64) (ci 3)).eval ctx ρ₀ = some (.f64 0x4008000000000000) ∧
     (Expr.itof (f := .f32) (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32))).eval ctx ρ₀ =
@@ -147,7 +164,16 @@ theorem lc_farith_add (m : Mem) :
       (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x4008000000000000)) m :=
   .farith rfl rfl (.f64 rfl (by decide +kernel))
 
-/-- `(float)0.1` rounds to nearest (C11 6.3.1.5p1; `InstrStep.fconv`, as
+/-- `1.0 - 2.0` is `-1.0`: the operands are taken in order
+(`InstrStep.farith`, as `C.FltArith`). -/
+theorem lc_farith_sub (m : Mem) :
+    InstrStep ctx ρ₀ (.farith ⟨0⟩ .sub (cd 0x3FF0000000000000) (cd 0x4000000000000000)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0xBFF0000000000000)) m :=
+  .farith rfl rfl (.f64 rfl (by decide +kernel))
+
+/-- `(float)0.1` is `0x3DCCCCCD`: C11 6.3.1.5p1 permits either adjacent
+`float` for an inexact demotion, chosen in an implementation-defined
+manner; this dialect rounds to nearest (`InstrStep.fconv`, as
 `C.FltConv`). -/
 theorem lc_fconv_demote (m : Mem) :
     InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x3FB999999999999A)) m

@@ -9,8 +9,8 @@ import VerifiedCC.IR.Cfg.Sem
 
 These tests import only the definitions (`IR/Cfg/Sem.lean` and what it
 builds on), like `C/SemTests.lean` for the C semantics.
-`scripts/mutation-check.sh` checks that each rejects its mutation
-(docs/design/MUTATIONS.md, *Milestone 3, lane B*).
+They are ordinary regression tests: the compiler's IRs are outside the
+mutation scope, covered by the proofs (docs/design/MUTATIONS.md).
 
 The instruction rules are a parameter of the semantics (lane A's, not
 yet written); the tests use small rules of their own (`R`: temporaries,
@@ -30,7 +30,10 @@ the rules this file tests, all of them `Cfg`'s own:
   (`CallStep.external`, `Mem.envView`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
-  (`Step.envIdle`: no finite violation).
+  (`Step.envIdle`: no finite violation);
+* floating values at the ABI boundary: `flt_abi_bits` (`ToAbi`, `OfAbi`,
+  `ToAbiRet.missingFlt`: the bits, a NaN's payload kept, of class SSE),
+  `flt_ofAbi_class_width` (`OfAbi`: class and width checked).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -334,5 +337,24 @@ theorem cfg_trap {R : InstrSem} {gs : List Unit} {E : EnvSpec} {lg : List Event}
     (ltsWith R gs E).step (.run [] .trap a stk m, lg) none (.trapped, lg) ∧ (ltsWith R gs E).trap (.trapped, lg) ∧
       ¬ (ltsWith R gs E).final (.trapped, lg) :=
   ⟨⟨.trap, by simp⟩, trivial, fun h => h⟩
+
+/-! ### Floating values at the ABI boundary -/
+
+/-- A signalling NaN with a payload: not the canonical NaN. -/
+def sNaN : BitVec 64 := 0x7FF4000000000001
+
+/-- A `double` crosses a call or a return as an SSE value of its exact
+bits, a noncanonical NaN's payload kept (`ToAbi.f64`, `OfAbi.f64`); one
+returned missing is any SSE bits (`ToAbiRet.missingFlt`). -/
+theorem flt_abi_bits (m : Mem) :
+    ToAbi m (.flt .f64) (.f64 sNaN) m (.sse 64 sNaN) ∧ OfAbi m (.flt .f64) (.sse 64 sNaN) m (.f64 sNaN) ∧
+      ToAbiRet m (some (.flt .f64)) .void m (some (.sse 64 sNaN)) :=
+  ⟨.f64, .f64, .missingFlt⟩
+
+/-- An inbound `double` must be of class SSE and of its width: an INTEGER
+value of the same width, or a `float`-width SSE value, is no `double`. -/
+theorem flt_ofAbi_class_width (m m' : Mem) (v : Val) (b : BitVec 32) :
+    ¬ OfAbi m (.flt .f64) (.mk 64 sNaN) m' v ∧ ¬ OfAbi m (.flt .f64) (.sse 32 b) m' v :=
+  ⟨fun h => (by cases h), fun h => (by cases h)⟩
 
 end VerifiedCC.IR.Cfg.SemTests

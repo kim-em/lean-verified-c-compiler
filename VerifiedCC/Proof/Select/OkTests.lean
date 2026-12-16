@@ -1,0 +1,59 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Select.Ok
+
+/-!
+# Regression tests of selection's float-free check
+
+`FuncExtra.check` refuses a function with a floating type or operation
+(`funcFltFree`), which selection does not take yet. Lowered C never has
+one (`lin_fltFree`), so these hand-built CFGs are the only test of the
+refusal. Each refused function differs from an accepted one only in its
+floating part:
+
+* `call_sse_refused`: a call whose result is of class SSE (a `double`);
+* `ret_nested_flt_refused`: an `int` return whose value contains a
+  floating operation nested inside an integer one;
+* `flt_load_store_accepted`: a `double` copied by a load and a store,
+  which select at its width, as an integer of that width, passes.
+
+Ordinary regression tests: the compiler is outside the mutation scope
+(docs/design/MUTATIONS.md).
+-/
+
+namespace VerifiedCC.Proof.Select.OkTests
+
+open VerifiedCC.IR VerifiedCC.Backend.X64.Select
+
+def intSig : Sig := { params := [], ret := some .cint }
+def dblSig : Sig := { params := [], ret := some (.flt .f64) }
+
+def ret0 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 0⟩)
+
+/-- A one-block function returning `int`, with one 8-byte slot. -/
+def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8 }], params := [],
+    entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
+
+/-- `g()`, its result kept in temporary 0 of type `t`. -/
+def callG (t : Sty) (sig : Sig) : Cfg.Inst := .op (.call (some ⟨t, ⟨0⟩⟩) (.direct ⟨"g", false⟩) sig [])
+
+theorem call_sse_refused :
+    FuncExtra.check (fn1 [callG .cint intSig] ret0) = true ∧
+    FuncExtra.check (fn1 [callG (.flt .f64) dblSig] ret0) = false := by decide
+
+/-- `return 0 + !!1.0;` refused, `return 0 + !!1;` accepted. -/
+theorem ret_nested_flt_refused :
+    FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
+      (.lnot (.lnot (.const (s := true) (w := .b32) 1)))⟩))) = true ∧
+    FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
+      (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩))) = false := by decide
+
+/-- `double d = *p; *p = d;` (slot 0) passes. -/
+theorem flt_load_store_accepted :
+    FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8),
+      .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
+
+end VerifiedCC.Proof.Select.OkTests
