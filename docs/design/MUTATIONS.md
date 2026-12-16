@@ -2919,7 +2919,8 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
 | `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
-| `va-inexact-packed` | C/Varargs | VaInexact: a union or structure with a member whose recorded alignment is not its type's not covered | C/SemTestsVarargs `ok_packed_member_ptr` | not measured |
+| `va-inexact-packed` | C/Varargs | VaInexact: a union or structure with a member packed below its type's alignment not covered | C/SemTestsVarargs `ok_packed_member_ptr` | not measured |
+| `va-inexact-packed-strict` | C/Varargs | VaInexact.memberPacked: a member at its type's own alignment counts as packed | C/SemTestsVarargs `noInexact_ld_unpacked` | not measured |
 | `va-inexact-atomic-base` | C/Varargs | VaInexact: does not reach through an atomic type (added by #183) | C/SemTestsVarargs `ok_atomic_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |

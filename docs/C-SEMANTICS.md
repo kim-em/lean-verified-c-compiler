@@ -3117,10 +3117,10 @@ undefined or indeterminate, as GCC does on x86-64):
   naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`), or a
-  structure or union with a member, not a bit-field, whose recorded
-  alignment is not its type's, as GCC's `packed` makes it, or whose type
-  has no alignment here (`long double`; `ok_packed_member_ptr`,
-  `ok_packed_ld_member_ptr`),
+  structure or union with a member, not a bit-field, that GCC's `packed`
+  places below its type's alignment (`layoutAlign`, which also knows
+  `long double`'s; `ok_packed_member_ptr`, `ok_packed_ld_member_ptr`; an
+  unpacked one is not covered, `noInexact_ld_unpacked`),
   also through the members of a structure or union and through atomic
   types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
@@ -4796,7 +4796,11 @@ target compatible underlying types are the same type. The five: First,
 array member (`hasFlexibleArray`), so `struct S { long a; char b; char
 c[]; }` and the same with `char c[1]` (whose members' types are
 compatible, 6.7.6.2p6, and whose sizes and alignments agree on this
-target) are not compatible. Second, `Linked.WF.knrProto` refuses every
+target) are not compatible. Removing that comparison alone would not relate
+every such pair: `CompMatch` also asks for the same size, offsets and
+alignment, a requirement of the model rather than of 6.2.7p1, and
+`struct S { char tag; char data[]; }` and the same with `char data[1]`
+have sizes 1 and 2. Second, `Linked.WF.knrProto` refuses every
 old-style definition that a prototype declares with an atomic parameter
 the promotions could change (`promoChanges`: `_Atomic` of an integer
 type of rank below `int`, of `float` or of an enumerated type), whatever

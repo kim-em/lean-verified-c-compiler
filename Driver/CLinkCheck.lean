@@ -570,14 +570,14 @@ def pruneAll (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool)
   let cl' := cl.filter S.contains
   prune L u₁ u₂ K₁ K₂ (cl'.length + 1) cl'
 
-/-- The pruned candidate; within one unit, of the pairs of an entry and
-itself. Only the candidate with unnamed union members paired by key
-(`full`) can have pairs in excess to prune; the other is checked in one pass,
-so that a mismatch deep in a chain of structures is found at once. -/
-def pruned (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat)) :
+/-- The candidate `cl` (`candidate K₁ K₂ full`), pruned; within one
+unit, of the pairs of an entry and itself. Only the candidate with
+unnamed union members paired by key (`full`) can have pairs in excess to
+prune; the other is checked in one pass, so that a mismatch deep in a
+chain of structures is found at once. -/
+def pruned (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (cl : List (Nat × Nat)) :
     List (Nat × Nat) :=
-  let cl := if u₁ == u₂ then (candidate K₁ K₂ full init).filter (fun p => p.1 == p.2)
-    else candidate K₁ K₂ full init
+  let cl := if u₁ == u₂ then cl.filter (fun p => p.1 == p.2) else cl
   if full then pruneAll L u₁ u₂ K₁ K₂ full cl else cl
 
 /-- `C.Linked.CompatBy`, checked of a candidate `cl` (its relation built once). -/
@@ -585,11 +585,6 @@ def compatOf (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (cl : List (N
     Bool :=
   let R := setRel (candSet cl)
   cl.all (pairOK K₁ K₂ R (L.enumRel u₁ u₂)) && (u₁ != u₂ || cl.all fun p => p.1 == p.2) && P R
-
-/-- `C.Linked.CompatBy`, checked of the pruned candidate. -/
-def compatBWith (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat))
-    (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ full init) P
 
 theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {cl : List (Nat × Nat)}
     {P : (Nat → Nat → Bool) → Bool} (hK₁ : K₁.cs = L.comps u₁) (hK₂ : K₂.cs = L.comps u₂)
@@ -610,31 +605,31 @@ theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {cl
     · exact absurd he h2
     · exact h2 _ hm
 
-theorem compatBWith_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {full : Bool} {init : List (Nat × Nat)}
-    {P : (Nat → Nat → Bool) → Bool} (hK₁ : K₁.cs = L.comps u₁) (hK₂ : K₂.cs = L.comps u₂)
-    (h : compatBWith L u₁ u₂ K₁ K₂ full init P = true) : L.CompatBy u₁ u₂ P :=
-  compatOf_sound hK₁ hK₂ h
-
 /-- `C.Linked.CompatBy`, checked (soundly): with the unnamed members of
 unions paired in order, which costs nothing for unions declared alike;
 failing that, and only if some union has unnamed members to pair
 otherwise (the two candidates differ as sets of pairs, not merely in the
 order they were found), with them paired by key (`memberPairs`), pruned,
-for unions whose anonymous members are reordered. -/
+for unions whose anonymous members are reordered. Each candidate is
+built once: the in-order one is shared by its check and the comparison,
+and the keyed one, built only when the first check fails, by the
+comparison and its own check. -/
 def compatB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat))
     (P : (Nat → Nat → Bool) → Bool) : Bool :=
   let K₁ := unitKeys KC L u₁
   let K₂ := unitKeys KC L u₂
-  compatBWith L u₁ u₂ K₁ K₂ false init P ||
-    ((candSet (candidate K₁ K₂ true init)).toList != (candSet (candidate K₁ K₂ false init)).toList &&
-      compatBWith L u₁ u₂ K₁ K₂ true init P)
+  let pos := candidate K₁ K₂ false init
+  compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ false pos) P ||
+    (let key := candidate K₁ K₂ true init
+     (candSet key).toList != (candSet pos).toList &&
+       compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ true key) P)
 
 theorem compatB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)}
     {P : (Nat → Nat → Bool) → Bool} (h : compatB KC L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
   simp only [compatB, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with h | ⟨-, h⟩
-  · exact compatBWith_sound rfl rfl h
-  · exact compatBWith_sound rfl rfl h
+  · exact compatOf_sound rfl rfl h
+  · exact compatOf_sound rfl rfl h
 
 /-- `C.Linked.CompatTy`, decided (soundly). -/
 def compatTyB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=

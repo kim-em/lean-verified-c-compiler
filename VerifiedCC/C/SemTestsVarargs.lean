@@ -520,8 +520,8 @@ specifier), so `VaInexact.memberPacked` covers the read. -/
 theorem ok_packed_member_ptr (v : Val) :
     VaArgOK LPk 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.memberPacked (cs := unionPk true)
-    (mem := { name := some "x", type := intTy, offset := 0, align := 1 })
-    (by simp [LPk, Linked.comps, unitS]) (by simp [unionPk]) rfl (by decide)))⟩)))
+    (mem := { name := some "x", type := intTy, offset := 0, align := 1 }) (al := 4)
+    (by simp [LPk, Linked.comps, unitS]) (by simp [unionPk]) rfl (by decide) (by decide)))⟩)))
 
 /-- `union U { long double x; long double y; }`, with `x` packed when `pk`. -/
 def unionPkLd (pk : Bool) : Composite :=
@@ -538,8 +538,35 @@ def LPkLd : Linked :=
 theorem ok_packed_ld_member_ptr (v : Val) :
     VaArgOK LPkLd 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.memberPacked (cs := unionPkLd true)
-    (mem := { name := some "x", type := .mk (.float .longDouble) {} none, offset := 0, align := 1 })
-    (by simp [LPkLd, Linked.comps, unitS]) (by simp [unionPkLd]) rfl (by decide)))⟩)))
+    (mem := { name := some "x", type := .mk (.float .longDouble) {} none, offset := 0, align := 1 }) (al := 16)
+    (by simp [LPkLd, Linked.comps, unitS]) (by simp [unionPkLd]) rfl (by decide) (by decide)))⟩)))
+
+/-- **An unpacked member is not covered**: in the unit where neither
+`long double` member is packed, `union U` reaches no case of
+`VaInexact` (each member's alignment is its type's, 16), so `union U *`
+read as an incompatible pointer type is undefined there as C17
+7.16.1.1p2 has it. -/
+theorem noInexact_ld_unpacked : ¬ VaInexact LPkLd 0 (.composite 0) := by
+  have hld : ∀ {q : QualType}, q = .mk (.float .longDouble) {} none → ¬ VaInexact LPkLd 0 q.ty := by
+    rintro q rfl h; cases h with
+    | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+  have hc : (LPkLd.comps 0)[0]? = some (unionPkLd false) := rfl
+  intro h
+  cases h with
+  | member hc' hm hi =>
+    rw [hc] at hc'; cases hc'
+    simp [unionPkLd] at hm
+    rcases hm with rfl | rfl <;> exact hld rfl hi
+  | flexible hc' hf => rw [hc] at hc'; cases hc'; cases hf
+  | memberAligned hc' hm ha =>
+    rw [hc] at hc'; cases hc'
+    simp [unionPkLd] at hm
+    rcases hm with rfl | rfl <;> exact ha rfl
+  | memberPacked hc' hm _ ho hlt =>
+    rw [hc] at hc'; cases hc'
+    simp [unionPkLd] at hm
+    rcases hm with rfl | rfl <;> (change some 16 = some _ at ho; cases ho; exact absurd hlt (by decide))
+  | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
 
 /-- `union U { int a; long b; }` in one unit, `union U { long b; int a; }`
 in another (C11 6.2.7p1: compatible, the members in any order). -/
@@ -611,7 +638,7 @@ theorem not_ok_union_ptr (v : Val) :
       | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
     have hu : ∀ {u} {c : Composite}, (LUC.comps u)[0]? = some c → (∀ m ∈ c.members.toList, ∃ k, m.type = .mk (.int k) {} none) →
         c.hasFlexibleArray = false →
-        (∀ m ∈ c.members.toList, objAlign LUC.target (LUC.comps u) m.type.ty = some m.align) →
+        (∀ m ∈ c.members.toList, (layoutAlign LUC.target (LUC.comps u) m.type.ty).all (· ≤ m.align) = true) →
         ¬ VaInexact LUC u (.composite 0) := by
       intro u c hc hms hf hal h
       cases h with
@@ -624,13 +651,16 @@ theorem not_ok_union_ptr (v : Val) :
         rw [hc] at hc'; cases hc'
         obtain ⟨k, hk⟩ := hms _ hm
         rw [hk] at ha; exact ha rfl
-      | memberPacked hc' hm _ hne =>
+      | memberPacked hc' hm _ ho hlt =>
         rw [hc] at hc'; cases hc'
-        exact hne (hal _ hm)
+        have := hal _ hm
+        rw [ho] at this
+        simp only [Option.all_some, decide_eq_true_eq] at this
+        omega
       | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
     have hp : ∀ {u} {c : Composite}, (LUC.comps u)[0]? = some c → (∀ m ∈ c.members.toList, ∃ k, m.type = .mk (.int k) {} none) →
         c.hasFlexibleArray = false →
-        (∀ m ∈ c.members.toList, objAlign LUC.target (LUC.comps u) m.type.ty = some m.align) →
+        (∀ m ∈ c.members.toList, (layoutAlign LUC.target (LUC.comps u) m.type.ty).all (· ≤ m.align) = true) →
         ¬ VaInexact LUC u (.pointer (.mk (.composite 0) {} none)) := by
       intro u c hc hms hf hal h
       cases h with

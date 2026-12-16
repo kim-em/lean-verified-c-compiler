@@ -278,8 +278,13 @@ union types (C11 6.2.7p1), given the relation `R` for the entries their
 members name (and `E` for the enumerated types they name): the same tag
 (or none for both) and kind; and, if both are complete, a one-to-one
 correspondence between their members (`memberMatch`: names, offsets,
-bit-field layouts, alignments and types), and the same size and
-alignment (which compatible types have on one target). Whether GCC's
+bit-field layouts, alignments except for bit-fields, and types), and the
+same size and alignment. The layout is a requirement of this model, not
+of 6.2.7p1, which asks only that the members correspond: compatible
+types usually share a layout on one target, but not always (`struct S
+{ char tag; char data[]; }` and the same with `char data[1]` have
+compatible members, 6.7.6.2p6, and sizes 1 and 2 on x86-64), so such
+pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether GCC's
 `packed` attribute was written takes no part: it is no C type
 information, and the layout it gives is compared (offsets, alignments,
 size). A
