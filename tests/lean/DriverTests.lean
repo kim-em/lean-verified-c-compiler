@@ -1979,10 +1979,10 @@ theorem link_produced : True := by
 /-- A linker script's tokens and `OUTPUT_FORMAT` directives
 (`UnitRecord.scriptTokens`, `scriptFormats`; Codex round 6 on PR 61 and
 round 1 on PR #128): `/* … */` and `#` comments and quoted names are no
-directive, and every directive counts; the format a directive selects
-(its first argument, or with `-EL` the third of three) and whether ld
-links the script into an x86-64 link (`scriptFormatsCompat`: only if
-every directive selects `elf64-x86-64`). -/
+directive, and every directive counts; whether ld links the script into
+an x86-64 link (`scriptFormatsCompat`: only if every directive's first
+argument is `elf64-x86-64`; under `-EL` a directive of three arguments
+cannot be told, Codex round 3 on PR #128: not modelled). -/
 theorem script_format : True := by
   run_tac expectEq (UnitRecord.scriptFormats "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( /l/a.so )") [["elf32-i386"]]
   run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT ( \"elf64-x86-64\" , \"elf32-i386\", x )") [["elf64-x86-64", "elf32-i386", "x"]]
@@ -1993,27 +1993,28 @@ theorem script_format : True := by
   run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT(elf64-x86-64) GROUP(a) OUTPUT_FORMAT(elf32-i386)") [["elf64-x86-64"], ["elf32-i386"]]
   run_tac expectEq (UnitRecord.scriptFormats "GROUP ( a.so )") []
   run_tac (expectEq (["elf64-x86-64", "elf32-i386", "elf32-x86-64", "elf64-littleaarch64", "binary"].map
-    fun f => UnitRecord.scriptFormatsCompat [[f]] false) [true, false, false, false, false])
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [] false) true
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64"], ["elf32-i386"]] false) false
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] false) false
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] true) true
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf64-x86-64", "elf32-i386"]] true) false
-  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf32-i386"]] true) true
+    fun f => UnitRecord.scriptFormatsCompat [[f]] false) [some true, some false, some false, some false, some false])
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [] false) (some true)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64"], ["elf32-i386"]] false) (some false)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] false) (some false)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] true) none
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf32-i386"]] true) (some true)
   trivial
 
 /-- The options the pre-scan reads off a link (Codex round 1 on PR
 #128): the tools' selectors passed to its queries of gcc, `-fuse-ld=`
 among them (`scanTools`); the linker's own sysroot, the last forwarded
-`--sysroot` (`linkSysroot`); and whether ld is given a script of the
-link's own or `-nostdlib`, after which it does not search its default
-directories (`ownLinkScript`). -/
+`--sysroot=DIR`, the only spelling GNU ld honours (`linkSysroot`); and
+whether ld is given a script of the link's own or `-nostdlib`, after
+which it does not search its default directories (`ownLinkScript`). -/
 theorem scan_options : True := by
   run_tac (expectEq ((ok ["m.o", "-B/b", "-fuse-ld=bfd", "--sysroot=/s", "-o", "a"]).map UnitRecord.scanTools)
     (some #["-B/b", "-fuse-ld=bfd", "--sysroot=/s"]))
   run_tac (expectEq ((ok ["m.o", "--sysroot=/s", "-Wl,--sysroot=/a", "-Wl,--sysroot=/f", "-o", "a"]).map
     fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/f")))
   run_tac expectEq ((ok ["m.o", "--sysroot=/s", "-o", "a"]).map fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some none)
+  run_tac (expectEq ((ok ["m.o", "-Wl,--sysroot=/a", "-Wl,--sysroot,/o", "-Wl,-sysroot=/p", "-o", "a"]).map
+    fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/a")))
   run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
       ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
     [some true, some true, some true, some true, some true, some false, some false, some false])
@@ -2111,7 +2112,7 @@ def compatibleCases : IO (List (Option Bool)) := do
 
 theorem compatible_cases : True := by
   run_tac do expectEq (← compatibleCases) [some false, some true, some true, some true,
-    some true, some false, some false, some true, none]
+    some true, some false, some false, none, none]
   trivial
 
 /-- GCC's temporary directory (`UnitRecord.gccTempDirWith`; Codex round 6
@@ -2160,4 +2161,37 @@ def prescanReadsCases : IO (List Bool) := do
 
 theorem prescan_reads : True := by
   run_tac do expectEq (← prescanReadsCases) [true, true]
+  trivial
+
+/-- What the pre-scan refuses rather than models, for a link with
+records (Codex rounds 2 and 3 on PR #128): the linker's `-Y` path, and a
+sysroot spelled otherwise than `--sysroot=DIR` (`ldUnmodelled`); a `-T`
+script with `INSERT` (`scriptInserts`, of the scripts `linkScripts`
+finds); a `-fuse-ld=X` for which gcc names a linker other than `ld.X`
+(`linkerSelectionProblem`: GCC 11's `-fuse-ld=lld`); a `-B` prefix with
+a `real-ld` (`realLdIn`, of the prefixes `bPrefixes` finds). -/
+def refusalCases : IO (List Bool) := do
+  let un (ws : List String) : Option Bool :=
+    (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map fun o => (UnitRecord.ldUnmodelled (ldArgs o.items)).isSome
+  let d ← scratchDir "reallD"
+  let real ← try
+      IO.FS.createDirAll (d ++ "/b"); IO.FS.createDirAll (d ++ "/c"); IO.FS.writeFile (d ++ "/b/real-ld") ""
+      pure [(← UnitRecord.realLdIn [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.realLdIn [d ++ "/b"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.realLdIn [d ++ "/c/"]) == none]
+    finally IO.FS.removeDirAll d
+  return [un ["-Wl,-Y,/y"] == some true, un ["-Wl,--sysroot,/o"] == some true, un ["-Wl,-sysroot=/p"] == some true,
+      un ["-Wl,--sysroot=/a"] == some false, un [] == some false,
+      UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;",
+      !UnitRecord.scriptInserts "SECTIONS { .text : { *(.text) } } /* INSERT AFTER .text */",
+      !UnitRecord.scriptInserts "INPUT ( \"INSERT\" )",
+      (ok ["m.o", "-T", "a.ld", "-Wl,-T,b.ld", "-Wl,--script=c.ld", "-o", "x"]).map (UnitRecord.linkScripts ·.items) ==
+        some ["a.ld", "b.ld", "c.ld"],
+      (UnitRecord.linkerSelectionProblem (some "lld") "ld").isSome,
+      (UnitRecord.linkerSelectionProblem (some "bfd") "/b/ld.bfd").isNone,
+      (UnitRecord.linkerSelectionProblem none "ld").isNone,
+      UnitRecord.bPrefixes #["-B/x/", "-B", "/y", "--sysroot=/s"] == ["/x/", "/y"]] ++ real
+
+theorem prescan_refusals : True := by
+  run_tac do expectEq (← refusalCases) (List.replicate 16 true)
   trivial

@@ -379,7 +379,7 @@ mkdir -p "$sl/srt/usr/local/lib64" && rm -f "$sl/srt/usr/local/lib64/libsrfoo.a"
 #     (Codex round 1 on PR #128): an ld.bfd in a -B directory, with a
 #     sysroot of its own.
 mkdir -p "$sl/fl/bin" "$sl/fl/srt/usr/local/lib64" && rm -f "$sl/fl/srt/usr/local/lib64/libflfoo.a" && ar rcs "$sl/fl/srt/usr/local/lib64/libflfoo.a" "$sl/lib7/foo.o"
-printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "$(command -v ld.bfd || command -v ld)" "$sl/fl/srt" > "$sl/fl/bin/ld.bfd"; chmod +x "$sl/fl/bin/ld.bfd"
+printf '#!/bin/sh\nexec "%s" "--sysroot=%s" "$@"\n' "$(command -v ld.bfd || command -v ld)" "$sl/fl/srt" > "$sl/fl/bin/ld.bfd"; chmod +x "$sl/fl/bin/ld.bfd"
 (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib -B"$sl/fl/bin/" -fuse-ld=bfd m.o -lflfoo -o flapp 2>"$out/stage.err") && "$sl/lib7/flapp"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: ld's default directories are those of the linker -fuse-ld selects" \
   || fail "separate link: -fuse-ld and ld's SEARCH_DIR: exit $rc, $(head -3 "$out/stage.err")"
@@ -755,12 +755,15 @@ else fail "separate link: -pie linker query: $(head -3 "$out/stage.err")"; fi
 #     A link in place to /dev/null changes no stamp, and is no linker
 #     query (Codex round 6 on PR 61): -pie of C here and of objects with
 #     records both link, with their note.
-for args in "$fx/a.c $fx/b.c" "$sl/a.o $sl/b.o"; do
-  # shellcheck disable=SC2086
-  if "$cc" -pie $args -o /dev/null 2>"$out/stage.err" && grep -q "the linked-image check was not run: -pie" "$out/stage.err"; then
-    pass "separate link: -pie ${args##*/} -o /dev/null links, unchecked"
-  else fail "separate link: -pie ${args##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
-done
+#     (Each fixture path is one argument: a checkout path with spaces;
+#     Codex round 3 on PR #128.)
+pie_discard() { # first second
+  if "$cc" -pie "$1" "$2" -o /dev/null 2>"$out/stage.err" && grep -q "the linked-image check was not run: -pie" "$out/stage.err"; then
+    pass "separate link: -pie ${2##*/} -o /dev/null links, unchecked"
+  else fail "separate link: -pie ${2##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
+}
+pie_discard "$fx/a.c" "$fx/b.c"
+pie_discard "$sl/a.o" "$sl/b.o"
 #     A linker query to /dev/null is still no link (Codex round 1 on PR
 #     #128): ld only prints its answer; so for --print-sysroot (round 2).
 for q in --version --print-sysroot; do

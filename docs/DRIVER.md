@@ -723,14 +723,26 @@ passes where they appear, after its own (PR 61's third review), then the
 `SEARCH_DIR`s of GNU ld's default script, which ld searches after every
 `-L` (Codex round 6 on PR 61): the script of the linker gcc runs (with
 `-B` and `-fuse-ld=`), read against the sysroot ld is given (the last
-`-Wl,--sysroot`, which overrides the driver's `--sysroot=`; Codex round 1
-on PR #128) (`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`, say). A link
-with a linker script of its own (`-T`, `-Wl,-T`, `-Wl,-dT`) or the
-linker's `-Wl,-nostdlib` does not search the default script's
-directories; the scan searches the `-L` directories alone, and a `-l`
-not found there, which ld would look for in that script's own
-`SEARCH_DIR`s (not modelled), refuses a link with records rather than
-guessing (`ownLinkScript`; Codex round 1 on PR #128). The search is in the
+`-Wl,--sysroot=DIR`, which overrides the driver's `--sysroot=`; Codex
+round 1 on PR #128) (`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`,
+say). A link with a linker script of its own (`-T`, `-Wl,-T`, `-Wl,-dT`)
+or the linker's `-Wl,-nostdlib` does not search the default script's
+directories; the scan searches the `-L` directories alone. A `-l` not
+found there refuses a link with records rather than guessing
+(`ownLinkScript`; Codex round 1 on PR #128): with a script of the link's
+own, ld would look for it in that script's `SEARCH_DIR`s, which the scan
+does not model; under `-Wl,-nostdlib`, ld ignores the `SEARCH_DIR`s of
+every script, a `-T` one too, and searches the command line's
+directories alone (Codex round 2). What makes the search one the scan
+does not model is refused for a link with records, not guessed at (Codex
+rounds 2 and 3 on PR #128): the linker's `-Y` path; a sysroot forwarded
+in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
+`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot;
+`ldUnmodelled`); a `-T` script with `INSERT`, which augments the default
+script instead of replacing it (`scriptInserts`); a `-fuse-ld=X` for
+which gcc names a linker other than `ld.X` (GCC 11's `-fuse-ld=lld`,
+`linkerSelectionProblem`); a `-B` prefix holding a `real-ld`, which
+collect2 runs in preference (`realLdIn`). The search is in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,
 then `-Bstatic` and `-Bdynamic` (and their other spellings) where they
@@ -743,16 +755,19 @@ for its first member, which ld probes to judge the archive: a thin
 archive whose first member is gone cannot be judged); a linker script (a
 `libc.so` that is one) can be linked, unless one of its `OUTPUT_FORMAT`
 directives selects a format other than `elf64-x86-64` (any other, known
-to BFD or not, which ld skips as incompatible; the third of three
-arguments under `-Wl,-EL`). The directives are read from the script's
+to BFD or not, which ld skips as incompatible; under `-Wl,-EL` a
+directive of three arguments selects its third, which the scan does not
+model: such a script cannot be judged). The directives are read from the script's
 tokens (`UnitRecord.scriptTokens`, `scriptFormats`): not inside a
 `/* … */` or `#` comment, nor a quoted name (Codex round 6 on PR 61 and
 round 1 on PR #128). What the scan cannot model (a
 `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, a candidate it cannot judge, such as an archive of both 32- and
-64-bit members, which it does not read, a `-l` outside the `-L`
-directories with a script of the link's own) refuses a link with
-records. The pre-scan's reads are the build's from the start: a link the
+64-bit members, a `-l` outside the `-L` directories with a script of the
+link's own) refuses a link with records. A candidate it cannot judge is
+still read, it and its members, to judge it, and those are reads of the
+build (an auxiliary output such as `--time-report` may not name them);
+only its unit records are not scanned (Codex round 3 on PR #128). The pre-scan's reads are the build's from the start: a link the
 scan itself refuses writes no time report (`recordScan`; Codex round 1
 on PR #128). ELF files
 with extended section numbering are read, the section header table

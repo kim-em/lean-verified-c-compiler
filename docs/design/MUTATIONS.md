@@ -2359,10 +2359,10 @@ skips too, goes through one recording reader (`UnitRecord.Reader`;
 Codex round 2 on PR #128); the `-l` search passes over a thin archive's
 gone member but its first, which ld probes (then the candidate cannot be
 judged), and skips a linker script any of whose `OUTPUT_FORMAT`
-directives selects a format other than `elf64-x86-64` (the third of
-three under `-EL`), the directives read from its tokens, outside
-comments and quotes (`UnitRecord.compatible`, `scriptTokens`,
-`scriptFormats`, `selectedFormat`, `scriptFormatsCompat`); it searches
+directives selects a format other than `elf64-x86-64` (under `-EL`, a
+directive of three arguments cannot be told), the directives read from
+its tokens, outside comments and quotes (`UnitRecord.compatible`,
+`scriptTokens`, `scriptFormats`, `scriptFormatsCompat`); it searches
 GNU ld's default `SEARCH_DIR`s after every `-L`, from the linker
 `-fuse-ld` selects, read against the sysroot ld is given (`ldSearchDirs`,
 `ldDefaultDirs`, `scanTools`, `linkSysroot`), and not with a script of
@@ -2373,7 +2373,14 @@ The `i128-*` mutations are those of Codex round 1 on PR #128 (the PR of
 issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
 `i85-script-format-ignored`, `i85-tmp-by-existence` and
 `i85-devnull-stamp` were updated for the changed texts, and
-`i85-script-x32` is replaced by `i128-script-known-only`.
+`i85-script-x32` is replaced by `i128-script-known-only`. After
+Codex round 3 on PR #128, what the scan does not model is refused, not
+modelled (`ldUnmodelled`: `-Y`, a sysroot spelled otherwise than
+`--sysroot=`; `scriptInserts`; `linkerSelectionProblem`; `realLdIn`),
+with regression tests (`prescan_refusals`) and no mutations (driver
+code); `i128-script-el` went with the `-EL` model it mutated, and
+`i85-script-format-ignored`, `i128-ld-sysroot`, `i128-ld-sysroot-first`
+and `i128-script-known-only` were updated for the changed texts.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2386,7 +2393,7 @@ issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
 | `i85-tmp-by-existence` | Driver/UnitRecord | gccTempDirWith: a variable taken whether usable or not | tests/lean/DriverTests `gcc_temp_dir` (the usable directories injected) | not measured |
 | `i128-scan-reads-known` | Driver/Build | recordScan: the reads known while the scan runs | tests/lean/DriverTests `record_scan` | tests/run.sh (a refused scan, `--time-report=m.o`) |
 | `i128-query-discard` | Driver/Build | linkProduced: a linker query to /dev/null taken for a link | tests/lean/DriverTests `link_produced` | tests/run.sh (`-pie -Wl,--version -o /dev/null`) |
-| `i128-ld-sysroot` | Driver/UnitRecord | linkSysroot: `-Wl,--sysroot` not read | tests/lean/DriverTests `scan_options` | tests/run.sh (a library under `-Wl,--sysroot`) |
+| `i128-ld-sysroot` | Driver/UnitRecord | linkSysroot: `-Wl,--sysroot=` not read | tests/lean/DriverTests `scan_options` | tests/run.sh (a library under `-Wl,--sysroot`) |
 | `i128-ld-sysroot-first` | Driver/UnitRecord | linkSysroot: the first `--sysroot`, not the last | tests/lean/DriverTests `scan_options` | not measured |
 | `i128-fuse-ld-dropped` | Driver/UnitRecord | scanTools: `-fuse-ld=` not passed | tests/lean/DriverTests `scan_options` | tests/run.sh (an `ld.bfd` with its own sysroot) |
 | `i128-own-script-driver` | Driver/UnitRecord | ownLinkScript: the driver's `-T` not seen | tests/lean/DriverTests `scan_options` | tests/run.sh (`-T` with a `-l` outside the `-L` directories) |
@@ -2395,7 +2402,6 @@ issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
 | `i128-script-quoted` | Driver/UnitRecord | scriptFormats: a quoted OUTPUT_FORMAT counts | tests/lean/DriverTests `script_format` | not measured |
 | `i128-script-first-only` | Driver/UnitRecord | scriptFormats: only the first directive read | tests/lean/DriverTests `script_format` | not measured |
 | `i128-script-known-only` | Driver/UnitRecord | scriptFormatsCompat: only 32-bit x86 formats skipped | tests/lean/DriverTests `script_format` | not measured |
-| `i128-script-el` | Driver/UnitRecord | selectedFormat: `-EL`'s third argument not taken | tests/lean/DriverTests `script_format` | not measured |
 | `i128-thin-first-gone` | Driver/UnitRecord | compatible: a gone first thin member passed over | tests/lean/DriverTests `compatible_cases` | not measured |
 | `i128-prescan-reader-unrecorded` | Driver/UnitRecord | prescan: its reader records nothing (a skipped `-l` candidate no read) | tests/lean/DriverTests `prescan_reads` | tests/run.sh (`--time-report` naming a skipped `-l` script) |
 | `i128-no-output-sysroot` | Driver/Build | ldNoOutputNames: `--print-sysroot` to /dev/null a link | tests/lean/DriverTests `link_produced` | not measured (tests/run.sh has a `-pie -Wl,--print-sysroot -o /dev/null` case) |
