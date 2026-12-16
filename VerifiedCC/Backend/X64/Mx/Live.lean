@@ -1,0 +1,176 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Alloc
+import VerifiedCC.IR.Live
+
+/-!
+# Liveness of the virtual registers of `Mx`
+
+docs/design/SSA.md, sections 5.2 and 7. What each instruction and
+terminator reads (`uses`) and writes (`defs`); the registers live before
+the rest of a block (`liveBefore`), given each block's live-in set; and
+the live-in sets themselves (`liveIn`), the generic solver's post-fixpoint
+(`liveIn_fix`).
+
+Every write in `Mx` defines all 64 bits of its destination (`Regs.setW`
+zero-extends, `movx` and `lea` write all of them, `setcc` writes a 32-bit
+result zero-extended), so a definition kills its register: there is no
+partial-register liveness.
+
+An edge from a block to `c` needs `c`'s live-in registers other than
+`c`'s parameters, which the edge assigns, and its own arguments, which
+the terminator reads (`Term.uses`).
+-/
+
+namespace VerifiedCC.Backend.X64.Mx
+
+open VerifiedCC.IR
+
+/-- The registers an instruction reads. -/
+def Instr.uses : Instr → List VReg
+  | .mov _ _ s | .movx _ _ _ s => s.vregs
+  | .store _ a s => a.vregs ++ s.vregs
+  | .lea _ a => a.vregs
+  | .alu _ _ _ a b | .shift _ _ _ a b | .setcc _ _ _ a b => a :: b.vregs
+  | .neg _ _ a | .not _ _ a => [a]
+  | .div _ _ _ _ a b => [a, b]
+  | .call _ args _ => args.map (·.reg)
+  | .callInd f args _ => f :: args.map (·.reg)
+
+/-- The registers an instruction writes. -/
+def Instr.defs : Instr → List VReg
+  | .mov _ d _ | .movx _ _ d _ | .lea d _ | .alu _ _ d _ _ | .neg _ d _ | .not _ d _
+  | .shift _ _ d _ _ | .setcc _ _ d _ _ => [d]
+  | .store .. => []
+  | .div _ _ q r _ _ => q.toList ++ r.toList
+  | .call _ _ ret | .callInd _ _ ret => (ret.map (·.2)).toList
+
+/-- A full-width register copy `d := s`: afterwards `d` and `s` hold the
+same value, so they need not differ (Chaitin's copy rule). -/
+def Instr.copy : Instr → Option (VReg × VReg)
+  | .mov .b64 d (.reg s) => some (d, s)
+  | _ => none
+
+/-- The registers a terminator reads: its operands and its edges'
+arguments. -/
+def Term.uses : Term → List VReg
+  | .jmp e => e.args
+  | .br _ _ a b t f => a :: b.vregs ++ t.args ++ f.args
+  | .ret v => (v.map (·.2)).toList
+  | .trap => []
+
+/-- Add `x` to a set unless it is there. -/
+def ins (x : VReg) (s : List VReg) : List VReg := if x ∈ s then s else x :: s
+
+/-- Add every element of `xs`. -/
+def insAll (xs s : List VReg) : List VReg := xs.foldr ins s
+
+theorem mem_ins {x v : VReg} {s : List VReg} : v ∈ ins x s ↔ v = x ∨ v ∈ s := by
+  unfold ins
+  by_cases h : x ∈ s
+  · simp only [h, ↓reduceIte]
+    constructor
+    · exact Or.inr
+    · rintro (rfl | h') <;> assumption
+  · simp [h]
+
+theorem mem_insAll {xs s : List VReg} {v : VReg} : v ∈ insAll xs s ↔ v ∈ xs ∨ v ∈ s := by
+  unfold insAll
+  induction xs with
+  | nil => simp
+  | cons x xs ih => simp only [List.foldr_cons, mem_ins, ih, List.mem_cons, or_assoc]
+
+/-- The parameters of block `l` (none if there is no such block). -/
+def Func.paramsOf (f : Func) (l : IR.Label) : List VReg := ((f.block l).map (·.params)).getD []
+
+/-- The registers live at a terminator, before it reads its operands,
+with the live-in sets `L`. -/
+def liveOut (f : Func) (L : IR.Label → List VReg) (t : Term) : List VReg :=
+  insAll t.uses (t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target))
+
+/-- The registers live before `is` and then `t`. -/
+def liveBefore (f : Func) (L : IR.Label → List VReg) : List Instr → Term → List VReg
+  | [], t => liveOut f L t
+  | i :: is, t => insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs))
+
+/-- A block's transfer: what is live at the start of its body. -/
+def transfer (f : Func) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
+  match f.block l with
+  | some b => liveBefore f L b.body b.term
+  | none => []
+
+/-- The live-in sets, by the generic solver over the function's
+registers. -/
+def liveSol (f : Func) : Live.Sol VReg := Live.solve (f.blocks.map (·.1)) f.vregs (transfer f) []
+
+/-- The registers live at the start of block `l`'s body (after its
+parameters are assigned). -/
+def liveIn (f : Func) (l : IR.Label) : List VReg := (liveSol f).get l
+
+/-! ### The live-in sets are a post-fixpoint -/
+
+theorem Instr.uses_sub {i : Instr} {v : VReg} (h : v ∈ i.uses) : v ∈ i.vregs := by
+  cases i <;> simp_all [Instr.uses, Instr.vregs]
+  rcases h with h | h <;> simp [h]
+
+theorem Term.uses_sub {t : Term} {v : VReg} (h : v ∈ t.uses) : v ∈ t.vregs := by
+  cases t <;> simp_all [Term.uses, Term.vregs, Edge.vregs] <;> omega
+
+theorem liveBefore_sub {f : Func} {L : IR.Label → List VReg} {U : List VReg} (hL : ∀ l, ∀ v ∈ L l, v ∈ U)
+    {t : Term} (ht : ∀ v ∈ t.vregs, v ∈ U) :
+    ∀ {is : List Instr}, (∀ i ∈ is, ∀ v ∈ i.vregs, v ∈ U) → ∀ v ∈ liveBefore f L is t, v ∈ U
+  | [], _, v, hv => by
+    unfold liveBefore liveOut at hv
+    rcases mem_insAll.mp hv with h | h
+    · exact ht v (Term.uses_sub h)
+    · simp only [List.mem_flatMap, List.mem_filter] at h
+      obtain ⟨e, _, h, _⟩ := h
+      exact hL _ v h
+  | i :: is, hi, v, hv => by
+    unfold liveBefore at hv
+    rcases mem_insAll.mp hv with h | h
+    · exact hi i List.mem_cons_self v (Instr.uses_sub h)
+    · exact liveBefore_sub hL ht (fun j hj => hi j (List.mem_cons_of_mem _ hj)) v (List.mem_filter.mp h).1
+
+theorem Func.block_mem {f : Func} {l : IR.Label} {b : Block} (h : f.block l = some b) : (l, b) ∈ f.blocks := by
+  unfold Func.block at h
+  cases hf : f.blocks.find? (·.1 == l) with
+  | none => rw [hf] at h; cases h
+  | some lb =>
+    rw [hf] at h
+    simp only [Option.map_some, Option.some.injEq] at h
+    have hm := List.mem_of_find?_eq_some hf
+    have hl := List.find?_some hf
+    simp only [beq_iff_eq] at hl
+    subst h; subst hl
+    exact hm
+
+theorem block_vregs_sub {f : Func} {l : IR.Label} {b : Block} (h : f.block l = some b) :
+    ∀ v ∈ b.vregs, v ∈ f.vregs := fun v hv => by
+  unfold Func.vregs
+  exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨(l, b), Func.block_mem h, hv⟩)
+
+theorem liveIn_sub (f : Func) : ∀ l, ∀ v ∈ liveIn f l, v ∈ f.vregs :=
+  Live.solve_sub _ _ _ _ (fun l v hv => by simp [Live.Sol.get] at hv)
+
+theorem transfer_sub (f : Func) (l : IR.Label) : ∀ v ∈ transfer f (liveIn f) l, v ∈ f.vregs := by
+  unfold transfer
+  cases hb : f.block l with
+  | none => simp
+  | some b =>
+    have hs := block_vregs_sub hb
+    refine liveBefore_sub (liveIn_sub f) (fun v hv => hs v ?_) (fun i hi v hv => hs v ?_)
+    · unfold Block.vregs; simp [hv]
+    · unfold Block.vregs; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨i, hi, hv⟩))
+
+/-- **The live-in sets are a post-fixpoint** of the liveness equations:
+everything live at the start of a block's body is in its live-in set. -/
+theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some b) :
+    ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
+  intro v hv
+  have ht : v ∈ transfer f (liveIn f) l := by unfold transfer; rw [hb]; exact hv
+  exact Live.solve_fix _ _ _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩) ht (transfer_sub f l v ht)
+
+end VerifiedCC.Backend.X64.Mx
