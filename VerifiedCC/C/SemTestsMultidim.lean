@@ -401,6 +401,30 @@ theorem split_elements :
       subobject T #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) ∧
       volStep T #[] vcube (.zero #[.element 1, .element 0, .element 0]) = true := ⟨rfl, rfl, rfl⟩
 
+/-- The steps after both splits. -/
+def splitSteps : List InitStep :=
+  [.zero #[.element 1, .element 0, .element 0], .zero #[.element 1, .element 0, .element 1],
+    .zero #[.element 1, .element 1]]
+
+/-- A live, revealed 32-byte block 0 at 64, for `volatile int a[2][2][2]`. -/
+def vObj : Mem := mem1 (blk0 32 16 (.object true) .unit (some 64) true)
+
+/-- **The first split element is a volatile write of zero** (`Step.initZeroVol`):
+32 bits of 0 at `a`'s address plus 16, `a[1][0][0]`, with its event. -/
+theorem split_vol_write (E : EnvSpec) (k : Cont) :
+    ∃ m₁, Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
+      (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] m₁) :=
+  ⟨_, .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
+    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl (by simp) rfl rfl rfl
+    (by decide) rfl (.known rfl rfl rfl)⟩
+
+/-- **And the second waits for it**: `Step.initZeroVol` of `a[1][0][1]`
+(index 1) asks that no step before it write anything volatile, and the
+first does, so the writes are made in list order (C11 6.7.9p19). -/
+theorem split_vol_order : ¬ ∀ st ∈ splitSteps.take 1, volStep T #[] vcube st = false := by
+  intro h
+  exact absurd (h _ (List.mem_singleton_self _)) (by decide)
+
 /-! ### At the frontend boundary
 
 These tests run the pinned frontend on C source; the checks run in the
