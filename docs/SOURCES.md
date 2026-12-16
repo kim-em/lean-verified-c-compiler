@@ -26,7 +26,7 @@ semantics.
 | GCC manual | the GCC 11 manual | *Built-in Functions for Memory Model Aware Atomic Operations* | the `__atomic` orders, and `__ATOMIC_CONSUME` implemented as `__ATOMIC_ACQUIRE`: [design/CONCURRENCY.md](design/CONCURRENCY.md) |
 | IEEE 754-2019 | 2019 | all | floating point, via `lean-x86-float` |
 | DWARF 5 | DWARF Debugging Information Format, Version 5 | line tables, CFI, location lists | debug information |
-| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `16f7e47f`, `lean-verified-asm` `076f3f98`, Kraken `e250fa0b`, `lean-hardware-float` `c4fd9b38` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
+| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `82abe900`, `lean-verified-asm` `076f3f98`, Kraken `775e797c`, `lean-hardware-float` `1863eea3` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
 
 ## Methods
 
