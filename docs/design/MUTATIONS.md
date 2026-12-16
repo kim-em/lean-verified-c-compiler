@@ -3628,6 +3628,7 @@ a member*).
 | `cm-volstep-load-clash-repr` | C/Step | VolStep.load: the read checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
 | `cm-volstep-store-clash-repr` | C/Step | VolStep.store: the store checked against the operands' side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
 | `cm-assign-result-member` | C/Expr | Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined | C/SemTestsCharMember `assign_deref_conflicts` | not measured |
+| `cm-volrmw-incdec-result-repr` | C/VolRMW | VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined | C/SemTestsCharMember `vol_incdec_deref_touch` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |

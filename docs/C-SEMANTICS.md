@@ -5663,16 +5663,36 @@ checked for compatibility (*Type compatibility*).
     store). C17 also allows 0, the read before the store (6.5.2.4p2),
     because `Red.incDec` commits its store at once.
 
-  Each order the semantics keeps is one C17 allows, so the semantics has
-  fewer behaviours here, and a compiler meeting it meets C17 (the safe
-  direction). No undefined behaviour is hidden: whatever the order, the
-  conflict check compares the whole footprints. The compound's read is
-  checked against every access of the right operand except those a call
-  settled (`CompoundNoConflict`), and a committed postfix store stays an
-  unsettled write in the footprint, checked by the enclosing load
-  (`WriteClash`). So an unsequenced conflict that either C17 order would
-  have is undefined here too. Making the implicit read and the postfix
-  commit nondeterministic is queued as its own design task.
+  Each order the semantics keeps is one C17 allows. Where the two
+  orders differ only in the values computed, the semantics has fewer
+  behaviours than C17, and a compiler meeting it meets C17. Some
+  undefined behaviour is lost, though. A conflict between the two
+  overlapping accesses themselves is caught in either order, since the
+  check compares whole footprints (`CompoundNoConflict`; a committed
+  postfix store stays an unsettled write, checked by `WriteClash`). But
+  when the value read through the distinct member picks which object a
+  later access touches, the order C17 also allows can make a conflict
+  that the semantics' order does not:
+  * `a[g.b[g.i++]]++ + a[0]`, with `g.i` zero and `int a[2]`: here
+    `g.b[0]` reads 1 after the commit, the increment is of `a[1]`, and
+    the expression is defined (`order_postfix_member_defined`). Reading
+    before the store gives 0, an increment of `a[0]` unsequenced with
+    the read of `a[0]`, and so C17 makes the expression undefined;
+  * `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`:
+    here `g.c` becomes 3, the increment is of `a[3]`, and the expression
+    is defined (`order_compound_member_defined`). Reading `g.c` before
+    the store gives 1, an increment of `a[1]`, and a conflict.
+
+  The general shape is a read through a member, ordered by the semantics
+  after an unsettled store to an overlapping member, whose value selects
+  the object of a later access unsequenced with another. Such programs
+  are more defined here than in C17, the safe direction for the compiler.
+  Before byte accesses through a member were told apart, the read
+  conflicted with the store and both were undefined, but so were the
+  C17-defined `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. Making the
+  implicit read and the postfix commit nondeterministic restores the
+  undefined behaviour of both examples (their tests are to flip); that
+  change is queued as its own design task.
 * **The classification is syntactic and conservative.** `lvRepr` flags
   every pointer form it does not recognise, so some that designate a
   declared byte member are checked as representation accesses: a

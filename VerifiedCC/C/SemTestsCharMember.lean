@@ -297,11 +297,12 @@ theorem load_index_touch :
       (.val (.int 3) [⟨false, 0, 1, 1, false, false, false⟩]) unionObj :=
   .load rfl rfl load_index_byte (by simp [WriteClash])
 
-/-- `g.b[g.i++]` with `g.i` zero: the increment's write of `g.i` is
-pending when `g.b[0]` is read, but the read is through a distinct member,
-so the load does not clash with it (`Red.load`'s `WriteClash`) and steps;
-through `((unsigned char *)&x)[x++]` it would not
-(`SemTestsLoadClash.load_byte_clash_ub`). -/
+/-- The load guard for `g.b[g.i++]`: with the increment's write of `g.i`
+pending, a read of the byte at offset 0 through a distinct member does
+not clash with it (`Red.load`'s `WriteClash`) and steps. (The lvalue is
+`gB1`'s shape and the memory `unionObj`, both nominal; with `g.i`
+committed to 1, see `order_postfix_member_defined`.) Through
+`((unsigned char *)&x)[x++]` it would not (`SemTestsLoadClash.load_byte_clash_ub`). -/
 theorem load_member_pending_wide_ok :
     Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩]) unionObj :=
@@ -518,6 +519,24 @@ theorem vol_deref_clash_ub :
       | mk hr _ _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
+/-- The volatile `(*q)++`, `q` a `volatile char *` and `*q` holding 7:
+its read and write are recorded as accesses that may be to a
+representation (`VolRMW.incDec`), so they conflict with a read of a
+wider object at the same place (`(*q)++ + g.i`, C17 6.5p2). -/
+theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+    (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) []])
+    (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+    (.val (.int 7) [⟨false, 0, 4, 1, false, false, true⟩, ⟨true, 0, 4, 1, false, false, true⟩]) m' ∧
+    Conflict [⟨false, 0, 4, 1, false, false, true⟩, ⟨true, 0, 4, 1, false, false, true⟩]
+      [⟨false, 0, 4, 4, false, false, false⟩] :=
+  ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
+    rfl rfl rfl rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash]) (.int rfl),
+    by unfold Conflict Touch.Same; decide⟩
+
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5
 
@@ -544,6 +563,63 @@ theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .ad
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
+
+/-! ### Orders C17 allows and the semantics does not (*Known imprecisions*)
+
+The semantics commits a postfix update's store at once and makes a
+compound assignment's implicit read after its right operand. A value read
+through a distinct member then picks which object a later access touches,
+so two expressions that C17 makes undefined (6.5p2, in the order it also
+allows) are defined here. The tests pin the current results; making the
+read and the commit nondeterministic is to flip them. -/
+
+/-- `union u g;` holding `n` in `g.i`. -/
+def uBlk (n : Int) : Block :=
+  Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 n).map .int)
+def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 4 4 (.object true) .unit none false .undef)).update 0 (uBlk n)
+
+theorem uMem_low_byte (n : Int) (k : Int) (hb : Mem.getBytes (uBlk n) 0 (Chunk.int 1 true).size = [.int (BitVec.ofInt 8 k)])
+    (hk : intOfBytes true [BitVec.ofInt 8 k] = k) :
+    Mem.Load (uMem n) (.int 1 true) 1 (.blk 0 0) 0 0 (uMem n) (.int k) := by
+  refine .mk (blk := uBlk n) (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  rw [hb]
+  conv => rhs; rw [← hk]
+  exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
+
+/-- `a[g.b[g.i++]]++ + a[0]`, with `g.i` zero and `int a[2]` (block 1):
+the increment of `g.i` is committed (`g.i` is 1) and pending when
+`g.b[0]` is read, and the read is through a distinct member, so it steps
+and reads 1. The outer increment is then of `a[1]`, which does not
+conflict with the read of `a[0]`: defined here. C17 also allows the read
+before the increment's store, which gives 0, an increment of `a[0]`, and
+a conflict. (The lvalue is `gB1`'s shape; `Red.load` reads it syntactically.) -/
+theorem order_postfix_member_defined :
+    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]])
+      (uMem 1) (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩]) (uMem 1) ∧
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+        ⟨false, 1, 4, 4, false, false, false⟩, ⟨true, 1, 4, 4, false, false, false⟩] [⟨false, 1, 0, 4, false, false, false⟩] :=
+  ⟨.load rfl rfl (uMem_low_byte 1 1 (by decide) (by decide)) (by unfold WriteClash Touch.Same; decide),
+    by unfold Conflict Touch.Same; decide⟩
+
+/-- `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`
+(block 1): the implicit read of `g.c` is made after the store to `g.i`
+and does not conflict with it, so `g.c` becomes 3. The outer increment is
+then of `a[3]`, which does not conflict with the read of `a[1]`: defined
+here. C17 also allows the read before the store, which gives 1, an
+increment of `a[1]`, and a conflict. -/
+theorem order_compound_member_defined : ∃ m',
+    Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy) intTy .intPromotion .assign false) charTy
+      [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]]) (uMem 2)
+      (.val (.int 3) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+        ⟨true, 0, 0, 1, false, false, false⟩]) m' ∧
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
+        ⟨true, 0, 0, 1, false, false, false⟩, ⟨false, 1, 12, 4, false, false, false⟩, ⟨true, 1, 12, 4, false, false, false⟩]
+      [⟨false, 1, 4, 4, false, false, false⟩] :=
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := uMem 2) (m₂ := uMem 2) (m₃ := uMem 2)
+    rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ (uMem_low_byte 2 2 (by decide) (by decide))
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide), by unfold Conflict Touch.Same; decide⟩
 
 /-! ### Inline assembly: a byte read-write output through a pointer -/
 
