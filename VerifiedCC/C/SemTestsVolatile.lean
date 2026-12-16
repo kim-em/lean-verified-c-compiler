@@ -1088,6 +1088,85 @@ theorem knr_float_callIn (E : EnvSpec) (log : List Event) {stk m f ops u d body}
   show OfAbiList L.target Mem.empty [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 
+/-! ### A linked K&R `float` definition: `int g(x) float x { return; }` -/
+
+def knrBody : FunctionBody := { params := #[pKnrFlt], locals := #[], knr := true, body := .ret none }
+/-- `g`'s type: old-style (no prototype). -/
+def knrTy : FunType := .mk intTy [fltTy] false false
+/-- `int (double)`, a prototype compatible with `g`'s type (C17
+6.7.6.3p15: `double` is the promoted `float`). -/
+def protoTy : FunType := .mk intTy [dblTy] false true
+def knrDecl : FunctionDecl :=
+  { name := "g", symbol := "g", type := knrTy, linkage := .external, definition := .external, isInline := false,
+    noreturn := false, body := some knrBody, loc := default }
+def unitK : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[knrDecl]
+def LK : Linked := { target := T, units := [unitK] }
+/-- `g`'s block, shared with the environment, at 64. -/
+def gBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
+    died := none, shared := true, kind := .function (some 0) "g", owner := .unit }
+def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1 }
+def plK : BlockId → Nat := fun b => if b = 1 then 128 else 64
+
+/-- **Entering `g` with the `double` `16777217.0` binds `x` to
+`16777216.0f`** (block 1, after `g`'s block). -/
+theorem knr_float_bind_linked :
+    ∃ a₁ m₁, BindParams LK (Act.start 0 knrDecl knrBody) mK [pKnrFlt] [.f64 d2p24p1] a₁ m₁ [1] ∧
+      ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
+  refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 0x4B800000) rfl rfl ⟨plK, ?c1⟩ rfl rfl
+    (by decide) rfl rfl (.f64f32 (by decide +kernel)) (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+    fun bk h => by injection h with h; subst h; rfl⟩
+  case al1 => intro pl hc; exact (hc.1 1 _ rfl).1
+  refine consistent2 (fun b bk h => ?_) (by decide) rfl
+  by_cases h1 : b = 1
+  · subst h1; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · by_cases h0 : b = 0
+    · subst h0; cases h
+      exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+    · simp [Mem.alloc, Mem.update, mK, h0, h1] at h
+
+/-- **The environment's call of `g` with the SSE `double` `16777217.0`
+enters its body** (`Step.callIn`), `x` holding `16777216.0f`. -/
+theorem knr_float_callIn_linked (log : List Event) :
+    ∃ a₁ m₁, Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] []))
+        (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [])) m₁) ∧
+      ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
+  obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil ?_ rfl hb, hm⟩
+  show OfAbiList LK.target mK [.float .double] _ _ _
+  exact .cons (.f64 rfl) .nil
+
+/-- **A call of `g` from the units with the `double` `16777217.0`
+enters its body** (`CallStep.internal`), `x` holding `16777216.0f`:
+through `g`'s own type, a call without a prototype (C17 6.5.2.2p6), and
+through the compatible prototype `int (double)` (6.5.2.2p7). -/
+theorem knr_float_internal_linked (E : EnvSpec) (log : List Event) {e c k a stk fn args fty ty kids e' fps}
+    (hu : a.unit = 0) (hfty : fty = knrTy ∨ fty = protoTy)
+    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some ([.ptr (.blk 0 0), .f64 d2p24p1], fps)) (hnc : NoConflict fps)
+    (hargs : args.toList.map (·.ty.ty) = [.float .double]) :
+    ∃ a₁ m₁, CallStep LK E log e c k a stk mK none
+        (.stmt knrBody.body (.endBlock [1] .stop) a₁ (.internal e' c k a :: stk) m₁) ∧
+      ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
+  obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
+  have hc : LK.CompatTy 0 0 (.function knrTy) (.function fty) := by
+    rcases hfty with rfl | rfl <;> exact Linked.compatBy_none (by decide)
+  have hd : LK.CompatTy 0 0 (.float .double) (.float .double) := Linked.compatBy_none (by decide)
+  refine ⟨a₁, m₁, .internal (u := 0) (sym := "g") (d := knrDecl) (body := knrBody) hp hv hnc rfl rfl rfl rfl rfl
+    (by rw [hu]; exact hc) ?_ ?_ rfl hb, hm⟩
+  · rw [hargs, hu]
+    exact .cons (.inl hd) .nil
+  · intro v hv'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv'
+    subst hv'
+    exact fun h => by cases h
+
 theorem bindParams_body {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m ps vs a' m' bs) :
     a'.body = a.body := by
   induction h with
