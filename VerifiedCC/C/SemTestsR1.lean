@@ -359,7 +359,7 @@ def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) tru
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h
@@ -511,7 +511,14 @@ second may be evaluated first, and its value goes to `a[1]`. -/
 theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
       (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
-  .initStore (i := 1) rfl rfl (fun h => by simp [hasVolatile, intTy] at h) (fun _ _ => rfl)
+  .initStore (i := 1) rfl rfl (fun _ h => nomatch h) (fun _ st hst h => by
+    simp at hst; subst hst
+    rcases h with h | ⟨_, _, _, _, _, he, hs, hc, -⟩
+    · have h0 : volStep L2.target (L2.comps a.unit) tableTy st0 = false := rfl
+      rw [h0] at h; cases h
+    · cases he
+      have : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy) := rfl
+      rw [this] at hs; cases hs; cases hc) (fun _ _ => rfl)
 
 /-! ### Returning from `main` -/
 

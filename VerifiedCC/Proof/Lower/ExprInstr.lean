@@ -125,6 +125,7 @@ theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} 
     | mk hres _ _ => cases hl' with
       | mk hres' _ _ => obtain ⟨rfl, rfl⟩ := resolve_det hres hres'; exact hwc' hc
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-- **A load**: the lowered `load` of the address is C's lvalue
 conversion. -/
@@ -365,6 +366,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
         exact hc ⟨hnc', hwc'⟩
       | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+      | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
@@ -496,6 +498,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | litStore => exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

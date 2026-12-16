@@ -355,6 +355,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case atomicUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
   case atomicVolUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
   case atomicUBSome => cases plug_val ‹Plug _ _ _ _›; cases ‹AtomicUBSome _ _ _›
+  case exprAggUB => cases plug_val ‹Plug _ _ _ _›
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›

@@ -198,6 +198,12 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
       rw [hacc] at hacc'
       cases hacc'
       exact (access_not_flt hty hnf hacc).elim
+  | consAgg hc =>
+    intro lps σ hp _
+    cases hp with
+    | cons hp _ =>
+      obtain ⟨-, -, ⟨_, _, hsz', _⟩, -⟩ := hp
+      rw [hc] at hsz'; simp [C.sizeOf, C.scalarSize] at hsz'
 
 /-- The parameters of a definition bound as its lowering binds them, and
 its objects described by the slot declarations: what `actR_entry`

@@ -254,12 +254,15 @@ and unions (`struct-uninit-padding.c`,
 enumerated members reached through a pointer member
 (`struct-enum-through-pointer.c`), and compound literals.
 
-**Step 2 (next): copies.** Assignment, initialisation from a structure
-value, and `return` of a local copy need a block-copy primitive: a
-semantic `Red` for the aggregate assignment (a byte copy of `objSize`
-bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3), a copy
-instruction in the IR (or an unrolled sequence of 8-byte moves) and its
-lowering and selection, and the simulation of it.
+**Step 2: copies.** The C semantics is in: assignment (a byte copy of
+`objSize` bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3),
+initialisation from a structure value, structure parameters and
+results, and the boundary's bytes (`Red.loadAgg`, `Red.assignAgg`,
+`Step.initAggV`, `BindParams.consAgg`, `ToAbi.agg`, `OfAbi.agg`;
+docs/C-SEMANTICS.md, *Structures and unions as values*), ahead of the
+compiler (PLAN.md, *Milestones*). Next: a copy instruction in the IR (or
+an unrolled sequence of 8-byte moves), its lowering and selection, and
+the simulation of it; the intake refuses copies until then.
 
 **Step 3 (next): the ABI.** Structure and union arguments and results by
 value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
@@ -504,8 +507,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
-  8-byte pieces, then `n % 8` 1-byte pieces, through a scratch register
-  (`selCopy`); a copy of 0 bytes is one `mov`, so no tile is empty.
+  8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
+  register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
+  is empty.
 * In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is

@@ -10,6 +10,7 @@ import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.SemTestsStructAbi
 
 /-!
 # Regression tests of the C semantics: atomics
@@ -57,6 +58,7 @@ mutations. The frontend's side (which C gives which node) is in
   `call_va_atomic_param`, `call_va_atomic_double_out`,
   `call_va_atomic_not_out` (a variadic definition with an atomic named
   parameter), `atomic_enum_ret_unreadable` (a known imprecision),
+  `ext_atomic_struct_ret` (an atomic structure result read as its base),
   `atomic_flag_decl_not_ok` (an `atomic_flag` declaration
   does not link), `knr_atomic_bool_bind`, `knr_atomic_float_bind`
   (a K&R atomic parameter converted on entry), `atomic_comma_before_call_ok`,
@@ -471,7 +473,7 @@ theorem atomic_comma_before_call_ok (E : EnvSpec) (log : List Event) (m : Mem) :
     Red ctxA (.seqd SemTestsCompoundCall.commaNode intTy SemTestsCompoundCall.wrFpCall (.val (.int 5) [])) m
       (.val (.int 5) SemTestsCompoundCall.wrFpCall) m :=
   ⟨.atomic (SemTestsVolatile.noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd .here)) (fun h => by cases h)
-    (.load rfl acc_aInt (int5 ▸ loadE 3 5 0 (aMem 3 5) rfl)), .valR (.inr ⟨_, _, rfl⟩)⟩
+    (.load rfl acc_aInt (int5 ▸ loadE 3 5 0 (aMem 3 5) rfl)), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)⟩
 
 theorem intMax : intOfBytes true (bytesOfInt 4 2147483647) = 2147483647 := by decide
 
@@ -1452,13 +1454,23 @@ theorem call_atomic_ldbl64_param (E : EnvSpec) (log : List Event) (c : ExprCont)
 call is not outside the domain (`noAbiTy` is `false`), but `OfAbiRet`
 of `enum E` has no case, so every return from it is the environment's
 violation, as for an `enum E` result. -/
-theorem atomic_enum_ret_unreadable (L' : Linked) (m : Mem) (r : Option AbiVal) :
+theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem) (r : Option AbiVal) :
     noAbiTy T (.atomic (.enum 0) 4 4) = false ∧
-      ¬ ∃ m₂ v, OfAbiRet L' m (CType.atomic (.enum 0) 4 4).nonAtomic r m₂ v := by
+      ¬ ∃ m₂ v, OfAbiRet L' cs m (CType.atomic (.enum 0) 4 4).nonAtomic r m₂ v := by
   refine ⟨rfl, ?_⟩
   rintro ⟨_, _, h⟩
   cases h with
   | val h => cases h
+
+/-- **An `_Atomic struct S` result of the environment is read as a
+`struct S` one** (`OfAbiRet` of `CType.nonAtomic`, the structure ABI):
+4 bytes for unit 1's 4-byte structure of `SemTestsStructAbi.L2u` are
+its value, so a return from `extern _Atomic(struct S) get(void);` is
+not the environment's violation. -/
+theorem ext_atomic_struct_ret (m : Mem) :
+    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) m (CType.atomic (.composite 0) 4 4).nonAtomic
+      (some (.agg (List.replicate 4 0))) m (.agg ((List.replicate 4 0).map .int)) :=
+  .val (.agg rfl)
 
 /-- The `atomic_flag` of GCC's `<stdatomic.h>` (`_Atomic struct { _Bool
 __val; }`) has no size, so a program that uses an `atomic_flag` object,
@@ -1627,7 +1639,7 @@ double` argument is read as a `double` one is, from an SSE value
 (`CType.nonAtomic` at the ABI sites). -/
 theorem atomic_flt_ty (m : Mem) (x : BitVec 64) :
     isFltTy (.atomic (.float .double) 8 8) = true ∧ isFltTy aIntTy.ty = false ∧
-      OfAbi T m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
+      OfAbi T #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
   ⟨rfl, rfl, .f64 rfl⟩
 
 /-! ### Operands, and what is outside -/

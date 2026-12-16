@@ -85,6 +85,24 @@ theorem argList_notFlt {X : Typed.Ctx} :
   | [], _ :: _, h, _, _ => by simp [Typed.argList] at h
   | _ :: _, [], h, _, _ => by simp [Typed.argList] at h
 
+/-- A slice type is no structure or union. -/
+theorem slice_notComp {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : ∀ c, q.ty ≠ .composite c := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
+
+/-- Nor are the arguments of a typed call. -/
+theorem argList_notComp {X : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList X es qs = true → ∀ x ∈ es, ∀ c, x.ty.ty ≠ .composite c
+  | [], [], _, x, hx => by cases hx
+  | e :: es, q :: qs, h, x, hx => by
+    simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
+    rcases List.mem_cons.1 hx with rfl | hx
+    · apply slice_notComp; show (Typed.tyOf x).isSome = true; rw [h.1.1.2]; exact h.1.2
+    · exact argList_notComp h.2 x hx
+  | [], _ :: _, h, _, _ => by simp [Typed.argList] at h
+  | _ :: _, [], h, _, _ => by simp [Typed.argList] at h
+
 /-- The result type of a well-formed function type is a slice type or
 `void`, not floating. -/
 theorem funType_notFlt {f : FunType} (hf : Typed.funTypeOk f = true) : isFltTy f.ret.ty = false := by
@@ -94,6 +112,15 @@ theorem funType_notFlt {f : FunType} (hf : Typed.funTypeOk f = true) : isFltTy f
   · generalize f.ret = q at h ⊢
     obtain ⟨t, _, _⟩ := q
     cases t <;> first | rfl | simp [Slice.isVoidTy] at h
+
+/-- Nor a structure or union. -/
+theorem funType_notComp {f : FunType} (hf : Typed.funTypeOk f = true) : ∀ c, f.ret.ty ≠ .composite c := by
+  simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hf
+  rcases hf.2 with h | h
+  · exact slice_notComp h
+  · generalize f.ret = q at h ⊢
+    obtain ⟨t, _, _⟩ := q
+    intro c hc; subst hc; simp [Slice.isVoidTy] at h
 
 theorem int_ty {q : QualType} (h : Typed.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
@@ -410,7 +437,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, funType_notFlt hft⟩)) (fun e he => ?_)
+    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, argList_notComp hargs, funType_notFlt hft⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1

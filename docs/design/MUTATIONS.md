@@ -3387,7 +3387,6 @@ The compiler's proofs were not run against the mutants.
 | `sg-enum-index` | C/Program | Linked.enumRel: enumerated types of two units compared by table index | C/SemTestsSmallGaps `enumRel_units` | not measured |
 | `sg-enum-values` | C/SmallGaps | enumMatch: the constants' values not compared | C/SemTestsSmallGaps `enum_match` | not measured |
 | `sg-cast-ptr` | C/Value | Conv.castPtr: no result | C/SemTestsSmallGaps `cast_ptr_identity` | not measured |
-| `sg-cast-comp-void` | C/Value | Conv.castComp: a `void` operand casts to a structure | C/SemTestsSmallGaps `cast_comp_void_none` | not measured |
 | `sg-slice-cast` | C/Value | ConvInSlice: an identity cast outside the slice | C/SemTestsSmallGaps `cast_identity_inSlice` | not measured |
 | `sg-wide-tof-round` | C/SmallGaps | wideIntToFlt: to `float` rounds toward zero | C/SemTestsSmallGaps `wide_toFlt` | not measured |
 | `sg-flt-towide-range` | C/Value | Conv.fltToWide: `long`'s range | C/SemTestsSmallGaps `flt_toWide` | not measured |
@@ -3573,7 +3572,11 @@ and `va-internalvol-variadic`, whose texts now read
 which replaces #161's `va-inexact-atomic`: `VaInexact` covers an atomic
 type only through its base, as `tyCompatIn` now compares atomic types),
 and the nineteenth (`atom-vainexact-atomic-base`, `atom-volstore-mem`,
-with `atom-vainexact-atomic`, whose text changed); each batch was run once on its own.
+with `atom-vainexact-atomic`, whose text changed), and the twentieth,
+after merging #160 (structures as values), whose `OfAbiRet`, `ToAbiRet`,
+`OfAbiList` and `ArgsReadable` gained the composite table: the 46
+mutations whose texts differ from either parent, `atom-*`, `m4sv-*` and
+the others of those sites, all killed; each batch was run once on its own.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3667,3 +3670,84 @@ with `atom-vainexact-atomic`, whose text changed); each batch was run once on it
 | `atom-vainexact-atomic` | C/Varargs | VaInexact: every atomic type covered, whatever its base | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
 | `atom-vainexact-atomic-base` | C/Varargs | VaInexact: an atomic type with an inexact base not covered | C/SemTestsVarargs `ok_atomic_complex_ptr` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
+## Milestone 4, structures and unions as values (the ABI step)
+
+The semantics copies whole structures and unions (`Red.loadAgg`,
+`Red.assignAgg`, `Step.initAggV`, `BindParams.consAgg`), reads members of
+values that are not lvalues (`Red.memberVal`), and passes their bytes to
+and from the environment (`ToAbi.agg`, `OfAbi.agg`, `ToAbiRet.missingAgg`;
+docs/C-SEMANTICS.md, *Structures and unions as values*). The intake
+still refuses them. The named tests are in
+`VerifiedCC/C/SemTestsStructAbi.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4sv-loadagg-bytes` | C/Mem | LoadAgg: indeterminate bytes, not the object's | C/SemTestsStructAbi `load_agg_bytes` | not measured |
+| `m4sv-loadagg-bounds` | C/Mem | LoadAgg: only one byte in the object | C/SemTestsStructAbi `load_agg_oob_ub` | not measured |
+| `m4sv-aggtouches-size` | C/Expr | aggTouches: touches of size 0 | C/SemTestsStructAbi `load_agg_touches` | not measured |
+| `m4sv-loadagg-clash` | C/Expr | Red.loadAgg: a pending store in the designator does not clash | C/SemTestsStructAbi `load_agg_clash` | not measured |
+| `m4sv-aggbits` | C/Expr | aggBits: a whole read reads no bits | C/SemTestsStructAbi `load_agg_bitfield_conflict` | not measured |
+| `m4sv-assignagg-overlap` | C/Expr | Red.assignAgg: inexact overlap defined | C/SemTestsStructAbi `assign_agg_overlap_ub` | not measured |
+| `m4sv-overlap-exact` | C/Expr | AggSrcOverlap: exact overlap undefined | C/SemTestsStructAbi `assign_agg_exact_ok` | not measured |
+| `m4sv-assignagg-noconflict` | C/Expr | Red.assignAgg: conflicting operands | C/SemTestsStructAbi `assign_agg_conflict_ub` | not measured |
+| `m4sv-assignagg-clash` | C/Expr | Red.assignAgg: the store may clash with an operand's store | C/SemTestsStructAbi `assign_agg_clash_ub` | not measured |
+| `m4sv-assignagg-bits` | C/Expr | Red.assignAgg: the clash check omits the store's bits | C/SemTestsStructAbi `assign_agg_bf_clash_ub` | not measured |
+| `m4sv-storeagg-writable` | C/Mem | StoreAgg: read-only objects writable | C/SemTestsStructAbi `assign_agg_readonly_ub` | not measured |
+| `m4sv-memberval-offset` | C/Expr | Red.memberVal: the member from the value's first bytes | C/SemTestsStructAbi `member_val_reads` | not measured |
+| `m4sv-memberval-vol` | C/Expr | Red.memberVal: a volatile member of a value is not selected | C/SemTestsStructAbi `member_val_volatile` | not measured |
+| `m4sv-aggnode-volatile` | C/Expr | AggNodeIn: a structure with a volatile member | C/SemTestsStructAbi `agg_node_volatile_member` | not measured |
+| `m4sv-abibytes-indet` | C/Value | AbiBytes: an indeterminate byte has no value | C/SemTestsStructAbi `toAbi_agg_indet_any` | not measured |
+| `m4sv-abibytes-defined` | C/Value | AbiBytes: a defined byte is any byte | C/SemTestsStructAbi `toAbi_agg_defined` | not measured |
+| `m4sv-ofabi-size` | C/Value | OfAbi.agg: any number of bytes | C/SemTestsStructAbi `ofAbi_agg_size` | not measured |
+| `m4sv-ofabi-bool` | C/Value | OfAbi.agg: every byte 0 or 1 | C/SemTestsStructAbi `ofAbi_agg_bool_any` | not measured |
+| `m4sv-padstore-undef` | C/Value | PadStore: indeterminate padding stored as such | C/SemTestsStructAbi `pad_store_fills` | not measured |
+| `m4sv-padat-cover` | C/Value | PadAt: a member's data byte is padding | C/SemTestsStructAbi `pad_at_padding` | not measured |
+| `m4sv-initagg-whole` | C/Step | initAgg: `struct s l = e;` zeroed first | C/SemTestsStructAbi `init_whole_no_zero` | not measured |
+| `m4sv-consagg-volin` | C/Step | consAgg: a parameter with a volatile member is bound | C/SemTestsStructAbi `bind_vol_member_param` | not measured |
+| `m4sv-overlap-trailing` | C/Expr | AggSrcOverlap: the footprint's first accesses | C/SemTestsStructAbi `assign_agg_overlap_comma` | not measured |
+| `m4sv-toabi-expose` | C/Value | ToAbi.agg: exposes nothing | C/SemTestsStructAbi `toAbi_agg_ptr_exposes` | not measured |
+| `m4sv-padstore-frag` | C/Value | PadStore: a fragment kept in padding | C/SemTestsStructAbi `pad_store_no_frag` | not measured |
+| `m4sv-membervalagg-fp` | C/Expr | Red.memberValAgg: the value's footprint | C/SemTestsStructAbi `member_val_agg_source` | not measured |
+| `m4sv-envviolation-unit` | C/Step | EnvViolation.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_unit_table` | not measured |
+| `m4sv-envviolation-extret-unit` | C/Step | EnvViolation.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_unit_table` | not measured |
+| `m4sv-layoutsize` | C/Value | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
+| `m4sv-layoutsize-float` | C/Value | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
+| `m4sv-toabi-padstore` | C/Value | ToAbi.agg: outgoing padding as stored | C/SemTestsStructAbi `toAbi_agg_pad_any` | not measured |
+| `m4sv-laidout-size` | C/Value | LaidOut: a member of unknown size counts | C/SemTestsStructAbi `pad_store_enum_out` | not measured |
+| `m4sv-toabi-size` | C/Value | ToAbi.agg: any number of bytes | C/SemTestsStructAbi `toAbi_agg_size` | not measured |
+| `m4sv-expraggub` | C/Step | exprAggUB: no step is stuck | C/SemTestsStructAbi `load_agg_oob_wrong` | not measured |
+| `m4sv-aggnode-laidout` | C/Expr | AggNodeIn: unknown layout is a node | C/SemTestsStructAbi `enum_struct_out` | not measured |
+| `m4sv-aggslaidout` | C/Step | AggsLaidOut: unknown layout counts | C/SemTestsStructAbi `enum_struct_out` | not measured |
+| `m4sv-extcall-unit` | C/Step | CallStep.external: unit 0's table | C/SemTestsStructAbi `extCall_agg_step` | not measured |
+| `m4sv-retout-unit` | C/Step | Step.retOut: unit 0's table | C/SemTestsStructAbi `retOut_agg_step` | not measured |
+| `m4sv-bitfield-bytes` | C/Value | memberCovers: a bit-field's whole unit | C/SemTestsStructAbi `pad_at_bitfield` | not measured |
+| `m4sv-flt-tail` | C/Value | PadAt.flt: no long double tail | C/SemTestsStructAbi `pad_at_ldouble_tail` | not measured |
+| `m4sv-inits-whole` | C/Step | Step.initS: whole initialiser does not start | C/SemTestsStructAbi `init_whole_starts` | not measured |
+| `m4sv-callready` | C/Step | Step.callUB: a dead callee with an unlaid-out argument is stuck | C/SemTestsStructAbi `callUB_dead_callee` | not measured |
+| `m4sv-callready-compat` | C/Step | CallReady: an incompatible call with an unlaid-out argument is stuck | C/SemTestsStructAbi `callUB_incompat` | not measured |
+| `m4sv-callready-void` | C/Step | CallReady: a call passing a missing value is stuck | C/SemTestsStructAbi `callUB_missing_arg` | not measured |
+| `m4sv-varaggs` | C/Step | VarAggs: a structure variadic argument passes untyped | C/SemTestsStructAbi `var_aggs_variadic` | not measured |
+| `m4sv-extvaraggs-ub` | C/Step | Step.callUB: a structure variadic argument is undefined | C/SemTestsStructAbi `var_aggs_not_ub` | not measured |
+| `m4sv-aggnode-void` | C/Expr | AggNodeIn: assigning the missing value to an unlaid-out structure is stuck | C/SemTestsStructAbi `assign_enum_missing_node` | not measured |
+| `m4sv-intvolagg-ub` | C/Step | Step.callUB: a call with a volatile-member parameter is undefined | C/SemTestsStructAbi `int_vol_agg_not_ub` | not measured |
+| `m4sv-callin-volaggparams` | C/Step | Step.callInUB: a callback with a volatile-member parameter is undefined | C/SemTestsStructAbi `callIn_vol_agg_no_ub` | not measured |
+| `m4sv-initaggub-volfirst` | C/Step | Step.initAggUB: the missing value into a volatile-member structure is stuck | C/SemTestsStructAbi `init_vol_missing_wrong` | not measured |
+| `m4sv-aggnode-volfirst` | C/Expr | AggNodeIn: assigning the missing value to a volatile-member structure is stuck | C/SemTestsStructAbi `assign_vol_missing_node` | not measured |
+| `m4sv-laidout-fam` | C/Value | LaidOut: a flexible array member needs a size | C/SemTestsStructAbi `laidOut_fam` | not measured |
+| `m4sv-padat-fam` | C/Value | PadAt: a flexible array member's bytes are no padding | C/SemTestsStructAbi `fam_tail_pad` | not measured |
+| `m4sv-aggnode-member-void` | C/Expr | AggNodeIn: an enumerated member of the missing value is stuck | C/SemTestsStructAbi `agg_node_enum_member` | not measured |
+| `m4sv-castagg-tmp` | C/Expr | Red.castAgg: the cast of a structure with an array part is not marked as a temporary | C/SemTestsStructAbi `cast_agg_tmp` | not measured |
+| `m4sv-membervalagg-vol` | C/Expr | Red.memberValAgg: a member with a volatile part of a value is not selected | C/SemTestsStructAbi `member_val_agg_vol` | not measured |
+| `m4sv-aggnode-member-vol` | C/Expr | AggNodeIn: a member with a volatile part of a value is no node | C/SemTestsStructAbi `agg_node_vol_member` | not measured |
+| `m4sv-volin-fam` | C/Value | VolIn: a flexible array member's volatile elements count | C/SemTestsStructAbi `fam_vol_novol` | not measured |
+| `m4sv-tmpmark` | C/Expr | TmpFp: a value through a temporary is not marked | C/SemTestsStructAbi `cond_tmp_branch` | not measured |
+| `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
+| `m4sv-covers-unnamed` | C/Value | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
+| `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
+| `m4sv-initstore-volwrite-self` | C/Step | Step.initStore: a structure store with a volatile member does not wait | C/SemTestsStructAbi `init_vol_inner_waits` | not measured |
+| `m4sv-volwrite-agg` | C/Step | VolWrite: a pending volatile structure store does not order later volatile stores | C/SemTestsStructAbi `agg_vol_store_pending` | not measured |
+| `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
+| `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
+| `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
+| `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
+| `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |

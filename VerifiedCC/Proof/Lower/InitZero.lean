@@ -651,8 +651,12 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
   obtain ⟨hmo, hact, P₀, B₀, hP₀, hg, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨-, h⟩; cases h)
-  obtain ⟨hx, -, -, -⟩ := hg.init
+  obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
   have hlv' : a.localVar x = some lv := by rw [← hlv, hV]; rfl
+  have hw : C.wholeInit steps = false := by
+    obtain ⟨lv₁, hlv₁, hty₁⟩ := VerifiedCC.Proof.Progress.varTy_localVar hty
+    rw [hlv'] at hlv₁; cases hlv₁
+    subst hty₁; exact VerifiedCC.Proof.Progress.wholeInit_false hco hsteps
   obtain ⟨lv', blk, hlv'', hblk, hsz⟩ := hact.bound x b hb
   rw [hlv'] at hlv''; cases hlv''
   obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk x hx
@@ -661,7 +665,7 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   rw [hblk] at hblk'; cases hblk'
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : blk.size = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hsz)
-  refine ⟨_, .initAgg hb hlv' hco hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
+  refine ⟨_, .initAgg hb hlv' hco hw hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hslot hm hblk hal hob
     (block_size_le hmo.1 hblk) (by omega)
   rw [← hnn] at hF

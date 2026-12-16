@@ -62,18 +62,19 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty.nonAtomic v m₁ r
+      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
       · obtain ⟨m₁, r, hto⟩ := hr
         obtain ⟨hm₁, -⟩ := MemOK.pres hs.1 (toAbiRet_pres hto)
         obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
         obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
         exact ⟨_, _, .retOut hne hto hcl⟩
-      · exact ⟨_, _, .retOutUB hne (.inl (CStep.noAbiTy_false hs.2)) hr⟩
+      · exact ⟨_, _, .retOutUB hne (.inl (CStep.noAbiTy_false hs.2.1)) (fun t ht c hc => by
+          simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) he hh hd
+    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) he hh hd
     | some fp₀ =>
       cases e with
       | val v fp =>
@@ -142,12 +143,14 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       obtain ⟨lv, hlv, -⟩ := varTy_localVar hty
       obtain ⟨b, hbm, hb⟩ := hk.bound x hx
       cases hc : holdsComp lv.type.ty
-      · exact ⟨_, _, .initS hb hlv hc⟩
+      · exact ⟨_, _, .initS hb hlv (.inl hc)⟩
       · obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
         rw [hlv] at hlv'; cases hlv'
         obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hbm)
         rw [hblk] at hblk'; cases hblk'
-        exact ⟨_, _, .initAgg hb hlv hc hsz hblk hal (Nat.le_refl _)⟩
+        cases hw : wholeInit steps
+        · exact ⟨_, _, .initAgg hb hlv hc hw hsz hblk hal (Nat.le_refl _)⟩
+        · exact ⟨_, _, .initS hb hlv (.inr hw)⟩
     | block xs body =>
       by_cases hal : ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs
       · obtain ⟨a', m', bs, hal⟩ := hal
@@ -202,7 +205,9 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h) (fun _ h => by simp at h)⟩
+              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))
+                (fun _ _ h => by simp at h) (fun _ h => by simp at h)⟩
             · cases h₁
           | zero path =>
             simp only [Typed.initStep] at h₁
