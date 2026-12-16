@@ -1686,7 +1686,8 @@ never silent (`vol_add_not_silent`).
   `vol_rmw_conflict_at_position`). A write that conflicts, after a read
   that does not (`v++ + v` once the right operand has read `v`), is made
   with both events, then `exprConflictUB` takes the conflict, as for a
-  volatile store (`Step.vol`): the trace has the read and the write.
+  volatile store (`Step.vol`): the trace has the read and the write
+  (`vol_rmw_write_conflict_events`, `vol_rmw_write_conflict_ub`).
 * **Unsequenced sibling accesses between the read and the write** (a
   model choice, pending the project's decision 26). In `v++ + w`, C17
   sequences the read of `v` before its update but leaves the read of `w`
@@ -1703,7 +1704,9 @@ never silent (`vol_add_not_silent`).
 * **The left operand is evaluated once** (6.5.16.2p3): it is an operand
   (`kidsOf`), evaluated once to a location that `VolRMW` reads and
   writes, so `a[i++] += 3` increments `i` once, and both events are at
-  one address (`frontend_rmw_lhs_once`, `vol_add_only`).
+  one address (`frontend_rmw_lhs_once`, `vol_add_only`; in the step
+  semantics, `*p++ += 3` increments `p` once and reads and writes the
+  object `p` designated before, `vol_rmw_lvalue_once`).
 * **Outside the semantics.** A compound assignment with a floating
   computation type, also to an integer object (`volatile int v;
   v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a
@@ -2488,6 +2491,22 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* A compound assignment whose right operand is a call that writes the
+  left operand's object in its arguments (`x += f(x = 4)`) is undefined
+  in the semantics. C17 defines it: the compound assignment is a single
+  evaluation with respect to the call (6.5.16.2p3), and its store needs
+  the call's value, so the read of `x` also comes after the call's body,
+  and so after the arguments (6.5.2.2p10). The conflict check
+  (`NoConflict [f₁ ++ [read], f₂]`) counts every touch in the right
+  operand, whether it is settled or not, and `Step.retInternal` settles
+  the argument store exactly as a comma does, so the check cannot tell
+  the two cases apart (`x += (x = 3, 4)` must stay undefined). These
+  rules share the premise: `Red.compound`, `Red.ptrCompound`,
+  `VolRMW.compound` and `VolRMW.ptrCompound` (`VolRMW.lean` copies it),
+  and the floating compound assignment rule of PR #172. The fix, queued as one trusted
+  follow-up, is a call-settled marker on `Touch`, set by
+  `Step.retInternal` and by the builtins that settle, which the read's
+  check skips.
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
   indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend

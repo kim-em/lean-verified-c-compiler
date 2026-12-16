@@ -614,6 +614,155 @@ theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) 
               exact hnc (shared_right_conflicts _)
   | call _ hc => cases hc
 
+/-! ### A conflict made by the write alone: `v++ + v`
+
+Once the right operand has read `v` (7, footprint `[rd]`), the
+increment's read conflicts with nothing (two reads), so `Step.volRMW`
+makes both events; only then does the write conflict with the right
+operand's read, and the expression is undefined (`Step.exprConflictUB`,
+C11 6.5p2). -/
+
+def wrConfE : RExpr := .op plusN intTy [vinc false true, .val (.int 7) [rd]]
+
+def wrConfAfter : RExpr := .op plusN intTy [.val (.int 7) [rd, wr], .val (.int 7) [rd]]
+
+theorem rds_no_conflict : ¬ ExprConflict (.op plusN intTy [.val (.int 7) [rd], .val (.int 7) [rd]]) := by
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, y, hy, -, hw⟩
+  cases hp with
+  | here =>
+    have hki := List.mem_of_getElem? hi
+    have hkj := List.mem_of_getElem? hj
+    simp only [List.mem_cons, List.mem_nil_iff, or_false, or_self] at hki hkj
+    subst hki hkj
+    simp only [RExpr.touched, List.mem_singleton] at hx hy
+    subst hx hy
+    cases hw <;> contradiction
+  | kid hk hp' =>
+    have hk' := List.mem_of_getElem? hk
+    simp only [List.mem_cons, List.mem_nil_iff, or_false, or_self] at hk'
+    subst hk'
+    cases hp'
+
+/-- **Both events are made** (the read does not conflict). -/
+theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ∃ m', Step L E log (.expr wrConfE .discard k a [] (mem 8 seven)) none
+      (.emit [rdEv, .vol true 20 (.mk 32 8)]
+        (.expr wrConfAfter .discard k a ([rdEv, .vol true 20 (.mk 32 8)].foldl recordEv []) m')) := by
+  obtain ⟨m', hv⟩ := vol_postinc_events
+  exact ⟨m', .volRMW (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) hv rds_no_conflict⟩
+
+/-- **Then the write conflicts, and the expression is undefined.** -/
+theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
+  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩
+
+/-! ### The lvalue is evaluated once: `*p++ += 3`
+
+`p` (block 0, not volatile) points to `volatile int x` (block 1, at 32,
+holding 0). The lvalue `*p++` is evaluated first, to `x`'s location,
+incrementing `p` once (`Red.ptrIncDec`, `Red.deref`); the read-modify-
+write then reads and writes `x`, the element `p` designated before the
+increment, at 32: the lvalue is a location from then on, and `VolRMW`
+asks a location (C11 6.5.16.2p3: `E1` is evaluated only once). -/
+
+def pincN0 : ExprNode := .ptrIncDec false true (lv ptrTy) 4
+
+def derefN : ExprNode := .deref (rv ptrTy) false
+
+def onceE : RExpr := .op addN intTy [.op derefN vintTy [.op pincN0 ptrTy [.loc (.blk 0 0) []]], .val (.int 3) []]
+
+def pTouches : Footprint := [⟨false, 0, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]
+
+theorem kids_nil_right {k₁ k₂ : RExpr} (h : k₂.touched = []) : ¬ KidsConflict [k₁, k₂] := by
+  rintro ⟨i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+  | 1, 1, _, _ => exact hij rfl
+  | 0, 1, _, hj => cases hj; simp [h] at hy
+  | 1, 0, hi, _ => cases hi; simp [h] at hx
+  | _ + 2, _, hi, _ => simp at hi
+  | _, _ + 2, _, hj => simp at hj
+
+theorem kids_single {k₁ : RExpr} : ¬ KidsConflict [k₁] := by
+  rintro ⟨i, j, ki, kj, hij, hi, hj, -⟩
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+  | _ + 1, _, hi, _ => simp at hi
+  | _, _ + 1, _, hj => simp at hj
+
+/-- `*p++ += 3` at each stage has no unsequenced conflict: only the
+lvalue has touched anything. -/
+theorem onceE_no_conflict (l : RExpr) (hl : ∀ n ty kids r' e', Plug l (.op n ty kids) r' e' → ¬ KidsConflict kids) :
+    ¬ ExprConflict (.op addN intTy [l, .val (.int 3) []]) := by
+  rintro ⟨n, ty, kids, r', e', hp, hk⟩
+  cases hp with
+  | here => exact kids_nil_right rfl hk
+  | kid hi hp' =>
+    rename_i i _ _
+    match i, hi with
+    | 0, hi => cases hi; exact hl _ _ _ _ _ hp' hk
+    | 1, hi => cases hi; cases hp'
+
+theorem deref_no_conflict (k : RExpr) (hk : ∀ n ty kids r' e', Plug k (.op n ty kids) r' e' → ¬ KidsConflict kids) :
+    ∀ n ty kids r' e', Plug (.op derefN vintTy [k]) (.op n ty kids) r' e' → ¬ KidsConflict kids := by
+  intro n ty kids r' e' hp
+  cases hp with
+  | here => exact kids_single
+  | kid hi hp' =>
+    rename_i i _ _
+    match i, hi with
+    | 0, hi => cases hi; exact hk _ _ _ _ _ hp'
+
+theorem noConflict_nil_right (f : Footprint) : NoConflict [f, []] := by
+  rintro i j g g' hij hg hg' ⟨x, hx, y, hy, -⟩
+  match i, j, hg, hg' with
+  | 1, _, hg, _ => cases hg; cases hx
+  | _, 1, _, hg' => cases hg'; cases hy
+  | 0, 0, _, _ => exact hij rfl
+  | _ + 2, _, hg, _ => cases hg
+  | _, _ + 2, _, hg' => cases hg'
+
+theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ∃ m₁ m₂ stk' m₃, Step L E log (.expr onceE .discard k a [] memP) none
+        (.expr (.op addN intTy [.op derefN vintTy [.val (.ptr (.blk 1 0)) pTouches], .val (.int 3) []]) .discard k a [] m₁) ∧
+      Step L E log (.expr (.op addN intTy [.op derefN vintTy [.val (.ptr (.blk 1 0)) pTouches], .val (.int 3) []]) .discard k a [] m₁) none
+        (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) ∧
+      Step L E log (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) none
+        (.emit [.vol false 32 (.mk 32 0), .vol true 32 (.mk 32 3)]
+          (.expr (.val (.int 3) (pTouches ++ [⟨false, 1, 0, 4, false⟩, ⟨true, 1, 0, 4, false⟩])) .discard k a stk' m₃)) ∧
+      ∀ blk', m₂.blocks 0 = some blk' → blk'.contents 0 = .frag (.blk 1 4) 0 := by
+  refine ⟨_, _, _, _, .exprStep
+      (onceE_no_conflict _ (deref_no_conflict _ (by
+        intro n ty kids r' e' hp
+        cases hp with
+        | here => exact kids_single
+        | kid hi hp' =>
+          rename_i i _ _
+          match i, hi with
+          | 0, hi => cases hi; cases hp')))
+      (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.ptrIncDec (pre := false) (inc := true) (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
+        (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
+    .exprStep (onceE_no_conflict _ (deref_no_conflict _ (fun _ _ _ _ _ h => nomatch h)))
+      (.kid (i := 0) rfl .here) .deref,
+    .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
+      (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (noConflict_nil_right _)
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
+          (.int (exposeInts _ [0, 0, 0, 0]) rfl))
+        (.known rfl rfl rfl) (.int rfl)
+        (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl rfl rfl)
+        (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
+            rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
+        (.int rfl))
+      noConflict_val, ?_⟩
+  intro blk' h
+  simp only [Mem.update, Mem.commit, Mem.commitAdd, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  rfl
+
 /-! ### `c += 200` on `volatile unsigned char c` holding 100
 
 The byte at offset 4 (address 20) holds 100: `c += 200` computes 300 in
