@@ -2611,9 +2611,11 @@ numbers here are C17's (unchanged from C11).
     *Restrictions*, 13), exactly as large as its string with the null
     character (a model choice). The null character ends the string, not
     necessarily the array that holds it (7.1.1p1): the standard does not
-    say how large the host's arrays are, or how they are laid out. Here, reading past a string's null
-    character, or past `argv[argc]`, is out of bounds of the model's
-    object, and undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
+    say how large the host's arrays are, or how they are laid out. Here,
+    an access past a string's original null character (the one it had at
+    startup: a later store of a null character earlier in the string
+    does not shrink the object), or past `argv[argc]`, is out of bounds
+    of the model's object, and undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
     `argv_array_oob_ub`), although on Linux the strings are contiguous
     and `argv[argc + 1]` is `envp[0]` (the least defined reading, a
     restriction of the supported domain: *Restrictions*, 13).
@@ -2684,8 +2686,12 @@ numbers here are C17's (unchanged from C11).
 * **Intake.** Unchanged. Closing is not in the main theorems (they are
   about the open semantics, `openLTS`, in which `main` is an ordinary
   function, called by the environment as any exported function), so
-  nothing in the statements changes. A `main` with parameters passes the
-  intake as an ordinary function, as before; the freestanding link, whose
+  nothing in the statements changes. The intake applies its ordinary
+  function checks to a `main` with parameters and adds no check of its
+  own for the hosted forms, as before: a form `ArgvParams` boots can
+  still be refused for other reasons (a K&R definition, refused by
+  `Slice.checkFunction`; a `volatile` parameter, outside the slice's
+  types). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process
@@ -2873,9 +2879,9 @@ justified*):
    loaded ranges, or the image check refusing gaps (FOLLOWUP-3).
 13. **The exact extent of the program's arguments** (`ArgsMem`; *The
    program's arguments*). The model's `argv` array has exactly `argc + 1`
-   elements and each argument string exactly its characters and the null
-   character, so an access past `argv[argc]` or past a string's null
-   character is undefined (`argv_str_oob_ub`, `argv_array_oob_ub`). C17
+   elements and each argument string exactly the characters and the null
+   character it had at startup, so an access past `argv[argc]` or past a
+   string's original null character is undefined (`argv_str_oob_ub`, `argv_array_oob_ub`). C17
    does not fix the extent of the host's arrays, so such an access may be
    defined in some C17 execution, for example a store to `argv[2]` in
    `int main(int argc, char *argv[static 3])` started with one argument,
