@@ -306,24 +306,6 @@ def isCharPtr : CType → Bool
       q == {}
   | _ => false
 
-/-- The alignment the target's layout gives an object of type `t`, with
-the unit's composite table `cs`: unlike `objAlign`, which has one only
-for the types whose values the semantics models, also of floating and
-complex types of every kind (`long double`), atomic types (their
-recorded alignment) and arrays of any length (their element's). None for
-an enumerated type (whose compatible type the table does not give),
-`void`, a function type or an incomplete structure or union. -/
-def layoutAlign (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .int k => some (T.intLayout k).align
-  | .pointer _ => some T.pointer.align
-  | .nullptr => some T.pointer.align
-  | .float k => some (T.floatLayout k).align
-  | .complex k => some (T.complexLayout k).align
-  | .atomic _ _ a => some a
-  | .array (.mk t _ _) _ => layoutAlign T cs t
-  | .composite c => compAlign cs c
-  | _ => none
-
 /-- `VaInexact L u t`: the type `t`, as unit `u` writes it, names, at
 any depth (through pointers, arrays, function types, atomic types and the
 members of the structures and unions of `u`'s table), a type whose compatibility
@@ -335,12 +317,7 @@ typedef (which `qtCompatIn` compares with the qualifiers, though it is
 not one: `AI *` and `int *` for `typedef int AI
 __attribute__((aligned(8)))`), or a structure with a flexible array
 member (whose flag `CompMatch` compares, though `char data[]` and `char
-data[1]` as last members are compatible, 6.7.6.2p6), or a structure or
-union with a member, not a bit-field, whose recorded alignment is below
-its type's (`layoutAlign`), as only GCC's `packed` makes it (an
-alignment specifier cannot lower it, 6.7.5p4): `memberMatch` compares
-that alignment, as it stands for an alignment specifier, though `packed`
-is none (`union U { int x; int y; }` and the same with `x` packed). Unions, atomic,
+data[1]` as last members are compatible, 6.7.6.2p6). Unions, atomic,
 complex and variable length array types are compared as C17 6.2.7p1
 asks (docs/C-SEMANTICS.md, *Type compatibility*), so they need no case
 here. -/
@@ -357,8 +334,6 @@ inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)
   | memberAligned {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.type.quals.align ≠ 0 →
       VaInexact L u (.composite c)
-  | memberPacked {c cs mem al} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.bitField = none →
-      layoutAlign L.target (L.comps u) mem.type.ty = some al → mem.align < al → VaInexact L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):

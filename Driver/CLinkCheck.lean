@@ -230,24 +230,22 @@ def heldComp : CType → Option (Bool × Nat)
 
 /-- The layout key of an unnamed member that is not a structure or
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
-layout, which `C.memberMatch` compares (a bit-field's alignment it does
-not), its qualifiers and its type
+layout, which `C.memberMatch` compares (not its recorded alignment), its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
 compatible; `scalarTyKey`). It starts with `#`. -/
 def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  -- A bit-field's alignment takes no part (`C.memberMatch`).
-  let al := if m.bitField.isSome then "" else toString m.align
-  s!"#{m.offset}:{al}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+  s!"#{m.offset}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size and alignment (not whether `packed` was written, which
-`C.CompMatch` does not compare), and the member's offset, alignment and
-qualifiers (`%`-prefixed). -/
+`C.CompMatch` does not compare), and the member's offset and qualifiers
+(not its recorded alignment, which `C.memberMatch` does not compare;
+`%`-prefixed). -/
 def shapeKey (c : Composite) (m : Member) : String :=
-  s!"%{c.isUnion}:{c.size}:{c.align}:{m.offset}:{m.align}:{qualKey m.type}"
+  s!"%{c.isUnion}:{c.size}:{c.align}:{m.offset}:{qualKey m.type}"
 
 /-- The canonical key of entry `i`, `depth` levels down, the keys found
 so far kept (`memo`, so that each entry's is built once): the key of
@@ -466,7 +464,7 @@ def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Na
             l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
           let byKey' := buckets K₂ un'
           (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
-            if m.offset == m'.offset && m.bitField == m'.bitField && (m.bitField.isSome || m.align == m'.align) then
+            if m.offset == m'.offset && m.bitField == m'.bitField then
               (qtPairs m.type m'.type).filter (shallowOK cs₁ cs₂)
             else []) ++ acc) []
         else (un.zip un').flatMap fun mm => qtPairs mm.1.type mm.2.type

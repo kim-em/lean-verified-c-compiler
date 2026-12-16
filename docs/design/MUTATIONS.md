@@ -2919,8 +2919,6 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
 | `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
-| `va-inexact-packed` | C/Varargs | VaInexact: a union or structure with a member packed below its type's alignment not covered | C/SemTestsVarargs `ok_packed_member_ptr` | not measured |
-| `va-inexact-packed-strict` | C/Varargs | VaInexact.memberPacked: a member at its type's own alignment counts as packed | C/SemTestsVarargs `noInexact_ld_unpacked` | not measured |
 | `va-inexact-atomic-base` | C/Varargs | VaInexact: does not reach through an atomic type (added by #183) | C/SemTestsVarargs `ok_atomic_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
@@ -3539,8 +3537,7 @@ compiler's proofs.
 | `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
 | `tc-packed` | C/Value | CompMatch: whether `packed` was written compared, not only the layout | C/SemTestsCompat `compat_packed_layout` | not measured |
-| `tc-bf-align` | C/Value | memberMatch: a bit-field's recorded alignment compared, not only its layout | C/SemTestsCompat `compat_bf_align` | not measured |
-| `tc-member-align` | C/Value | memberMatch: a member's alignment (its alignment specifier) not compared | C/SemTestsCompat `compat_bf_align` | not measured |
+| `tc-member-align` | C/Value | memberMatch: a member's recorded alignment compared, not only the layout | C/SemTestsCompat `compat_member_align` | not measured |
 | `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |
 
 ## Milestone 4, structures and unions as values (the ABI step)

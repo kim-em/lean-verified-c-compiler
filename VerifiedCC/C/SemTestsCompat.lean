@@ -32,7 +32,8 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
   `int (*)[3]`);
 * complex types: `compat_complex`;
 * GCC's `packed` attribute, which takes no part (the layout is compared):
-  `compat_packed_layout`, and a bit-field's alignment `compat_bf_align`;
+  `compat_packed_layout`, and a member's recorded alignment
+  `compat_member_align`;
 * a refusal: an old-style definition with an `_Atomic short` parameter
   does not link with a prototype, though the types are compatible
   (`knr_atomic_unlinkable`, `Linked.WF.knrProto`);
@@ -153,10 +154,9 @@ theorem compat_union_any_order :
         simp only [List.zip_cons_cons, List.zip_nil_right, List.all_cons, List.all_nil, Bool.and_true,
           Bool.and_eq_true] at ha
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
-        rcases hy with rfl | rfl
+        rcases hy with rfl | rfl <;>
         · simp only [memberMatch, mAnon, qtCompatIn, tyCompatIn, Bool.and_eq_true] at ha
-          exact ⟨2, ha.2.2.2⟩
-        · simp [memberMatch, mAnon] at ha
+          exact ⟨_, ha.2.2.2⟩
     obtain ⟨b, hb⟩ := h22
     obtain ⟨d, d', h3, h4, hm'⟩ := hR 2 b hb
     have e3 : (LU.comps 3)[2]? = some sY := rfl
@@ -199,14 +199,15 @@ def mBf (w : Nat) : Member :=
 /-- `union u { int a; unsigned : w₁; unsigned : w₂; unsigned : w₃; }`. -/
 def uBfs (w₁ w₂ w₃ : Nat) : Composite := { uAB with members := #[mA, mBf w₁, mBf w₂, mBf w₃], size := 4, align := 4 }
 
-/-- A bit-field's recorded alignment takes no part (`memberMatch`): it
-can have no alignment specifier (6.7.5p2), and GCC's `packed` lowers it
-(here to 1) without changing the layout. A member that is not a
-bit-field must have the same alignment, which stands for its alignment
-specifier (6.2.7p1). -/
-theorem compat_bf_align :
+/-- A member's recorded alignment takes no part (`memberMatch`): GCC's
+`packed` lowers it (here to 1) without changing the layout, which the
+offsets, the bit-field data and the union's size and alignment give.
+Members that differ only in an alignment specifier match too, where C17
+6.2.7p1 makes the types incompatible (docs/C-SEMANTICS.md, *Known
+imprecisions*; the driver refuses such specifiers). -/
+theorem compat_member_align :
     memberMatch (fun _ _ => false) (fun _ _ => false) (mBf 3) { mBf 3 with align := 1 } = true ∧
-      memberMatch (fun _ _ => false) (fun _ _ => false) mA { mA with align := 1 } = false := by decide
+      memberMatch (fun _ _ => false) (fun _ _ => false) mA { mA with align := 1 } = true := by decide
 
 def LB : Linked :=
   { target := T, units := [{ P with composites := #[uBfs 3 3 4] }, { P with composites := #[uBfs 4 3 3] },
@@ -230,7 +231,7 @@ theorem bitFields_of_zip {R E : Nat → Nat → Bool} :
   | [], [], _, _ => rfl
   | m :: ms, m' :: σ, hl, ha => by
     simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true, memberMatch, beq_iff_eq] at ha
-    simp only [List.map_cons, bitField_eq_of_beq ha.1.1.1.2, bitFields_of_zip (by simpa using hl) ha.2]
+    simp only [List.map_cons, bitField_eq_of_beq ha.1.1.2, bitFields_of_zip (by simpa using hl) ha.2]
 
 /-- The correspondence is one to one (C17 6.2.7p1): unnamed bit-fields
 of widths `3, 3, 4` correspond to `4, 3, 3`, not to `3, 4, 4`, though

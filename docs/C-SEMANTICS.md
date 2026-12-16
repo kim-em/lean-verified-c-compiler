@@ -3116,11 +3116,7 @@ undefined or indeterminate, as GCC does on x86-64):
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
-  structure with a flexible array member (`ok_flexible_ptr`), or a
-  structure or union with a member, not a bit-field, that GCC's `packed`
-  places below its type's alignment (`layoutAlign`, which also knows
-  `long double`'s; `ok_packed_member_ptr`, `ok_packed_ld_member_ptr`; an
-  unpacked one is not covered, `noInexact_ld_unpacked`),
+  structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union and through atomic
   types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
@@ -3135,7 +3131,7 @@ undefined or indeterminate, as GCC does on x86-64):
   another. So a read between such pointer types that C does make
   undefined (their pointed-to types not compatible) is defined too: a
   load of the pointer from its eightbyte, as GCC's is. This is a
-  stopgap: the four cases below make `tyCompatIn` stricter than
+  stopgap: the three cases below make `tyCompatIn` stricter than
   6.2.7p1 everywhere it is used, so they are also spurious undefined
   behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
   `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
@@ -3150,7 +3146,7 @@ undefined or indeterminate, as GCC does on x86-64):
   `not_ok_atomic_int_long`, `not_ok_complex_ptr`, `not_ok_vla_fn_ptr`).
   One that reaches a remaining case still agrees through `VaInexact`:
   for example, `_Atomic(enum E) *` read as `_Atomic long *` agrees
-  through `VaInexact.atomic` and `VaInexact.enum`. The four cases:
+  through `VaInexact.atomic` and `VaInexact.enum`. The three cases:
   * enumerated types, compared only with enumerated types
     (`| .enum a, .enum b => E a b`, by their constants across units,
     `Linked.enumRel`), never with their compatible integer type
@@ -3167,12 +3163,7 @@ undefined or indeterminate, as GCC does on x86-64):
     `c.hasFlexibleArray = c'.hasFlexibleArray`), so `struct F { long n;
     char tag; char data[]; }` in one unit and the same with `char
     data[1]` in another are not compatible, though their last members'
-    types are (6.7.6.2p6);
-  * the recorded alignment of a member that is not a bit-field
-    (`memberMatch`), which stands for an alignment specifier, so a member
-    with its own `packed` attribute in one unit only is refused although
-    the layout agrees: `union U { int x; int y; }` and the same with `x`
-    packed are not compatible (`VaInexact.memberPacked`).
+    types are (6.7.6.2p6).
 
 **Refused or limited** for now:
 
@@ -4732,28 +4723,30 @@ enumerated types is no witness: it is fixed, `Linked.enumRel`, below. Two
 structures or unions match (`CompMatch`) with the same tag (or none for
 both) and kind and, if both are complete, a one-to-one correspondence
 of their members (`memberMatch`: the same names, offsets and bit-field
-data, the same alignments except for bit-fields, and types compatible by `R` and `Linked.enumRel`) and the same size
+data, and types compatible by `R` and `Linked.enumRel`) and the same size
 and alignment, whether or not GCC's `packed` attribute was written (it
 is no C type information; the layout it gives is what is compared:
 `union __attribute__((packed)) U { char c; }` and `union U { char c; }`
 are compatible, `compat_packed_layout`); a structure's members correspond in order, a
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
-A member's alignment stands for its alignment specifier, which 6.2.7p1
-compares and the frontend does not keep (`_Alignas(4) int x` and `int
-x` both have 4): the driver refuses alignment specifiers on members
-before elaboration (*Structures and unions*), so a caller with
-elaborated units of its own must refuse them too. A bit-field's
-alignment is not compared: a bit-field can have no alignment specifier
-(6.7.5p2), and its layout is compared through the bit-field data and
-the structure or union's size and alignment (`compat_bf_align`). Packing
-a bit-field can change that layout: `union U { unsigned b : 3; }` has
-size and alignment 4, and 1 with `b` packed, so those do not link. Where
-another member keeps the layout, it does not: `union U { int x;
-unsigned b : 3; }` links with the same union with `b` packed, in another
-order. A member that is not a bit-field and has its
-own `packed` attribute in one unit only is refused even where the layout
-agrees, as its alignment then differs.
+A member's recorded alignment (`Member.align`) is not compared
+(`compat_member_align`). The frontend does not keep alignment specifiers
+(`_Alignas(4) int x` and `int x` both have 4), and the driver refuses
+them on members before elaboration (*Structures and unions*). So in the
+driver's units the field holds only GNU layout data: what `packed` or
+`aligned` makes of the type's alignment, or an atomic type's recorded
+alignment, which the frontend can give differently for one type
+(https://github.com/kim-em/lean-c-frontend/issues/162). The
+layout is compared through the offsets, the bit-field data and the
+structure or union's size and alignment. Packing a member can change that
+layout: `union U { unsigned b : 3; }` has size and alignment 4, and 1
+with `b` packed, so those do not link. Where another member keeps the
+layout, it does not: `union U { int x; unsigned b : 3; }` links with
+the same union with `b` packed, in another order, and so does
+`struct S { int x; int y; }` with `x` packed. Members that differ only
+in an alignment specifier therefore match, where 6.2.7p1 makes the
+types incompatible (*Known imprecisions*).
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate of the composite pairs the types meet (for unions,
@@ -4774,7 +4767,12 @@ tables' indices being the units' own, so two of one tag declared in
 different scopes look alike), or in an elaborated AST whose union makes
 one name accessible twice (a constraint violation, 6.7p3 with
 6.7.2.1p13, which the frontend refuses), as the key records a named
-member's name, not its type, or where the 64-bit hashes by which a key
+member's name, not its type, or in a union with two anonymous atomic
+structures whose members share names (`_Atomic struct { int x; };` and
+`_Atomic struct { unsigned x; };`), which the frontend accepts, as it
+makes no name visible through an atomic member, and whose keys are one,
+so they are paired in order (DriverTests `link_compat_c17`; the driver's
+guard on atomic members refuses them anyway), or where the 64-bit hashes by which a key
 records its nested anonymous members' keys collide (`canonKey`): such
 units are refused, the check being
 sound, not complete. Enumerated types are
@@ -5947,7 +5945,20 @@ checked for compatibility (*Type compatibility*).
   takes the other reading (`selfPromoting`), so `int f(); int
   f(_Atomic short);` is accepted in one unit and refused across two;
   aligning the frontend is
-  https://github.com/kim-em/lean-c-frontend/issues/159. The intake refuses enumerated
+  https://github.com/kim-em/lean-c-frontend/issues/159.
+* More defined than C17 for members that differ only in an alignment
+  specifier: `memberMatch` does not compare a member's recorded
+  alignment, so `struct S { _Alignas(8) int x; int y; }` in an
+  elaborated unit and the same without the specifier, if their layouts
+  agree, are compatible here, where 6.2.7p1 makes them incompatible (and
+  a program declaring an object with both, undefined, 6.2.7p2). This is
+  sound: the offsets, the bit-field data and each structure or union's
+  size and alignment are still compared, so the two declarations
+  describe the same bytes, and every access agrees. It is also out of
+  reach of the driver, which refuses alignment specifiers on members of
+  structures and unions before elaboration (`alignedMemberRejections`,
+  DriverTests `aligned_member_at`); a caller with elaborated units of its
+  own gets the more defined reading. The intake refuses enumerated
   types wherever a unit defines or uses them.
 * Enumerated types across units must have the same compatible integer
   type (*Type compatibility*), so some valid multi-unit programs do not

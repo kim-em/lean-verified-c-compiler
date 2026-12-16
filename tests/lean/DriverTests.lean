@@ -1446,6 +1446,7 @@ def maxAlignT : String :=
 
 theorem aligned_member_at : True := by
   run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;") [1]
+  run_tac expectEq (alignedLines "union u { _Alignas(8) int x; long y; } g;") [1]
   run_tac expectEq (alignedLines "struct s { int x __attribute__((aligned(4))); };") [1]
   run_tac expectEq (alignedLines "int a;\nstruct s { struct { short y __attribute__((__aligned__(2))); } n; } g;") [2]
   run_tac expectEq (alignedLines "int f(void) { struct s { _Alignas(4) int y; } l = {0}; return l.y; }") [1]
@@ -1955,9 +1956,29 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? ["union U { int x; unsigned : 3; long y; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { long y; unsigned : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
   -- A packed member that is not a bit-field, at an aligned offset: its
-  -- alignment differs, so the units do not link.
+  -- recorded alignment (1) takes no part either, the layout agrees, so
+  -- the units link.
   run_tac expectEq (wfLinks? ["struct S { int x; int y; }; struct S *get(void); int main(void) { return get() != 0; }",
-    "struct S { int x __attribute__((packed)); int y; }; struct S *get(void) { return 0; }"]) (some (false, false))
+    "struct S { int x __attribute__((packed)); int y; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  -- An atomic structure typedef'd before and after the structure is
+  -- completed: the frontend records 4 and 8 as the member's alignment
+  -- (kim-em/lean-c-frontend#162), the layouts agree, so `C.Linked.WF`
+  -- holds; the driver's guard on atomic members still refuses.
+  run_tac expectEq (wfLinks? [
+    "struct S; typedef _Atomic struct S A; struct S { int a, b; }; union U { A x; long y; }; union U *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; typedef _Atomic struct S A; union U { A x; long y; }; union U *get(void) { return 0; }"]) (some (true, false))
+  -- Two anonymous atomic structures whose members share a name: the
+  -- frontend makes no name visible through an atomic member, so it
+  -- accepts the union; they have one key, so the check pairs them in
+  -- order and refuses the reversed order, though a correspondence
+  -- exists (incomplete, docs/C-SEMANTICS.md). The atomic-member guard
+  -- refuses both.
+  run_tac expectEq (wfLinks? [
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { _Atomic struct { unsigned x; }; _Atomic struct { int x; }; }; union U *get(void) { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatNest1, compatNest2 "y"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatNest1, compatNest2 "z"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatBf1, compatBf2 3]) (some (true, true))

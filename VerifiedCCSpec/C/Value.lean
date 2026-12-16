@@ -256,15 +256,17 @@ end
 /-- Corresponding members `m` and `m'` of two compatible structure or
 union types (C11 6.2.7p1), given the relations `R` and `E` for the
 entries their types name: the same name (or none for both), bit-field
-layout (width included), the same offset, and compatible types; and,
-unless they are bit-fields, the same alignment, which stands for an
-alignment specifier (6.2.7p1). A bit-field can have no alignment
-specifier (6.7.5p2), so its recorded alignment is only what GCC's
-`packed` makes of its type's, which is no C type information: its
-layout is compared through the bit-field data. -/
+layout (width included), the same offset, and compatible types. The
+recorded alignment (`Member.align`) takes no part: in the driver's units
+it is GNU layout data (`packed`, `aligned`, an atomic type's), as the
+driver refuses alignment specifiers on members, and the layout is
+compared through the offsets, the bit-field data and the structure or
+union's size and alignment (`CompMatch`). So two members that differ
+only in an alignment specifier match, where C17 6.2.7p1 makes the types
+incompatible (docs/C-SEMANTICS.md, *Known imprecisions*). -/
 def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
   m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&
-    (m.bitField.isSome || m.align == m'.align) && qtCompatIn R E m.type m'.type
+    qtCompatIn R E m.type m'.type
 
 /-- The members `ms` of a union correspond one to one to the members
 `ms'` of another (C17 6.2.7p1, which lets a union list them in any
@@ -278,7 +280,7 @@ union types (C11 6.2.7p1), given the relation `R` for the entries their
 members name (and `E` for the enumerated types they name): the same tag
 (or none for both) and kind; and, if both are complete, a one-to-one
 correspondence between their members (`memberMatch`: names, offsets,
-bit-field layouts, alignments except for bit-fields, and types), and the
+bit-field layouts and types, not recorded alignments), and the
 same size and alignment. The layout is a requirement of this model, not
 of 6.2.7p1, which asks only that the members correspond: compatible
 types usually share a layout on one target, but not always (`struct S
