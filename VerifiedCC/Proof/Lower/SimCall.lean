@@ -198,7 +198,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
-      (Progress.not_fltCallOut (Progress.units_paramsNotFlt hS.units) (Progress.argList_notFlt hal)
+      (Progress.not_fltCallOut (Progress.argList_notFlt hal)
         (Progress.funType_notFlt hft)) (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC

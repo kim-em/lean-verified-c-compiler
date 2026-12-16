@@ -748,10 +748,16 @@ parameter has no size, so they never applied. `long double` is excluded
 by type, not format (`abiFmt`, shared with the target's `abiSlot`): on
 `x86_64_linux_ldbl64` it has a layout and GCC passes it as SSE, but its
 ABI transfer is deliberately unsupported, so a callback with such a
-parameter is outside the domain even where it could not be placed. The K&R `float` parameter stays outside
-the domain where its parameters can otherwise be placed (`FltCallOut`'s
-second case, and a new premise of `Step.callInUB`) until
-the next PR makes `BindParams`' entry conversion relational.
+parameter is outside the domain even where it could not be placed.
+
+**Status (floats PR 2c, K&R `float` parameters).** Landed:
+`BindParams.consFlt`, the relational entry conversion of a parameter
+whose declared floating type is not the one its argument is passed as
+(a K&R `float` parameter, whose argument is promoted to `double`): any
+rounding `FltConv` permits (6.9.1p10, 6.3.1.5). So such calls, by the
+units or the environment, are ordinary steps, and PR 2b's interim rules
+for them are gone: `FltCallOut`'s second case and `Step.callInUB`'s K&R
+premise.
 
 Deferred:
 - to the compiler's ABI PR, which first passes a floating value:

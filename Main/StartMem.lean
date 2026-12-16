@@ -114,9 +114,9 @@ theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h 
     | _ => exact scalarSize_compat (T := T) h hn hn'
 
 /-- A type compatible with a scalar has its scalar size as an element. -/
-theorem elemSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
-    (hn : scalarSize T t = some n) : C.elemSize T cs t' = scalarSize T t' := by
-  cases t <;> cases t' <;> simp_all [C.elemSize, scalarSize, tyCompatIn]
+theorem objSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
+    (hn : scalarSize T t = some n) : C.objSize T cs t' = scalarSize T t' := by
+  cases t <;> cases t' <;> simp_all [C.objSize, scalarSize, tyCompatIn]
 
 /-- An incomplete array compatible with a type of a size: that size is a
 multiple of the element's. -/
@@ -128,12 +128,12 @@ theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array C
   | array e' k' =>
     obtain ⟨t', q', w'⟩ := e'
     cases k' <;> simp [C.objSize, tyCompatIn, qtCompatIn] at hn' h
-    case incomplete => simp [C.elemSize, scalarSize] at hn'
-    case «variable» => simp [C.elemSize, scalarSize] at hn'
-    case unspecified => simp [C.elemSize, scalarSize] at hn'
+    case incomplete => simp [scalarSize] at hn'
+    case «variable» => simp [scalarSize] at hn'
+    case unspecified => simp [scalarSize] at hn'
     have hc := h.2
     obtain ⟨y, hy, rfl⟩ := hn'
-    rw [elemSize_compat hc hn] at hy
+    rw [objSize_compat hc hn] at hy
     rw [scalarSize_compat hc hn hy]; simp
   | _ => simp [tyCompatIn] at h
 

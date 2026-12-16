@@ -16,6 +16,7 @@ import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
+import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
@@ -115,6 +116,7 @@ import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.WellTyped.Program
 import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.WellTyped.Func
+import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
