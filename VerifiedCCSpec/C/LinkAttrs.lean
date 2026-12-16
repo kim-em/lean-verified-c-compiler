@@ -517,12 +517,42 @@ def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f
     | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
     | none => false
 
-/-- The symbols `P` uses (`usedSyms`) but in the bodies of inline-only
-definitions that use `__builtin_va_arg_pack` (`usesVaPack`), which no
-call uses and of which GCC emits nothing (GCC 11 at `-O0` emits no
-relocation for a `missing` such a body calls). -/
-def liveUsedSyms (P : Program) : List String :=
-  usedSyms { P with functions := ⟨P.functions.toList.filter fun f => !(f.definition == .inlineOnly && usesVaPack f)⟩ }
+/-- The function definition of `P` that a block-scope declaration at
+byte offset `o` of the translation unit is in: the last one whose
+declarator is before it (function definitions do not nest). -/
+def bodyAt (P : Program) (o : Nat) : Option String :=
+  ((P.functions.toList.filter fun f => f.body.isSome && f.loc.offset ≤ o).foldl
+    (fun acc f => match acc with
+      | some (o', _) => if o' ≤ f.loc.offset then some (f.loc.offset, f.symbol) else acc
+      | none => some (f.loc.offset, f.symbol)) none).map (·.2)
+
+/-- `g` is a block-scope `static` object of the definition of `f`, which
+the frontend lifts to an object of no linkage (`declLocs` at block
+scope, inside `f`'s body by position). -/
+def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
+  g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
+
+/-- An inline-only definition that uses `__builtin_va_arg_pack`
+(`usesVaPack`): no call uses it, and GCC emits nothing for it. -/
+def packDead (f : FunctionDecl) : Bool := f.definition == .inlineOnly && usesVaPack f
+
+/-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
+GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
+= &missing;` in it, and no relocation for `missing`). -/
+def deadStatic (P : Program) (g : GlobalVar) : Bool :=
+  P.functions.toList.any fun f => packDead f && ownedBy P f.symbol g
+
+/-- `P` without what GCC emits nothing for: the inline-only definitions
+that use the pack (`packDead`) and their block-scope statics
+(`deadStatic`). -/
+def liveProg (P : Program) : Program :=
+  { P with functions := ⟨P.functions.toList.filter fun f => !packDead f⟩,
+           globals := ⟨P.globals.toList.filter fun g => !deadStatic P g⟩ }
+
+/-- The symbols `P` uses (`usedSyms`) but in what GCC emits nothing for
+(`liveProg`): GCC 11 at `-O0` emits no relocation for a `missing` that an
+inline-only body using the pack calls. -/
+def liveUsedSyms (P : Program) : List String := usedSyms (liveProg P)
 
 /-- The type is a pointer type. -/
 def ptrQT : QualType → Bool
@@ -560,11 +590,13 @@ def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : Fun
 /-- Unit `u`, resolved. The entries renamed to an alias's target come
 after the others, so that the target's own entry is the one found by
 symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last,
-none for an inline-only definition no call may use (`usesVaPack`). -/
+none for an inline-only definition no call may use (`usesVaPack`), whose
+block-scope statics are dropped (`deadStatic`: GCC emits none). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   { P with
-    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol)).map (L.resolveGlobal LE u r) ++
+    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol && !deadStatic P g)).map
+        (L.resolveGlobal LE u r) ++
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
@@ -578,6 +610,11 @@ def typedRefs (P : Program) : List String :=
   P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
     | some i => (staticScalars i.typed).flatMap exprRefs
     | none => []
+
+/-- The typed initialisers' references of what GCC emits (`liveProg`): a
+block-scope `static` of an inline-only body using the pack is not
+emitted (`deadStatic`). -/
+def liveTypedRefs (P : Program) : List String := typedRefs (liveProg P)
 
 /-- An entry of unit `u` (`P`) that is a declaration of no symbol of the
 link (`Linked.syms`: nothing defines it, and nothing in `P` uses it) and
@@ -693,7 +730,7 @@ def Linked.boundRef (LE : LinkEnv) (L : Linked) (P : Program) (s : String) : Boo
 /-- Unit `P` refers to no section bound (`Linked.boundRef`), counting the
 uses GCC emits (`liveUsedSyms`) and its typed initialisers. -/
 def Linked.boundsFree (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
-  (liveUsedSyms P ++ typedRefs P).all fun s => !L.boundRef LE P s
+  (liveUsedSyms P ++ liveTypedRefs P).all fun s => !L.boundRef LE P s
 
 mutual
 /-- The templates of the `asm` statements in an expression (inside a
@@ -776,7 +813,7 @@ def Linked.usedExt (L : Linked) (s : String) : Bool :=
 
 /-- A unit's typed initialiser refers to `s` as its external identifier. -/
 def Linked.typedRefExt (L : Linked) (s : String) : Bool :=
-  L.units.any fun Q => (typedRefs Q).contains s && declLinkage Q s == some .external
+  L.units.any fun Q => (liveTypedRefs Q).contains s && declLinkage Q s == some .external
 
 /-- The unit `P` defines `t`, other than inline-only, as a function
 (`fn`) or as an object: GCC refuses, unit by unit, an alias whose target
@@ -830,21 +867,6 @@ def Linked.AliasOK (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (s : Stri
         L.strongCount s ≤ 1 ∧ s ≠ "main" ∧
         ∀ Q ∈ L.units, declLinkage Q s = some .external →
           declLinkage Q t = some .external ∨ declLinkage Q t = none)
-
-/-- The function definition of `P` that a block-scope declaration at
-byte offset `o` of the translation unit is in: the last one whose
-declarator is before it (function definitions do not nest). -/
-def bodyAt (P : Program) (o : Nat) : Option String :=
-  ((P.functions.toList.filter fun f => f.body.isSome && f.loc.offset ≤ o).foldl
-    (fun acc f => match acc with
-      | some (o', _) => if o' ≤ f.loc.offset then some (f.loc.offset, f.symbol) else acc
-      | none => some (f.loc.offset, f.symbol)) none).map (·.2)
-
-/-- `g` is a block-scope `static` object of the definition of `f`, which
-the frontend lifts to an object of no linkage (`declLocs` at block
-scope, inside `f`'s body by position). -/
-def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
-  g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
 
 /-- C17 6.7.4p3: an inline definition `f` (body `b`) of a function with
 external linkage refers to no identifier with internal linkage, and
@@ -946,9 +968,9 @@ the default, and itself refers to (`liveUsedSyms`, its typed
 initialisers), is defined by a unit (`ResolveOK.visDef`). -/
 def Linked.visOK (L : Linked) (u : Nat) (P : Program) : Bool :=
   P.globals.toList.all (fun g => L.inertObj u P g || !nonDefaultVis g.attrs || g.linkage != .external ||
-    !(liveUsedSyms P ++ typedRefs P).contains g.symbol || L.anyDef g.symbol) &&
+    !(liveUsedSyms P ++ liveTypedRefs P).contains g.symbol || L.anyDef g.symbol) &&
   P.functions.toList.all (fun f => L.inertFun u P f || !nonDefaultVis f.attrs || f.linkage != .external ||
-    !(liveUsedSyms P ++ typedRefs P).contains f.symbol || L.anyDef f.symbol)
+    !(liveUsedSyms P ++ liveTypedRefs P).contains f.symbol || L.anyDef f.symbol)
 
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
@@ -1015,7 +1037,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (an undefined strong reference does not link); a use in the body of an
   inline-only definition no call may use does not count (`liveUsedSyms`:
   GCC emits nothing for it). -/
-  weakRefs : ∀ (u : Nat) P, L.units[u]? = some P → ∀ s ∈ liveUsedSyms P ++ typedRefs P, declLinkage P s = some .external →
+  weakRefs : ∀ (u : Nat) P, L.units[u]? = some P → ∀ s ∈ liveUsedSyms P ++ liveTypedRefs P, declLinkage P s = some .external →
     L.nullSym LE s = true → (declAttrs P s).map (·.weak) = some true
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does

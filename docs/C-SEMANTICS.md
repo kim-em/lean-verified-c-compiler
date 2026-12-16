@@ -4932,13 +4932,19 @@ as `int entry(void) __asm__("main")`; `closedInitA_plain`,
 `Linked.noInlineMain`; the check sees the frontend's merged
 declarations, *Known imprecisions*), and a unit defines `main`
 (`Linked.mainDefined`). The existing closed semantics checks neither
-(C17 6.7.4p4; without a unit's `main` its start state has no step), and
+(C17 6.7.4p4; without a unit's `main` its start state cannot boot,
+`CStep.boot` needing `MainDef`, though `CStep.bootUB` still takes an
+undefined static initialiser to undefined behaviour, while `closedInitA`
+has no such initial state at all), and
 `closedInitA` checks both; the steps are `closedLTS L`'s. That gap of
 `closedInit` is documented here, and a queued follow-up makes
 `closedInit` itself require a unit-defined `main`. The driver's
 freestanding link (`-nostdlib`), whose startup code calls `main`,
-already refuses one without an `int main(void)` defined by a unit that
-lean-cc compiles in the same invocation (`Driver.CLinkCheck.mainProblem`).
+already refuses one without an `int main(void)` defined by a checked
+unit (`Driver.CLinkCheck.mainProblem`): one that lean-cc compiles in the
+same invocation, or one replayed from the record of a lean-cc object
+(`lean-cc -c main.c`, then a `-nostdlib` link of `main.o`); a foreign
+object's `main` is refused.
 Its image check also requires the startup code to call that compiled
 `main` (`Driver.CheckImage`, "the startup code's main is not in a unit
 compiled here"). A hosted link does not go through that check. The intake (`Slice.check`)
@@ -5481,7 +5487,13 @@ symbols its body uses do not count as uses of its unit
 (`liveUsedSyms`, `weakRefs`, `pack_refs_not_live`): GCC 11 at `-O0`
 emits no relocation for a `missing` such a body calls, so the link needs
 no `missing`. Nor do they count as the unit's external uses elsewhere
-(`Linked.usedExt`). This keeps those
+(`Linked.usedExt`). Its block-scope statics, which the frontend lifts to
+objects of the unit, are not emitted either (`deadStatic`, `liveProg`):
+GCC 11 at `-O0` emits neither the body nor `static int *const p =
+&missing;` in it, so their initialisers' references do not count
+(`liveUsedSyms`, `liveTypedRefs`, in `weakRefs`, `noBounds`, `visDef`
+and `Linked.typedRefExt`), and resolution drops them
+(`pack_static_dead`, `frontend_pack_static_dead`). This keeps those
 builtins outside the semantics. The frontend accepts them only in
 variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
 they stand for the variadic arguments of the call being inlined, which

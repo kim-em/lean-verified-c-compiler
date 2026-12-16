@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
@@ -2167,6 +2167,29 @@ def UHiddenUsed : Program :=
 unit uses it (`Linked.visOK`): no unit defines an external `x`. -/
 theorem hidden_static_used_ok :
     (LOf [UHiddenUsed]).anyDef "x" = false ∧ (LOf [UHiddenUsed]).visOK 0 UHiddenUsed = true := by
+  decide
+
+/-- `inline int sq(int n, ...) { static int *const p = &w; ... }` using
+the pack (`sqVar true`): the lifted `p.0`, inside `sq`'s body by
+position, with a strong `w` nothing defines. -/
+def pDead : GlobalVar :=
+  { pW with
+    name := "p.0", symbol := "p.0", linkage := .none, loc := posAt 35,
+    declLocs := #[{ kLoc with status := .definition }] }
+
+def UPackStatic : Program :=
+  unitOf #[gv "w" .external .declaration, pDead] #[{ sqVar true with loc := posAt 11 }]
+
+/-- **The block-scope statics of an inline-only body using the pack are
+not emitted** (`deadStatic`, `liveProg`): GCC 11 emits neither the body
+nor `p`, so neither `liveUsedSyms` nor `liveTypedRefs` has `w`, and
+resolution drops `p.0`. -/
+theorem pack_static_dead :
+    deadStatic UPackStatic pDead = true ∧ deadStatic UPackStatic (gv "w" .external .declaration) = false ∧
+      "w" ∈ usedSyms UPackStatic ∧ "w" ∉ liveUsedSyms UPackStatic ∧
+      "w" ∈ typedRefs UPackStatic ∧ "w" ∉ liveTypedRefs UPackStatic ∧
+      ((LOf [UPackStatic]).resolveWith LinkEnv.plain noInl).units.all
+        (fun Q => Q.globals.toList.all (·.symbol != "p.0")) = true := by
   decide
 
 /-- `LSpaceSym` is refused (`symSpell`). -/

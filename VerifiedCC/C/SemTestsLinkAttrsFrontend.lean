@@ -29,6 +29,8 @@ the forms resolution relies on and its results on them:
   semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
   reference in `sizeof`, or in a parameter's array bound, is erased,
   and not seen;
+* `frontend_pack_static_dead`: a block-scope `static` of an uncalled
+  inline-only body using the pack is not emitted (`deadStatic`).
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
   only in a variadic inline-only definition, which resolution then never
   calls (`inlineUsable`); a variadic one without it is called;
@@ -150,6 +152,25 @@ theorem frontend_va_arg_pack_variadic : True := by
       { return f(a, __builtin_va_arg_pack()); }") with
     | .ok _ => throwError "va_arg_pack accepted in a non-variadic function"
     | .error _ => pure ()
+  trivial
+
+/-- A block-scope `static int *const p = &missing;` of an uncalled
+inline-only body using `__builtin_va_arg_pack_len` is lifted, but GCC 11
+emits neither the body nor `p`, so the link needs no `missing`: `p` is a
+`deadStatic`, neither of `liveUsedSyms` and `liveTypedRefs` has
+`missing`, and resolution drops `p`. -/
+theorem frontend_pack_static_dead : True := by
+  run_tac do
+    let p ← parseOk (kE ++ " int missing; int f(int, ...); " ++ kE ++
+      " inline __attribute__((gnu_inline)) int g(int a, ...)
+      { static int *const p = &missing; return f(a, __builtin_va_arg_pack_len()); }
+      int main(void) { return 0; }")
+    let some pg := p.globals.toList.find? (·.name == "p") | throwError "p not lifted"
+    check "p is g's dead static" (deadStatic p pg)
+    check "missing used by p" ((usedSyms p ++ typedRefs p).contains "missing")
+    check "missing not live" (!(liveUsedSyms p).contains "missing" && !(liveTypedRefs p).contains "missing")
+    let L' := (linked [p]).resolveWith LinkEnv.plain noInl
+    check "p dropped" (L'.units.all fun Q => Q.globals.toList.all (·.name != "p"))
   trivial
 
 theorem frontend_weak_override : True := by
