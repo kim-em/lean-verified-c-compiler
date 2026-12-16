@@ -22,7 +22,7 @@ selector.
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `refuses_iff`: the signatures the selector refuses are exactly
+* `refuses_iff`: a signature is tagged refused exactly when it is one of
   `Sigs.refused` (the floating operations, a call returning a floating
   value, a floating return); `fltFree_expr`, `fltFree_instr`,
   `fltFree_term`: they are exactly the nodes the pipeline's
@@ -37,7 +37,13 @@ selector.
 * `copy_overlap`: an overlapping 15-byte copy to `src + 1`, run in `Mx`,
   leaves the memory the flat semantics' `Cfg.copyBytes` does;
 * `aliased_inc`: `i := i + 1` twice, in a hand-built `Cfg` function,
-  selected and run, adds 2 (the destination is also an operand).
+  selected and run, adds 2 (the destination is also an operand);
+* `refused_expr_selected`, `refused_instr_selected`,
+  `refused_term_selected`: the selector's output at a node of a refused
+  signature is the placeholder (no code, or a `trap`);
+* `munch_none` … `larger_fold`: maximal munch over optional rules (the
+  first of equal size, a rejecting side condition skipped, a temporary
+  always a leaf, a larger pattern preferred).
 -/
 
 namespace VerifiedCC.Backend.X64.RulesTests
@@ -312,5 +318,93 @@ def incRun : Option (BitVec 64) :=
     (runMem (fun r => if r = tempReg (ti 0) then 41 else 0) (fun _ => none) b.body).map fun (ρ, _) => ρ (tempReg (ti 0))
 
 theorem aliased_inc : incRun = some 43 := by decide +kernel
+
+/-! ### Refused nodes, as selected -/
+
+/-- A refused expression is selected to the placeholder tile. -/
+theorem refused_expr_selected (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat)
+    (h : (sigOf e).isRefused = true) : selExpr opt e k = ([], .imm 0, k) := by
+  cases hs : sigOf e with
+  | refused r => exact selExpr_refused opt e k hs
+  | _ => rw [hs] at h; cases h
+
+/-- A refused instruction is selected to no code. -/
+theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).isRefused = true) :
+    selInstr opt i = [] := by
+  cases i with
+  | call d c sig args =>
+    apply selInstr_call_flt
+    rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | (simp [sigOf] at h)
+  | farith | fconv => rfl
+  | _ => simp [sigOf] at h
+
+/-- A refused return is selected to the placeholder `trap`. -/
+theorem refused_term_selected (opt : List Rule) (t : Cfg.Term) (h : (sigOf t).isRefused = true) :
+    selTerm opt t = ([], .trap) := by
+  cases t with
+  | ret v =>
+    rcases v with _ | ⟨⟨w, s⟩ | _ | f, e⟩ <;>
+      first | exact selTerm_ret_flt opt e rfl | (simp [sigOf] at h)
+  | _ => simp [sigOf] at h
+
+/-! ### Optional rules: maximal munch
+
+The optional rules here are copies of a baseline rule under another name
+and with a side condition (`optCopy`; a side condition only narrows a
+rule, so the copy is sound), so which rule the tiler chose shows in the
+chosen rule's name. -/
+
+/-- A side condition keeps a side-condition-free rule sound. -/
+theorem RuleSound.withSide {pat : Pat} {code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat}
+    (h : RuleSound pat none code) (side : Option (Match → Bool)) : RuleSound pat side code :=
+  ⟨fun t e m hm _ => h.1 t e m hm rfl, fun i m hm _ => h.2 i m hm rfl⟩
+
+theorem baseline_withSide (s : TSig) (side : Option (Match → Bool)) :
+    RuleSound (baselineFor s).pat side (baselineFor s).code := by
+  have h := (baselineFor s).sound
+  rw [baselineFor_side] at h
+  exact RuleSound.withSide h side
+
+/-- A baseline rule under another name, with a side condition. -/
+def optCopy (s : TSig) (name : String) (side : Option (Match → Bool)) : Rule :=
+  { baselineFor s with name := name, side := side, sound := baseline_withSide s side }
+
+/-- `i0 + i1`. -/
+def addE : Expr .cint := .bin .add (.temp (ti 0)) (.temp (ti 1))
+
+def addS : TSig := match sigOf addE with
+  | .table s => s
+  | _ => .temp .cint
+
+theorem addS_eq : sigOf addE = .table addS := rfl
+
+/-- The rule maximal munch picks for `addE` with optional rules `opt`. -/
+def munchName (opt : List Rule) : String := (munch opt addE addS addS_eq).rule.name
+
+/-- With no optional rule, the baseline. -/
+theorem munch_none : munchName [] = (baselineFor addS).name := by decide +kernel
+
+/-- Of two matching rules of the same size, the first in the list. -/
+theorem munch_tie : munchName [optCopy addS "A" none, optCopy addS "B" none] = "A" ∧
+    munchName [optCopy addS "B" none, optCopy addS "A" none] = "B" := by decide +kernel
+
+/-- A rule whose side condition rejects the match is skipped; one that
+accepts it is taken. -/
+theorem munch_side : munchName [optCopy addS "A" (some fun _ => false), optCopy addS "B" (some fun _ => true)] = "B" ∧
+    munchName [optCopy addS "A" (some fun _ => false)] = (baselineFor addS).name := by decide +kernel
+
+/-- A rule whose pattern does not match is skipped. -/
+theorem munch_nomatch : munchName [optCopy (.temp .cint) "T" none] = (baselineFor addS).name := by decide +kernel
+
+/-- A temporary is a leaf: its baseline rule, whatever the optional
+rules. -/
+theorem pick_temp :
+    (pick [optCopy (.temp .cint) "T" none] (.temp (ti 0)) (.temp .cint) rfl).rule.name =
+      (baselineFor (.temp .cint)).name := by decide +kernel
+
+/-- The choice among candidates: a strictly larger pattern replaces the
+one kept, a tie keeps the earlier. -/
+theorem larger_fold :
+    [("a", 1), ("b", 3), ("c", 3), ("d", 2)].foldl (larger (·.2)) none = some ("b", 3) := by decide
 
 end VerifiedCC.Backend.X64.RulesTests

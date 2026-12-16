@@ -1023,14 +1023,17 @@ defined, the result operand evaluates to the value (an instruction
 rule: the code gives the destination its value; an effect-only rule:
 performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
-6.5p5), the code may do anything that stays in the rule's write and
-memory footprint. Today's signed-addition tile in fact completes with a
+6.5p5), nothing is required of the code's memory effect: a source that
+goes wrong licenses any target behaviour. The only bound on such a run
+is the register discipline below (`ScratchSsa`, on every match);
+`RefsOk` bounds the slots and symbols the code names, not the addresses
+it reaches, so no memory footprint is guaranteed on undefined inputs. Today's signed-addition tile in fact completes with a
 wrapped result; the division and remainder tiles do not: for a zero
 divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
 `Mx.Instr.div`, whose execution is `.wrong`, which the same discipline
-also allows. That is the backward simulation's own discipline: a source that
-goes wrong licenses any target behaviour. It touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4).
+also allows. That is the backward simulation's own discipline. Where the
+evaluation is defined, the code touches memory exactly as the matched
+instruction does, and leaves the flags dead (D4).
 
 The **register discipline** is not part of `RuleSound`. `RuleSound`
 assumes every hole has a defined flat value, so for a hole such as
@@ -1234,8 +1237,10 @@ nothing, a refused instruction no code, and a refused return a
 placeholder `trap`. The pipeline never runs these, since it refuses a
 unit with such a node before selection (`FuncExtra.fltFree`, part of
 `ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
-`refuses_iff` (the selector refuses exactly the signatures of
-`Sigs.refused`) is proved over every `RSig`, and the refused
+`refuses_iff` (a signature is tagged refused exactly when it is one of
+`Sigs.refused`) is proved over every `RSig`, and `refused_expr_selected`,
+`refused_instr_selected` and `refused_term_selected` check the
+selector's actual output at each refused node. The refused
 signatures are exactly what that check refuses by a node's own
 constructor and recorded types: `fltFree_expr`, `fltFree_instr` and
 `fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
@@ -1315,9 +1320,10 @@ is not yet established. The settled details:
 * Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
   register (`toReg`) at once, so that a constant child's move comes
   right after the child's code, as the tiles before the rules had it.
-* `Legal i` is `ShapeExtra`'s fact on a single instruction (a
-  `ptrDiff`'s scale in `(0, 2 ^ 63)`), replacing the per-tile
-  `ScaleOk`.
+* `Legal i` is `ShapeExtra`'s fact on a single instruction: it has no
+  floating operation (`instrFltFree`) and a `ptrDiff`'s scale is in
+  `(0, 2 ^ 63)` (`ScaleLegal`, replacing the per-tile `ScaleOk`).
+  `ExprSound` likewise assumes `exprFltFree`.
 * `RuleSound` is stated for sources whose flat step is defined: the
   register discipline that bounds an undefined source's code is
   `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`
@@ -1331,8 +1337,11 @@ is not yet established. The settled details:
   than tile by tile; a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
-* The copy rule uses a fresh scratch register per chunk (6.1). After
-  register allocation the machine code is the same as before.
+* The copy rule uses a fresh scratch register per chunk (6.1). The
+  copy's chunks, their order and widths are as before, but the fresh
+  registers change the allocator's interference, so the code after
+  allocation can differ in its spill slots (on the corpus, `memcpy.c`
+  and `compound-seq-builtin.c`, with the same instructions otherwise).
 
 ## 7. Liveness: one solver, two languages
 
