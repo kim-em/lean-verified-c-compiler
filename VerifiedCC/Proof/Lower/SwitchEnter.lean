@@ -35,7 +35,7 @@ theorem allocLocals_keeps {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (
 /-- C's allocation of a block's objects, with other outside definitions
 (`C.AllocLocals.ext`). -/
 theorem allocLocals_withExt {L : C.Linked} {a a' : C.Act} {m m₁ : C.Mem} {xs bs}
-    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Ast.FunType × Bool)) :
+    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × Ast.FunType × Bool)) :
     C.AllocLocals L a (m.withExt d) xs a' (m₁.withExt d) bs := by
   induction h with
   | nil => exact .nil

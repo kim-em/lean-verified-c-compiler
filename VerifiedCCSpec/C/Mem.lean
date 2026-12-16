@@ -229,11 +229,12 @@ structure Mem where
   ambNext : Nat := 0
   constraints : List PlaceCon := []
   /-- The definition of each external function, once a call has fixed
-  it: its type and whether it is old-style (`ExtCallOK`). The
+  it: its home unit, whose composite table its type is read in, its type,
+  and whether it is old-style (`ExtCallOK`). The
   environment's definitions do not change during an execution (C11
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
-  extDefs : String → Option (CFrontend.Ast.FunType × Bool) := fun _ => none
+  extDefs : String → Option (Nat × CFrontend.Ast.FunType × Bool) := fun _ => none
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- The variadic argument slots of the register save areas and overflow
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset

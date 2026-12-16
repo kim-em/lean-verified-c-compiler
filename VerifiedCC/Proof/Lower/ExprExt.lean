@@ -22,7 +22,7 @@ namespace VerifiedCC.C.Mem
 
 open VerifiedCC.IR
 
-variable (d : String → Option (CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
 
 theorem RevealPtr.ext {m m' : Mem} {p} (h : RevealPtr m p m') : RevealPtr (m.withExt d) p (m'.withExt d) := by
   cases h with
