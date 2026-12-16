@@ -930,6 +930,25 @@ theorem callIn_knr_float_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {st
     rw [hv, hi] at this; cases this
 
 /-- **A callback into a definition with an old-style `float` parameter
+does not enter its body**: the promoted `double` argument, unconverted
+(`entryVal`), cannot be stored in the `float` parameter, so `BindParams`
+(and with it `Step.callIn`) has no instance for it. With
+`callIn_knr_float_no_ub` and the argument readable (`callIn_dbl_readable`'s
+`ArgsReadable`), the callback has no transition: it is outside the
+domain until the entry conversion is relational. -/
+theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (x : BitVec 64)
+    (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double) :
+    ¬ BindParams L a m [q] [.f64 x] a' m' bs := by
+  intro h
+  cases h with
+  | cons _ hacc _ hin _ =>
+    simp only [hv, hi, entryVal] at hin
+    simp only [accessOf, hv, hT] at hacc
+    obtain ⟨_, _, _, _⟩ := hacc
+    cases hin with
+    | mk _ _ he => cases he
+
+/-- **A callback into a definition with an old-style `float` parameter
 whose parameters no values can be placed in is undefined**, as for any
 other definition: the missing conversion is not what fails. -/
 theorem callIn_knr_float_unplaceable_ub (L : Linked) (E : EnvSpec) (log : List Event)
@@ -981,8 +1000,9 @@ theorem init_float_negzero (L : Linked) (u : Nat) :
     initItemBytes L u (.float32 0x80000000) = some ([0, 0, 0, 0x80].map .int) := by
   simp only [initItemBytes]; decide
 
-/-- `CallStep.external` calls the environment only for a result that has
-an ABI value (not a `long double`). -/
+/-- `CallStep.external`'s result premise excludes only a `long double`
+result (`noAbiTy`, a floating-only exclusion: it says nothing of other
+types, whose ABI values `ToAbi` and the target's slots decide). -/
 theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂}
     (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
@@ -997,7 +1017,8 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
   .external hp hv hnc hn hb ha hkd hx hr hpre hta hl hcl
 
 /-- `Step.retOutUB` makes a return to the environment undefined when the
-function's result has an ABI value (it is not a `long double`) ... -/
+function's result is not a `long double` (`noAbiTy`, a floating-only
+exclusion) and the value cannot be passed ... -/
 theorem retOutUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (ht : noAbiTy L.target a.fn.type.ret.ty = false)
     (hr : ¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
@@ -1028,6 +1049,16 @@ theorem toAbi_flt_only (m m' : Mem) (a : AbiVal) (h : ToAbi T m (.float .double)
   cases h with
   | f64 => exact ⟨rfl, rfl⟩
 
+/-- A `float` value is not passed as a `double`, nor a `double` value as
+a `float`: the value's format must be its type's. -/
+theorem toAbi_flt_width (m m' : Mem) (a : AbiVal) (b32 : BitVec 32) (b64 : BitVec 64) :
+    ¬ ToAbi T m (.float .double) (.f32 b32) m' a ∧ ¬ ToAbi T m (.float .float) (.f64 b64) m' a := by
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | f32 h => cases h
+  · cases h with
+    | f64 h => cases h
+
 /-- A `long double` has no ABI value (`noAbiTy`). -/
 theorem toAbi_ldouble (m m' : Mem) (v : Val) (a : AbiVal) : ¬ ToAbi T m (.float .longDouble) v m' a := by
   intro h
@@ -1052,7 +1083,8 @@ theorem toAbi_ldouble_ldbl64 (m m' : Mem) (v : Val) (a : AbiVal) (b : BitVec 64)
     | f64 h => cases h
 
 /-- An SSE value of a `double`'s width is a `double` of that bit pattern,
-any pattern (a signalling NaN included, unchanged: F.2); a `float`
+any pattern (a signalling NaN included, unchanged: the dialect's
+choice, docs/PROFILE.md, *NaN results*, not F.2's); a `float`
 reads 32 bits. -/
 theorem ofAbi_flt (m : Mem) :
     OfAbi T m (.float .double) (.sse 64 snan64) m (.f64 snan64) ∧

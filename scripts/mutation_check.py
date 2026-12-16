@@ -6410,6 +6410,12 @@ MUTATIONS += [
          hunks=[("  | missingFlt {m k f} {a : BitVec (8 * f.bytes)} : abiFmt L.target k = some f →\n",
                  "  | missingFlt {m k f} {a : BitVec (8 * f.bytes)} : abiFmt L.target k = some f → f = .f64 →\n")],
          test=(C_TESTS_FLT, "toAbiRet_missing_dbl")),
+    # Codex round 3 on PR #177.
+    dict(id="fcabi-toabi-f32-fmt",
+         what="ToAbi.f32: a float value is passed as a value of any floating type",
+         file=C_VAL,
+         hunks=[("  | f32 {k b} : abiFmt T k = some .f32 → ToAbi", "  | f32 {k b} : True → ToAbi")],
+         test=(C_TESTS_FLT, "toAbi_flt_width")),
 ]
 
 C_VOLRMW = "VerifiedCCSpec/C/VolRMW.lean"

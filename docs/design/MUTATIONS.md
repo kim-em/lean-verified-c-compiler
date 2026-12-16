@@ -2866,7 +2866,7 @@ callbacks whose parameters some values can be placed in, and added
 `fcabi-callinub-knr-place`. All were run again: killed. The second
 review added `fcabi-readable-flt` and `fcabi-missingflt-f64`, killed
 (with `fcabi-missingflt`, `fcabi-callinub-knr` and `flt-readable-flt`,
-whose tests changed).
+whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2879,6 +2879,7 @@ whose tests changed).
 | `fcabi-callinub-knr-place` | C/Step | Step.callInUB: a callback into a K&R `float` parameter never undefined, even when no values can be placed | C/SemTestsFloat `callIn_knr_float_unplaceable_ub` | not measured |
 | `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
 | `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
+| `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
 
 ## Multi-event steps and volatile read-modify-write: the semantics
 

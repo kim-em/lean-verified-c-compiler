@@ -590,8 +590,9 @@ function exposed at that address (`Mem.IntToFunPtr`), so a function
 pointer passed to the environment and given back is the same pointer.
 A bit-field width type (`IntKind.bits`) is no parameter or result type,
 so none is read from the ABI. A `float` or `double` is read from an SSE
-value of its width, any bit pattern (every one is a value of the
-format, C11 F.2); an INTEGER value is none, nor is an SSE one an
+value of its width, any bit pattern, unchanged, a signalling NaN
+included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
+leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
 integer or a pointer. -/
 inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →

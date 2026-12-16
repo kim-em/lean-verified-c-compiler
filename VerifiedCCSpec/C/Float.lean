@@ -75,10 +75,12 @@ def isFltTy : CType → Bool
   | .float _ => true
   | _ => false
 
-/-- A type whose values have no ABI value: a floating type with no ABI
-format (`abiFmt`): `long double`, excluded by the slice's policy
-(PLAN.md) on every target (on the default one it is of class X87, psABI
-§3.2.3, and the frontend refuses its values). The calls and returns
+/-- The temporary exclusion of floating types without an ABI format
+(`abiFmt`): `long double`, excluded by the slice's policy (PLAN.md) on
+every target (on the default one it is of class X87, psABI §3.2.3, and
+the frontend refuses its values). It concerns floating types only:
+`false` for any other type, which says nothing of whether that type has
+an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain
 (`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). -/
 def noAbiTy (T : Target) : CType → Bool
