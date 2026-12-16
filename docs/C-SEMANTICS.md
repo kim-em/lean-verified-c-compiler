@@ -4050,8 +4050,10 @@ sorted keys agree: each member takes the first one left that it
 matches). Two unnamed members of one union with one key make no name
 accessible and are alike down to their bit-fields, so the greedy choice
 loses nothing; it can miss a correspondence only where the key cannot
-tell unnamed bit-fields of two enumerated types apart (the tables'
-indices are the units' own): such units are refused, the check being
+tell unnamed bit-fields of two enumerated types apart (it records an
+enumerated type by its tag, the tables' indices being the units' own, so
+two of one tag declared in different scopes look alike): such units are
+refused, the check being
 sound, not complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are
