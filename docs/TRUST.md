@@ -586,7 +586,11 @@ its boundary assumes of the other code in the process:
   non-`.text` piece, disjoint from the other declared objects; every
   declared foreign function (`F.ext`) and every external lies inside a
   foreign `.text` piece (`declsFit`). Both are
-  decidable checks of the linked program; an image failing them is
+  decidable checks of the linked program (as is `LinkLoaded.volsFit`,
+  milestone 4: every volatile object of no C size has a positive symbol
+  size; it holds when the units have no volatile object, as every unit
+  the compiler accepts until volatile part (c), and the linked-image
+  check does not check it); an image failing them is
   undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`

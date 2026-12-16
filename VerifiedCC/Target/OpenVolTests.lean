@@ -41,6 +41,8 @@ volatile, part (b)*).
   write's entry, or an access of another width, has no volatile step;
 * `vol_two_accesses_no_step`: an instruction of the table that makes two
   accesses has no volatile step;
+* `vols_fit`: the loader assumption asks a positive symbol size of a
+  volatile object of no C size;
 * `image_vol`, `image_volRanges`: the open process of a link takes its
   table from the link and its ranges from the interface, at the labels'
   addresses (an array of unknown length at its symbol's size);
@@ -271,18 +273,27 @@ theorem image_vol (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (pc : I
   simp [image, hL, ha]
 
 /-- The open process's volatile ranges: an object of the interface at its
-label's address, with its size, or, without one, its symbol's; a symbol
-of size zero, which no object has, gives a range to the end of the
-address space (Codex's second review of PR #142). -/
-theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (a b c : Int64)
-    (hF : F.vols = [("x", some 4), ("y", none), ("z", none)])
-    (hsy : L.symbols = [{ name := "y", func := false, size := 12 }, { name := "z", func := false, size := 0 }])
-    (hx : (L.toImage st).addr "x" = some a) (hy : (L.toImage st).addr "y" = some b)
-    (hz : (L.toImage st).addr "z" = some c) :
+label's address, with its size, or, without one, its symbol's. -/
+theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (a b : Int64)
+    (hF : F.vols = [("x", some 4), ("y", none)]) (hsy : L.symbols = [{ name := "y", func := false, size := 12 }])
+    (hx : (L.toImage st).addr "x" = some a) (hy : (L.toImage st).addr "y" = some b) :
     (image L st F).volRanges =
-      [(a.toBitVec.toNat, a.toBitVec.toNat + 4), (b.toBitVec.toNat, b.toBitVec.toNat + 12),
-        (c.toBitVec.toNat, UInt64.size)] := by
-  simp [image, volRangesOf, hF, hx, hy, hz, symSize, hsy]
+      [(a.toBitVec.toNat, a.toBitVec.toNat + 4), (b.toBitVec.toNat, b.toBitVec.toNat + 12)] := by
+  simp [image, volRangesOf, hF, hx, hy, symSize, hsy]
+
+/-- **The loader assumption on volatile extents** (`volsFit`; Codex's
+third review of PR #142): an object of no C size needs a positive symbol
+size; one with a C size, and an interface with no volatile object, need
+nothing. -/
+def vfL (sz : Nat) : Link.Linked :=
+  { pieces := [], externs := [], exported := [], envRet := "", symbols := [{ name := "z", func := false, size := sz }] }
+
+def vfF : Iface := { ext := [], entries := [], vols := [("z", none), ("x", some 4)] }
+
+theorem vols_fit :
+    volsFit (vfL 0) vfF = false ∧ volsFit (vfL 4) vfF = true ∧
+      volsFit (vfL 0) { vfF with vols := [("x", some 4)] } = true ∧ volsFit (vfL 0) { vfF with vols := [] } = true := by
+  decide
 
 /-- The link's table is our components' (a foreign component's entries
 are ignored). -/

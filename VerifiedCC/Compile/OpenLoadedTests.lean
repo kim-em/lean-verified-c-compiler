@@ -160,6 +160,7 @@ theorem id_loaded : Open.LinkLoaded idL ldSt idF idState where
         rw [this] at hr; cases hr
       guard := by decide }
   objsFit := by decide +kernel
+  volsFit := rfl
   declsFit := by decide +kernel
 
 /-- The machine data at the call in: `rsp` at `0x11008` (16-byte
@@ -435,6 +436,7 @@ theorem tc_loaded : Open.LinkLoaded tcL ldSt tcF idState where
         decide
       guard := by decide }
   objsFit := by decide +kernel
+  volsFit := rfl
   declsFit := by decide +kernel
 
 /-- At the call out: `f` jumped to `g`, the stack as the environment left it. -/

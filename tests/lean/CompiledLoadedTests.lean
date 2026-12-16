@@ -385,6 +385,7 @@ theorem cc_loaded' : Open.LinkLoaded ccL' ccSt ccF ccState where
         decide
       guard := by decide }
   objsFit := by decide +kernel
+  volsFit := rfl
   declsFit := by decide +kernel
 
 theorem cc_loaded : Open.LinkLoaded ccL ccSt ccF ccState := ccL_eq ▸ cc_loaded'

@@ -201,16 +201,11 @@ def symSize (L : Link.Linked) (l : Label) : Nat := ((L.symbols.find? (·.name ==
 extent of each object of `F.vols` at its label's address (an object
 whose label has no address is not in the program). An object of no C
 size (an array of unknown length that no declaration completes) takes
-its symbol's size; if that is zero, which no object has (C17 6.2.6.1p2;
-the C semantics gives the object a positive size the environment
-chooses, `C.InitBlock.objEnv`), the range runs to the end of the address
-space, so that no access past its address goes unlisted (Codex's second
-review of PR #142). -/
+its symbol's size, which the loader assumption asks to be positive
+(`volsFit`). -/
 def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (Nat × Nat) :=
   F.vols.filterMap fun (l, n) => ((L.toImage st).addr l).map fun a =>
-    (a.toBitVec.toNat, match n with
-      | some n => a.toBitVec.toNat + n
-      | none => if symSize L l = 0 then UInt64.size else a.toBitVec.toNat + symSize L l)
+    (a.toBitVec.toNat, a.toBitVec.toNat + n.getD (symSize L l))
 
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; the foreign code is the foreign `.text` pieces;
@@ -654,16 +649,30 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     | some a => decide (a % al = 0)
     | none => false)
 
+/-- **Every volatile object of no C size has a positive symbol size**
+(`volsFit`): an array of unknown length that no declaration completes
+takes its extent from the symbol table (`volRangesOf`), and the C
+semantics gives it a positive size the environment chooses
+(`C.InitBlock.objEnv`; C17 6.2.6.1p2), so a symbol of size zero would
+give it an empty range and leave its bytes to untagged accesses. Rather
+than guess an extent, the loader assumption asks for one (Codex's
+second and third reviews of PR #142). Decidable, so a link check can
+establish it; it holds when the units have no volatile object. -/
+def volsFit (L : Link.Linked) (F : Iface) : Bool :=
+  F.vols.all fun (l, n) => n.isSome || decide (0 < symSize L l)
+
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
-`X64.Loaded` of its image, its initial data), the boundary's, and the
-fit of the foreign objects (`objsFit`) and the placement of the foreign
-definitions of the units' declarations (`declsFit`). -/
+`X64.Loaded` of its image, its initial data), the boundary's, the fit of
+the foreign objects (`objsFit`), the placement of the foreign
+definitions of the units' declarations (`declsFit`), and the extents of
+the volatile objects (`volsFit`). -/
 structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
   link : Link.LinkLoaded L st s₀
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
   declsFit : Open.declsFit L F = true
+  volsFit : Open.volsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the

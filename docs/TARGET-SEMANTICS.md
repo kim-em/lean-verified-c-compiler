@@ -1107,10 +1107,12 @@ length takes the size a complete declaration of the same object in any
 unit gives it, `completeSize`). The open process's volatile ranges are
 their extents at their labels' addresses; an array of unknown length
 that no declaration completes takes its symbol's size in the symbol
-table, and if that is zero (no object is: the C semantics gives it a
-positive size the environment chooses) its range runs to the end of the
-address space. These are taken from the source and the link, not from
-the compiler.
+table, which the loader assumption asks to be positive
+(`LinkLoaded.volsFit`: the C semantics gives such an object a positive
+size the environment chooses, so a symbol of size zero would leave its
+bytes to untagged accesses; it holds when the units have no volatile
+object, and the linked-image check does not check it). These are taken
+from the source and the link, not from the compiler.
 
 **The steps.**
 
@@ -1146,8 +1148,10 @@ table whose access is followed by a fault, has no step,
 so a compiled program making an unlisted access to volatile storage has
 no behaviour the refinement theorem allows (it would not be stuck at the
 source). An instruction of the table never steps silently to a running
-state; it faults silently only when its access is refused, before it is
-made.
+state; it faults silently only when it made no data access (its access
+was refused, before it is made, or it faulted before asking for any, a
+`ud2` say). The table's kind and width are checked of a volatile step
+(`VolMatch`), not of such a fault.
 
 Until volatile part (c) the compiler lists no access (`emit_vols`) and
 lowers no object with a volatile part (`Lower.global`; the intake's
