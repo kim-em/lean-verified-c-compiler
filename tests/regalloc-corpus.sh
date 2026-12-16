@@ -18,7 +18,7 @@ unset CDPATH   # `cd` would print the directory it found through CDPATH
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/regalloc-corpus.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend >/dev/null
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend lean-cc >/dev/null
 cat > "$work/Main.lean" <<'EOF'
 import VerifiedCC.Backend.X64.RegallocTests
 import Driver.Frontend
@@ -88,11 +88,28 @@ tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 32
 tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 18 35
 tri2-c17|-std=c17|tests/regalloc/tri2.c|1 18 34
 CASES
-# The ISO fixtures use no GNU extension: GCC in strict C17 refuses any
-# (`-std=c17` alone selects C17's preprocessing, not strictness).
-# pp-gnu.c, with its backslash-space-newline, is the deliberate
-# extension case and is not checked here.
+# The ISO fixtures use no GNU extension: GCC in strict C17 refuses most
+# (`-std=c17` alone selects C17's preprocessing, not strictness). It
+# accepts a backslash followed by blanks at a line's end, the splice
+# extension pp-gnu.c exercises deliberately, so the bytes are checked
+# for that directly.
 for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
   gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
+  if grep -nE '\\[[:blank:]]+$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
 done
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"
+grep -qE '\\[[:blank:]]+$' tests/regalloc/pp-gnu.c || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
+# tri2.c through the lean-cc executable, whose -std option selects the
+# mode (above, the Lean main sets Driver.Options.std itself): with
+# -std=c17 its trigraph is replaced and g() returns 1; in the default
+# gnu17 it is not, and g() returns 2.
+while IFS='|' read -r name opts want; do
+  # shellcheck disable=SC2086
+  .lake/build/bin/lean-cc $opts -c tests/regalloc/tri2.c -o "$work/$name.o"
+  gcc -no-pie -o "$work/$name" tests/regalloc/host/tri-main.c "$work/$name.o"
+  timeout 10 "$work/$name" > "$work/$name.out" || { echo "regalloc corpus: $name failed or timed out" >&2; exit 1; }
+  [ "$(cat "$work/$name.out")" = "$want" ] || { echo "regalloc corpus: $name: expected '$want', got '$(cat "$work/$name.out")'" >&2; exit 1; }
+done <<'CASES'
+lcc-tri2-gnu||2 18 35
+lcc-tri2-c17|-std=c17|1 18 34
+CASES
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes"
