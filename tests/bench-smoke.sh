@@ -583,7 +583,8 @@ stub reject 'echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c:
 stub crash 'echo "PANIC at VerifiedCC.Backend.X64.emit" >&2; exit 134'
 stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
 stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
-stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one" >&2; exit 1'
+stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
+stub overflow 'echo "lean-cc: x.c: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
@@ -595,6 +596,9 @@ stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
+stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub rejword 'echo "lean-cc: /src/outside the verified subset.c: assembler did not produce an object" >&2; exit 1'
+stub rejword2 'echo "lean-cc: /src/a: rejected by lean-c-frontend.c: the assembler failed" >&2; exit 1'
 stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
@@ -634,6 +638,11 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnu.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a warning in a file named like an uncaught exception is not one" \
     || fail "codegen-baseline took a diagnostic's file name for an uncaught exception (rc=$rc)"
+  stub warnpanicn "echo 'PANIC at earlier.c:10:9: note: this is the location of the previous definition' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnpanicn --seeds 0 --reps 1 --out "$cb/warnn.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a note (no identifier) in a file named like a panic is not a panic" \
+    || fail "codegen-baseline took a note's file name for a panic (rc=$rc)"
   # A compiler that reads its standard input must not consume the corpus list.
   stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?
@@ -700,6 +709,21 @@ for k in range(shnum):
         b[h + 32:h + 40] = (4096).to_bytes(8, "little")
 open(sys.argv[2], "wb").write(b)
 PY
+  # badsym: tiny.o with its symbol table's entry size 0 (ld refuses it).
+  python3 -I - "$cb/tiny.o" "$cb/badsym.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum = u(40, 8), u(60, 2)
+n = 0
+for k in range(shnum):
+    h = shoff + 64 * k
+    if u(h + 4, 4) == 2:  # SHT_SYMTAB
+        b[h + 56:h + 64] = (0).to_bytes(8, "little"); n += 1
+assert n == 1
+open(sys.argv[2], "wb").write(b)
+PY
+  stub badsym "cp '$cb/badsym.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub nobits "cp '$cb/nobits.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub badstr "cp '$cb/badstr.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -746,19 +770,19 @@ PY
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits"
+  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits badsym"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal forcon warnincl; do
+for k in reject refusal overflow forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej uncaught cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

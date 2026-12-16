@@ -32,15 +32,20 @@
 # `outside the slice (...)`, `rejected by lean-c-frontend`, a
 # deliberate refusal `... outside the verified subset` or a constraint
 # violation `violates a constraint (C17 ...)`, as its last diagnostic,
+# matched by the message's end, not anywhere in the line, which starts
+# with the source path,
 # no missing include and no bug or infrastructure diagnostic), or
-# `failed` (anything else: a crash, a Lean panic (`PANIC at ...`) or a
+# `failed` (anything else: a crash, a Lean panic (`PANIC at ...`) or
+# uncaught exception (not a diagnostic whose file name begins so), a
 # bug or infrastructure diagnostic (an error identified as a
 # preprocessor failure `[cpp.failed]`, an internal error
 # `[internal....]` and the like, as tests/build-systems/lib.sh counts
-# them, or a `lean-cc:` line reporting a bug) whatever the exit status
+# them, a preprocessor resource limit, an unreadable source, or a
+# `lean-cc:` line reporting a bug) whatever the exit status
 # and even before a rejection, an assembler failure, a missing include,
 # a missing object or one that is not an ELF64 relocatable object or
-# whose section table or sections extend past its end, a time report
+# whose section table or sections extend past its end or that `ld -r`
+# refuses, a time report
 # without a valid positive integer `compileUnit:` reading, or
 # repetitions that disagree on the outcome or on the size).
 # A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
@@ -80,6 +85,7 @@ case "$seeds" in ''|*[!0-9]*|???????*) echo "--seeds: not a number from 0 to 100
 reps=$((10#$reps)); seeds=$((10#$seeds))
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
+command -v ld > /dev/null || { echo "ld: not found (each object is checked with ld -r)" >&2; exit 2; }
 [ -d "$corpus/tests" ] || { echo "$corpus/tests: no such directory" >&2; exit 2; }
 corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source's directory
 
@@ -201,17 +207,24 @@ rows="$work/rows"
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
 # `cpp.if-depth`: a translation limit, C17 5.2.4.1, is not the slice
 # refusing the program, so a source hitting one is a failure to look at,
-# not a row 'rejected'); a `lean-cc:` line ending in one of the driver's bug
+# not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
+# read a source the corpus lists: an unreadable file, not a rejection); a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer'
-# A rendered diagnostic (`file:line:col: severity: text [id]`), which a
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer'
+# A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
+# `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
 # `uncaught exception`: such a line is the source's diagnostic, not a
 # panic or an exception.
-diagline=':[0-9]+:[0-9]+: (warning|error|note|fatal error): .*[[][^]]+[]]$'
+diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$'
+# The driver's rejections (Driver/Frontend.lean), matched by how each
+# message ends: the source path comes first and is the source's to
+# choose, so a path containing rejection wording cannot make another
+# failure a rejection.
+rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|\); outside the verified subset|\(as of sizeof\), which is discarded|typeof or typedef name of _Bool\))$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
@@ -246,7 +259,7 @@ while IFS= read -r f; do
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it.
       if [ "$rc" -eq 1 ] && ! grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err" \
-         && grep -Eq '^lean-cc: .*(: outside the slice \(|: rejected by lean-c-frontend|outside the verified subset|: violates a constraint \(C17 )' <<< "$last"; then
+         && grep -Eq "$rejected" <<< "$last"; then
         this=rejected
       else
         fail "lean-cc exited $rc"; tail -n 20 "$work/err" >> "$work/failures"; break
@@ -255,6 +268,11 @@ while IFS= read -r f; do
       this=ok
       if ! t=$(python3 -I "$work/elf.py" "$obj" 2> "$work/perr"); then
         fail "$(cat "$work/perr")"; break
+      fi
+      # The checks above are of what the size needs; ld checks the rest
+      # (symbol and relocation tables, ...), so a malformed object fails.
+      if ! ld -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
+        fail "ld -r refuses the object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then
         fail "the repetitions disagree on the .text size ($text, then ${t:-0})"; break

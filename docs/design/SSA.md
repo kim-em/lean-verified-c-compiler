@@ -233,7 +233,16 @@ measures.
 4. **Removal of trivial parameters** (Braun et al., section 3.1, their
    `tryRemoveTrivialPhi`, here applied to a finished graph): a new
    parameter `p` of `c` is *trivial* if every edge into `c` passes either
-   `p` itself or one other temporary `v`. Substitute `v` for `p`
+   `p` itself or one other temporary `v`, **and at least one edge passes
+   `v`**. A parameter with no incoming value, because `c` has no
+   predecessor (an unreachable block whose `x` is live-in, step 2) or
+   every edge passes `p` itself (a cycle of unreachable blocks), has no
+   replacement and is **kept**: it is defined once, as a parameter, so
+   the version invariant holds, and since no edge into `c` is taken, its
+   value is never read. (Braun et al. use an undefined value there; the
+   IR has none, and keeping the parameter needs no new construct.) The
+   construction tests include both cases: a predecessor-free block that
+   uses `x`, and a two-block unreachable cycle passing `x` round it. Substitute `v` for `p`
    everywhere and drop `p` from `c` and from its edges; repeat until no
    parameter is trivial. The measure is the number of new parameters.
    For a reducible graph the result is the minimal pruned placement
@@ -782,12 +791,17 @@ the same memory, the activation's and the suspended frames'
 reservations equal (`ARel.reserved`, `StkRel.reserved`, so a load or a
 store that the flat semantics allows is not refused by `Mx.exec` as
 touching a reserved address, nor the reverse), the same layout) and
-whose registers hold the holes' flat values **in registers
-outside the scratch range from `k`** (temporaries' registers, or scratch
-registers below `k` holding operands already computed; the tiler
-establishes this by tiling the holes first and threading `k` past
+in which each hole's bound **operand** evaluates to the hole's flat
+value at its IR width: a hole's operand is what its own tiling
+returned (`Res`), an immediate (`Opnd.imm`, which evaluates to its bit
+pattern in every state, so a child that returns the constant `1`
+without materialising it is covered) or a register; a register operand
+is **outside the scratch range from `k`** (a temporary's register, or a
+scratch register below `k` holding an operand already computed; the
+tiler establishes this by tiling the holes first and threading `k` past
 them, so a `ptrDiff` operand held in scratch cannot be overwritten
-before it is read again), running `code` from scratch index `k`
+before it is read again; the disjointness condition is on register
+operands only, an immediate having no register), running `code` from scratch index `k`
 **refines** the matched expression or instruction: if the flat `Cfg` evaluation is
 defined, the result operand evaluates to the value (an instruction
 rule: the code gives the destination its value; an effect-only rule:

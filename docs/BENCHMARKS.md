@@ -387,7 +387,9 @@ clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice*, *rejected by lean-c-frontend*, a
 deliberate refusal *outside the verified subset* or a constraint
-violation *violates a constraint (C17 ...)*, as its last diagnostic, no
+violation *violates a constraint (C17 ...)*, as its last diagnostic,
+matched by how the driver's message ends, so that a source path
+containing that wording cannot make another failure a rejection, no
 missing include and no bug or infrastructure diagnostic), or `failed`
 (anything else: a crash; a Lean panic (`PANIC at`) or uncaught
 exception, but not a rendered diagnostic whose file name, set by
@@ -396,10 +398,12 @@ exception, but not a rendered diagnostic whose file name, set by
 like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
 limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 `[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`: a
-translation limit, not the slice), whatever the exit status, and even when a rejection
+translation limit, not the slice) or an unreadable source
+(`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
-its end; a time report without a positive integer `compileUnit:`
+its end, or that `ld -r` refuses (a malformed symbol or relocation
+table, say); a time report without a positive integer `compileUnit:`
 reading; repetitions that disagree). The compiler runs with an empty
 standard input, so a compiler wrapper that reads it cannot consume the
 corpus list. A
