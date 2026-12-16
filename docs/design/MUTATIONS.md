@@ -3719,3 +3719,21 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 `m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
 (`-j 8`): all 33 killed in their named tests.
 | `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
+
+## The home unit of an external definition (semantics first)
+
+The environment's definition of a function is read in the composite and
+enumeration table of a home unit, chosen by the first call and recorded
+in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
+was run once (`scripts/mutation_check.py`) and killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `extdef-decl-home` | C/Step | ExtDefOK: declarations compared in their own tables | C/SemTestsExtDef `ext_send_from_1` | not measured |
+| `extdef-call-home` | C/Step | ExtCallOK: the call checked in the caller's table | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extdef-agree-home` | C/Step | ExtDefAgrees: the home is not part of the record | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extdef-home-unit` | C/Step | ExtDefOK: the home need not be a unit | C/SemTestsExtDef `ext_def_home_in_units` | not measured |
+| `extdef-contract-home` | C/Step | ExtDefOK: a contract's type read in any unit's table | C/SemTestsExtDef `ext_contract_home` | not measured |
+| `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
+| `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
+| `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |

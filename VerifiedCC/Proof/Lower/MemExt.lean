@@ -28,7 +28,7 @@ namespace VerifiedCC.C.Mem
 open CFrontend
 
 /-- The memory `m` with the external definitions `d`. -/
-def withExt (m : Mem) (d : String → Option (Ast.FunType × Bool)) : Mem := { m with extDefs := d }
+def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem := { m with extDefs := d }
 
 @[simp] theorem withExt_blocks (m : Mem) (d) : (m.withExt d).blocks = m.blocks := rfl
 @[simp] theorem withExt_extDefs (m : Mem) (d) : (m.withExt d).extDefs = d := rfl
@@ -54,12 +54,12 @@ theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemE
   unfold MemEq at *; rw [← h₂, ← h₁]; rfl
 
 /-- The `extDefs` an execution's calls fix change none of the rest. -/
-theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym t knr) : MemEq (mC.bindExt sym t knr) mL := by
+theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.bindExt sym u t knr) mL := by
   unfold MemEq at *; rw [← h]; rfl
 
 /-! ### The operations, with other external definitions -/
 
-variable (d : String → Option (Ast.FunType × Bool))
+variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
 theorem alloc_ext (m : Mem) (n al k o) :
@@ -189,7 +189,7 @@ namespace VerifiedCC.C
 
 open VerifiedCC.C.Mem
 
-variable (d : String → Option (CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
 
 theorem OfAbi.ext {T : CFrontend.Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) :
     OfAbi T cs (m.withExt d) t a (m'.withExt d) v := by
@@ -234,7 +234,7 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-variable (d : String → Option (CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
 
 theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAbi (m.withExt d) t a (m'.withExt d) v := by
   cases h with
