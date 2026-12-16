@@ -475,10 +475,22 @@ by milestone 8, so it comes last; until then milestone-8 passes check
 `Destruct.func : Mx.Func → Mx.Func`, after allocation (S4), on colours.
 
 1. **Edges with arguments leave `jmp` blocks.** A conditional branch
-   (`Mx.Term.br`) whose edge passes arguments gets a new block on that
-   edge (a fresh label, no parameters, `jmp` to the target with the
-   arguments). This splits the critical edges; emission today does the
-   same thing with its trampolines (`Seq.lean`, `SCtx.edgeLabel`).
+   (`Mx.Term.br`) whose edge needs a move gets a new block on that
+   edge (a fresh label, no parameters, the edge's moves, `jmp` to the
+   target). This splits every conditional edge that needs a move,
+   critical or not (an edge into a block with one predecessor too, as
+   `DestructTests.brEdge`'s). Emission's trampolines (`Seq.lean`,
+   `SCtx.edgeLabel`) use another criterion, any edge with a nonempty
+   argument list, identity copies included; after destruction no edge
+   has arguments, so they are never made.
+   *As implemented:* an edge is split only when its sequentialised
+   moves are not empty, so an edge whose copies the colouring all
+   coalesced stays on the branch, which then passes nothing (its
+   transfer in the input assigns each parameter its own value). Edge
+   `j` of block `l` gets the label `splitLabel base l j = base + 2l + j`,
+   with `base` one above every label of the function (`splitBase`), so
+   the new labels are distinct from each other and from the old ones;
+   the new blocks follow the original ones.
 2. **Each `jmp` edge's parallel copy is sequentialised.** The copy is
    `pᵢ := aᵢ` for the target's parameters, simultaneously. Pairs with
    `pᵢ = aᵢ` (the colouring coalesced them) are dropped. The rest are
@@ -494,6 +506,11 @@ by milestone 8, so it comes last; until then milestone-8 passes check
    by one: an ordinary step emits a copy, and a cycle-breaking step
    emits `a ← b` with its save (saving alone would not decrease it: in
    `a ← b, b ← a`, saving `b` into `t` leaves two pending copies).
+   *As implemented* (`Destruct.seq`, by well-founded recursion on the
+   number of pending copies): the free copy emitted is the first in list
+   order, and the cycle-breaking step takes the first pending copy. A
+   `jmp` edge's moves end its predecessor's body (the edge is the
+   block's only exit); a split `br` edge's are its block's body.
 3. **Block parameters are removed.** Every edge into a block now passes
    nothing; the blocks keep their bodies, except that a 64-bit
    self-move `mov .b64 d (.reg d)` is dropped. Coalescing produces
@@ -517,7 +534,7 @@ spilled operand through its own scratch registers (`rax`, `rcx`, `rdx`,
 `r11`), which are never allocatable (`allocatable` is the callee-saved
 registers).
 
-**Proof** `Destruct.correct` *(to prove, PR 4)*: for `ms` with
+**Proof** `Destruct.correct` *(proved, PR 4, `Proof/Destruct/Correct.lean`)*: for `ms` with
 `Mx.Ok` (in particular `Mx.Func.Ok.blockParams`: each block's
 parameters distinct, and each edge's argument count its target's
 parameter count), `Refines (Mx.lts
@@ -538,28 +555,61 @@ like every other register against the replayed prefix, so once a move
 has saved a value into `t` the relation fixes it, and in `t ← a;
 a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
-its after, which is why the relation names the prefix. The index is the
-number of moves left, plus one if the output has still to enter a
-split edge's copy block, so the index at the source's branch, before
-the output's branch to a split edge's block, is `|ms| + 1`. The output's
-branch into the copy block (`|ms| + 1` to `|ms|`, no move run yet) and
-each move lower it by one, with no source step. The output's **last
-step of the edge**, the copy block's `jmp` for a split edge, the
-predecessor's own `jmp` for an edge that is not split (its moves at
-the end of the predecessor), is matched with the source's edge
-transfer: both arrive at the successor in the same step, so the pair
+its after, which is why the relation names the prefix. The index
+bounds the output's steps before the source's next one: at a `br`,
+before the branch decides, it is `|ms₁| + |ms₂| + 1` for the two edges'
+move sequences (neither edge is chosen yet, so it covers both); the
+output's branch into a split edge's copy block lowers it to that edge's
+`|ms|` (no move run yet, and by at least one), and each move lowers it
+by one, with no source step. The output's **last
+step of the edge** is matched with the source's edge transfer: the
+copy block's `jmp` for a split `br` edge; the predecessor's own `jmp`
+for a `jmp` edge (its moves at the end of the predecessor); and, for a
+`br` edge that is not split (no moves: all its copies coalesced), the
+output's branch itself, which goes straight to the successor (`br_edge`
+in `Proof/Destruct/Back.lean`). In each case both arrive at the successor in the same step, so the pair
 after it is at corresponding ordinary program points, and no state
 has the output at the successor while the source is still at the
 branch. At that step the sequentialisation lemma closes the case: the whole of `ms`, run on
 `ρ'`, gives `ρ'` updated by the parallel assignment except at `t` (by
 induction on the algorithm's steps, with the invariant "every pending
-copy's source holds its original value, or `t` holds it"). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
+copy's source holds its original value, or `t` holds it").
+
+*As proved:* the sequentialisation lemma is `Proof.Destruct.seq_spec`:
+for pending copies with distinct destinations, none of them `t`, the
+moves `seq t ps` run on `ρ` agree with the parallel copy of `ps` on `ρ`
+everywhere except at `t`. The invariant of its induction is stated on
+the copies, not the registers: the parallel copy of the pending copies,
+on the registers so far, is the parallel copy of the original ones on
+the initial registers, except at `t`. A free copy's step keeps it since
+no pending copy reads the register it writes. A cycle step `t ← a;
+a ← b` keeps it since the copies that read `a` now read `t`, which holds
+`a`'s old value, provided no pending copy still reads an older value of
+`t`. That follows from a counting argument (`srcs_dsts`): when no
+pending copy is free, every source is a destination (the destinations
+are distinct and as many as the copies), and `t` is no destination, so
+no pending copy reads `t`. The parallel copy of
+the filtered pairs equals `Mx.takeEdge`'s assignment except at `t`
+(`par_copies`, which uses the distinct parameters). The index is
+`Proof.Destruct.idx`: `|seq e|` at a `jmp` with edge `e`, and `|seq e₁| +
+|seq e₂| + 1` at a `br`, before the branch decides; during an edge, `k`
+moves in, `|seq e| − k`. The relation's edge case starts once the
+source's body is done and the output's remaining code is the edge's
+moves; the output's branch to a split block, and every move, is a step
+of the output alone. Emission's edge buffer (`SCtx.edgeMoves`) then only ever
 sees edges without arguments; it stays, unchanged, so that emission's
 proof is untouched, and can be removed later.
 
-Until destruction lands, the allocator's output keeps its block
-parameters and emission's edge buffer performs the parallel copies, which
-is already proved.
+Destruction is in the pipeline (PR 4): `Backend.x64.emit` emits
+`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`),
+so emission's edge buffer only sees edges without arguments. Its
+totality premises are kept by destruction: `Mx.Ok`
+(`Proof.Destruct.unit_ok`), `NamesOk'` (`Proof.Destruct.namesOk'_destruct`)
+and `unitChecks` (`Proof.Destruct.unitChecks_unit`); placeability is
+`Placeable.emitUnit_placeable'` of the emitted unit, as for the allocated
+one. The direct `Mx` tests are `Backend/X64/DestructTests.lean` (also
+`dupParams`, the duplicate-parameter case above, which `Mx.Ok`
+excludes), run natively by tests/regalloc-corpus.sh.
 
 ## 5. The register allocator
 
@@ -1473,7 +1523,7 @@ generalisation is the largest proof, so the order is:
    The fixture checks the caller's value after the inner call, and a
    foreign (C) caller's sentinel in that register after the outer
    return.
-4. **Destruction**: edge splitting, sequentialised parallel copies,
+4. **Destruction** *(proved)*: edge splitting, sequentialised parallel copies,
    coalesced copies dropped, `Destruct.correct`. `Linearise` produces no
    block parameters and no edge arguments today, so no C program reaches
    the new copy and edge-splitting code before PR 5; the PR adds direct
