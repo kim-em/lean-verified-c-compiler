@@ -71,11 +71,12 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
     | op _ hseq _ => exact .seqd (.src (hseq _ (by simp [seqRest])))
   | localVar => exact .loc
   | globalVar => exact .loc
+  | stringLit => exact .loc
   | deref => exact .loc
   | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
-  | ptrIncDec | builtin | overflow | memcpy | memcpyZero => exact .val
+  | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -88,6 +89,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   cases h with
   | localVar => simp [NotLv] at hr
   | globalVar => simp [NotLv] at hr
+  | stringLit => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
@@ -112,6 +114,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
+    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+  | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -143,6 +148,19 @@ theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (
   cases hv with
   | load hv => exact h.not_volLoad hv
   | store hv => exact h.not_volAssign hv
+
+/-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
+a compound assignment or `++`/`--` to be non-volatile. -/
+theorem GR.not_volRMW {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
+    (hv : VolRMW L.target r m evs r' m') : False := by
+  cases hv with
+  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv =>
+    cases h with
+    | op hn =>
+      rcases hn with hn | ⟨_, _, _, hn, -⟩ | ⟨_, _, hn⟩
+      · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+      · cases hn
+      · cases hn
 
 theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
   unfold VolRedex at hv

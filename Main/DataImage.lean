@@ -493,13 +493,17 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
     (hlen : os.length = ((lcs.map linearise).map select).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
-    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
-    {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
+    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) (hst : (srcL ps).strs = []) {sym : String}
+    (hused : (C.usedSyms P).contains sym = true) {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
     ∃ s, (srcL ps).syms[b]? = some s ∧
       (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (select (linearise U)) sym) := by
   unfold C.Linked.resolve at hb
   rw [hP] at hb
-  obtain ⟨l, hl, hb⟩ := Option.bind_eq_some_iff.1 hb
+  -- No string literal resolves: the units have none (`hst`).
+  obtain ⟨l, hl, hb⟩ : ∃ l, C.declLinkage P sym = some l ∧ (srcL ps).blockOf (C.symOf u sym l) = some b := by
+    cases hl : C.declLinkage P sym with
+    | some l => simp only [hl] at hb; exact ⟨l, rfl, hb⟩
+    | none => simp [hl, C.Linked.strBlock, hst] at hb
   unfold C.Linked.blockOf at hb
   split at hb
   · rename_i hs
@@ -635,7 +639,7 @@ theorem dataImagePiece : DataImagePiece := by
           obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok.1 s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
-          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf hused hres
+          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf (Proof.Lower.strs_nil_of_lower hlow) hused hres
           obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.1 (hsome sy off (by rw [hgi]; simpa using hm))
           refine ⟨h0, blk'', S', hblk, ?_, by omega, hS'⟩
           rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact hs''), hfl, hS']

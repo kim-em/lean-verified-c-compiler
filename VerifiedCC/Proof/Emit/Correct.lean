@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Proof.Emit.WfSim
+import VerifiedCC.Target.OpenIface
 
 /-!
 # The shape of `Emit.correct`
@@ -399,7 +400,7 @@ inductive Rest (E : ECtx) (M : DataMem) :
       SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl → RetW a w →
       Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
-      Rest E M a ρc stk (.env sv ra w :: ctl)
+      Rest E M a ρc stk (.env sv ra (w.map .int) :: ctl)
 /-- The pending external calls and what lies below them. -/
 inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Prop
   | nil : Pend E M [] []
@@ -407,7 +408,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
       (∀ p ∈ ret, w = some p.1.n) →
       ActHomes c (savedView sv) M → Rest E M c (callerView c (savedView sv) M) stk ctl →
-      Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
+      Pend E M (.pending c ret is t :: stk) (.ext g sv ra (w.map .int) :: ctl)
 end
 
 /-- The source's memory is mapped on the whole stack `[stackLo, top)`. -/
@@ -758,9 +759,22 @@ declared functions' prototypes (intake rejects functions without one,
 -/
 
 
-/-- The ABI widths of a signature (`Open.AbiSig` of `Mx.width`). -/
+/-- The ABI slots of a signature (`Open.AbiSig` of `Mx.width`, every
+slot INTEGER: the compiler has no floating values yet). -/
 def abiOfSig (s : Sig) : Open.AbiSig :=
-  ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩
+  ⟨s.params.map fun t => .int (Mx.width t).n, s.ret.map fun t => .int (Mx.width t).n⟩
+
+theorem abiOfSig_eq (s : Sig) : abiOfSig s =
+    ⟨(s.params.map fun t => (Mx.width t).n).map .int, (s.ret.map fun t => (Mx.width t).n).map .int⟩ := by
+  simp only [abiOfSig, List.map_map, Option.map_map]; rfl
+
+/-- A signature of at most six parameters fits the registers: every width
+of the selected code is at most 64 bits. -/
+theorem abiOfSig_fitsRegs (s : Sig) (h : s.params.length ≤ 6) : (abiOfSig s).fitsRegs = true := by
+  rw [abiOfSig_eq, Open.fitsRegs_int]
+  refine ⟨by simpa using h, fun w hw => ?_⟩
+  simp only [List.mem_append, List.mem_map, Option.mem_toList, Option.mem_def, Option.map_eq_some_iff] at hw
+  rcases hw with ⟨t, -, rfl⟩ | ⟨t, -, rfl⟩ <;> cases Mx.width t <;> decide
 
 /-- **The interface `F` against the selected units `ms`** (options
 `os`): every entry is a function of a unit, at its label, with its
@@ -769,8 +783,8 @@ and no unit defines is a foreign function of `F` with the declaration's
 widths. -/
 structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop where
   entries : ∀ e ∈ F.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un ∧ fn ∈ un.funcs ∧
-    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
-    e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (fun p => .int p.1.n) ∧
+    e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
   /-- An external function a unit declares and no unit defines, with at
   most six parameters, is a foreign function of `F` (`Open.extOf`: the
   units' declarations are the used ones, `C.usedSyms`). -/
@@ -785,7 +799,8 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
+    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (fun a => .int a.w.n) ∧
+      (abiOfSig d.sig).ret = ret.map (fun p => .int p.1.n)
   /-- Every function a unit declares without defining it has external
   linkage (intake rejects a `static` function the unit does not define,
   C17 6.9p3). -/

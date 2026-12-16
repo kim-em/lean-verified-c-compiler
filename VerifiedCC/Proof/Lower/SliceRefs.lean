@@ -335,7 +335,7 @@ theorem check_parts {p : Program} (h : InSlice p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
   unfold InSlice check at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.2, h.1.2⟩
+  exact ⟨h.1.1.1.2, h.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {p : Program} (h : InSlice p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf p).refs := by
@@ -421,6 +421,24 @@ theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejec
 theorem used_decl_prototyped {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
   checkFunction_prototyped (used_decl_checked h hf hu)
+
+/-- A checked function's type is not variadic. -/
+theorem checkFunction_variadic {f : FunctionDecl} (h : (checkFunction f).rejections.isEmpty = true) :
+    f.type.variadic = false := by
+  unfold checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  have := h.1.1.1.1.1
+  unfold checkFunType at this
+  simp only [rej_append, isEmpty_append] at this
+  have := this.1.1.2
+  split at this
+  · exact nomatch this
+  · next hv => exact Bool.eq_false_iff.2 hv
+
+/-- **A function the unit uses and does not define is not variadic.** -/
+theorem used_decl_variadic {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hu : f.symbol ∈ C.usedSyms p) : f.type.variadic = false :=
+  checkFunction_variadic (used_decl_checked h hf hu)
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

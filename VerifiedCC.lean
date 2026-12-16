@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
@@ -141,6 +142,8 @@ import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
 import VerifiedCC.Target.OpenIface
+import VerifiedCC.Target.ClassifyAgree
+import VerifiedCC.Target.OpenFloatTests
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Proof.Select.Flat
@@ -312,6 +315,10 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
+import VerifiedCC.C.SemTestsVolRMW
+import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

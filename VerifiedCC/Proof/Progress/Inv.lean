@@ -85,6 +85,7 @@ designator, a variable, an indirection or a member access. -/
 def NotLv : RExpr → Prop
   | .loc _ _ => False
   | .src (.mk (.var _) _ _ _) => False
+  | .src (.mk (.stringLit _) _ _ _) => False
   | .src (.mk (.deref _ _) _ _ _) => False
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
@@ -189,6 +190,7 @@ def SInv (L : Linked) : State → Prop
   | .ret _ k a stk m => MemOK L m k.scopes stk ∧ isFltTy a.fn.type.ret.ty = false
   | .wait stk m => MemOK L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
+  | .emit _ s => SInv L s
 
 /-- The units: in the first slice, with the typing facts of `Typed` and
 the scoping of `Scoped`, for the target of the slice. -/

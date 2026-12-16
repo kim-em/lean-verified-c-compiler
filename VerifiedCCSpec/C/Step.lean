@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -275,6 +276,12 @@ inductive State where
   /-- The program has trapped (`__builtin_trap()`): abnormal termination,
   observable as `Beh.trap`. -/
   | trapped
+  /-- Events of one evaluation step not yet in the trace, the first
+  first, before the state `s` the step reached (a volatile compound
+  assignment's read and write; docs/C-SEMANTICS.md, *Multi-event steps*).
+  `Step.emitCons` makes them one per step, so that every step still has
+  at most one event. -/
+  | emit (evs : List Event) (s : State)
 
 /-- Record an event in the history of the innermost pending external
 call, if any (for its contract), past the frames of internal calls above
@@ -348,12 +355,17 @@ def hasVolatile : QualType → Bool
     | _ => false
 
 /-- The initialisation step `st` of an object of type `ty` writes a
-subobject with a volatile part (`hasVolatile`). -/
+subobject with a volatile part (`hasVolatile`); for a string step, also
+one inside a volatile object (`volAbove`), so that a later volatile
+store cannot be made before it although it has no rule
+(`Step.initString`). -/
 def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
   | .store path _ | .zero path => match subobject T cs ty path.toList with
     | some (_, sty) => hasVolatile sty
     | none => false
-  | .string _ _ _ => false
+  | .string path _ _ => match subobject T cs ty path.toList with
+    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList
+    | none => false
 
 /-- A function some parameter of which is volatile-qualified. -/
 def hasVolParam (body : FunctionBody) : Bool := body.params.toList.any (·.var.type.quals.volatile)
@@ -716,8 +728,8 @@ trace; the object is not exposed by it), and the value as an ABI value.
   undefined (an explicit restriction, as for arguments,
   docs/C-SEMANTICS.md, *Restrictions*).
 
-Compound assignment and `++`/`--` of a volatile lvalue are outside the
-semantics for now (they would make two events in one step). -/
+Compound assignment and `++`/`--` of a volatile lvalue make two events,
+a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
@@ -845,6 +857,34 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
           steps.drop (i + 1)) k) a stk m)
+  -- String literals (the strings slice).
+  /-- An array initialised from a string literal (C11 6.7.9p14 for a
+  character array and a character or UTF-8 literal, p15 for an array of
+  `wchar_t`, `char16_t` or `char32_t` and the wide literal of its prefix,
+  which the frontend checks; the frontend's `InitStep.string path units
+  count`): successive code units
+  of the literal initialise the elements, the terminating null included
+  if there is room, and the elements left over are zero (6.7.9p21, as
+  for static storage, 6.7.9p10), all in one step, as `initZero` writes
+  (`strInitBytes`). The frontend gives `count`, the number of units
+  copied: all of them, or `n` when the literal (null included) is longer
+  than the array of `n` elements. Only the terminating null may be
+  dropped (`char s[3] = "abc"`); a longer literal violates the constraint
+  of 6.7.9p2 and has no rule, nor has an array with a volatile part or
+  inside a volatile object (`volAbove`: a member of `volatile struct S
+  x`; a refusal: its elements' writes would be volatile accesses, in
+  order, which this rule does not make; docs/C-SEMANTICS.md, *String
+  literals*). The array's element type is an integer type, whose width
+  each unit takes. -/
+  | initString {b ty steps i path units count k a stk m off sty q n ek blk} :
+      steps[i]? = some (.string path units count) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      q.ty = .int ek → hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →
+      count = min n units.size → units.size ≤ n + 1 →
+      m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+          (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
@@ -1131,6 +1171,36 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- Multi-event steps (docs/C-SEMANTICS.md, *Multi-event steps*).
+  /-- The next of the pending events of a step (`State.emit`). -/
+  | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)
+  /-- Once they are all in the trace, the state the step reached. -/
+  | emitNil {s} : Step (.emit [] s) none s
+  -- Volatile read-modify-write (`VolRMW.lean`).
+  /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
+  evaluable position: its read's and write's events, pending
+  (`State.emit`), recorded in that order for the contract of a pending
+  external call (`recordEv`, as `Step.vol`). Its read conflicts with no
+  unsequenced access (`rmwAfterRead`: the expression after the read
+  alone, at the same position, `Plug2`, has no conflict). -/
+  | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
+      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR →
+      Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
+  /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
+  `(v = 4) + v++`, once the assignment is made) is undefined once the
+  read is made, as an access is once it conflicts (`exprConflictUB`):
+  after the read's event, without the write. -/
+  | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e →
+      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' → ExprConflict eR →
+      Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
+  /-- One with no step, also once more addresses are revealed
+  (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
+  event if the read can be made (`VolRMWReadEvs`: the undefined part
+  comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
+  other redexes, not once a conflict is there (`exprConflictUB`). -/
+  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
+      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
+      Step (.expr e c k a stk m) none (.emit evs .wrong)
 
 end Semantics
 

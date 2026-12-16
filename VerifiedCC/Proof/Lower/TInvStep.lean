@@ -345,6 +345,11 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [srcL] at hsub
     rw [hsub] at this; simp only [hv] at this
     simp at this
+  | initString hi =>
+    -- No string step is in the slice (`Typed.initStep`).
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_of_getElem? hi)
+    simp [Typed.initStep] at this
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>
@@ -396,6 +401,11 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     exact ⟨⟨P, hP, (plug_TR hp hr).2 .val, hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
       typedF_recordEv hf _⟩
   | volUB => trivial
+  | volRMW _ hp hv =>
+    -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
+  | volRMWUB | volRMWReadConflictUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
@@ -441,6 +451,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) (bindParams_same hb), typedF_recordEv hs _⟩
   | callInUB | callInFltUB | exit | abort | envBad => trivial
+  | emitCons | emitNil => exact hs
   | envIdle => exact hs
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg

@@ -151,6 +151,7 @@ inductive StR (G : Cfg.Ctx) (ρ : Cfg.Temps) (X : SCtx) : Nat → Ast.Stmt → C
 /-- The memory of a C state. -/
 def memOf : C.State → Option C.Mem
   | .stmt _ _ _ _ m | .expr _ _ _ _ _ m | .ret _ _ _ _ m | .wait _ m => some m
+  | .emit _ s => memOf s
   | _ => none
 
 /-- The invariants of the C states the relation relates. -/

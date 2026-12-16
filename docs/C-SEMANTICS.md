@@ -22,14 +22,17 @@ summarised here, not re-argued.
 |---|---|
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
+| `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
+| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
+| `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsFloatFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -69,13 +72,16 @@ between `float`, `double` and the integer types of at most 64 bits), `toBool`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
 not `long double`, and no
-floating `%`, compound assignment or `++`/`--`), `cmp` on pointers,
+floating `%`), `cmp` on pointers,
 `ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
-`ptrCompoundAssign`, `incDec`, `ptrIncDec`, `member` (of an lvalue),
-and `call` (direct, through a function pointer, internal or external).
+`ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
+also with a floating computation type: *Floating compound assignment and
+`++`/`--`*), `member` (of an lvalue),
+`stringLit` (*String literals*), and `call` (direct, through a function pointer, internal or external).
 Statements: `expr`, `init` (scalar stores into the object, an element or
-a member, at any depth, and zero steps), `block`, `ite`,
+a member, at any depth, zero steps, and arrays initialised from a string
+literal), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
 and `goto`*).
@@ -148,8 +154,12 @@ this implementation, not of C:
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), varargs, volatile compound assignment and `++`/`--`
-(volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
+point*; the intake refuses it), varargs, volatile objects in the intake
+(volatile reads, stores, and integer and pointer compound assignment and
+`++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
+those with a floating computation type have none yet), string literals in
+the intake (the semantics has their rules: *String literals*; the intake
+refuses them), compound literals,
 statement expressions, the builtins other than those of *Builtins*,
 TLS, atomics.
 
@@ -233,7 +243,7 @@ it, 5.2.4.1 only bounds what an implementation must support).
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
 placement it may pick. A step that reveals or exposes a block and
 computes with its address in the same step (`Red.compound`, `Red.incDec`,
-`Red.ptrCompound`, `Red.ptrIncDec`: a load whose decoding exposes or
+`Red.ptrCompound`, `Red.ptrIncDec`, `Red.fcompound`: a load whose decoding exposes or
 reveals, then arithmetic; `Red.load` of a `_Bool` from a pointer's byte;
 the pointer-to-integer conversion) is undefined if fixing some
 addresses not yet revealed (`Mem.RevealMore`) leaves it with no step
@@ -960,9 +970,9 @@ no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
 with a floating result), so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
-6.5.2.2p9; `not_fltCallOut_internal`); compound assignment
-and `++`/`--` with a floating computation type have no rule, and are
-outside the slice. `#pragma STDC FENV_ACCESS` is not supported, so the
+6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and
+`++`/`--` with a floating computation type have their own section
+(*Floating compound assignment and `++`/`--`*). `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are
 outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
@@ -986,6 +996,145 @@ trusted driver, planned and not part of this one, is to pass
 undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
+
+## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
+
+`l op= r` is `l = l op (r)` with `l` evaluated once (C11 6.5.16.2p3), and
+`++l`, `--l` are `l += 1`, `l -= 1` (6.5.3.1p2; the postfix forms the
+same, with the old value as the result, 6.5.2.4p2). The frontend gives
+each compound assignment its computation type `ct`, the kind of `ct`,
+and the two conversions: `tc` of `l`'s value to `ct` and `fc` of the
+result back to `l`'s type. For the operators with a floating form
+(`+ - * /`) and a floating operand, `ct` is the common real type of the
+usual arithmetic conversions of `l`'s type and `r`'s (6.3.1.8p1), a
+floating type, and `r` is already converted to it
+(`SemTestsFltCompoundFrontend`); the shifts promote their operands
+separately (6.5.7p3), but have no floating form. When `ct` is `float` or `double`,
+the node has the floating rules, separate from the integer ones
+(`Red.compound`, `Red.incDec`) but with the same accesses:
+
+* **Compound assignment** (`Red.fcompound`): `l` is read once
+  (`Mem.Load`), converted to `ct` by `tc` (`Conv`), combined with `r` by
+  `FltArith` in `ct`'s format (any result the C view permits, *Floating
+  point*), converted back by `fc` and stored; the value is the stored
+  value (6.5.16p3). `op` is one of `+ - * /`: the others need integer
+  operands (6.5.16.2p2 with 6.5.5p2, 6.5.7p2, 6.5.10p2–6.5.12p2), and the
+  frontend rejects them (`frontend_rejected`). The format is the node's
+  kind (`arithFltOf`), not the operands' (`fcompound_kind_mismatch`).
+  The conversion of `l`'s value to `ct` is exact when the value is
+  representable in `ct`, and otherwise rounds to nearest (6.3.1.4p2):
+  `int i = 16777217; i += -16777216.0f;` computes in `float`, so `i` is
+  first rounded to `16777216.0f` and the result is `0`, not `1`
+  (`fcompound_input_rounds`). The mixed cases follow from the
+  conversions, and need no rule of their own:
+  * `d += 1.5` for a `double d` computes in `double`
+    (`fcompound_double_add`);
+  * a `float` object with a `double` right operand computes in `double`,
+    and the operand is not narrowed first:
+    `float x = 0x1p24f; x += -16777217.0;` stores `-1.0f`, where
+    narrowing `-16777217.0` to `float` first would give `+0.0f`
+    (`fcompound_no_early_narrow`);
+  * `i += 1.5` for an `int i` computes in `double` too and truncates the
+    sum back to `int` toward zero (6.3.1.4p1): from `0`, the result is
+    `1` (`fcompound_int_trunc`). If the truncated sum is out of `int`'s
+    range, or is a NaN or an infinity, the conversion back is undefined
+    (6.3.1.4p1; C11 4p2 for NaNs and infinities, which it does not
+    define), so the redex, a node of the slice, has no step:
+    `i += 3e9` and `i += INFINITY` are undefined
+    (`fcompound_int_range_ub`, `fcompound_int_inf_ub`). Ordinary C, not
+    Annex F's unspecified value (F.4; *Floating point*). Where the
+    placement of a block decides the sum, as for an `int` holding a
+    pointer's byte, the step is undefined if some placement puts it out
+    of range (`RedUB.placed`, `fcompound_placement_ub`);
+  * `f += 1.0` for a `float f` computes in `double` (the constant is a
+    `double`), widening `f` exactly and narrowing the sum by rounding to
+    nearest (6.3.1.5p1, F.3): `f += 16777217.0` from `0.0f` stores
+    `16777216.0f`, not `16777218.0f` (`fcompound_float_rounds`), and an
+    out-of-range sum becomes an infinity, not undefined (F.3, as for a
+    cast: `f += 1e300` stores `+∞`, `fcompound_float_narrow`);
+  * `f *= 2` computes in `float`, the right operand the `int` `2`
+    converted to `float` by the frontend;
+  * `x -= 1.0f` for a `long long x` computes in `float`: `x` is rounded
+    to `float` (6.3.1.4p2, `intToFlt`), and the result truncated back;
+  * `double d = 1.0; d /= 0.0;` stores and gives `+∞` (F.3; a negative
+    `d` gives `-∞`, a zero `d` a NaN; `fcompound_div`);
+  * `_Bool b = 0; b += 0.5;` converts the sum back by a comparison with 0
+    (6.3.1.2), so `b` becomes `1`, not the truncation `0`
+    (`fcompound_bool_step`). The frontend tags that conversion `assign`,
+    which for a floating value to `_Bool` means the comparison; the
+    semantics has it only as `toBool` (`Conv.fltToInt` excludes
+    `_Bool`), so the rule converts back by `fltBack`: `toBool` to
+    `_Bool`, the node's own tag otherwise.
+
+  The read of `l` takes part in the conflict check with the right
+  operand's footprint, and the store in the write check with both
+  operands', exactly as for integers (*Unsequenced accesses*;
+  `fcompound_read_conflict_ub`, `fcompound_clash_ub`).
+* **`++`/`--`** (`Red.fincDec`): on a floating `l`, `ct` is `l`'s own
+  type (the usual arithmetic conversions of a floating type and `int`,
+  6.3.1.8p1), so there is no conversion: the value read, plus or minus
+  `1.0` in `l`'s format (`fltOne`, the `int` `1` converted exactly,
+  6.3.1.4p2) by `FltArith`, is stored. A prefix operator's value is the
+  stored value, a postfix one's the value read, bit for bit
+  (`fincDec_post`, `fincDec_pre_dec`, `fincDec_float`). The arithmetic
+  is total: with `double d = DBL_MAX;`, `++d` gives and stores `DBL_MAX`,
+  and `--x` of a variable holding an infinity an infinity (F.3,
+  `fincDec_dblMax`, `fincDec_edges`); the update is undefined only
+  through the access (an indeterminate value, an unsequenced write
+  clash). A quiet NaN gives a quiet NaN; a
+  signalling NaN may give any value, a number included (F.2.1, the C
+  view's reading), while a postfix operator's value is still the
+  signalling NaN's bits (`fincDec_snan`). There is no conversion back, so
+  no result is undefined. The update is unsequenced with the operand's
+  side effects, as for integers (`fincDec_clash_ub`).
+
+The rules are relations, through `FltArith` and `FltConv`: where the
+C view permits several results (a NaN of either sign, anything for a
+signalling-NaN operand), the step may take any of them (*Floating
+point*). The choice is the implementation's, not the program's, so it
+is not angelic: if some permitted result of the operation has no
+conversion back, the compound assignment is undefined, even though a
+step takes another result (`RedUB.fcompoundBack`, used through
+`Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
+branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
+`0.0`, which converts back, or a NaN, which does not: undefined
+(`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
+the slice (`FltCompoundInSlice`), so a node outside it, whose
+conversion back has no result for any value, stays stuck
+(`fcompound_back_out_no_ub`). Where every permitted result converts
+back, as to `_Bool` (6.3.1.2: a comparison with 0, defined for NaNs and
+infinities too), `RedUB.fcompoundBack` does not apply:
+`_Bool b = 0; b += x;` with `x` a signalling NaN is undefined at most
+through a placement (`fcompound_bool_back_total`). No step is undefined
+for a reason the integer rules do not have, except the conversion back
+to an integer type other than `_Bool`.
+
+`NodeInSlice` covers a floating compound assignment when, besides the
+non-volatile lvalue with an access, `op` has a floating form, `ct` is
+`float` or `double` in the kind's format, and both conversions are
+conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
+conversion back taken as `fltBack`; `fcompound_back_out`,
+`fcompound_tc_out`); and a
+floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
+type and the kind is its format (`FltIncDecInSlice`). So such a node
+with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`).
+Outside the slice, and so stuck rather than undefined, are (each a
+refusal, not a claim about C):
+
+* a `__int128` left operand (`fcompound_int128_out`): there is no
+  conversion between `__int128` and the floating types (*Floating
+  point*);
+* a volatile left operand (`fcompound_volatile_out`), as for integers
+  (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
+  node has no step (`fcompound_volatile_stuck`);
+* `long double`, which has no values here.
+
+The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
+floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
+refused by the intake (`slice.fenv`), and the profile's dialect has the
+default environment (*Floating point*). The intake refuses floating
+types altogether for now, so no program of the theorems' domain reaches
+these rules yet.
 
 ## Expressions (`Expr.lean`)
 
@@ -1052,7 +1201,8 @@ Reads never clash with the store: a read is a value computation of an
 operand. The read that compound assignment makes of its left operand
 (6.5.16.2p3) is a value computation of that operand, unsequenced with
 the right operand's side effects, so it is added to the left operand's
-footprint for the conflict check (`Red.compound`, `Red.ptrCompound`):
+footprint for the conflict check (`Red.compound`, `Red.ptrCompound`,
+`Red.fcompound`):
 `x += (x = 3, 4)` is undefined (the comma orders the write only within
 the right operand; `compound_read_conflict_ub`). The footprints of a callee are not included: they are
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
@@ -1517,14 +1667,213 @@ must keep that combination out: PR "volatile c1" adds a volatile flag to `Mem.Bl
 and a rule `RedUB.volObj` for this (Codex's seventh review of PR #142;
 the intake refuses every volatile object until then, so no accepted
 program is affected).
-Compound assignment and `++`/`--` of a volatile lvalue (a read and a
-write, so two events) have no rules yet: they are stuck, outside the
-semantics, as constructs outside the slice are. The target's events for
+Compound assignment and `++`/`--` of a volatile lvalue are a read and a
+write, so two events in one step (*Multi-event steps*, *Volatile
+read-modify-write* below). The target's events for
 these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
 *Volatile accesses*: `Open.Step.vol` for an instruction of the link's
 table of volatile accesses). The intake does not accept volatile yet,
 and the compiler lists no access: the intake and the lowering come with
 part (c).
+
+## Multi-event steps (`Step.lean`, `State.emit`)
+
+Some single steps of C make more than one observable event: a volatile
+compound assignment or `++`/`--` reads and writes its object (*Volatile
+read-modify-write*), and later slices add others (a volatile bit-field
+store reads and writes its storage unit; a volatile atomic
+read-modify-write, exchange or compare-and-exchange; an overflow builtin
+storing through a volatile pointer; the zeroing of a structure or union
+with volatile parts). `Step` keeps at most one event per step
+(`Option Event`, as every LTS of `VerifiedCCSpec/Sem/Behaviour.lean`
+has), and such a step is made in two parts:
+
+* **The step.** A silent step (label `none`) makes the step's whole
+  effect on memory and reaches `.emit evs s`: the events `evs`, in the
+  order C makes the accesses, are pending, before the state `s` the step
+  reached. Its events are recorded in `s`'s frames at once, in the same
+  order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
+  contract of a pending external call.
+* **The drain.** `Step.emitCons` makes the next pending event, one per
+  step, and `Step.emitNil` resumes `s` once none is left
+  (`emit_drain`). These are the only steps of a state with pending
+  events (`emit_cons_only`, `emit_nil_only`): **a drain never
+  interleaves with anything** (no other redex, no call, no return, no
+  environment step), so the events of one step are consecutive in the
+  trace, and a state with pending events is neither final nor undefined
+  (`emit_not_final`).
+
+**The trace order is the C access order.** The open semantics appends
+each step's event to the trace (`openLTS`), and the drain makes the
+pending events first to last, with nothing between them, so the trace
+has them in the order the step lists them, which is the order of the
+accesses (the read, then the write). Their recording in the frames is
+made at the step, but no step looks at the frames of `s` before the
+drain ends (the drain's are the only steps of `.emit evs s`), and by
+then the trace has every event. The events are recorded in the
+innermost pending external call's frame (`recordEv`), the history its
+contract sees, in the same order as the trace has them
+(`vol_add_step_trace`). That history is not the global trace: it has
+only the events made during that call, while the trace also has every
+earlier one, those of enclosing calls included.
+
+**Undefined behaviour after some events.** A step that is undefined
+after some of its accesses reaches `.emit evs .wrong`, with the events
+of the accesses made before the undefined part, so the execution is
+undefined after the trace that has them: a target may deviate only
+after that prefix (PLAN.md, *The correctness theorems*). `v += INT_MAX`
+with `v` holding 7 reads `v` and then overflows, so its trace is the
+read, then undefined behaviour (`vol_add_overflow_step`,
+`vol_add_overflow_trace`), and it has no execution that is undefined
+before the read (`vol_add_overflow_has_read`). Undefined behaviour can
+depend on the placement, which the implementation chooses: `c +=
+INT_MAX` on a `volatile signed char` holding a pointer's low byte has a
+step when the pointer's block is placed at 256 (`sadd_step`), and is
+undefined after the read when it is placed at 25 (`sadd_placed_ub`,
+`Step.volRMWUB` with `Mem.RevealMore`).
+
+**Why a pending-events state, and not a list of events per step.** A
+step labelled with a list would break the matching of the refinement
+proofs: a backward simulation (`BSim.step`) matches each target step
+with a source execution with exactly that step's trace, and the target
+makes one event per instruction, so a target load matched against a
+source step with the read and the write has no source execution whose
+trace is the read alone. With the pending events, a target load matches
+the silent step and the read's `emitCons`, and the target store the
+write's `emitCons` and `emitNil`. The memory effect of the whole step is
+made at the silent step, before the events, which the relation of such a
+proof accounts for (the target's memory catches up at its store). The
+proof invariants treat `.emit evs s` as `s` (`SInv`, `JInv`, `TInv`,
+`ActsOK`, `StateObjs`, `Lower.memOf`).
+
+**Concurrency (future work).** With threads (milestone 10; the
+proposed concurrency design, PR #149, not yet merged, section *Steps
+with several events*), other threads may step between the events
+of a thread's drain: the memory effect, and what records it, are made at
+the silent step, so a conflicting access by another thread in between
+is a race either way, and an access to other memory commutes with the
+remaining events. That is a volatile non-atomic read-modify-write, which
+the target makes as two instructions with an event each; a locked atomic
+read-modify-write makes its events in one target step, the interleaving
+with nothing between them.
+
+### Volatile read-modify-write (`VolRMW.lean`, `Step.volRMW`, `Step.volRMWUB`)
+
+`l op= r` evaluates `l` once (C11 6.5.16.2p3), and `++l`, `--l`, `l++`,
+`l--` are compound assignments of 1 (6.5.3.1p2, 6.5.2.4p2), so for a
+volatile `l` the step is one read of the object and one write of it, two
+accesses of its full width, each an event (5.1.2.3p6; docs/PROFILE.md,
+*Volatile*: GCC loads, computes in a register and stores, for `v += x`,
+`v++`, `p += 2`, `p++` and `c += 200` on `volatile unsigned char c`).
+`VolRMW` is `Red.compound`, `Red.ptrCompound`, `Red.incDec` and
+`Red.ptrIncDec` with the read made as `VolStep.load` makes it (the load,
+the block's address revealed, the value as an ABI value, `VolAbi`) and
+the write as `VolStep.store` makes it (the store, its value as an ABI
+value), both at the object's address and of its width; the events are
+the read's, then the write's (`vol_add_events`, `vol_add_only`,
+`vol_postinc_events`, `vol_predec_events`, `vol_ptr_postinc_events`,
+`vol_ptr_add_events`; `c += 200` on a `volatile unsigned char` holding
+100 is an 8-bit read of 100 and an 8-bit write of 44, its value 44,
+`vol_uchar_add_events`). A pointer's events reveal the pointee's address
+but do not expose or share it (`vol_ptr_rmw_private`).
+`Step.volRMW` takes it at any evaluable position, as `Step.vol` does, and
+reaches the pending events (*Multi-event steps*). No `Red` rule has a
+step for it (the ordinary rules ask a non-volatile lvalue), so it is
+never silent (`vol_add_not_silent`).
+
+* **The value** of a compound assignment, and of a prefix `++`/`--`, is
+  the stored value (6.5.16p3),
+  not read again: the value of the left operand after the assignment is
+  the value the write stored, and GCC does not read the object again
+  (`int h(void) { return c += 200; }` returns the register it stored).
+  This is a model choice for a volatile object, whose value after the
+  write C does not otherwise pin down. A postfix operator's value is the
+  value read (6.5.2.4p2).
+* **The footprint** has the read and the write, as for the ordinary
+  forms, so the unsequenced-access checks are theirs (`NoConflict` with
+  the read, `WriteClash`).
+* **The order of the read and the right operand** (a model choice). The
+  read of `l` and the evaluation of `r` in `l op= r` are unsequenced
+  (6.5p2; 6.5.16.2p3: it is `l = l op (r)` with `l` evaluated once), so
+  C17 allows a volatile `w` in `v += w` to be read before or after `v`
+  is. The semantics evaluates `r` first, as `VolRMW` asks its value, and
+  the read and write of `l` follow with nothing between them: the trace
+  of `v += w` is the read of `w`, then the read and the write of `v`
+  (`vol_add_volatile_rhs_trace`). This is the order GCC makes, at `-O0`
+  and `-O2` (`movl w, %edx; movl v, %eax; addl; movl %eax, v`), and one
+  of those C17 allows; a semantics allowing the other would need the
+  read's value kept in the expression until `r` is evaluated, which the
+  runtime expressions have no form for. A call in `r` is not a choice:
+  the compound assignment is a single evaluation with respect to an
+  indeterminately sequenced call (6.5.16.2p3), and its value is needed,
+  so in `v += f()` the call is made before the read, and a write of `v`
+  by `f` is seen by it, as the rule's order gives.
+* **The frontend** gives these expressions the nodes `VolRMW` covers,
+  with the left operand not converted, so the rule's read is the only
+  one (`SemTestsVolRMWFrontend.frontend_rmw_forms`,
+  `frontend_rmw_no_extra_read`).
+* **Undefined behaviour** (`Step.volRMWUB`). A volatile read-modify-write
+  (`VolRMWRedex`: the integer forms at the types `Red.compound` and
+  `Red.incDec` cover, and the pointer forms) with no step, also once
+  more addresses are revealed (`Mem.RevealMore`, as `Step.volUB`), is
+  undefined: an access that is dead, out of bounds or misaligned, a read
+  of an indeterminate value or a dangling pointer (restriction 2), an
+  overflow (6.5p5), pointer arithmetic outside the object (6.5.6p8), a
+  conflict among its operands, an indeterminate right operand
+  (`vol_add_indet_ub`, as `Step.exprUB` makes the ordinary form). It is
+  undefined after the read's event if the read can be made
+  (`VolRMWReadEvs`: `vol_add_overflow_step`), and with no event if it
+  cannot (`vol_add_misaligned_ub`); so its undefined executions all have
+  the read's event when the read can be made: there is none with the
+  empty trace for `v += INT_MAX` (`vol_add_overflow_not_ub_before_read`).
+  As for the other redexes, not once a conflict is there
+  (`exprConflictUB` takes it).
+* **A read that conflicts** with an unsequenced access of another
+  operand (6.5p2: `(v = 4) + v++`, once the assignment is made) is
+  undefined as soon as it is made, as any access is once it conflicts
+  (*Unsequenced accesses*: nothing else happens once a conflict is
+  there): `Step.volRMWReadConflictUB` makes the read's event and then
+  undefined behaviour, without the write, and `Step.volRMW` asks the
+  expression after the read alone (`rmwAfterRead`), at the position it
+  steps (`Plug2`), to have no conflict (`vol_rmw_read_conflict_ub`,
+  `vol_rmw_read_conflict_no_write`; with one node at two positions, in
+  `(v = 4, v++) + v++`, the check is at the one stepped,
+  `vol_rmw_conflict_at_position`). A write that conflicts, after a read
+  that does not (`v++ + v` once the right operand has read `v`), is made
+  with both events, then `exprConflictUB` takes the conflict, as for a
+  volatile store (`Step.vol`): the trace has the read and the write
+  (`vol_rmw_write_conflict_events`, `vol_rmw_write_conflict_ub`).
+* **Unsequenced sibling accesses between the read and the write** (a
+  model choice, pending the project's decision 26). In `v++ + w`, C17
+  sequences the read of `v` before its update but leaves the read of `w`
+  unsequenced with both (5.1.2.3p3, 6.5p2, 6.5.2.4p2), so it may come
+  between them. The drain makes the read and the write of `v`
+  consecutive (*Multi-event steps*), so the semantics has the traces in
+  which `w` is read before or after both, not between; GCC makes the
+  read-modify-write as one load, computation and store. This, and the
+  order of the right operand above, depart from PLAN.md's rule that
+  unspecified evaluation order is nondeterministic: the semantics has a
+  subset of C17's traces, those of GCC's orders, so it constrains the
+  compiler more, not less. Allowing the others would need a runtime
+  expression holding the value read until the write.
+* **The left operand is evaluated once** (6.5.16.2p3): it is an operand
+  (`kidsOf`), evaluated once to a location that `VolRMW` reads and
+  writes, so `a[i++] += 3` increments `i` once, and both events are at
+  one address (`frontend_rmw_lhs_once`, `vol_add_only`; in the step
+  semantics, `*p++ += 3` increments `p` once and reads and writes the
+  object `p` designated before, `vol_rmw_lvalue_once`).
+* **Outside the semantics.** A compound assignment with a floating
+  computation type, also to an integer object (`volatile int v;
+  v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a
+  volatile object (`volatile double d; d += 1.0;`) is no `VolRMWRedex`
+  and has no rule: `Red.fcompound` and `Red.fincDec` take only a
+  non-volatile lvalue, and their volatile forms, which would make
+  events, are not modelled (*Floating compound assignment and
+  `++`/`--`*; `frontend_rmw_float_outside` checks `VolRMWRedex` on the
+  frontend's nodes);
+  the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
+  or not. The intake refuses every volatile object, so the compiler and
+  its proofs are unchanged (`GR.not_volRMW`).
 
 ## The environment (open semantics)
 
@@ -1786,6 +2135,190 @@ TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
 
+## String literals (`Strings.lean`, `Red.stringLit`, `Step.initString`)
+
+A string literal is an array object of static storage duration, of
+`char` (a character string literal and, in C17, a `u8` one), `wchar_t`
+(`L`, `int` on x86-64), `char16_t` (`u`, `unsigned short`) or `char32_t`
+(`U`, `unsigned int`), holding the literal's code units and a
+terminating null (C17 6.4.5p6). The frontend gives each unit's literals
+as `StringData` (a symbol `.str.N` of the unit, the element type and the
+code units, null included; adjacent literals already concatenated,
+6.4.5p5), and an occurrence of a literal as `stringLit` of its symbol.
+
+**The objects** (`Linked.strs`, `InitMem.strs`, `StrBlock`). Each
+`StringData` of each unit has one block of the startup memory, live
+from time 0 to the end (6.2.4p3, 5.1.2p1). The literals are not symbols:
+they have no linkage, the units never declare them and the linking
+checks (`Linked.WF`) say nothing of them. Their blocks follow the
+symbols': block `L.syms.length + i` is the `i`-th literal of
+`Linked.strs` (the units' literals in unit order, each unit's in the
+frontend's), and the environment's own static storage (`EnvStatic`)
+follows them. A literal's block has the size of its units
+(`units.size * sizeof(element)`), the element type's alignment, the
+units' little-endian bytes (`unitBytes`, every byte an integer byte),
+is owned by the units (`Owner.unit`) and is read-only
+(`.object false`), like a `const` object (`str_startup_block`,
+`wide_block`, `char16_block`). It is shared with the environment,
+exposed and revealed exactly when the environment can reach it
+(`ExportReach`, as for any block): `const char *p = "hi";` with `p`
+external shares the literal (`str_exported_shared`,
+`str_exported_witness`), and a literal that no exported pointer reaches
+stays private (`str_startup_witness`). `InitMem` fixes no particular
+address. The statements' initial states (`Main.ImageMem`) are unchanged.
+They count only the symbols' blocks (`m.next = syms.length`), which is
+exact for every unit the intake accepts, since such a unit has no
+literals (`InSlice.strings`, so `Linked.strs = []`). For a unit with
+literals no startup memory matches an image, so the statements say
+nothing of it. Placing literals in the image (at their units' labels
+`tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
+the intake, together with the compiler's emission of them.
+
+**Evaluation** (`Red.stringLit`). A literal designates its array, an
+lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
+converts to a pointer to the first element (6.3.2.1p3;
+`str_lit_designates`, `str_read`). In a static initialiser,
+`const char *s = "hi";` gives the flattened item `addr ".str.0" 0`:
+`Linked.resolve` falls back from the unit's globals and functions to its
+literals, so the address resolves to the literal's block
+(`str_resolves`, `str_ptr_init`) and the program links (`str_links`).
+
+**Modifying a literal is undefined** (6.4.5p7): the block is read-only,
+so a store into it through any lvalue has no `Mem.Store`. Through a
+non-volatile lvalue (`"hi"[0] = 'x'`, or a `char *` pointing into it)
+the store is a redex of the slice without a rule, so `RedWrong`
+(`str_modify_ub`). Through a volatile one (`volatile char *p = "hi";
+*p = 'x';`), the assignment is no node of `RedWrong`'s slice: it is a
+volatile access, and a volatile store with no `Mem.Store` is undefined by
+`Step.volUB` (*Volatile accesses*). Reading the literal is defined. The
+semantics also counts the pointer arithmetic of a static initialiser on a
+literal: `static const char *p = ("hi" + 4) - 4;` is undefined from
+startup, although its flattened relocation is within the literal
+(`str_static_arith_ub`, as `static_init_ops_ub` for a named array).
+
+**Model choice: distinct storage.** Whether two literals with the same
+elements are distinct arrays is unspecified (6.4.5p7). The semantics
+fixes the choice: every `StringData` is its own object, so `"x" == "x"`
+is 0 (two live blocks of positive size are at different addresses in
+every placement, `Mem.PtrEq.unknownNe`; `distinct_blocks`), and literals
+of different units are never merged by linking. The reasons:
+
+* the frontend already gives every occurrence its own `StringData` (two
+  `"x"` in one function are `.str.0` and `.str.1`), so the AST has no
+  sharing to model;
+* a nondeterministic choice would let one block stand for several
+  `StringData` (or, for a literal that is a suffix of another, a block
+  inside another's), which the memory model has no notion of: blocks are
+  disjoint objects, and pointer comparison, provenance and the
+  placements (`Mem.Consistent`) all rely on it;
+* the fixed choice is a behaviour C allows, so a program correct for
+  every choice is correct for this one. It restricts the compiler, not
+  the programs: it must give every literal its own storage (no
+  `SHF_MERGE` string sections, no tail merging), which costs only bytes.
+  GCC makes the other choice where it can (identical literals of a
+  unit share one array, and `-fmerge-constants`, its default when
+  optimising, merges them across units: GCC manual, *Optimize
+  Options*), so `"x" == "x"` is 1 under GCC and 0 here; both are C17
+  behaviours, and a program whose output depends on the choice depends on
+  unspecified behaviour.
+
+**Arrays initialised from a literal** (`Step.initString`, 6.7.9p14 for
+an array of character type and a character or UTF-8 literal, 6.7.9p15
+for an array of `wchar_t`, `char16_t` or `char32_t` and a wide literal of
+the corresponding prefix; the frontend checks that the element type and
+the literal agree).
+The frontend gives `char s[N] = "..."` (and `char s[] = "..."`, whose `N`
+it completes from the literal, 6.7.9p22) with automatic storage duration
+as
+`InitStep.string path units count`, with no `StringData`. C17 6.4.5p6
+still gives the literal its own static array, but here it is only the
+initialiser's source of values: no expression designates it, so its
+identity cannot be observed, and the elaborated program leaves it out
+(an omission of the representation, not a difference in meaning). The rule writes the
+`N` elements of the (sub)object at `path` in one step, as `initZero`
+does: the first `count` units, then zeros to the end (6.7.9p21, the
+elements left over are initialised as for static storage, 6.7.9p10).
+Like `Step.initStore`, the step may be taken before or after the other
+steps of the declaration's list (*Statements*, the semantics' reading of
+6.7.9p23). An initialiser that itself writes into a later subobject
+(`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
+or not. That is the existing treatment of every initialisation step, not
+one particular to strings, and it admits more than C17 does. 6.7.9p19
+puts the initialisations in list order, and only the evaluations of the
+initialiser expressions are indeterminately sequenced (p23, footnote
+152). So
+`{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
+int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
+semantics allows (*Known imprecisions*).
+`count` is `min N units.size`: all the units, null included
+(`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
+literal without its null fills the array, in which case the null is
+dropped, "if there is room" (`init_string_drop_null`, `char s[3] =
+"abc"`; no byte beyond the array is written). A shorter literal is
+zero-filled (`init_string_zero_fill`, `char s[5] = "ab"`). Each unit
+takes the width of the element type (`init_string_wide`, `wchar_t w[2]
+= L"ab"`). A literal longer than the array by more than its null
+violates 6.7.9p2 (no initialiser may provide a value for an object
+outside the entity). By default the frontend rejects it
+(`init.string-too-long`, `frontend_too_long`). The rule has no case for
+such a step (`init_string_too_long_stuck`), which the frontend never
+emits. With `-fpermissive` the frontend instead warns and keeps the first
+`N` units, as GCC does (lean-c-frontend #45), and emits the truncated
+step (`units.size = N`). The rule runs that step: the semantics is then
+that of the program GCC's extension makes of the constraint violation,
+not of C17, which gives it none. For an array with static storage
+duration (at file scope, or `static` at block scope) the frontend
+flattens the same initialiser to bytes (`StaticInit.string`), and the
+startup memory holds them like any other static initialiser.
+
+**Refusals.**
+
+* An array with a volatile part, or inside a volatile object (`volAbove`:
+  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
+  has volatile type, 6.5.2.3p3), initialised from a literal
+  (`volatile char s[3] = "ab"`) has no rule
+  (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
+  The pending step still counts as a volatile one (`volStep`,
+  `vol_string_step_pending`), so a volatile store after it among the
+  frontend's steps cannot be made before it: in `struct { volatile char
+  s[3]; volatile int n; } x = { "ab", 1 };` the write of `n` never
+  happens. The guard orders the elaborated steps, which are in layout
+  order, not the source list's order (6.7.9p19): with designators
+  (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
+  first. This is the existing designator limitation of *Volatile
+  accesses* (issues #79, #123), which `lean-cc` refuses.
+  The refusal is because the elements' writes are volatile accesses
+  (5.1.2.3p6), events of the trace in order, which one bulk write does
+  not make, and `VolStep` has no case for a string step. Stuck, not
+  undefined. A non-volatile store of the same list may still be made
+  before the stuck step, including one to a member that is volatile only
+  through its enclosing object (`volatile struct { char s[3]; int n; } x
+  = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
+  everywhere in the semantics, where the events of a volatile structure
+  object are not modelled yet, *Volatile accesses*). That store itself
+  makes no event, and the list gets stuck at the string step whatever the
+  order. Evaluating the store's initialiser may still make events before
+  the declaration gets stuck (`{ "ab", external() }` calls `external`), as
+  it may for any refused construct reached after an effect.
+* An array of an enumerated type initialised from a wide literal (C17
+  6.7.9p15 allows one whose element type is compatible with `char32_t`,
+  say, and the frontend gives its `InitStep.string`) has no rule:
+  `Step.initString` asks for an integer element type, and an object of
+  enumerated type has no access anywhere in the semantics (`chunkOf`);
+  enumerated types are not types of the slice.
+* The intake refuses every unit with a string literal (`slice.string`,
+  `InSlice.strings`), as it refuses their uses (`slice.expr`,
+  `slice.init`): the compiler emits no literal objects yet. The check is
+  on the unit's `strings`, after `prune` has removed the literals that no
+  definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
+  those of the unused header definitions it removes, and those the
+  frontend records but folds away (`sizeof "abc"`), so such units are
+  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
+  literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
+  semantics, which is larger than the intake, has the rules above.
+* `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
+  frontend's making; the semantics treats it the same.
+
 ## Linking (`Program.lean`, `Closed.lean`)
 
 The semantics is defined for a list of translation units (`Linked`); one
@@ -1793,7 +2326,9 @@ unit is the list of length one. Every symbol (`Sym`) with external
 linkage is one entity in the whole program (6.2.2p2) and has one block;
 one with internal or no linkage is its unit's own (6.2.2p3, p6), so two
 units' `static int s` are two blocks (`resolve_static_distinct`). Block
-`i` of the startup memory is symbol `i` of `Linked.syms`.
+`i` of the startup memory is symbol `i` of `Linked.syms`; the string
+literals' blocks follow (*String literals*): each unit's literals are its
+own objects, which linking concatenates and never merges.
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
@@ -1944,7 +2479,10 @@ static storage duration are initialised before program startup):
   or its own storage): a foreign `int (*p)(void) = f;` holds a pointer to
   `f`'s block, which `ExportReach` shares and `p()` in the units calls
   (`foreign_fnptr_bytes`; PLAN.md's provenance model);
-* after the symbols' blocks, any number of blocks of the environment's
+* after the symbols' blocks, one block per string literal of the units
+  (`InitMem.strs`, *String literals*): read-only, of the literal's units
+  and its terminating null;
+* after those, any number of blocks of the environment's
   own static storage that no symbol of the units names (`EnvStatic`): the
   private static objects of a foreign component, reachable through the
   external objects (an `extern int *p` it defines to point to its private
@@ -2031,7 +2569,7 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
    undefined). Kept, applied uniformly: the ABI boundary has no
    representation of an indeterminate value, and internal calls are
@@ -2315,6 +2853,35 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* **The order of an initialiser's writes.** The semantics takes a
+  declaration's initialisation steps (`Step.initStore`, `initZero`,
+  `initString`) in any order among those remaining, except for volatile
+  ones. C17 6.7.9p19 puts the initialisations in list order, and only the
+  evaluations of the initialiser expressions are indeterminately
+  sequenced (p23 and its footnote). An initialiser expression that writes
+  into another subobject of the object it initialises can therefore end
+  with values C17 excludes (*String literals*). The fix is to order the
+  writes of all steps, while still evaluating the expressions in any
+  order. It changes the existing rules, so it is a follow-up for all of
+  them together.
+
+* A compound assignment whose right operand is a call that writes the
+  left operand's object in its arguments (`x += f(x = 4)`) is undefined
+  in the semantics. C17 defines it: the compound assignment is a single
+  evaluation with respect to the call (6.5.16.2p3), and its store needs
+  the call's value, so the read of `x` also comes after the call's body,
+  and so after the arguments (6.5.2.2p10). The conflict check
+  (`NoConflict [f₁ ++ [read], f₂]`) counts every touch in the right
+  operand, whether it is settled or not, and `Step.retInternal` settles
+  the argument store exactly as a comma does, so the check cannot tell
+  the two cases apart (`x += (x = 3, 4)` must stay undefined). These
+  rules share the premise: `Red.compound`, `Red.ptrCompound`,
+  `Red.fcompound`, `VolRMW.compound` and `VolRMW.ptrCompound`
+  (`VolRMW.lean` copies it); the intake accepts `i += id(i++)` for
+  integers. The fix, queued as one trusted
+  follow-up, is a call-settled marker on `Touch`, set by
+  `Step.retInternal` and by the builtins that settle, which the read's
+  check skips.
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
   indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
@@ -2451,6 +3018,30 @@ placement-dependent undefined behaviour, indeterminate stores, conflicts
 and the comma's order, initialisation (in list order, and of a whole
 array by `= {}`), the trace of parameter entry, and events in callbacks
 and the functions they call (the nearest pending call only);
+`VerifiedCC/C/SemTestsFltCompound.lean` covers floating compound
+assignment and `++`/`--` (*Milestone 4, floating compound assignment*):
+the mixed cases through their conversions, the undefined conversion
+back to `int`, the accesses' checks, the format of the kind, and the
+nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
+checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsStrings.lean` covers string literals (*String
+literals*; *The strings slice* in `docs/design/MUTATIONS.md`): the
+frontend's literals (narrow, wide, `u8`, concatenated, one object per
+occurrence, the too-long initialiser refused), the literal's startup
+block (size, alignment, bytes, read-only, sharing through an exported
+pointer), static initialisers taking its address and linking, distinct
+storage for equal literals and for the same symbol in two units,
+designation, reads, the undefined store, and automatic arrays initialised
+from a literal (full, null dropped, zero fill, wide, a member at an
+offset; stuck when too long, volatile, or inside a volatile structure).
+`VerifiedCC/C/SemTestsVolRMW.lean` covers multi-event steps and
+volatile read-modify-write (*Multi-event steps and volatile
+read-modify-write* in `docs/design/MUTATIONS.md`): the drain of pending
+events, in order and with nothing between them, the read and write of
+`v += 3`, `v++`, `--v`, `p++` and `p += 1`, the trace and the
+recorded history in that order, undefined behaviour after the read
+(`v += INT_MAX`) and before it (a misaligned access); and
+`SemTestsVolRMWFrontend.lean` checks the frontend's nodes for them.

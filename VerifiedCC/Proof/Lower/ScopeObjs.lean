@@ -35,6 +35,7 @@ def ScopeObjs (m : Mem) (bs : List BlockId) : Prop := ∀ b ∈ bs, ∀ blk, m.b
 def StateObjs : State → Prop
   | .stmt _ k _ stk m | .expr _ _ k _ stk m | .ret _ k _ stk m => ScopeObjs m (k.scopes ++ stkScopes stk)
   | .wait stk m => ScopeObjs m (stkScopes stk)
+  | .emit _ s => StateObjs s
   | _ => True
 
 /-- Every block of `m'` that is not an object is one of `m`. -/
@@ -215,6 +216,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
+    exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
+  | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -247,6 +251,23 @@ theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h
   cases h with
   | load _ _ hl hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+
+theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T r m evs r' m') :
+    FunBack m m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans ((funBack_store hs).trans (funBack_volAbi hb))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
+      ((funBack_commitAdd _ _ _).trans ((funBack_store hs).trans (funBack_volAbi hb)))))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
+      ((funBack_store hs).trans (funBack_volAbi hb))))
+
+theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes (evs.foldl recordEv stk) = stkScopes stk
+  | [], _ => rfl
+  | ev :: evs, stk => by simp only [List.foldl_cons, recordEvs_scopes evs, recordEv_scopes]
 
 theorem funBack_ofAbiList {T : Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) : FunBack m m' := by
   induction h with
@@ -360,6 +381,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
   | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initString _ _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
@@ -377,6 +399,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | vol _ _ hv =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_volStep hv)
+  | volRMW _ _ hv =>
+    simp only [StateObjs, recordEvs_scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_volRMW hv)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>

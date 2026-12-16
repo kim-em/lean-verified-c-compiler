@@ -16,7 +16,9 @@ closing.
   block in every unit, so a call from one unit to a function another
   defines finds a function block of the units, and `CallStep.internal`
   runs it: no event, nothing shared. A call to a function no unit defines
-  is still an `extCall`. `Linked.WF` is what linking checks.
+  is still an `extCall`. `Linked.WF` is what linking checks. The string
+  literals of the units go with them (`Linked.strs`): each unit's are
+  its own objects, never merged with another unit's.
 * **Closing** (`closedLTS`) replaces the environment by the rest of the
   process: the C runtime, which calls `main` once at startup (C11
   5.1.2.2.1) and turns its return into a call of `exit` with the value

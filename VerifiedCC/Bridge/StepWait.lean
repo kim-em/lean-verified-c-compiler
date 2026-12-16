@@ -368,23 +368,25 @@ theorem VRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') :
 theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} {a : AbiVal}
     {x : BitVec t.width} (h : ofAbi t a = some x) :
     ∃ m₂ v, Cfg.OfAbi m t a m₂ v ∧ TRel ta m₂ t v x ∧ m₂.blocks = m.blocks ∧ MemInv ta m₂ f := by
-  obtain ⟨w, v⟩ := a
-  change (if h : w = t.width then some (h ▸ v) else none) = some x at h
-  split at h
-  · rename_i hw
-    subst hw
-    cases h
-    cases t with
-    | int bw s =>
-      refine ⟨m, _, .int, ⟨?_, (fun i e => by cases e; rfl), (fun _ e => by cases e), trivial⟩, rfl, hI⟩
-      cases s <;> simp [ValRel]
-    | ptr =>
-      obtain ⟨p, hp⟩ := hI.intToPtr_exists v
-      have ht := (MemExt.ofBlocks (ta := ta) (m' := m.bumpAmb) rfl).ptrTgt (hI.intToPtr_tgt hp)
-      refine ⟨m.bumpAmb, _, .ptr hp, ?_, rfl, hI.bumpAmb⟩
-      have := trel_ptr ht
-      simpa using this
-  · cases h
+  cases a with
+  | sse => cases h
+  | mk w v =>
+    change (if h : w = t.width then some (h ▸ v) else none) = some x at h
+    split at h
+    · rename_i hw
+      subst hw
+      cases h
+      cases t with
+      | int bw s =>
+        refine ⟨m, _, .int, ⟨?_, (fun i e => by cases e; rfl), (fun _ e => by cases e), trivial⟩, rfl, hI⟩
+        cases s <;> simp [ValRel]
+      | ptr =>
+        obtain ⟨p, hp⟩ := hI.intToPtr_exists v
+        have ht := (MemExt.ofBlocks (ta := ta) (m' := m.bumpAmb) rfl).ptrTgt (hI.intToPtr_tgt hp)
+        refine ⟨m.bumpAmb, _, .ptr hp, ?_, rfl, hI.bumpAmb⟩
+        have := trel_ptr ht
+        simpa using this
+    · cases h
 
 theorem ofAbiList_sim {ta : TA} {f : FMem} :
     ∀ {m : Mem}, MemInv ta m f → ∀ {ts : List Sty} {as : List AbiVal} {vs : List FVal}, ofAbiList ts as = some vs →
