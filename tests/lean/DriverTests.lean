@@ -2001,14 +2001,17 @@ theorem frontend_gnu_colon_designator : True := by
   trivial
 
 /-- The intake's result for a unit that includes a header marked as a
-system header (`#pragma GCC system_header`) defining a `static inline`
+system header (a line marker with flag 3, `# 1 "volh.h" 3`; since the
+repin, `#pragma GCC system_header` in a header included with quotes
+marks its tokens but not its file, lean-c-frontend's `Token.sysFile`,
+and `Slice.prune` asks of the file) defining a `static inline`
 helper with a designated volatile initialiser: `ok`, refused for the
 designator (`slice.volatile-designator`), or another refusal. -/
 def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
   let d ← scratchDir "volh"
   try
     IO.FS.writeFile (d ++ "/volh.h")
-      s!"#pragma GCC system_header\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
+      s!"# 1 \"volh.h\" 3\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
     IO.FS.writeFile (d ++ "/vol.c")
       s!"#include \"volh.h\"\nint main(void) \{ return {if usesHelper then "vh() - 1" else "0"}; }\n"
     match ← frontendSlice {} (d ++ "/vol.c") (fun _ => pure none) with
@@ -2018,13 +2021,13 @@ def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
     IO.FS.removeDirAll d
 
 /-- The intake's result for a unit that includes a header marked as a
-system header with the text `hdr` and whose `main` returns 0: `ok` and the
+system header (a line marker with flag 3, as in `volHeaderIntake`) with the text `hdr` and whose `main` returns 0: `ok` and the
 names of the objects of the unit returned, or `refused` and the refusal
 ids among `slice.attribute` and `slice.type`. -/
 def headerIntake (hdr : String) : IO String := do
   let d ← scratchDir "hdri"
   try
-    IO.FS.writeFile (d ++ "/h.h") s!"#pragma GCC system_header\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/h.h") s!"# 1 \"h.h\" 3\n{hdr}\n"
     IO.FS.writeFile (d ++ "/m.c") "#include \"h.h\"\nint main(void) { return 0; }\n"
     match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
     | .ok q => return s!"ok {q.globals.toList.map (·.name)}"
