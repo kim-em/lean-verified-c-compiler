@@ -2821,6 +2821,10 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
 | `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
+| `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
+| `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
 | `va-inexact-vla` | C/Varargs | VaInexact: `[*]` arrays not covered | C/SemTestsVarargs `ok_vla_fn_ptr` | not measured |
 | `va-inexact-aligned` | C/Varargs | VaInexact: aligned typedefs not covered | C/SemTestsVarargs `ok_aligned_ptr` | not measured |

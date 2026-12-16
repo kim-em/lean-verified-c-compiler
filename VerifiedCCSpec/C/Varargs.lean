@@ -216,6 +216,19 @@ inductive VaCursor (m : Mem) (p : Ptr) : BlockId → Nat → Prop
 pointer with provenance (not null, as in a `static va_list`). -/
 def VaRegOK (reg : Ptr) : Prop := ∀ x, reg ≠ .addr x
 
+/-- The offset in `blk`, the overflow area's block, at which `va_arg`
+reads a `T` of `w` eightbytes when `overflow_arg_area` is at offset `o`:
+GCC rounds the address up to 16 for a 16-byte `T` (psABI §3.5.7). For a
+block with an address (one the environment allocated has one), that
+address is rounded; for one without, the offset, which rounds the
+address in a block aligned to 16 (`Red.vaArgOvf` asks for one). -/
+def vaOvfOff (blk : Block) (w o : Nat) : Nat :=
+  if w = 2 then
+    match blk.addr with
+    | some a => roundUp16 (a + o) - a
+    | none => roundUp16 o
+  else o
+
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
 aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
@@ -269,8 +282,9 @@ the structures and unions of `u`'s table), a type whose compatibility
 across units `tyCompatIn` decides more strictly than C11 6.2.7p1: an
 enumerated type (compared by table index, not by definition, nor with
 its compatible integer type, 6.7.2.2p4), a union (whose members are
-compared in order, though two units may declare them in any order), an
-atomic type (which `tyCompatIn` relates to nothing, not even itself), or
+compared in order, though two units may declare them in any order), a
+complex or an atomic type (which `tyCompatIn` relates to nothing, not
+even itself), or
 a variable length array (whose length `tyCompatIn` compares as written,
 though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
 prototype with `int (*)[2]`), or a pointed-to or element type with an
@@ -279,6 +293,7 @@ qualifiers, though it is not one: `AI *` and `int *` for `typedef int AI
 __attribute__((aligned(8)))`). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
+  | complex {k} : VaInexact L u (.complex k)
   | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
   | atomic {t s a} : VaInexact L u (.atomic t s a)
   | vla {q n} : (n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)
@@ -304,15 +319,15 @@ qualifiers and `_Atomic` (the frontend's `unqualNonAtomic`), so a
 is defined here: a deviation the frontend induces (docs/C-SEMANTICS.md).
 
 A model choice: two pointer types either of which names an enumerated
-type, a union, an atomic type, a variable length array or an aligned
-typedef, also through the members of a structure or union (`VaInexact`),
+type, a complex type, a union, an atomic type, a variable length array
+or an aligned typedef, also through the members of a structure or union (`VaInexact`),
 always agree. `tyCompatIn` decides their
 compatibility more strictly than C11 6.2.7p1 (enumerated types by table
-index, union members in order, atomic types never), so it would make
+index, union members in order, complex and atomic types never), so it would make
 undefined a read that C defines (`enum E *`, `union U *` with the
 members declared in another order, or `struct S *` for a `struct S`
 with such a member, passed from one unit and read in another; `_Atomic
-int *` read as itself; `int (*)(int, int (*)[2])` read as `int (*)(int,
+int *` or `double _Complex *` read as itself; `int (*)(int, int (*)[2])` read as `int (*)(int,
 int (*)[*])`). Such a read is defined here instead,
 also when the pointed-to types are not compatible (a refinement), as
 GCC's is: a pointer loaded from its eightbyte. -/

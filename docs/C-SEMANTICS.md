@@ -1723,34 +1723,36 @@ undefined or indeterminate, as GCC does on x86-64):
   function started and passed, by a callback, to a function of the
   units, 7.16p3) reads the slot's bytes without the order and type
   checks: the semantics has no record of the environment's arguments,
-  whose writes are bytes only (`va_arg_env_area`);
+  whose writes are bytes only (`va_arg_env_area`). A read from the
+  register save area then does not look at `overflow_arg_area`, which a
+  list whose arguments all fit in registers may leave at any address
+  (`va_arg_env_no_cursor`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a union, an atomic type, a variable
-  length array or an aligned typedef's type at any depth,
+  naming an enumerated type, a complex type, a union, an atomic type, a
+  variable length array or an aligned typedef's type at any depth,
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`): across units
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): across units
   the semantics compares enumerated types by their table indices
   (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
   integer types (6.7.2.2p4), and union members in order, though 6.2.7p1
-  lets two units declare them in any order, and it relates an atomic
-  type to nothing, not even itself, and the lengths of variable length
+  lets two units declare them in any order, and it relates a complex or
+  an atomic type to nothing, not even itself, and the lengths of variable length
   arrays as written, though such an array is compatible with one of any
   length (6.7.6.2p6); so the check would make undefined a
   read that C defines, such as `enum E *`, `union U *`, or `struct S *`
   for a `struct S` with an `enum E` member, passed from one unit and read
-  in another, `_Atomic int *` read as itself, or `int (*)(int, int
+  in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the four cases
-  (five, with the alignment) make `tyCompatIn` stricter than 6.2.7p1
+  from its eightbyte, as GCC's is. This is a stopgap: the six cases below make `tyCompatIn` stricter than 6.2.7p1
   everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The four cases:
+  `VaInexact`. The six cases:
   * enumerated types, compared by table index
     (`VerifiedCCSpec/C/Value.lean:195`, `| .enum a, .enum b => a == b`),
     not by definition or with their compatible integer type;
@@ -1760,6 +1762,9 @@ undefined or indeterminate, as GCC does on x86-64):
   * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:202`,
     the fallthrough `| _, _ => false`), so `_Atomic int` is not
     compatible even with itself;
+  * complex types, likewise with no case (the same fallthrough), so
+    `double _Complex` is not compatible with itself; only pointers to
+    them reach `va_arg`, as complex values are outside the slice;
   * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:198`,
     `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
     `[*]` length is compatible only with itself, not with any length
@@ -1789,10 +1794,12 @@ undefined or indeterminate, as GCC does on x86-64):
   does not model it; `CallStep.internalVa` asks another result type, and
   a call to one is outside the domain (`VaCallOut`,
   `call_va_struct_ret_out`);
-* a 16-byte `va_arg` from an `overflow_arg_area` that does not point into
-  a block aligned to 16 (written into the structure by other means):
-  the rounding is of the address, which the semantics only knows for the
-  overflow area;
+* a 16-byte `va_arg` from an `overflow_arg_area` that points into a
+  block neither aligned to 16 nor placed (written into the structure by
+  other means): the rounding is of the address (`vaOvfOff`), which the
+  semantics knows for a placed block, as one the environment allocated
+  is (`va_arg_env_ovf_rounds`), and up to the block's address for one
+  aligned to 16, as the units' overflow areas are;
 * a call from the environment (`Step.callIn`) to a variadic definition:
   `CallInTarget` asks a non-variadic one, so it is the environment's
   violation. The event (`Event.callIn`) has the arguments as ABI values,

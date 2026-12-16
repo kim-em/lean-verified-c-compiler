@@ -662,7 +662,9 @@ format has no rule). -/
   (it would be read as if of type `T`). A slot in an area of the
   environment's (`VaEnvArea`: a `va_list` that an external variadic
   function started and passed to a function of the units, C11 7.16p3)
-  has no record, and is read without these checks: a refinement. Its type must
+  has no record, and is read without these checks, its `overflow_arg_area`
+  too (a list whose arguments are all in registers may hold any address
+  there): a refinement. Its type must
   agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
@@ -670,9 +672,10 @@ format has no rule). -/
   `va_start` or `va_copy`, 7.16.1.3p2). -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → VaCursor m₁ ovf bo oo →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -680,18 +683,19 @@ format has no rule). -/
   up for `T` (`gp_offset` above `48 - 8 w`): the value is read at
   `overflow_arg_area`, rounded up to 16 for a 16-byte `T` (its
   alignment), and `overflow_arg_area` goes past it by `8 w` (psABI
-  §3.5.7). The rounding is of the address, which is the offset's in a
-  block aligned to 16, as the overflow area is; another pointer there
-  (written into the structure by other means) has no step for a 16-byte
-  `T`. An ambiguous `overflow_arg_area` is read at its second block
+  §3.5.7). The rounding is of the address (`vaOvfOff`): of the block's
+  address when it has one, as one the environment allocated does, and
+  otherwise of the offset, which is the address's in a block aligned to
+  16, as the units' overflow areas are; a pointer into a block with
+  neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
-  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo o' bq oq m₂ v u t blk} :
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
-      (w = 2 → ∃ blo, m₁.blocks bo = some blo ∧ 16 ∣ blo.align) →
-      o' = (if w = 2 then roundUp16 oo else oo) →
+      m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable →
