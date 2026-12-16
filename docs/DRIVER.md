@@ -653,15 +653,22 @@ stay accepted. The code model's macros are GCC's (milestone 6,
 are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
 `-fno-pic`, the last of these flags winning. Without any of them they
 are the host gcc's compile default: its preprocessor's own `__PIE__`
-(`Options.hostPieLevel`, read with `gcc -E -dM`, `Driver.hostPieLevel`,
-once per invocation that preprocesses C or assembly without a code-model
-flag). It is read apart from the link default, which a `specs` file may
-set differently (#187's third review); a default of `-fpic` without PIE
-is refused. The host preprocessing pass gets `-fPIE`, `-fpie` or
-`-fno-PIE` to match, before the user's flags (`Driver.hostBaseline`), so
-both passes agree. The code is
-the same under every one of them (docs/design/CODE-MODELS.md,
-section 1).
+(`Options.hostPieLevel`, read with `gcc -nostdinc -E -dM`, so that
+no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it, and
+with the tool selectors but `-fuse-ld=`; `Driver.hostPieLevel`), once
+per invocation whose frontend compiles or checks C without a code-model
+flag: not for `-###`, `-E` or `-M`/`-MM` alone, which run no frontend
+(#187's fourth review). It is read apart from the link default, which a
+`specs` file may set differently (#187's third review); a default of
+`-fpic` without PIE is refused. The host preprocessing and assembly
+steps get no code-model flag but the user's (`Driver.hostBaseline`), so
+they have gcc's own default, the one the probe read, and both passes
+agree. The link default (`gcc -###`, `Driver.hostPieLink`) is read once
+per link of an executable given neither `-pie` nor `-no-pie`: not for
+`-r`, nor for a bare `-v`. For the same preprocessed translation unit the
+code is the same under every level (docs/design/CODE-MODELS.md, section
+1); a source that branches on these macros compiles the branch its level
+selects.
 
 `-pthread` with C input (milestone 5: Meson's `dependency('threads')`,
 CMake's `Threads` and Autoconf's pthread checks pass it when compiling) is

@@ -469,11 +469,15 @@ file may set the two apart (#187's third review). Then:
 * `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
   `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
   `__pic__`/`__PIC__` likewise. Without them the macros follow the
-  host's default: 2 on a PIE-default host, else undefined
-  (`Frontend.pieMacros`; the host preprocessing pass gets `-fPIE` or
-  `-fno-PIE` first, from the same probe, `Driver.hostBaseline`). They
-  change nothing
-  else: the code is the same (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  host gcc's compile default, read with `gcc -E -dM` apart from its link
+  default (a `specs` file may set the two differently): 2 under a
+  default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
+  (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
+  pass gets no code-model flag but the user's, so it has the same
+  default, `Driver.hostBaseline`). They change nothing else: for the same
+  preprocessed translation unit the code is the same (section 1), though
+  a source that branches on these macros compiles the branch its level
+  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object into a PIE, or
   the other way round, works, since our objects are the same either way.

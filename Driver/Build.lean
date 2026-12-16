@@ -181,14 +181,14 @@ def langFlag : Lang → String
 /-- The target ISA of every host preprocessing and assembly step: baseline
 x86-64 (docs/PROFILE.md, *CPU features*), whatever the host gcc's own
 default `-march` is, so that predefined feature macros (`__SSE4_2__`, …)
-describe what this compiler targets; and the code model lean-cc follows,
-the host gcc's compile default as `main` read it (`Options.hostPieLevel`:
-`-fPIE`, `-fpie` or `-fno-PIE`, which on such a host are its default), so that `__pie__`,
-`__PIE__`, `__pic__` and `__PIC__` agree with the frontend's
-(`Frontend.pieMacros`). A user's `-mtune=`, `-fpie` or `-fno-pie` comes
-later and wins; any other `-march=` is rejected by the parser. -/
-def hostBaseline (o : Options) : Array String :=
-  #["-march=x86-64", "-mtune=generic", match o.hostPieLevel with | 2 => "-fPIE" | 1 => "-fpie" | _ => "-fno-PIE"]
+describe what this compiler targets. No code-model flag: the step's
+`__pie__`, `__PIE__`, `__pic__` and `__PIC__` are gcc's own default,
+which the frontend's follow (`Options.hostPieLevel`,
+`Frontend.pieMacros`), so a plan (`-###`) needs no probe of it (#187's
+fourth review). A user's `-mtune=`, `-fpie` or `-fno-pie` comes later
+and wins; any other `-march=` is rejected by the parser. -/
+def hostBaseline (_o : Options) : Array String :=
+  #["-march=x86-64", "-mtune=generic"]
 
 /-- The user's arguments of every host preprocessing step. -/
 def cppUser (o : Options) : Array String :=
@@ -640,12 +640,16 @@ def hostPieLink (tools : Array String := #[]) : IO Bool := do
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
 its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
-(`gcc -E -dM`, with the tool selectors `tools`, as `hostPieLink`). Read
+(`gcc -E -dM`, with the tool selectors `tools`, as `hostPieLink`, but
+`-fuse-ld=`, which selects only the linker; #187's fourth review). Read
 apart from the link default, which a `specs` file may set differently
-(#187's third review). A default of `-fpic` or `-fPIC` without PIE
+(#187's third review). With `-nostdinc`, so that no header is included
+(GCC otherwise includes `stdc-predef.h`, which `CPATH` or
+`C_INCLUDE_PATH` may supply): only gcc's own predefined macros are read
+(#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
 def hostPieLevel (tools : Array String := #[]) : IO Nat := do
-  let args := tools ++ #["-E", "-dM", "-x", "c", "/dev/null"]
+  let args := tools.filter (!·.startsWith "-fuse-ld=") ++ #["-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then
     die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {(out.stderr.splitOn "\n").head!})"

@@ -402,20 +402,45 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
+/-- The long option of GNU ld's table that the word `w`, which names no
+option of it, abbreviates: ld (`getopt_long_only`) takes an unambiguous
+prefix of a long option's name, with one dash or two (and a value after
+`=`), for the option (#187's fourth review). `none` if no name or more
+than one has that prefix; a one-dash word of one letter is a short
+option, not a prefix. -/
+def ldAbbrev (w : String) : Option Spec :=
+  let base := ((w.dropWhile (· == '-')).takeWhile (· != '=')).toString
+  if base.isEmpty || (!w.startsWith "--" && base.length < 2) then none else
+  let cands := ldTable.filter fun s => s.name.startsWith "--" && (s.name.drop 2).toString.startsWith base
+  match cands.map (·.name) |>.eraseDups with
+  | [n] => cands.find? (·.name == n)
+  | _ => none
+
 /-- Whether GNU ld, given the words `ws` (a command line gcc planned for
 collect2, without the program), links a PIE: the last of `-pie`,
-`-pic-executable` and `-no-pie`, with one dash or two, read with ld's
-table so that an option's operand (`-Map -pie`) is not taken for one
-(#187's third review); without any of them, not. `none` if ld's table
-does not read the words. -/
-def ldLinksPie (ws : List String) : Option Bool :=
-  match parseArgs ldTable .asFlag (fun _ _ => none) ws with
-  | .ok as => some (as.foldl (fun acc a => match a with
-      | .opt s _ _ =>
-        if ["-pie", "--pie", "-pic-executable", "--pic-executable"].contains s.name then true
-        else if ["-no-pie", "--no-pie"].contains s.name then false else acc
-      | .operand _ => acc) false)
-  | .error _ => none
+`-pic-executable` and `-no-pie`, with one dash or two, or an
+abbreviation of one (`ldAbbrev`: `--pic-ex`), read with ld's table so
+that an option's operand (`-Map -pie`) is not taken for one (#187's
+third review); without any of them, not. `none` if ld's table does not
+read the words, or a word abbreviates an option whose operand is the
+next word (which the table, not knowing the abbreviation, did not take
+as one). -/
+def ldLinksPie (ws : List String) : Option Bool := do
+  let as ← match parseArgs ldTable .asFlag (fun _ _ => none) ws with
+    | .ok as => some as
+    | .error _ => none
+  let mut acc := false
+  for a in as do
+    if let .opt s _ w := a then
+      let name ← if ldTable.any (·.name == s.name) then pure s.name else
+        match ldAbbrev s.name with
+        | some t =>
+          if [Arity.sep, .sepOrJoined, .sepOrEq].contains t.arity && !w.any (·.contains '=') then none
+          pure t.name
+        | none => pure s.name
+      if ["-pie", "--pie", "-pic-executable", "--pic-executable"].contains name then acc := true
+      else if ["-no-pie", "--no-pie"].contains name then acc := false
+  return acc
 
 /-- The special case of ld's `-G`: a size from the next word if that is a
 number (decimal or hexadecimal), else a request for a shared object;

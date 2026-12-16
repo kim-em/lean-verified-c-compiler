@@ -512,7 +512,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- dependency output (also a forwarded one).
 #guard (ok ["-E", "-Iinc", "-I", "-Xpreprocessor", "-Wp,-MD,x.d,-DA", "-Xpreprocessor", "-MF",
     "-Xpreprocessor", "y.d", "-include", "h.h", "-MD", "x.c"]).map cppReadArgs ==
-  some #["-march=x86-64", "-mtune=generic", "-fPIE", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
+  some #["-march=x86-64", "-mtune=generic", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
 -- Files named by forwarded assembler and linker words are read.
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]

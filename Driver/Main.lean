@@ -541,11 +541,12 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       -- The host gcc's code-model defaults, which lean-cc follows, each
-      -- read only when the invocation uses it: the compile default for C
-      -- or assembly to preprocess without a code-model flag, the link
-      -- default for a link (#187's third review); neither for the
-      -- informational queries, which lean-cc answers itself (#187's
-      -- first review).
+      -- read only when the invocation uses it (`Options.needsPieLevel`,
+      -- `Options.needsPieLink`): the compile default for C the frontend
+      -- compiles or checks without a code-model flag, the link default
+      -- for a link of an executable without `-pie` or `-no-pie` (#187's
+      -- third and fourth reviews); neither for the informational
+      -- queries, which lean-cc answers itself (#187's first review).
       let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← hostPieLevel (hostQueryArgs o) } else pure o
       let o ← if o.queries.isEmpty && o.needsPieLink then pure { o with hostPieLink := ← hostPieLink (hostQueryArgs o) } else pure o
       if o.verbose || o.dryRun then verboseBanner versionString

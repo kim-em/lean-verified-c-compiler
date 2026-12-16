@@ -133,8 +133,8 @@ structure Options where
   predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
   needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
-  follow it (`Frontend.pieMacros`), and so do its host steps'
-  (`Driver.hostBaseline`). It is read apart from the link default, which
+  follow it (`Frontend.pieMacros`); its host steps get gcc's own
+  default (`Driver.hostBaseline`). It is read apart from the link default, which
   a `specs` file may set differently (#187's third review). -/
   hostPieLevel : Nat := 2
   /-- The host gcc's link default: whether it links a
@@ -149,18 +149,15 @@ of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
 compile default (`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
 
-/-- Whether the invocation preprocesses with the host gcc's compile
-default: C or assembly to be preprocessed, and no `-fpie`, `-fPIE` or
-`-fno-pie` (`main` then reads `hostPieLevel`). -/
+/-- Whether the frontend runs with the host gcc's compile default (`main`
+then reads `hostPieLevel`): C input it compiles or checks, not a plan
+(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no
+`-fpie`, `-fPIE` or `-fno-pie`. The host steps need no probe
+(`Driver.hostBaseline`; #187's fourth review). -/
 def Options.needsPieLevel (o : Options) : Bool :=
-  o.codegen.pie.isNone && o.items.any fun
-    | .input i => i.lang == .c || i.lang == .asmCpp
+  o.codegen.pie.isNone && !o.dryRun && o.mode != .preprocess && !o.depsOnly && o.items.any fun
+    | .input i => i.lang == .c
     | .arg _ => false
-
-/-- Whether the invocation links an executable with the host gcc's link
-default (`main` then reads `hostPieLink`): a link, not `-fsyntax-only`
-or `-M`/`-MM` alone. -/
-def Options.needsPieLink (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.depsOnly
 
 def Options.inputs (o : Options) : Array Input :=
   o.items.filterMap fun | .input i => some i | .arg _ => none
@@ -313,6 +310,17 @@ def ldPartialLink (items : Array LinkItem) : Bool :=
   (ldArgs items).any fun a => match a.name? with
     | some n => ldRelocatable.contains n
     | none => false
+
+/-- Whether the invocation links an executable with the host gcc's link
+default (`main` then reads `hostPieLink`): a link of something, not
+`-fsyntax-only` or `-M`/`-MM` alone, nor a partial link (`-r`, which
+links no executable), nor one given the driver's `-pie` or `-no-pie`,
+which the link's later copy of the user's arguments makes win (#187's
+fourth review). -/
+def Options.needsPieLink (o : Options) : Bool :=
+  o.mode == .link && !o.syntaxOnly && !o.depsOnly && !o.items.isEmpty &&
+    !hasDriverFlag o.items "-r" && !ldPartialLink o.items &&
+    !hasDriverFlag o.items "-pie" && !hasDriverFlag o.items "-no-pie"
 
 /-- The words the assembler sees from `-Wa,…` and `-Xassembler …`, in
 order, each with the argument it came from. -/

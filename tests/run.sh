@@ -42,7 +42,7 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
 # The host gcc's code-model default, which lean-cc follows
-# (Driver.hostPieDefault), read independently of the driver's probe: the
+# (Driver.hostPieLink), read independently of the driver's probe: the
 # ELF type of a program gcc links given neither -pie nor -no-pie.
 printf 'int main(void) { return 0; }\n' > "$out/hostpie.c"
 gcc "$out/hostpie.c" -o "$out/hostpie" && LC_ALL=C readelf -h "$out/hostpie" > "$out/hostpie.h" \
@@ -153,12 +153,16 @@ fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
 # --- The code model follows the host gcc's default both ways
-#     (Driver.hostPieDefault): a gcc wrapper first on PATH makes the
+#     (Driver.hostPieLevel, Driver.hostPieLink): a gcc wrapper first on PATH makes the
 #     default the one asked for in the plan lean-cc reads (gcc -###), and
 #     passes every other run through. The frontend's macros and the host
 #     preprocessor's agree with it, and the link is of that kind, checked.
 mkdir -p "$out/fakepie"
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") exec %s "$@" $m ;;\nesac\nexec %s "$@"\n' \
+#     The compile default is given to every other run first (the user's
+#     flags come later and win), as a host's own default is. FAKE_LEVEL
+#     sets it apart from the link default (#187's fourth review);
+#     FAKE_LOG, if set, logs each probe.
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") [ -n "$FAKE_LOG" ] && echo link >> "$FAKE_LOG"; exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\nexec %s $m "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -239,6 +243,42 @@ printf 'int f(void) { return 0; }\n' > "$out/fakepie/s.c"
 if fp -pie "$cc" -fsyntax-only -fpie -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err"; then
   pass "code model: -fsyntax-only -fpie probes nothing (an unusable -fuse-ld= is not asked about)"
 else fail "code model: -fsyntax-only -fpie ran a probe: $(head -3 "$out/fakepie/err")"; fi
+#     Differing defaults in one invocation (#187's fourth review): a
+#     level-1 compile default and a non-PIE link default give the level-1
+#     branch in a checked ET_EXEC, and the reverse level 0 in an ET_DYN.
+app="$out/fakepie/p1x"
+if FAKE_LEVEL=-fpie fp -no-pie "$cc" -fvcc-require-image-check "$out/fakepie/p1.c" -o "$app" 2>"$out/fakepie/err" \
+   && LC_ALL=C readelf -h "$app" > "$app.h" 2>&1 && grep -q "Type: *EXEC" "$app.h" && { "$app"; [ $? = 5 ]; } \
+   && FAKE_LEVEL=-fno-PIE fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/pm.c" -o "$app.d" 2>>"$out/fakepie/err" \
+   && LC_ALL=C readelf -h "$app.d" > "$app.h" 2>&1 && grep -q "Type: *DYN" "$app.h" && { "$app.d"; [ $? = 4 ]; }; then
+  pass "code model: the compile and link defaults are read apart (level 1 in an ET_EXEC, level 0 in an ET_DYN)"
+else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err")"; fi
+#     Each probe only where its default is used (#187's fourth review):
+#     no compile-default probe for a plan, -E or -M; no link-default
+#     probe for -r, an explicit -pie or -no-pie, or a bare -v; and the
+#     compile-default probe without -fuse-ld=, which selects only the
+#     linker, and without headers, which CPATH may supply.
+probelog() {
+  rm -f "$out/fakepie/log"; : > "$out/fakepie/log"
+  FAKE_LOG="$out/fakepie/log" fp -pie "$@" > /dev/null 2>"$out/fakepie/err"
+  tr '\n' ' ' < "$out/fakepie/log"
+}
+"$cc" -c "$out/fakepie/s.c" -o "$out/fakepie/s.o" 2>/dev/null
+pl=$(probelog "$cc" -### -S "$out/fakepie/missing.c")
+pl="$pl|$(probelog "$cc" -E "$out/fakepie/s.c")|$(probelog "$cc" -M "$out/fakepie/s.c")"
+pl="$pl|$(probelog "$cc" -r "$out/fakepie/s.o" -o "$out/fakepie/s.r.o")|$(probelog "$cc" -pie "$out/fakepie/s.o" -o /dev/null)"
+pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/s.o" -o /dev/null)|$(probelog "$cc" -v)"
+pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/s.o")"
+if [ "$pl" = "|||||||level |link " ]; then
+  pass "code model: each probe runs only for an invocation that uses its default"
+else fail "code model: the probes run ('$pl', want '|||||||level |link ')"; fi
+mkdir -p "$out/fakepie/inc"
+printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
+if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \
+   && CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
+   && C_INCLUDE_PATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err"; then
+  pass "code model: the compile-default probe takes no -fuse-ld= and no header from CPATH or C_INCLUDE_PATH"
+else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err")"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
 else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
