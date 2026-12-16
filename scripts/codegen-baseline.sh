@@ -146,7 +146,7 @@ trap 'cancel 129' HUP
 trap 'cancel 130' INT
 trap 'cancel 143' TERM
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
-mkdir -p "$work/gen" "$work/tmp"
+mkdir -p "$work/tmp"
 export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
 # The search paths of the environment (tools, include files, GCC's own
 # tool and library directories), relative
@@ -206,10 +206,21 @@ if [ "$seeds" -gt 0 ] && [ ! -f "$gen" ]; then echo "$gen: no such file (needed 
 if [ "$seeds" -gt 0 ] && [ -n "$out" ] && [ -e "$out" ] && [ "$out" -ef "$gen" ]; then
   echo "--out $out: is the corpus generator $gen" >&2; exit 2
 fi
+# Written at a stable path in the corpus's own output tree (tests/out,
+# which the scan excludes), not in this run's temporary directory: the
+# driver hashes a source's canonical path into its symbol names
+# (CUnit.tagOf), so the generated programs must have the same paths in
+# the two runs of a comparison, or the compilers render different
+# assembly for the same C. Each file is written beside its place and
+# renamed into it, so a concurrent run reads a whole file.
+gendir="$corpus/tests/out/codegen-baseline/gen"
+if [ "$seeds" -gt 0 ]; then
+  mkdir -p "$gendir" || { echo "$gendir: cannot be created (the generated programs live there)" >&2; exit 2; }
+fi
 s=1
 while [ "$s" -le "$seeds" ]; do
-  python3 -I "$gen" --seed "$s" > "$work/gen/slice-$s.c"
-  python3 -I "$gen" --seed "$s" --features +loops,+switch,+goto > "$work/gen/ctl-$s.c"
+  python3 -I "$gen" --seed "$s" > "$gendir/.slice-$s.c.$$" && mv -f "$gendir/.slice-$s.c.$$" "$gendir/slice-$s.c"
+  python3 -I "$gen" --seed "$s" --features +loops,+switch,+goto > "$gendir/.ctl-$s.c.$$" && mv -f "$gendir/.ctl-$s.c.$$" "$gendir/ctl-$s.c"
   printf 'gen/slice-%s.c\ngen/ctl-%s.c\n' "$s" "$s" >> "$list"
   s=$((s + 1))
 done
@@ -405,7 +416,7 @@ rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected 
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
-    gen/*) src="$work/$f" ;;
+    gen/*) src="$gendir/${f#gen/}" ;;
     *) src="$corpus/$f" ;;
   esac
   obj="$work/o.o"

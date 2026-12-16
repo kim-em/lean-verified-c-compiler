@@ -500,6 +500,7 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
+    && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
     && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
@@ -714,6 +715,15 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
     || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
+  # The generated programs are at a stable path in the corpus's output
+  # tree (the same in every run, so the compiled symbol names are too),
+  # and only there: no row comes from tests/out.
+  rm -rf "$fx/tests/out/codegen-baseline"
+  rc=0; cbrun warnhost --seeds 1 --reps 1 --out "$cb/stable.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ -s "$fx/tests/out/codegen-baseline/gen/slice-1.c" ] && [ -s "$fx/tests/out/codegen-baseline/gen/ctl-1.c" ] \
+    && grep -q $'^gen/slice-1.c\tok' "$cb/stable.tsv" && ! grep -q '^tests/out/' "$cb/stable.tsv" \
+    && pass "codegen-baseline: generated programs at a stable path, outside the scan" \
+    || fail "codegen-baseline's generated programs (rc=$rc)"
   # The median of two readings, 5 and 8 ns: their mean 6.5, rounded down.
   stub med2 "n=\$(cat '$cb/m2count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m2count'
 case \$((n % 2)) in 0) v=5 ;; *) v=8 ;; esac
@@ -823,7 +833,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
     && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
-    && [ -s "$cb/hang.pid" ] && ! running "$(cat "$cb/hang.pid")" \
+    && [ -s "$cb/hang.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/hang.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/hang.pid")"; } \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit

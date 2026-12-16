@@ -416,9 +416,12 @@ rejection): the frontend's
 or the target's own limit. C17 5.2.4.1 asks only that an implementation
 translate and execute one program reaching all its minima (the
 65 535-byte object minimum for hosted implementations only); it sets no
-cutoff. A row is `failed` when the compiler actually diagnoses one of
-its own limits, which is the compiler unable to take the source, not
-the slice refusing it) or an unreadable source
+cutoff. A row is `failed` when the compiler actually diagnoses one of the
+limits listed here, which is the compiler unable to take the source, not
+the slice refusing it. Other bounds the compiler diagnoses are the
+slice's and stay rejections: `[bounds.params]`, for one, the six
+integer argument registers, is an ABI feature not yet supported, though
+C17 5.2.4.1 also lists a parameter count) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
@@ -497,7 +500,11 @@ They depend on the host's GCC and on the include environment
 from `ok` to `rejected`. So a comparison reruns **both** compilers, the
 base's and the PR's, on the same host in the same environment, from
 **one directory** with the same script and corpus, changing only
-`--cc`, and compares those two runs. Identical values of a relative
+`--cc`, and compares those two runs. The generated programs are written
+at stable paths in the corpus's `tests/out/codegen-baseline/gen/`, not
+in a temporary directory: the driver hashes a source's canonical path
+into its symbol names, so the same C at another path renders different
+assembly, and the two runs would time different work. Identical values of a relative
 path are not enough: run from two worktrees, `CPATH=include` names two
 different directories. This table is the reference for the series'
 host, not a substitute for the base run elsewhere. Relative entries of
