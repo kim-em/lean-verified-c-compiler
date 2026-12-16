@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
+import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump

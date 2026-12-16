@@ -2303,6 +2303,41 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 | `m4-ovf-typed-mul-untyped` | Frontend/Typed | an overflow-checking multiplication is not typed | IR/Lc/LowerTests `typed_overflow_builtins` | not measured |
 | `m4-ovf-typed-target` | Frontend/Typed | the object need not be of a slice type | Proof/Lower/Rvalue `node_overflow` | not measured |
 
+## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
+
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
+by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
+builtin yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-mc-overlap` | C/Expr | Red.memcpy: overlapping ranges are copied | C/SemTestsMemcpy `memcpy_overlap_ub` | not measured |
+| `m4-mc-adjacent` | C/Expr | Red.memcpy: ranges that only touch count as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-writable` | C/Expr | Red.memcpy: the destination may be read-only | C/SemTestsMemcpy `memcpy_readonly_ub` | not measured |
+| `m4-mc-bytes` | C/Expr | Red.memcpy: the bytes are copied as their integer values | C/SemTestsMemcpy `memcpy_copies` | not measured |
+| `m4-mc-value` | C/Expr | Red.memcpy: the value is the source pointer | C/SemTestsMemcpy `memcpy_copies` | not measured |
+| `m4-mc-noconflict` | C/Expr | Red.memcpy: the operands may conflict | C/SemTestsMemcpy `memcpy_conflict_ub` | not measured |
+| `m4-mc-dst-bound` | C/Expr | Red.memcpy: only the first byte of the destination need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_oob_ub` | not measured |
+| `m4-mc-nis` | C/Expr | NodeInSlice: the builtin is outside the slice | C/SemTestsMemcpy `memcpy_inSlice` | not measured |
+| `m4-mc-kids` | C/Expr | builtinKids: the builtin does not unfold | C/SemTestsMemcpy `memcpy_unfolds` | not measured |
+| `m4-mc-noconflict-count` | C/Expr | Red.memcpy: the count may conflict with the pointer operands | C/SemTestsMemcpy `memcpy_count_conflict_ub` | not measured |
+| `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
+| `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
+| `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
+| `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
+| `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+| `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+| `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+| `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2578,27 +2613,6 @@ sixth review of PR #142).
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
 
-## Issue 132 (the volatile-designator check: pruning and `_Generic`)
-
-`vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
-unit including a header marked as a system header whose `static inline`
-helper has a designated volatile initialiser: unused, the unit is
-accepted (the check is made of the pruned unit); called, it is refused;
-unused with `__attribute__((used))`, which GCC emits, or with a
-`section`, through which it may be reached, it is kept by `Slice.prune`
-(a definition with any symbol attribute is: `used_attr_helper_kept`,
-`used_attr_object_kept` in IntakeTests) and refused; so is an unused
-`used` object of a system header (`vol_header_used_object`). `vol_designators` has a `_Generic` association `T: 1` and a
-conditional whose middle operand is a comma expression ending in `x :`,
-which are not designators (the pinned frontend does not accept GNU's
-`name:` form, `frontend_gnu_colon_designator`), a designator after the
-selection and one inside an inner list, which are.
-
-| Mutation | File | Change | Killed by | Also rejected by |
-|---|---|---|---|---|
-| `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
-| `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
-
 ### Milestone 4, the floats slice: the C semantics
 
 Floating point in the C semantics (`VerifiedCCSpec/C/Float.lean` and the
@@ -2696,6 +2710,27 @@ mutations cover them).
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
+
+## Issue 132 (the volatile-designator check: pruning and `_Generic`)
+
+`vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
+unit including a header marked as a system header whose `static inline`
+helper has a designated volatile initialiser: unused, the unit is
+accepted (the check is made of the pruned unit); called, it is refused;
+unused with `__attribute__((used))`, which GCC emits, or with a
+`section`, through which it may be reached, it is kept by `Slice.prune`
+(a definition with any symbol attribute is: `used_attr_helper_kept`,
+`used_attr_object_kept` in IntakeTests) and refused; so is an unused
+`used` object of a system header (`vol_header_used_object`). `vol_designators` has a `_Generic` association `T: 1` and a
+conditional whose middle operand is a comma expression ending in `x :`,
+which are not designators (the pinned frontend does not accept GNU's
+`name:` form, `frontend_gnu_colon_designator`), a designator after the
+selection and one inside an inner list, which are.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
+| `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
 
 ### Milestone 4, the floats slice: the ABI at the target
 
