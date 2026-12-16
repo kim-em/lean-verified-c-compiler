@@ -522,6 +522,37 @@ def prune (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) : Nat → List (
     let cl' := cl.filter (pairOK K₁ K₂ (setRel (candSet cl)) (L.enumRel u₁ u₂))
     if cl'.length == cl.length then cl else prune L u₁ u₂ K₁ K₂ n cl'
 
+/-- The pairs of the set `S` that match under the relation of `S`,
+found by a worklist: each pair of `queue` is checked (`pairOK`) against
+the pairs left, and one that fails goes, its parents (`parents`: the
+pairs whose members lead to it) queued to be checked again; each pair is
+checked once, and once more for each child removed, so a mismatch at the
+end of a long chain costs one check per link. At most `fuel` checks. -/
+def pruneWork (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys)
+    (parents : Std.TreeMap (Nat × Nat) (List (Nat × Nat)) compare) :
+    Nat → PairSet → List (Nat × Nat) → PairSet
+  | 0, S, _ => S
+  | _ + 1, S, [] => S
+  | fuel + 1, S, p :: queue =>
+    if !S.contains p then pruneWork L u₁ u₂ K₁ K₂ parents fuel S queue
+    else if pairOK K₁ K₂ (setRel S) (L.enumRel u₁ u₂) p then pruneWork L u₁ u₂ K₁ K₂ parents fuel S queue
+    else pruneWork L u₁ u₂ K₁ K₂ parents fuel (S.erase p) (parents.getD p [] ++ queue)
+
+/-- The candidate `cl` pruned by the worklist (`pruneWork`, the parents
+of a pair being the pairs whose `memberPairs` lead to it), then by
+`prune`, which finds any pair the worklist kept that does not match
+(a union's members may correspond otherwise than `memberPairs` pairs
+them) and is usually done in one round. Only the pruned candidate's
+check (`compatOf`) bears on soundness. -/
+def pruneAll (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (cl : List (Nat × Nat)) :
+    List (Nat × Nat) :=
+  let edges := cl.flatMap fun p => (memberPairs K₁ K₂ full p).map fun q => (q, p)
+  let parents : Std.TreeMap (Nat × Nat) (List (Nat × Nat)) compare :=
+    edges.foldl (fun acc (q, p) => acc.insert q (p :: acc.getD q [])) ∅
+  let S := pruneWork L u₁ u₂ K₁ K₂ parents (cl.length + edges.length + 1) (candSet cl) cl
+  let cl' := cl.filter S.contains
+  prune L u₁ u₂ K₁ K₂ (cl'.length + 1) cl'
+
 /-- The pruned candidate; within one unit, of the pairs of an entry and
 itself. Only the candidate with unnamed union members paired by key
 (`full`) can have pairs in excess to prune; the other is checked in one pass,
@@ -530,7 +561,7 @@ def pruned (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (
     List (Nat × Nat) :=
   let cl := if u₁ == u₂ then (candidate K₁ K₂ full init).filter (fun p => p.1 == p.2)
     else candidate K₁ K₂ full init
-  prune L u₁ u₂ K₁ K₂ (if full then cl.length + 1 else 0) cl
+  if full then pruneAll L u₁ u₂ K₁ K₂ full cl else cl
 
 /-- `C.Linked.CompatBy`, checked of a candidate `cl` (its relation built once). -/
 def compatOf (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (cl : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) :

@@ -2811,7 +2811,10 @@ and `va-inexact-vla` were retired by #183, which makes `tyCompatIn`
 compare unions, atomic, complex and variable length array types as C17
 6.2.7p1 asks and drops those cases of `VaInexact`: `ok_union_ptr`,
 `ok_atomic_ptr`, `ok_complex_ptr` and `ok_vla_fn_ptr` now hold by
-`Linked.CompatTy`, the first case of `VaArgOK`.
+`Linked.CompatTy`, the first case of `VaArgOK`, and `not_ok_union_ptr` and
+`not_ok_atomic_int_long` check that incompatible ones are not read.
+`VaInexact` reaches through an atomic type to the cases it keeps
+(`va-inexact-atomic-base`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2848,6 +2851,7 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
 | `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
+| `va-inexact-atomic-base` | C/Varargs | VaInexact: does not reach through an atomic type (added by #183) | C/SemTestsVarargs `ok_atomic_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |

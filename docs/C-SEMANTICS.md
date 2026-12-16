@@ -2423,7 +2423,8 @@ undefined or indeterminate, as GCC does on x86-64):
   naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
-  also through the members of a structure or union (`VaInexact`), agrees
+  also through the members of a structure or union and through atomic
+  types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_aligned_ptr`): the semantics never relates
   an enumerated type to its compatible integer type (`tyCompatIn`;
@@ -2446,7 +2447,8 @@ undefined or indeterminate, as GCC does on x86-64):
   another order, `_Atomic int *` and `double _Complex *` read as
   themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
   (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_complex_ptr`, `ok_vla_fn_ptr`). The three cases:
+  `ok_complex_ptr`, `ok_vla_fn_ptr`), and incompatible ones do not
+  (`not_ok_union_ptr`, `not_ok_atomic_int_long`). The three cases:
   * enumerated types, compared only with enumerated types
     (`| .enum a, .enum b => E a b`, by their constants across units,
     `Linked.enumRel`), never with their compatible integer type
