@@ -420,8 +420,10 @@ anyway; section 5.3 and 7.2 give the argument.
    buffer. Its failure is then the program's undefined behaviour in
    every execution, not a choice. **An earlier reveal is bound the same
    way where the type says so, and narrows the claim where it cannot**:
-   a block whose type is a non-lock-free `_Atomic` type (R13's
-   objects) gets only admissible placements **from its allocation**
+   a block **that the source places** (a unit's own object, not one
+   whose address the link fixes) and whose type is a non-lock-free
+   `_Atomic` type (R13's objects) gets only admissible placements
+   **from its allocation**
    (GCC gives `_Atomic struct { char a[3]; }` alignment 1, observed, so
    this is a source placement rule, which the compiler's layout meets),
    so a `uintptr_t` cast before the helper call cannot pick an
@@ -429,9 +431,16 @@ anyway; section 5.3 and 7.2 give the argument.
    has no such type; there a cast that fixes an inadmissible placement
    before the call leaves that execution `wrong` at the call, and the
    safety claim is narrowed accordingly: `ConcSafe`'s premise fails for
-   such a program, which is then outside it, and 6.2 says so. Tests: an
+   such a program, which is then outside it, and 6.2 says so. A block
+   whose address the link fixes (a foreign definition, which may put a
+   nine-byte `_Atomic` aggregate at a 16-byte-aligned address) is not
+   constrained: its address may be observed and passed on freely, and
+   only a helper access to it at an unsupported placement goes `wrong`,
+   deterministically, since the address is fixed. Tests: an
    `_Atomic` 3-byte object whose address is cast before a generic load
-   is defined in every execution; the same with an ordinary 3-byte
+   is defined in every execution; a unit passes the address of a
+   foreign nine-byte `_Atomic` aggregate at a 16-byte-aligned address
+   to an external function without accessing it, which is defined; the same with an ordinary 3-byte
    array and the builtin has a `wrong` execution. The compiler must place such an
    object admissibly (an unrevealed 3-byte local passed to `libatomic`
    gets 4-byte alignment), which the lowering's layout obligation
@@ -1793,7 +1802,19 @@ it. `ok` must be the result: true exactly when the bits are equal.
 frontend sends weak and strong fallbacks to the same entry point, and
 the pinned helper does not fail spuriously, so the contract rejects a
 failure on equal bits. Spurious failure (7.17.7.4p5) stays with the
-inline weak operation. The call's `extRet` must return `ok` (7.17.7.4p8: the
+inline weak operation. **The frontend also normalises the GNU `weak`
+argument** (`weakOf`, at the pinned frontend revision): a non-constant
+`weak` is taken as strong, and when it has no side effects its reads
+are dropped, so an unordered write by another thread to a `weak`
+variable is invisible to the race check, as the dropped read of a
+runtime order is (1.2.14); and the generic `__atomic_compare_exchange`
+evaluates a side-effecting `weak` argument only for sizes 1, 2, 4, 8
+and 16, as GCC does (observed by the frontend's black-box tests), so for
+a 24-byte object its side effects never happen. Both are frontend
+departures recorded in `docs/TRUST.md`, and a program that relies on
+the read or the side effect is outside the fragment; driver tests pin
+a racing write to a runtime `weak` variable and `weak = (n++, 1)` on a
+24-byte compare-exchange (`n` unchanged). The call's `extRet` must return `ok` (7.17.7.4p8: the
 result of the comparison), which `Contract.allowed` checks against the
 operation in the trace. A test makes the comparison fail and checks
 that no response reporting success is allowed. **Which buffers are
@@ -2172,8 +2193,16 @@ machine detects every race of the execution it produces (PR C4e).
 **Channels are in scope only where they implement a C17 edge.** An
 arbitrary contract can perform `syncRel` and `syncAcq` on any key, and
 so order a plain write and read that no C17 synchronisation orders.
-The theorem is therefore stated for executions whose every channel
-acquire carries a witness: the release and the acquire are performed
+The theorem is therefore stated for executions in which **every
+channel edge that matters carries a witness**: the proof may discard
+an unwitnessed edge that is redundant, one whose removal changes no
+read's eligible entries and no race verdict (two stream operations of
+one thread, whose second acquires the first's release, add nothing to
+sequenced-before), and an execution is outside the corollary exactly
+when some unwitnessed edge is not redundant, which is what "relies on"
+means below. A test puts two stream operations on one thread in scope
+and a cross-thread stream hand-off of a payload out of it. A witnessed
+edge is one where the release and the acquire are performed
 by contracts of C4c for C17 library functions, and the pair is one of
 the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
 7.26.2.1p2, 7.22.3p2). **The witness may be transitive**: a channel
@@ -3822,11 +3851,19 @@ policy of R11 applies to them too**: suppressing the macro bypasses the
 builtin lowering, and every one of these functions takes a `volatile
 atomic_flag *`, so the callee cannot tell; `Intake` refuses a call to
 one of them whose argument, before its conversion to the parameter
-type, points to a `volatile`-qualified `atomic_flag` (a non-volatile
-pointer to a volatile object is already undefined, 6.7.3p6), as R11
-refuses the builtin forms that would lose the volatile event; a driver
-test checks `(atomic_flag_clear)(&f)` and
-`(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`. Since x86-TSO
+type, points to a `volatile`-qualified `atomic_flag`, as R11 refuses
+the builtin forms that would lose the volatile event. **The static
+check is not enough on its own**: `(atomic_flag_clear)((void *)&f)`
+reaches the `volatile atomic_flag *` parameter through `void *`, which
+C17 allows, with no non-volatile lvalue ever accessing `f`. So the
+contracts also check the **resolved object**: the source knows which
+objects are defined `volatile` (its `Event.vol` rule needs it), and a
+call of one of these functions on such an object goes `wrong`, a
+restriction (4.2's refusal of `volatile` atomic RMWs
+covers it; a clear, a store, would need its event too, and is refused
+alike for now). Driver tests check `(atomic_flag_clear)(&f)` and
+`(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`
+(refused by `Intake`) and the `void *` round trip (`wrong`). Since x86-TSO
 orders the fence pattern anyway, a target store-buffering test also puts
 `(atomic_thread_fence)(memory_order_relaxed)` between each thread's
 store and load and checks that `r1 == r2 == 0` is forbidden, which an
