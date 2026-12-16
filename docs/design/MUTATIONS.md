@@ -2302,6 +2302,41 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 | `m4-ovf-typed-mul-untyped` | Frontend/Typed | an overflow-checking multiplication is not typed | IR/Lc/LowerTests `typed_overflow_builtins` | not measured |
 | `m4-ovf-typed-target` | Frontend/Typed | the object need not be of a slice type | Proof/Lower/Rvalue `node_overflow` | not measured |
 
+## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
+
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
+by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
+builtin yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-mc-overlap` | C/Expr | Red.memcpy: overlapping ranges are copied | C/SemTestsMemcpy `memcpy_overlap_ub` | not measured |
+| `m4-mc-adjacent` | C/Expr | Red.memcpy: ranges that only touch count as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-writable` | C/Expr | Red.memcpy: the destination may be read-only | C/SemTestsMemcpy `memcpy_readonly_ub` | not measured |
+| `m4-mc-bytes` | C/Expr | Red.memcpy: the bytes are copied as their integer values | C/SemTestsMemcpy `memcpy_copies` | not measured |
+| `m4-mc-value` | C/Expr | Red.memcpy: the value is the source pointer | C/SemTestsMemcpy `memcpy_copies` | not measured |
+| `m4-mc-noconflict` | C/Expr | Red.memcpy: the operands may conflict | C/SemTestsMemcpy `memcpy_conflict_ub` | not measured |
+| `m4-mc-dst-bound` | C/Expr | Red.memcpy: only the first byte of the destination need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_oob_ub` | not measured |
+| `m4-mc-nis` | C/Expr | NodeInSlice: the builtin is outside the slice | C/SemTestsMemcpy `memcpy_inSlice` | not measured |
+| `m4-mc-kids` | C/Expr | builtinKids: the builtin does not unfold | C/SemTestsMemcpy `memcpy_unfolds` | not measured |
+| `m4-mc-noconflict-count` | C/Expr | Red.memcpy: the count may conflict with the pointer operands | C/SemTestsMemcpy `memcpy_count_conflict_ub` | not measured |
+| `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
+| `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
+| `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
+| `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
+| `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+| `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+| `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+| `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |
