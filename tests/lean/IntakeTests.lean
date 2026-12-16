@@ -747,6 +747,8 @@ private def has (id : String) (src : String) : Bool :=
 #guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type"]
 #guard has "slice.type" ("struct S { int a; }; " ++ "ext" ++ "ern" ++
   " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
+-- And a result of atomic structure type (`Step.retOutUB`, same entry).
+#guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
 -- A lock-free query the frontend folds to a constant leaves no atomic
 -- node, so `check` alone accepts it, its dropped side effect included
 -- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,

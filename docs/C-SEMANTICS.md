@@ -4059,7 +4059,13 @@ place as a call's return does (`PlugRet` in `Step.atomic` and
 `Step.atomicVol`, as `Step.retInternal`), so the first operand of a
 sequenced operator around it is settled by it too: `i += (i = 1,
 atomic_load(&x))` is defined (`atomic_comma_before_call_ok`,
-`atomicVol_comma_before_call`). The operation's own
+`atomicVol_comma_before_call`), with the atomic node written directly
+(`__c11_atomic_load`, `__atomic_load_n`). Through GCC 11's
+`<stdatomic.h>`, whose `atomic_load` is a statement expression around
+the node (*Outside, and why*), it is not: the statement expression's
+value fills its place by `Plug` (`Step.stmtExprVal`), not `PlugRet`, so
+the write to `i` is not settled as by a call and `CompoundNoConflict`
+makes the update undefined (*Known imprecisions*). The operation's own
 accesses are not in the value's footprint, so they never conflict with
 the rest of the full expression. For the generic functions this is
 6.5.2.2p10 (they are generic functions, 7.17.1). For the operators on
@@ -6721,6 +6727,16 @@ checked for compatibility (*Type compatibility*).
   intake refuses atomics, `slice.atomic`). The fix is a value or an
   exclusion for enumerated types at the ABI boundary (`OfAbi` or
   `noAbiTy`), with enumerated values.
+* **Spurious undefined behaviour through `<stdatomic.h>`'s statement
+  expressions.** GCC 11's `atomic_load` and the other generic functions
+  with a pointer argument are statement expressions around the atomic
+  node, and a statement expression's value is not sequenced as a call's
+  return (`Step.stmtExprVal` fills it by `Plug`), so `i += (i = 1,
+  atomic_load(&x))` is undefined here, where C17 defines it (the
+  generic function is a function call, 7.17.1, 6.5.2.2p10). The node
+  written directly is sequenced as a call (*Sequencing* under
+  *Atomics*). The intake refuses statement expressions and atomics, so
+  this does not reach the compiler.
 * **Spurious undefined behaviour for atomic structure or union
   parameters.** A definition with a parameter of atomic structure or
   union type (`int g(_Atomic(struct S) arg)`) has no binding rule: the
@@ -6732,7 +6748,14 @@ checked for compatibility (*Type compatibility*).
   reads `arg`, where C defines the call. The intake refuses atomics, so
   this does not reach the compiler: such a parameter is refused in a
   definition and in a called external declaration (`slice.type`,
-  pinned in `tests/lean/IntakeTests.lean`). The fix is an exclusion like
+  pinned in `tests/lean/IntakeTests.lean`). A return of atomic
+  structure type is the same: `Step.retOutUB` checks the padding layout
+  (`AggsLaidOut`) on the declared type, vacuously for the atomic
+  wrapper, while `ToAbiRet` encodes the structure (`CType.nonAtomic`),
+  so returning such a structure with an unsupported layout to the
+  environment is undefined, where the same return without `_Atomic` is
+  outside the domain. The intake refuses `_Atomic(struct S) f(void)`
+  too (pinned in the same file). The fix is an exclusion like
   `VolAggParams` for these parameters (out of the domain, not undefined),
   or a size and binding for atomic aggregates.
 * **Unlabelled atomic undefined behaviour (owed to milestone 10).**
