@@ -1,7 +1,7 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
 the test-span classifier (decl_span, classify), the private scratch
-copies (copy_private, copy_file), sharding (shard_of) and the scope of
-the mutations (trusted). Needs no Lean build. Prints one PASS/FAIL line per
+copies (copy_private, copy_file), sharding (shard_of), the scope of
+the mutations (trusted) and that every hunk applies (hunk_errors). Needs no Lean build. Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
 import os
@@ -520,6 +520,32 @@ try:
           rc == 0 and ids == [pick[0]])
     _, rc = listed("--shard", "4/3")
     check("--shard 4/3 is refused", rc != 0)
+    # --- hunk_errors: every hunk applies, in turn, exactly once.
+    hdir = os.path.join(work, "hunks")
+    os.makedirs(os.path.join(hdir, "T"), exist_ok=True)
+    with open(os.path.join(hdir, "T", "H.lean"), "w", encoding="utf-8") as f:
+        f.write("def a := 1\ndef b := 2\ndef b' := 2\n")
+
+    def hm(i, *hunks, file="T/H.lean"):
+        return dict(id=i, file=file, hunks=list(hunks), test=("T/H.lean", "t"))
+    fresh = hm("fresh", ("def a := 1", "def a := 0"))
+    stale = hm("stale", ("def a := 7", "def a := 0"))
+    dup = hm("dup", (":= 2", ":= 3"))
+    seq = hm("seq", ("def a := 1", "def a := 5"), ("def a := 5", "def a := 6"))
+    gone = hm("gone", ("def a := 1", "def a := 0"), ("def a := 1", "def a := 2"))
+    nofile = hm("nofile", ("x", "y"), file="T/None.lean")
+    pkg = hm("pkg", ("x", "y"), file=".lake/packages/P/X.lean")
+    errs = mc.hunk_errors(hdir, [fresh, stale, dup, seq, gone, nofile, pkg])
+    check("hunk_errors: a hunk that occurs once applies", not any(e.startswith("fresh:") for e in errs))
+    check("hunk_errors: a stale hunk (no occurrence) is reported",
+          any(e.startswith("stale:") and "occurs 0 times" in e for e in errs))
+    check("hunk_errors: an ambiguous hunk (two occurrences) is reported",
+          any(e.startswith("dup:") and "occurs 2 times" in e for e in errs))
+    check("hunk_errors: hunks apply in turn, a later one to the earlier's result",
+          not any(e.startswith("seq:") for e in errs) and any(e.startswith("gone:") for e in errs))
+    check("hunk_errors: a missing file is reported, a missing package source skipped",
+          any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
+    check("hunk_errors: every mutation's hunks apply to this checkout", mc.hunk_errors(ROOT, mc.MUTATIONS) == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

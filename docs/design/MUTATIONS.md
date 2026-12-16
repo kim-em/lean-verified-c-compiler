@@ -49,7 +49,10 @@ replaces a short distinctive piece of text in one definition, runs
   never reached);
 * `SURVIVED`: the build succeeds;
 * `NOPATCH`: the text to replace does not occur exactly once (the
-  definition changed; update the mutation);
+  definition changed; update the mutation; normally refused as a setup
+  error before any mutant runs, `hunk_errors`, and caught on the merge
+  path by `tests/mutation_check_test.py`, which checks every mutation's
+  hunks against the checkout);
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;

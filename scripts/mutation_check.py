@@ -15,7 +15,9 @@ test's module, and reports
   either not reached or still passes);
 * `SURVIVED` the build succeeds;
 * `NOPATCH`  the text to replace does not occur exactly once (the
-  definition has changed; update the mutation);
+  definition has changed; update the mutation; normally refused as a
+  setup error before the mutants run, see hunk_errors, which
+  tests/mutation_check_test.py also runs on every mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
@@ -5873,6 +5875,30 @@ def decl_span(path, name):
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
 
 
+def hunk_errors(base, muts):
+    """The mutations (in the tree BASE) whose hunks do not apply: as
+    `apply` does, each hunk in turn, its text occurring exactly once in
+    the file after the earlier hunks. A hunk the code has drifted from
+    (matching nowhere, or in several places) would otherwise surface
+    only as NOPATCH in the weekly run. A file under .lake/ (a package's
+    source, as the frontend's) that the tree does not have is skipped."""
+    bad = []
+    for m in muts:
+        path = os.path.join(base, m["file"])
+        if not os.path.exists(path):
+            if not m["file"].startswith(".lake/"):
+                bad.append(f"{m['id']}: no file {m['file']}")
+            continue
+        s = open(path, encoding="utf-8").read()
+        for old, new in m["hunks"]:
+            n = s.count(old)
+            if n != 1:
+                bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
+                break
+            s = s.replace(old, new)
+    return bad
+
+
 def test_span_errors(base, muts):
     """The named tests (in the unmutated copy BASE) that are missing or
     whose span cannot be determined (SpanError)."""
@@ -6393,7 +6419,7 @@ def main(argv):
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
             return 2
-        bad = test_span_errors(base, muts)
+        bad = hunk_errors(base, muts) + test_span_errors(base, muts)
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
