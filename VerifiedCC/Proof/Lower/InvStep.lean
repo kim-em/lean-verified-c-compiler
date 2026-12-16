@@ -81,6 +81,19 @@ theorem objPos_conv {T : Target} {m m' : Mem} {k s d v v'} (h : Conv T m k s d v
     ObjPos m' := by
   cases h <;> first | exact hp | (rename_i h; exact objPos_ptrToInt h hp)
 
+-- Varargs.
+theorem objPos_setAt {m : Mem} (hp : ObjPos m) (b : BlockId) (off : Nat) (bs : List AByte) :
+    ObjPos (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · next blk hb => exact objPos_setBytes hp hb _ _
+  · exact hp
+
+theorem objPos_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact objPos_decode h₃ (objPos_decode h₂ (objPos_decode h₁ (objPos_commit hp _ _)))
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   cases h with
@@ -99,6 +112,11 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | vaStart => exact objPos_setAt (objPos_commit hp _ _) _ _ _
+  | vaEnd hg => exact objPos_setAt (objPos_vaListGet hg hp) _ _ _
+  | vaCopy _ hg => exact objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _
+  | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_vaListGet hg hp)) _ _ _
   | _ => exact hp
 
 theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
@@ -132,7 +150,9 @@ variable {ps : List Program} {E : C.EnvSpec} {log : List C.Event}
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
-theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) :
+theorem objPos_step (hO : ObjsPos ps)
+    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -151,8 +171,9 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
     | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
@@ -183,7 +204,7 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
 /-- **The invariants along every C step.** -/
 theorem Inv.cstep (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State} {l}
     (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) : Inv ps s' :=
-  Inv.step hU h hinv (objPos_step hO h hinv)
+  Inv.step hU h hinv (objPos_step hO (fun hd => Progress.def_noVariadic hU hd) h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem Inv.star (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State × List C.Event} {tr}

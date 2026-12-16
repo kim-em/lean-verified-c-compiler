@@ -320,7 +320,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | volUB => trivial
   | call _ hc =>
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [def_noVariadic hU hdef] at hv; cases hv
     | internal _ _ _ _ _ _ _ hdef =>
       exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, fun f hf => by
         rcases List.mem_cons.1 hf with rfl | hf

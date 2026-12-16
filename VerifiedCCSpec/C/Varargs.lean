@@ -1,0 +1,230 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Program
+
+/-!
+# Variadic functions: the abstract arguments and their System V layout
+
+The definitions behind the rules for variadic functions
+(docs/C-SEMANTICS.md, *Variadic functions*):
+
+* the abstract model: an activation of a variadic definition has the list
+  of its variadic arguments, each with the unit of the call that passed
+  it, its promoted type there and its value (`VaArg`);
+* their representation: the System V AMD64 psABI layout (§3.5.7, *Variable
+  Argument Lists*) of those arguments in a register save area and an
+  overflow area (`vaLayout`, `Mem.vaInstall`), and the `va_list`
+  structure that points into them (`vaListBytes`, `VaListGet`);
+* the type check of `va_arg` against the argument (C11 7.16.1.1p2,
+  `VaArgOK`).
+
+The layout is the only part that knows the psABI. A `va_list` is
+observable as bytes: the program may pass it to an external function such
+as `vprintf` (C11 7.21.6.8), which reads it as the psABI lays it out, and
+the program's own reads of its bytes are reads of memory. So the semantics
+represents it with exactly that layout, in ordinary memory, and the
+environment needs no special rule for it.
+
+Only arguments of the INTEGER class (psABI §3.2.3) are laid out: the
+integer types and pointers, in one or two eightbytes. The SSE class
+(`double`) comes with the floating-point slice.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-! ### The psABI's constants (§3.5.7) -/
+
+/-- The size of the register save area: the six general-purpose argument
+registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`), 8 bytes each, then the
+eight vector argument registers (`xmm0`–`xmm7`), 16 bytes each. -/
+def vaRegSaveSize : Nat := 176
+
+/-- The offset in the register save area past the general-purpose
+registers: `gp_offset` is at most this (psABI Figure 3.33). -/
+def vaGpEnd : Nat := 48
+
+/-- The size of the `va_list` structure, `struct __va_list_tag` (psABI
+Figure 3.34): `unsigned int gp_offset` at 0, `unsigned int fp_offset` at
+4, `void *overflow_arg_area` at 8, `void *reg_save_area` at 16. Its
+alignment is 8. lean-c-frontend gives the same structure as entry 0 of
+every unit's composite table (`docs/AST.md`, *The composite table*). -/
+def vaListSize : Nat := 24
+
+/-! ### The abstract model -/
+
+/-- A variadic argument, as the abstract model has it: the unit whose call
+passed it, its type there after the default argument promotions (C11
+6.5.2.2p7: the frontend has applied them, `ConvKind.defaultArgPromotion`),
+and its value. -/
+structure VaArg where
+  unit : Nat
+  ty : CType
+  val : Val
+
+/-- What a variadic activation needs for `va_start`: the blocks of its
+register save area (`reg`) and overflow area (`ovf`), and the initial
+`gp_offset` and `fp_offset`, past the registers its named parameters
+take (psABI §3.5.7, *The va_start Macro*). -/
+structure VaFrame where
+  reg : BlockId
+  ovf : BlockId
+  gp : Nat
+  fp : Nat
+  deriving DecidableEq, Repr
+
+/-- The variadic arguments of a call from unit `u`: the arguments past
+the named parameters, with their promoted types `ts` and values `vs`. -/
+def vaArgsOf (u : Nat) (ts : List CType) (vs : List Val) : List VaArg :=
+  (ts.zip vs).map fun (t, v) => ⟨u, t, v⟩
+
+/-! ### The layout (psABI §3.2.3, §3.5.7) -/
+
+/-- The number of eightbytes of an argument of the INTEGER class: one for
+an integer type of at most 8 bytes or a pointer, two for a 16-byte integer
+type (`__int128`). Other types have no layout here (`none`). -/
+def vaWords (T : Target) (t : CType) : Option Nat :=
+  match t with
+  | .int _ | .pointer _ => match scalarSize T t with
+    | some n => if n ≤ 8 then some 1 else if n = 16 then some 2 else none
+    | none => none
+  | _ => none
+
+/-- Where an argument is: at an offset of the register save area, or of
+the overflow area. -/
+inductive VaPlace where
+  | reg (off : Nat)
+  | ovf (off : Nat)
+  deriving DecidableEq, Repr
+
+/-- `o` rounded up to a multiple of 16. -/
+def roundUp16 (o : Nat) : Nat := (o + 15) / 16 * 16
+
+/-- The place of the next INTEGER argument of `w` eightbytes, with `gp`
+bytes of the general-purpose registers and `o` bytes of the overflow area
+taken, and what is taken after it (psABI §3.2.3): the next `w` registers
+if they are all free; otherwise memory, at the next multiple of the
+argument's alignment there (8, or 16 for a 16-byte type), and then no
+register is taken, so a later one-eightbyte argument still gets the last
+register. -/
+def vaNext (gp o w : Nat) : VaPlace × Nat × Nat :=
+  if gp + 8 * w ≤ vaGpEnd then (.reg gp, gp + 8 * w, o)
+  else
+    let o' := if w = 2 then roundUp16 o else o
+    (.ovf o', gp, o' + 8 * w)
+
+/-- The general-purpose register bytes the named parameters of types `ps`
+take (the initial `gp_offset`, psABI §3.5.7), placed as `vaNext` places
+arguments; `none` if one is not of the INTEGER class. -/
+def vaFixedGp (T : Target) : Nat → Nat → List CType → Option Nat
+  | gp, _, [] => some gp
+  | gp, o, t :: ts => match vaWords T t with
+    | some w => let (_, gp', o') := vaNext gp o w; vaFixedGp T gp' o' ts
+    | none => none
+
+/-- The layout of the variadic arguments, after the named parameters'
+`gp` register bytes (and none of the overflow area, which holds only the
+variadic arguments: overflow_arg_area points to the first of them): each
+argument's place and the bytes of its value (`encode`, at its type's
+chunk), and the size of the overflow area. The bytes of a slot past the
+value (the upper half of a register holding an `int`) are not written,
+so stay indeterminate (psABI §3.2.3: their contents are undefined).
+`none` if an argument has no layout here. -/
+def vaLayout (T : Target) : Nat → Nat → List VaArg → Option (List (VaPlace × List AByte × VaArg) × Nat)
+  | _, o, [] => some ([], o)
+  | gp, o, x :: xs =>
+    match vaWords T x.ty, chunkOf T x.ty with
+    | some w, some c => match Mem.encode c x.val with
+      | some bs =>
+        let (pl, gp', o') := vaNext gp o w
+        (vaLayout T gp' o' xs).map fun (r, n) => ((pl, bs, x) :: r, n)
+      | none => none
+    | _, _ => none
+
+/-- Write the bytes `bs` at offset `off` of block `b`, if it exists. -/
+def Mem.setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
+  match m.blocks b with
+  | some blk => m.update b (Mem.setBytes blk off bs)
+  | none => m
+
+/-- Install a layout in the register save area `R` and the overflow area
+`O`: each argument's bytes at its place, and its unit and type recorded
+for the slot (`Mem.vaSlots`). -/
+def Mem.vaInstall (m : Mem) (R O : BlockId) : List (VaPlace × List AByte × VaArg) → Mem
+  | [] => m
+  | (pl, bs, x) :: r =>
+    let (b, off) := match pl with
+      | .reg o => (R, o)
+      | .ovf o => (O, o)
+    let m' := m.setAt b off bs
+    Mem.vaInstall { m' with vaSlots := fun b' o' => if b' = b ∧ o' = off then some (x.unit, x.ty) else m'.vaSlots b' o' }
+      R O r
+
+/-- The eight fragments of the pointer `p`, as a store of it writes them. -/
+def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
+
+/-- The bytes `va_start` writes into the `va_list` structure (psABI
+§3.5.7): `gp_offset` and `fp_offset` past the named parameters'
+registers, `overflow_arg_area` at the start of the overflow area,
+`reg_save_area` at the start of the register save area. -/
+def vaListBytes (vf : VaFrame) : List AByte :=
+  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf 0) ++
+    ptrFrags (.blk vf.reg 0)
+
+/-- The `va_list` structure that `p` points to, read: the object `b` and
+the offset of the structure, which must be a live object, in bounds and
+aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
+`overflow_arg_area` and `reg_save_area`, read as an `unsigned int` and
+two pointers are (`Decode`). A member that is indeterminate, as
+before `va_start` and after `va_end`, has no value, so there is no
+reading. `fp_offset` is not read: no argument of the SSE class has a
+layout yet. -/
+inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
+  | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
+      Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →
+      Mem.Decode m₁ .ptr (Mem.getBytes blk (off + 8) 8) m₂ (.ptr ovf) →
+      Mem.Decode m₂ .ptr (Mem.getBytes blk (off + 16) 8) m₃ (.ptr reg) →
+      VaListGet m p b off m₃ gp.toNat ovf reg
+
+/-! ### The type check of `va_arg` (C11 7.16.1.1p2) -/
+
+/-- The unsigned type corresponding to a promoted signed integer type
+(C11 6.2.5p6), `__int128` included. -/
+def vaCorrUnsigned : IntKind → Option IntKind
+  | .int => some .uint
+  | .long => some .ulong
+  | .llong => some .ullong
+  | .int128 => some .uint128
+  | _ => none
+
+/-- A pointer to unqualified `void`. -/
+def isVoidPtr : CType → Bool
+  | .pointer (.mk .void q _) => q == {}
+  | _ => false
+
+/-- A pointer to an unqualified character type (C11 6.2.5p15). -/
+def isCharPtr : CType → Bool
+  | .pointer (.mk (.int .char) q _) | .pointer (.mk (.int .schar) q _) | .pointer (.mk (.int .uchar) q _) =>
+      q == {}
+  | _ => false
+
+/-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
+the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):
+`T` is compatible with `t` (across the units, `Linked.CompatTy`), or one
+of the two exceptions holds: one is a signed integer type and the other
+the corresponding unsigned type, and the value is representable in both;
+or one is a pointer to `void` and the other a pointer to a character type.
+C17 says "pointer to void" and "pointer to a character type", so the
+pointed-to types are unqualified (C23 allows qualified versions too).
+Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
+compared: the argument is a value, which has none. -/
+def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
+  L.CompatTy u u' t T ∨
+  (∃ k k' x, ((t = .int k ∧ T = .int k') ∨ (t = .int k' ∧ T = .int k)) ∧ vaCorrUnsigned k = some k' ∧
+    v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x) ∨
+  (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true)
+
+end VerifiedCC.C

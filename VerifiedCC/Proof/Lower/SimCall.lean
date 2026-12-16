@@ -70,11 +70,14 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
 theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids vp vs fps l s}
     (huniq : ∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids)
-    (hv : C.valsOf kids = some (vp :: vs, fps)) (h : C.CallStep L E log e₁ c k a stk m l s) :
+    (hv : C.valsOf kids = some (vp :: vs, fps))
+    (hnv : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
+    (h : C.CallStep L E log e₁ c k a stk m l s) :
     CInt L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
   cases h with
-  | internal hp hv' hnc hn hb hal hk hdef hcomp hargs hpass _ hbind
-  | internalVol hp hv' hnc hn hb hal hk hdef hcomp hargs hpass _ hbind =>
+  | internalVa _ _ _ _ _ _ _ hdef hvar => rw [hnv hdef] at hvar; cases hvar
+  | internal hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind
+  | internalVol hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
@@ -147,7 +150,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
-      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1])
+      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
     have hbl' := hbl.ext m'.extDefs
@@ -161,7 +164,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
     have hproto : fty.prototyped = true := by
-      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
+      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -202,7 +205,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
         (Progress.funType_notFlt hft)) (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
-  have hinfo := cstep_at huniq hvals hcs
+  have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
   cases h with
   | instr hi => cases hi
   | instrUB hc _ => simp [Cfg.isCall] at hc
@@ -225,7 +228,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [← hm₁.eq_withExt] at hbC
       rw [← hok.variadic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hcomp hargs hpass (Typed.func_noVolParam htf) hbC)
+        hok.variadic hcomp hargs hpass (Typed.func_noVolParam htf) hbC)
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))

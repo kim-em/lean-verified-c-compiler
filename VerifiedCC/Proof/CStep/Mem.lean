@@ -332,6 +332,18 @@ theorem copy_pres (m : Mem) (d s : Ptr) {bd : BlockId} {blkd : Block} (hb : m.bl
     (pres_update (blk := blkd) (blk' := setBytes blkd od bs) (by rw [commit_blocks, commit_blocks]; exact hb)
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
+-- Varargs.
+theorem setAt_pres (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Pres m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · next blk hb => exact pres_update (blk := blk) (blk' := setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  · exact Pres.refl m
+
+theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ => exact (commit_pres m p true).trans ((decode_pres h₁).trans ((decode_pres h₂).trans (decode_pres h₃)))
+
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
     (h : m.ptrAddr p = some a) : locOf pl p = a := by
   cases p with

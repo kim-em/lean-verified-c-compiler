@@ -36,6 +36,12 @@ theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body 
 theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
   simp only [Typed, Typed.check, Bool.and_eq_true] at h; exact h.2
 
+/-- A function `Typed.func` accepts is not variadic (`Typed.funTypeOk`). -/
+theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body = true) : d.type.variadic = false := by
+  simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.1.1.1.1.1.2.1.1.1
+
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are unqualified). -/
 theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}

@@ -307,7 +307,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
     (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -454,7 +454,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2 }
+    next := 3, clock := 2, vaSlots := fun _ _ => none }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy
 
@@ -467,7 +467,8 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
       stk dangMem l s' := by
   intro h
   cases h with
-  | internal hp hv _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ hpass =>
+  | internal hp hv _ _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ _ hpass
+  | internalVa hp hv _ _ _ _ _ _ _ _ _ hpass =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv
@@ -581,7 +582,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1 }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -620,7 +621,7 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
   have h₂ := small_alloc m1 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
   have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
+  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
@@ -666,7 +667,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1 }
+    next := 3, clock := 1, vaSlots := fun _ _ => none }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by

@@ -199,10 +199,18 @@ structure Mem where
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
   extDefs : String → Option (CFrontend.Ast.FunType × Bool) := fun _ => none
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- The variadic argument slots of the register save areas and overflow
+  areas of the variadic activations (`Mem.vaInstall`): the slot at offset
+  `off` of block `b` holds an argument that the call from unit `u` passed
+  with the promoted type `t`, recorded as `(u, t)`. The semantics keeps this
+  record so that `va_arg` can check its type against the argument's
+  (C11 7.16.1.1p2). The bytes of the argument are in the block itself. -/
+  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType)
 
 namespace Mem
 
-def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0 }
+def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0, vaSlots := fun _ _ => none }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }

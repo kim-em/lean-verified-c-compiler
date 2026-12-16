@@ -475,7 +475,7 @@ def ParamsLaidOut (T : Target) (ps : List Param) : Prop :=
 
 /-- The activation of a definition, before its parameters are bound. -/
 def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
-  { unit := u, fn := d, body, locals := fun _ => none }
+  { unit := u, fn := d, body, locals := fun _ => none, va := none }
 
 /-- A value returned to the environment, as an ABI value (`none` for a
 `void` function). A non-`void` function that reached its closing `}`
@@ -593,7 +593,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = false →
@@ -607,12 +608,51 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = true →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- A call as `internal` to a variadic definition (C11 6.5.2.2p7, p8):
+  the named parameters are bound to the first arguments; the variadic
+  arguments, the rest (already promoted, 6.5.2.2p7), are the abstract
+  list of the activation (`vaArgsOf`), laid out as the System V psABI
+  passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers the named
+  parameters take, `vaFixedGp`) in a register save area `R` of 176 bytes
+  and an overflow area `O`, both aligned to 16, new automatic blocks of
+  the activation that end when it returns, and the slots' units and
+  types recorded (`Mem.vaInstall`). The activation records `R`, `O` and
+  the initial offsets for `va_start` (`Act.va`). A variadic argument must
+  be passable, as a named one (`Passable`, restriction), and the areas
+  must have a placement (restriction, as for the parameters). A function
+  with volatile parameters first writes them (`volEntry`, as
+  `internalVol`). -/
+  | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp lay osz} :
+      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty)) vs →
+      (∀ v ∈ vs, Passable m v) →
+      BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
+      vaFixedGp L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some gp →
+      vaLayout L.target gp 0
+        (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
+        some (lay, osz) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1 pl) →
+      CallStep log e c k a stk m none
+        (.stmt (if hasVolParam body then volEntry body else body.body)
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2, gp,
+              vaGpEnd⟩ }
+          (.internal e' c k a :: stk)
+          (((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
+            ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;

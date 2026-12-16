@@ -41,7 +41,7 @@ def blk (size : Nat) (contents : Nat → AByte := zeros) : Block :=
     died := none, shared := false, kind := .object true, owner := .unit }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
-  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1 }
+  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
 
 /-- A block revealed at `a` is placed at `a`. -/
 theorem placed {m : Mem} {b : BlockId} {bk : Block} {a : Nat} {pl : BlockId → Nat} (hb : m.blocks b = some bk)
@@ -152,7 +152,7 @@ def blkX : Block :=
     died := none }
 
 def memP : Mem :=
-  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, vaSlots := fun _ _ => none }
 
 def pload : RExpr := .op (.conv .lvalue (lv vptrTy) false false) ptrTy [.loc (.blk 0 0) []]
 
@@ -392,7 +392,7 @@ def bBlk1 : Block :=
   { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none }
 
 def bmem : Mem :=
-  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, vaSlots := fun _ _ => none }
 
 def vbload : RExpr := .op (.conv .lvalue (lv vboolTy) false false) boolTy [.loc (.blk 0 0) []]
 
@@ -1061,6 +1061,12 @@ theorem call_vol_param_entry {L' : Linked} {E : EnvSpec} {log e c k a stk m s k'
   cases h
   case internal => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case internalVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
+  case internalVa =>
+    have hb := ‹BindParams _ _ _ _ _ _ _ _›
+    dsimp only
+    rw [bindParams_body hb]
+    dsimp only [Act.start]
+    cases hasVolParam _ <;> simp
 
 /-- **So does a callback** (`Step.callInVol`). -/
 theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops s k' a' stk' m'}

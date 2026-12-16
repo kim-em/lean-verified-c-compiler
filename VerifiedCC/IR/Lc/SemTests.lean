@@ -92,7 +92,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1 }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -148,7 +148,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1 }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -335,7 +335,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1 }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -404,7 +404,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1 }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/

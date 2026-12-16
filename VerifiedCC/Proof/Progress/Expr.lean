@@ -75,7 +75,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
-  | ptrIncDec | builtin | overflow | memcpy | memcpyZero => exact .val
+  | ptrIncDec | builtin | overflow | memcpy | memcpyZero
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -112,6 +113,12 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | vaStart => exact (commit_pres _ _ _).trans (setAt_pres _ _ _ _)
+  | vaEnd hg => exact (vaListGet_pres hg).trans (setAt_pres _ _ _ _)
+  | vaCopy _ hg => exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans (setAt_pres _ _ _ _))
+  | vaArgReg _ _ hg _ _ hl =>
+    exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ hl => exact (vaListGet_pres hg).trans ((load_pres hl).trans (setAt_pres _ _ _ _))
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
