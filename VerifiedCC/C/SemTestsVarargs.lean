@@ -522,7 +522,7 @@ theorem ok_union_ptr (v : Val) :
   refine .inl ⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨rfl, rfl⟩ := h
-  refine ⟨unionU false, unionU true, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, ?_⟩⟩
+  refine ⟨unionU false, unionU true, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
   exact ⟨(unionU false).members.toList, .swap _ _ [], rfl, by decide⟩
 
 /-- **Pointers to atomic types:** `(_Atomic int *)0` passed and read as
@@ -551,7 +551,7 @@ theorem not_ok_union_ptr (v : Val) :
     have e1 : (LUC.comps 0)[0]? = some (unionU false) := rfl
     have e2 : (LUC.comps 1)[0]? = some unionUC := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [{ name := some "a", type := intTy, offset := 0 }, { name := some "b", type := longTy, offset := 0 }]
       [{ name := some "a", type := intTy, offset := 0 }, { name := some "c", type := longTy, offset := 0 }] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
@@ -592,6 +592,21 @@ theorem not_ok_union_ptr (v : Val) :
     · exact hp (c := unionU false) rfl (by simp [unionU, intTy, longTy]) rfl h
     · exact hp (c := unionUC) rfl (by simp [unionUC, unionU, intTy, longTy]) rfl h
 
+/-- **Pointers to incompatible complex types are not read**: `double
+_Complex *` read as `float _Complex *` is undefined (no case of
+`VaInexact`). -/
+theorem not_ok_complex_ptr (v : Val) :
+    ¬ VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .float) {} none)) v := by
+  have hcx : ∀ {k u}, ¬ VaInexact L u (.complex k) := by
+    intro k u h; cases h with
+    | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h <;> exact noInexact_ptr hcx rfl h
+
 /-- **Pointers to incompatible atomic types are not read**: `_Atomic int *`
 read as `_Atomic long *` is undefined (6.2.5p27: `_Atomic int` and
 `_Atomic long` are not compatible; no case of `VaInexact`). -/
@@ -618,6 +633,40 @@ theorem ok_atomic_flexible_ptr (v : Val) :
 /-- `int (*)(int, int (*)[k])`, for an array length `k`. -/
 def fnPtrArr (k : ArrayLen) : CType :=
   .pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array intTy k) {} none)) {} none] false true)) {} none)
+
+/-- **Function pointers whose array parameters have incompatible element
+types are not read**: `int (*)(int, int (*)[2])` read as `int (*)(int,
+long (*)[*])` is undefined (the lengths are compatible, the element
+types not; no case of `VaInexact`). -/
+theorem not_ok_vla_fn_ptr (v : Val) :
+    ¬ VaArgOK L 0 (fnPtrArr (.fixed 2))
+      0 (.pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array longTy .unspecified) {} none)) {} none]
+        false true)) {} none)) v := by
+  have harr : ∀ {t : QualType} {n u}, t.quals.align = 0 → ¬ VaInexact L u t.ty → ¬ VaInexact L u (.array t n) := by
+    intro t n u hq ht h; cases h with
+    | array h => exact ht h
+    | aligned ht' ha => rcases ht' with ht' | ⟨_, ht'⟩ <;> cases ht'; exact ha hq
+  have hfn : ∀ {e : QualType} {u}, e.quals.align = 0 → ¬ VaInexact L u e.ty →
+      ¬ VaInexact L u (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array e .unspecified) {} none)) {} none] false true)) ∧
+      ¬ VaInexact L u (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array e (.fixed 2)) {} none)) {} none] false true)) := by
+    intro e u hq he
+    constructor <;>
+    · intro h; cases h with
+      | ret h => exact noInexact_int h
+      | param hq' h =>
+        simp only [FunType.params, List.mem_cons, List.not_mem_nil, or_false] at hq'
+        rcases hq' with rfl | rfl
+        · exact noInexact_int h
+        · exact noInexact_ptr (harr hq he) rfl h
+      | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h
+    · exact noInexact_ptr (hfn (e := intTy) rfl noInexact_int).2 rfl h
+    · exact noInexact_ptr (hfn (e := longTy) rfl noInexact_int).1 rfl h
 
 /-- **Pointers naming a variable length array:** `int (*)(int, int
 (*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C17 6.7.6.2p6,
@@ -1678,7 +1727,7 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
+      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by

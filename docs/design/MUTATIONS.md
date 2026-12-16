@@ -3469,4 +3469,5 @@ compiler's proofs.
 | `tc-vla` | C/Value | arrayLenCompat: a variable or `[*]` length only with itself | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
+| `tc-packed` | C/Value | CompMatch: whether `packed` was written compared, not only the layout | C/SemTestsCompat `compat_packed_layout` | not measured |
 | `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |

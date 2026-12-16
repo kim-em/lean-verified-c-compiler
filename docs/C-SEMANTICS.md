@@ -4013,8 +4013,11 @@ enumerated types is no witness: it is fixed, `Linked.enumRel`, below. Two
 structures or unions match (`CompMatch`) with the same tag (or none for
 both) and kind and, if both are complete, a one-to-one correspondence
 of their members (`memberMatch`: the same names, offsets, bit-field data
-and alignments, and types compatible by `R` and `Linked.enumRel`) and the same size,
-alignment and packing; a structure's members correspond in order, a
+and alignments, and types compatible by `R` and `Linked.enumRel`) and the same size
+and alignment, whether or not GCC's `packed` attribute was written (it
+is no C type information; the layout it gives is what is compared:
+`union __attribute__((packed)) U { char c; }` and `union U { char c; }`
+are compatible, `compat_packed_layout`); a structure's members correspond in order, a
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's alignment stands for its alignment specifier, which 6.2.7p1
@@ -5341,7 +5344,8 @@ nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
 checks the computation types and conversions the frontend gives them.
 `VerifiedCC/C/SemTestsCompat.lean` covers type compatibility across
 units (*Type compatibility*): union members in any order and one to
-one, atomic, complex and variable length array types, and the refusal
+one, atomic, complex and variable length array types, GCC's `packed`
+attribute taking no part, and the refusal
 of old-style definitions with atomic parameters that the promotions
 could change, each beside an
 incompatible case (enumerated types: `SemTestsSmallGaps.lean`,

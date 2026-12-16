@@ -274,8 +274,11 @@ union types (C11 6.2.7p1), given the relation `R` for the entries their
 members name (and `E` for the enumerated types they name): the same tag
 (or none for both) and kind; and, if both are complete, a one-to-one
 correspondence between their members (`memberMatch`: names, offsets,
-bit-field layouts, alignments and types), and the same layout (sizes,
-alignments, packing: which compatible types have on one target). A
+bit-field layouts, alignments and types), and the same size and
+alignment (which compatible types have on one target). Whether GCC's
+`packed` attribute was written takes no part: it is no C type
+information, and the layout it gives is compared (offsets, alignments,
+size). A
 structure's members correspond in order; a union's in any order
 (`MembersCorrespond`). An incomplete entry is compatible with any of its
 tag and kind (6.2.7p1: the further requirements are of types completed
@@ -283,7 +286,7 @@ in both). -/
 def CompMatch (R E : Nat → Nat → Bool) (c c' : Composite) : Prop :=
   c.tag = c'.tag ∧ c.isUnion = c'.isUnion ∧
     ((c.complete && c'.complete) = true →
-      c.size = c'.size ∧ c.align = c'.align ∧ c.packed = c'.packed ∧
+      c.size = c'.size ∧ c.align = c'.align ∧
         c.hasFlexibleArray = c'.hasFlexibleArray ∧
         if c.isUnion then MembersCorrespond R E c.members.toList c'.members.toList
         else c.members.size = c'.members.size ∧

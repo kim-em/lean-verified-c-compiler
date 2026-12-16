@@ -1955,6 +1955,15 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
     compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  -- GCC's `packed` on a union of one layout either way: compatible.
+  run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- Where `packed` changes the layout (the alignment 1, not 4; an offset
+  -- 1, not 4), not.
+  run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; int i; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { char c; int i; }; union U *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["struct __attribute__((packed)) S { char c; int i; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { char c; int i; }; struct S *get(void) { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatCx1, "double _Complex *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatCx1, "float _Complex *get(void) { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic int *get(void) { return 0; }"]) (some (true, true))

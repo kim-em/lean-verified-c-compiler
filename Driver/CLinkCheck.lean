@@ -250,8 +250,12 @@ so far kept (`memo`, so that each entry's is built once): the key of
 each member, in order for a structure and sorted for a union (whose
 members correspond in any order); a named member's key is its name, an
 unnamed bit-field's its `scalarKey`, and an unnamed structure or union's
-its `shapeKey` and, in braces, its own canonical key (`@`-prefixed if
-atomic). Unnamed members
+its `shapeKey` and, in braces, the hash of its own canonical key
+(`@`-prefixed if atomic), so that a key's length is its entry's own
+members', not its descendants'. Equal keys give equal hashes, so
+compatible members still have one key; two whose keys differ but whose
+hashes collide could share a key, which can only lose a
+correspondence (the check refuses), never accept a wrong one. Unnamed members
 are held by value, so no entry is its own unnamed member, and the
 table's size is depth enough. A name has no comma, brace, `@`, `#` nor `%`. -/
 def canonKey (cs : Array Composite) (es : Array EnumInfo) :
@@ -269,7 +273,7 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
           | none, some (isAt, j) => do
             let k ← canonKey cs es depth j
             pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
-              "{" ++ k ++ "}")
+              "{" ++ toString (hash k) ++ "}")
           | none, none => pure (scalarKey es m)
         let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
         modify (·.insert i k)
@@ -286,10 +290,14 @@ structure UnitKeys where
 
 instance : Inhabited UnitKeys := ⟨{ cs := #[], es := #[], tab := Thunk.pure #[] }⟩
 
-/-- The tables `cs` and `es`, with their keys. -/
+/-- The tables `cs` and `es`, with their keys: of the entries some
+unnamed member holds (the only ones `unnamedKey` asks for) and, through
+`canonKey`, of the unnamed members they hold in turn. -/
 def UnitKeys.of (cs : Array Composite) (es : Array EnumInfo) : UnitKeys :=
   { cs, es, tab := Thunk.mk fun _ =>
-      let memo := (List.range cs.size).foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
+      let roots := cs.toList.flatMap fun c => c.members.toList.filterMap fun m =>
+        if m.name.isNone then (heldComp m.type.ty).map (·.2) else none
+      let memo := roots.foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
       (Array.range cs.size).map fun i => memo.getD i "" }
 
 /-- The keys of each unit of `L`, for one link check. -/
@@ -373,7 +381,7 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
 def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
-      (c.size == c'.size && c.align == c'.align && c.packed == c'.packed &&
+      (c.size == c'.size && c.align == c'.align &&
         c.hasFlexibleArray == c'.hasFlexibleArray &&
         if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
@@ -386,8 +394,8 @@ theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c 
   refine ⟨ht, hu, fun hc => ?_⟩
   rcases h with h | h
   · rw [hc] at h; cases h
-  obtain ⟨⟨⟨⟨hs, ha⟩, hp⟩, hf⟩, hm⟩ := h
-  refine ⟨hs, ha, hp, hf, ?_⟩
+  obtain ⟨⟨⟨hs, ha⟩, hf⟩, hm⟩ := h
+  refine ⟨hs, ha, hf, ?_⟩
   split at hm
   · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
   · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]

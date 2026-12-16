@@ -31,6 +31,8 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
   type too; not `int (*)[2]` with `int (*)[3]`, nor `long (*)[*]` with
   `int (*)[3]`);
 * complex types: `compat_complex`;
+* GCC's `packed` attribute, which takes no part (the layout is compared):
+  `compat_packed_layout`;
 * a refusal: an old-style definition with an `_Atomic short` parameter
   does not link with a prototype, though the types are compatible
   (`knr_atomic_unlinkable`, `Linked.WF.knrProto`);
@@ -103,7 +105,7 @@ theorem compat_union_any_order :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨uAB, uBA, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, ?_⟩⟩
+    refine ⟨uAB, uBA, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
     show MembersCorrespond _ _ [mA, mB] [mB, mA]
     exact ⟨[mA, mB], .swap mB mA [], rfl, by decide⟩
   · intro a b h
@@ -111,11 +113,11 @@ theorem compat_union_any_order :
     obtain ⟨rfl, ha⟩ := h
     match a, ha with
     | 0, _ =>
-      refine ⟨uXY, uYX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, ?_⟩⟩
+      refine ⟨uXY, uYX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
       show MembersCorrespond _ _ [mAnon 1 4, mAnon 2 8] [mAnon 2 8, mAnon 1 4]
       exact ⟨[mAnon 1 4, mAnon 2 8], .swap _ _ [], rfl, by decide⟩
-    | 1, _ => exact ⟨sX, sX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
-    | 2, _ => exact ⟨sY, sY, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
+    | 1, _ => exact ⟨sX, sX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
+    | 2, _ => exact ⟨sY, sY, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
     | n + 3, h => omega
   · rintro ⟨R, hR, -, h⟩
     simp only [tyCompatIn] at h
@@ -123,7 +125,7 @@ theorem compat_union_any_order :
     have e1 : (LU.comps 0)[0]? = some uAB := rfl
     have e2 : (LU.comps 2)[0]? = some uAC := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mA, mB] [mA, mC] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     match σ, hp, hl, ha with
@@ -139,7 +141,7 @@ theorem compat_union_any_order :
     have e1 : (LU.comps 3)[0]? = some uXY := rfl
     have e2 : (LU.comps 5)[0]? = some uYX := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mAnon 1 4, mAnon 2 8] [mAnon 2 8, mAnon 1 4] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     -- `struct { long y; }` (entry 2 of unit 3) corresponds to entry 2 of
@@ -164,6 +166,26 @@ theorem compat_union_any_order :
     | 1, h4 => cases h4; exact absurd (hm'.2.2 rfl).1 (by decide)
     | 2, h4 => cases h4; exact absurd (hm'.2.2 rfl).1 (by decide)
     | n + 3, h4 => simp [LU, Linked.comps] at h4
+
+/-! ### GCC's `packed` attribute -/
+
+/-- `union __attribute__((packed)) U { char c; }`, and the same without
+the attribute: one layout. -/
+def charTy : QualType := .mk (.int .char) {} none
+def uPk (pk : Bool) : Composite :=
+  { tag := some "U", isUnion := true, members := #[{ name := some "c", type := charTy, offset := 0, align := 1 }],
+    size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := pk }
+
+def LPk : Linked := { target := T, units := [{ P with composites := #[uPk true] }, { P with composites := #[uPk false] }] }
+
+/-- Whether `packed` was written takes no part in compatibility (it is no
+C type information); the layout it gives is compared. -/
+theorem compat_packed_layout : LPk.CompatTy 0 1 (.composite 0) (.composite 0) := by
+  refine ⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨uPk true, uPk false, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+  exact ⟨(uPk false).members.toList, .refl _, rfl, by decide⟩
 
 /-! ### One to one: repeated unnamed members -/
 
@@ -210,7 +232,7 @@ theorem compat_union_one_to_one :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨uBfs 3 3 4, uBfs 4 3 3, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, ?_⟩⟩
+    refine ⟨uBfs 3 3 4, uBfs 4 3 3, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
     show MembersCorrespond _ _ [mA, mBf 3, mBf 3, mBf 4] [mA, mBf 4, mBf 3, mBf 3]
     exact ⟨[mA, mBf 3, mBf 3, mBf 4], .cons _ ((List.Perm.cons (mBf 3) (.swap (mBf 4) (mBf 3) [])).trans (.swap (mBf 4) (mBf 3) [mBf 3])), rfl, by decide⟩
   · rintro ⟨R, hR, -, h⟩
@@ -219,7 +241,7 @@ theorem compat_union_one_to_one :
     have e1 : (LB.comps 0)[0]? = some (uBfs 3 3 4) := rfl
     have e2 : (LB.comps 2)[0]? = some (uBfs 3 4 4) := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mA, mBf 3, mBf 3, mBf 4] [mA, mBf 3, mBf 4, mBf 4] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     have hmap := bitFields_of_zip hl ha
