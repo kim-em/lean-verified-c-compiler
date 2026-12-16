@@ -66,14 +66,19 @@ structure VaArg where
   val : Val
 
 /-- What a variadic activation needs for `va_start`: the blocks of its
-register save area (`reg`) and overflow area (`ovf`), and the initial
+register save area (`reg`) and overflow area (`ovf`), the initial
 `gp_offset` and `fp_offset`, past the registers its named parameters
-take (psABI §3.5.7, *The va_start Macro*). -/
+take, and the offset in the overflow area past the named parameters
+passed on the stack, where `overflow_arg_area` starts (psABI §3.5.7,
+*The va_start Macro*). The overflow area stands for the call's stack
+arguments from the 16-byte aligned start of their area, so the offsets
+in it are the stack's. -/
 structure VaFrame where
   reg : BlockId
   ovf : BlockId
   gp : Nat
   fp : Nat
+  ovfOff : Nat
   deriving DecidableEq, Repr
 
 /-- The variadic arguments of a call from unit `u`: the arguments past
@@ -116,31 +121,42 @@ def vaNext (gp o w : Nat) : VaPlace × Nat × Nat :=
     let o' := if w = 2 then roundUp16 o else o
     (.ovf o', gp, o' + 8 * w)
 
-/-- The general-purpose register bytes the named parameters of types `ps`
-take (the initial `gp_offset`, psABI §3.5.7), placed as `vaNext` places
+/-- The general-purpose register bytes and the stack bytes the named
+parameters of types `ps` take (the initial `gp_offset`, and the offset of
+the initial `overflow_arg_area`, psABI §3.5.7), placed as `vaNext` places
 arguments; `none` if one is not of the INTEGER class. -/
-def vaFixedGp (T : Target) : Nat → Nat → List CType → Option Nat
-  | gp, _, [] => some gp
+def vaFixed (T : Target) : Nat → Nat → List CType → Option (Nat × Nat)
+  | gp, o, [] => some (gp, o)
   | gp, o, t :: ts => match vaWords T t with
-    | some w => let (_, gp', o') := vaNext gp o w; vaFixedGp T gp' o' ts
+    | some w => let (_, gp', o') := vaNext gp o w; vaFixed T gp' o' ts
     | none => none
 
+/-- One variadic argument laid out: its place, the bytes of its value, the
+argument, and the `va_list` cursor at which it is the next argument (the
+`gp_offset` and the offset of `overflow_arg_area` before it, which
+`va_arg` reading the arguments in order reaches exactly then). -/
+structure VaSlot where
+  place : VaPlace
+  bytes : List AByte
+  arg : VaArg
+  gp : Nat
+  ovf : Nat
+
 /-- The layout of the variadic arguments, after the named parameters'
-`gp` register bytes (and none of the overflow area, which holds only the
-variadic arguments: overflow_arg_area points to the first of them): each
-argument's place and the bytes of its value (`encode`, at its type's
-chunk), and the size of the overflow area. The bytes of a slot past the
-value (the upper half of a register holding an `int`) are not written,
-so stay indeterminate (psABI §3.2.3: their contents are undefined).
-`none` if an argument has no layout here. -/
-def vaLayout (T : Target) : Nat → Nat → List VaArg → Option (List (VaPlace × List AByte × VaArg) × Nat)
+`gp` register bytes and `o` stack bytes: each argument's slot (`VaSlot`,
+its bytes `encode`d at its type's chunk), and the size of the overflow
+area. The bytes of a slot past the value (the upper half of a register
+holding an `int`) are not written, so stay indeterminate (psABI §3.2.3:
+their contents are undefined). `none` if an argument has no layout
+here. -/
+def vaLayout (T : Target) : Nat → Nat → List VaArg → Option (List VaSlot × Nat)
   | _, o, [] => some ([], o)
   | gp, o, x :: xs =>
     match vaWords T x.ty, chunkOf T x.ty with
     | some w, some c => match Mem.encode c x.val with
       | some bs =>
         let (pl, gp', o') := vaNext gp o w
-        (vaLayout T gp' o' xs).map fun (r, n) => ((pl, bs, x) :: r, n)
+        (vaLayout T gp' o' xs).map fun (r, n) => (⟨pl, bs, x, gp, o⟩ :: r, n)
       | none => none
     | _, _ => none
 
@@ -151,16 +167,18 @@ def Mem.setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
   | none => m
 
 /-- Install a layout in the register save area `R` and the overflow area
-`O`: each argument's bytes at its place, and its unit and type recorded
-for the slot (`Mem.vaSlots`). -/
-def Mem.vaInstall (m : Mem) (R O : BlockId) : List (VaPlace × List AByte × VaArg) → Mem
+`O`: each argument's bytes at its place, and its unit, its type and the
+cursor at which it is next recorded for the slot (`Mem.vaSlots`). -/
+def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
   | [] => m
-  | (pl, bs, x) :: r =>
-    let (b, off) := match pl with
+  | x :: r =>
+    let (b, off) := match x.place with
       | .reg o => (R, o)
       | .ovf o => (O, o)
-    let m' := m.setAt b off bs
-    Mem.vaInstall { m' with vaSlots := fun b' o' => if b' = b ∧ o' = off then some (x.unit, x.ty) else m'.vaSlots b' o' }
+    let m' := m.setAt b off x.bytes
+    Mem.vaInstall
+      { m' with vaSlots := fun b' o' =>
+          if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, x.ovf⟩ else m'.vaSlots b' o' }
       R O r
 
 /-- The eight fragments of the pointer `p`, as a store of it writes them. -/
@@ -168,10 +186,10 @@ def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
 
 /-- The bytes `va_start` writes into the `va_list` structure (psABI
 §3.5.7): `gp_offset` and `fp_offset` past the named parameters'
-registers, `overflow_arg_area` at the start of the overflow area,
-`reg_save_area` at the start of the register save area. -/
+registers, `overflow_arg_area` in the overflow area past the named
+parameters', `reg_save_area` at the start of the register save area. -/
 def vaListBytes (vf : VaFrame) : List AByte :=
-  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf 0) ++
+  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff) ++
     ptrFrags (.blk vf.reg 0)
 
 /-- The `va_list` structure that `p` points to, read: the object `b` and

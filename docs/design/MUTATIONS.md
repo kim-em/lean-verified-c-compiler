@@ -2727,4 +2727,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-order` | C/Expr | Red.vaArgReg: the slot read need not be the next argument | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-start-ovfoff` | C/Varargs | vaListBytes: `overflow_arg_area` ignores the named stack parameters | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-callub-out` | C/Step | Step.callUB: a variadic call with a floating argument is undefined | C/SemTestsVarargs `callUB_notVa` | not measured |
 | `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |

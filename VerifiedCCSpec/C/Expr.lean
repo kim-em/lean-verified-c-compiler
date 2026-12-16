@@ -548,9 +548,13 @@ format has no rule). -/
   activation's variadic arguments from the first. The structure must be
   a live, writable object, in bounds and aligned (`Mem.Resolve`, as for a
   store); otherwise the behaviour is undefined. A `va_start` outside a
-  variadic function has no step, so it is undefined; it is a constraint
-  violation (7.16.1.4p1), which lean-c-frontend rejects, so no program
-  reaches it. A second `va_start` on the same `ap` without a `va_end`
+  variadic function has no step, so it is undefined (7.16.1.4p4: there is
+  no rightmost parameter before the `, ...`); lean-c-frontend rejects it,
+  so no program reaches it. The frontend drops `parmN`, so `va_start`
+  does not depend on it, as GCC's does not: a `parmN` that is not the
+  last named parameter, or one declared `register` or with a type that
+  the default argument promotions change (`short`; undefined, 7.16.1.4p4),
+  is defined here, as with GCC: a refinement. A second `va_start` on the same `ap` without a `va_end`
   in between (undefined, 7.16.1.4p3) sets it again, as GCC does: a
   refinement. The macros' accesses to the structure are not in the
   footprint: C does not say how they are sequenced, and leaving them out
@@ -587,19 +591,23 @@ format has no rule). -/
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
   eightbytes, the value is read at `reg_save_area + gp_offset`, and
-  `gp_offset` goes up by `8 w`. The slot read must hold an argument
-  (`Mem.vaSlots`): reading past the last argument is undefined
-  (7.16.1.1p2: "if there is no actual next argument"). Its type must
+  `gp_offset` goes up by `8 w`. The slot read must hold the next
+  argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
+  the `va_list`'s `gp_offset` and `overflow_arg_area`): reading past the
+  last argument is undefined (7.16.1.1p2: "if there is no actual next
+  argument"), and so is reading a later one, as a one-eightbyte `T` can
+  in a register while the next argument, a 16-byte one, is on the stack
+  (it would be read as if of type `T`). Its type must
   agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2). -/
-  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c q bq oq m₂ v u t blk} :
+  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → m₁.norm ovf = .blk bo oo →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t) → VaArgOK X.L u t X.act.unit ty.ty v →
+      m₂.vaSlots bq oq = some (u, t, gp, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -618,7 +626,7 @@ format has no rule). -/
       (w = 2 → ∃ blo, m₁.blocks bo = some blo ∧ 16 ∣ blo.align) →
       o' = (if w = 2 then roundUp16 oo else oo) →
       m₁.Load c 8 (.blk bo o') bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t) → VaArgOK X.L u t X.act.unit ty.ty v →
+      m₂.vaSlots bq oq = some (u, t, gp, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))

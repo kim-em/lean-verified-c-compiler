@@ -210,9 +210,9 @@ theorem funBack_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {o
     exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_decode h₂).trans (funBack_decode h₃)))
 
 theorem funBack_vaInstall (R O : BlockId) :
-    ∀ (lay : List (VaPlace × List AByte × VaArg)) (m : Mem), FunBack m (m.vaInstall R O lay)
+    ∀ (lay : List VaSlot) (m : Mem), FunBack m (m.vaInstall R O lay)
   | [], m => .refl m
-  | (pl, bs, x) :: r, m => by
+  | x :: r, m => by
     simp only [Mem.vaInstall]
     exact (funBack_setAt _ _ _ _).trans ((FunBack.of_blocks rfl).trans (funBack_vaInstall R O r _))
 
@@ -238,7 +238,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | vaStart => exact (funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)
   | vaEnd hg => exact (funBack_vaListGet hg).trans (funBack_setAt _ _ _ _)
   | vaCopy _ hg => exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _))
-  | vaArgReg _ _ hg _ _ hl =>
+  | vaArgReg _ _ hg _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ hl => exact (funBack_vaListGet hg).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _))
   | _ => first | exact .refl _ | exact .of_blocks rfl

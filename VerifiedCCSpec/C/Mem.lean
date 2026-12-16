@@ -203,10 +203,13 @@ structure Mem where
   /-- The variadic argument slots of the register save areas and overflow
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
   `off` of block `b` holds an argument that the call from unit `u` passed
-  with the promoted type `t`, recorded as `(u, t)`. The semantics keeps this
-  record so that `va_arg` can check its type against the argument's
-  (C11 7.16.1.1p2). The bytes of the argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType)
+  with the promoted type `t`, and it is the next argument when the
+  `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` at offset `o`,
+  recorded as `(u, t, gp, o)`. The semantics keeps this record so that
+  `va_arg` can check that it reads the next argument, in the call's order,
+  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  argument are in the block itself. -/
+  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType × Nat × Nat)
 
 namespace Mem
 

@@ -576,6 +576,23 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
         (∃ vs' a' m' bs, BindParams L (Act.start u d body) m body.params.toList vs' a' m' bs) ∧
         ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true ∧ q.incoming.ty ≠ q.var.type.ty)
 
+-- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+/-- A call to a variadic definition of the units that is outside the
+domain, not undefined: one that `CallStep.internalVa` would make (from
+unit `u₀`: no conflicting operands, every argument passable, compatible
+types and agreeing arguments) but that passes an argument of the SSE
+class (a floating one, named or variadic), which has no layout yet
+(`vaLayout`, `vaFixed`). A variadic definition is prototyped, so its
+parameters receive their declared types. -/
+def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v) ∧
+    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ d.type.variadic = true ∧
+    L.CompatTy u u₀ (.function d.type) (.function fty) ∧
+    ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs ∧
+    ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true)
+
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
@@ -620,8 +637,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   the named parameters are bound to the first arguments; the variadic
   arguments, the rest (already promoted, 6.5.2.2p7), are the abstract
   list of the activation (`vaArgsOf`), laid out as the System V psABI
-  passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers the named
-  parameters take, `vaFixedGp`) in a register save area `R` of 176 bytes
+  passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers and the
+  stack bytes the named parameters take, `vaFixed`) in a register save area `R` of 176 bytes
   and an overflow area `O`, both aligned to 16, new automatic blocks of
   the activation that end when it returns, and the slots' units and
   types recorded (`Mem.vaInstall`). The activation records `R`, `O` and
@@ -630,7 +647,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   must have a placement (restriction, as for the parameters). A function
   with volatile parameters first writes them (`volEntry`, as
   `internalVol`). -/
-  | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp lay osz} :
+  | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
@@ -640,8 +657,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
-      vaFixedGp L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some gp →
-      vaLayout L.target gp 0
+      vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+      vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
         some (lay, osz) →
       (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1 pl) →
@@ -649,7 +666,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (.stmt (if hasVolParam body then volEntry body else body.body)
           (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2]) .stop)
           { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2, gp,
-              vaGpEnd⟩ }
+              vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
           (((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
             ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2 lay))
@@ -984,9 +1001,11 @@ inductive Step : State → Option Event → State → Prop
   precondition fails (the library's clause), or the parameters cannot be
   placed (explicit restriction). A call that passes a floating value to
   or from the environment, or to an old-style `float` parameter, is
-  outside the domain (`FltCallOut`: no rule), not undefined. -/
+  outside the domain (`FltCallOut`: no rule), not undefined, and so is a
+  call that passes a floating argument to a variadic definition of the
+  units (`VaCallOut`). -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      ¬ FltCallOut L E log a.unit m args fty kids →
+      ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.

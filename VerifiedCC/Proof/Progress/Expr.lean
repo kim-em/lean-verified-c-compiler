@@ -116,7 +116,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | vaStart => exact (commit_pres _ _ _).trans (setAt_pres _ _ _ _)
   | vaEnd hg => exact (vaListGet_pres hg).trans (setAt_pres _ _ _ _)
   | vaCopy _ hg => exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans (setAt_pres _ _ _ _))
-  | vaArgReg _ _ hg _ _ hl =>
+  | vaArgReg _ _ hg _ _ _ hl =>
     exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ hl => exact (vaListGet_pres hg).trans ((load_pres hl).trans (setAt_pres _ _ _ _))
   | _ => exact Pres.refl _
@@ -201,6 +201,15 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : Param
   · rw [hr] at h; cases h
   · rw [hP u sym d body hd q hq] at h; cases h
 
+-- Varargs.
+/-- Nor, in units with no floating parameter, a variadic call (`VaCallOut`). -/
+theorem not_vaCallOut {L : Linked} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false) :
+    ¬ VaCallOut L u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, ⟨x, hx, h⟩ | ⟨q, hq, h⟩⟩
+  · rw [ha x hx] at h; cases h
+  · rw [hP u sym d body hd q hq] at h; cases h
+
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
@@ -281,7 +290,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) hall hc⟩
+      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) (not_vaCallOut hP ha) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

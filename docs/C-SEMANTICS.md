@@ -1364,8 +1364,9 @@ dangling address.
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
-A variadic definition (6.9.1, `...`) is called with more arguments than
-its named parameters; the callee reads them with the macros of
+A variadic definition (6.9.1, `...`) is called with an argument for each
+named parameter and any number of others, none included (6.5.2.2p7:
+`f(1)` for `int f(int n, ...)`); the callee reads them with the macros of
 `<stdarg.h>` (7.16), which lean-c-frontend elaborates to its builtins:
 `va_start(ap, parmN)` to `Builtin.vaStart` with the one operand `ap`
 (`parmN` is dropped), `va_end(ap)` and `va_copy(dest, src)` to `vaEnd`
@@ -1396,8 +1397,14 @@ apart from its representation:
   one-eightbyte argument still takes the last register (§3.2.3:
   "If there are no registers available for any eightbyte of an argument,
   the whole argument is passed on the stack"; `layout_int128_then_long`).
-  `gp_offset` starts past the registers the named parameters take
-  (`vaFixedGp`), `fp_offset` at 48 (no vector register is used yet).
+  `gp_offset` starts past the registers the named parameters take, and
+  `overflow_arg_area` past the stack bytes they take (`vaFixed`): the
+  overflow area stands for the call's stack arguments from the 16-byte
+  aligned start of their area, so its offsets, and the rounding of a
+  `__int128` in it, are the stack's. `fp_offset` starts at 48 (no vector
+  register is used yet). Each argument's slot records the `va_list`
+  cursor (`gp_offset` and the offset of `overflow_arg_area`) at which it
+  is the next argument (`VaSlot`).
 
 Only the representation is observable, and only through memory: the
 program may pass `ap` to an external function such as `vprintf`
@@ -1427,8 +1434,9 @@ variadic is not (`funCompatIn`; 6.5.2.2p9, `call_variadic_mismatch`); the
 named parameters are bound to the first arguments; the rest are laid
 out in two new blocks of the activation, `R` (176 bytes) and `O` (the
 overflow area's size), aligned to 16, which end when it returns, and each
-argument's slot records its unit and promoted type (`Mem.vaSlots`,
-`Mem.vaInstall`, `install_slots`). Each variadic argument must be
+argument's slot records its unit, its promoted type and its cursor
+(`Mem.vaSlots`, `Mem.vaInstall`, `install_slots`; `call_va_enters`
+enters `f(1, 5)`). Each variadic argument must be
 passable, as a named one (`Passable`, restriction), and the areas must
 have a placement (restriction, as for the parameters). The activation
 records `R`, `O` and the initial offsets (`Act.va`); every other
@@ -1441,9 +1449,10 @@ activation has none.
   offsets, `overflow_arg_area` at the start of `O`, `reg_save_area` at
   `R`. The structure must be a live writable object, in bounds and
   aligned (as for a store). Outside a variadic function, there is no
-  step (undefined, `va_start_nonvariadic_no_step`); it is a constraint
-  violation (7.16.1.4p1), which the frontend rejects (`expr.va-start`,
-  `frontend_va_start_nonvariadic`).
+  step (undefined, `va_start_nonvariadic_no_step`: there is no rightmost
+  parameter before the `, ...`, 7.16.1.4p4); the frontend rejects it
+  (`expr.va-start`, `frontend_va_start_nonvariadic`). The frontend drops
+  `parmN`, so `va_start` does not depend on it, as GCC's does not.
 * `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`) reads the
   structure (`VaListGet`) and does what GCC's expansion does (§3.5.7,
   *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
@@ -1455,6 +1464,11 @@ activation has none.
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
+  * the slot read holds an argument that is not the next one: its cursor
+    is not the `va_list`'s. A one-eightbyte `T` read from the registers
+    while the next argument, a `__int128`, is in the overflow area would
+    read a later argument (`va_arg_out_of_order_no_step`; GCC returns
+    that argument); in order, both are read (`va_arg_in_order`);
   * `T` does not agree with the argument's promoted type `t`
     (`VaArgOK`, 7.16.1.1p2): `T` must be compatible with `t` (across the
     units, `Linked.CompatTy`; `int` and `long` are not,
@@ -1495,6 +1509,15 @@ undefined or indeterminate, as GCC does on x86-64):
 * a second `va_start` on `ap` without a `va_end` in between (undefined,
   7.16.1.4p3), and reinitialising `dest` with `va_copy` without one
   (7.16.1.2p2), are defined: the structure is set again;
+* `va_start` does not depend on `parmN` (the frontend drops it): a
+  `parmN` that is not the rightmost named parameter, or one declared
+  `register` or with a type the default argument promotions change
+  (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC;
+* a copy of a `va_list`'s bytes by other means (`memcpy`, assignment of
+  the structure) is a `va_list`, with the state copied, as `va_copy`'s
+  is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
+  `va_start` or `va_copy`): the semantics checks what the structure
+  holds (`VaListGet`), not how it got there;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -1509,7 +1532,10 @@ undefined or indeterminate, as GCC does on x86-64):
 * `va_arg` at a structure, union, enumerated or floating type, and
   variadic arguments of those types (`vaWords`, `vaLayout`): the SSE
   class (`double`) waits for the floating-point ABI values, the
-  structures for their arguments;
+  structures for their arguments. A call to a variadic definition of
+  the units with a floating argument, named or variadic, is outside the
+  domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
+  `FltCallOut` is; `call_va_double_out`): the callee may never read it;
 * a 16-byte `va_arg` from an `overflow_arg_area` that does not point into
   a block aligned to 16 (written into the structure by other means):
   the rounding is of the address, which the semantics only knows for the
@@ -2575,9 +2601,10 @@ in two registers or rounded to 16, an argument that does not fit not
 using up the registers), the slots, `va_start` and its absence outside a
 variadic function, `va_arg` from the registers and the overflow area,
 the type check and its two exceptions (with their limits), reading past
-the last argument, `va_arg` without `va_start` and after `va_end`,
-`va_copy`, entry into a variadic definition (and only into one, with its
-frame), and the variadic mismatch of a call's type;
+the last argument and out of order, `va_arg` without `va_start` and
+after `va_end`, `va_copy`, entry into a variadic definition (and only
+into one, with its frame; `f(1, 5)` entered), a floating argument
+outside the domain, and the variadic mismatch of a call's type;
 `SemTestsVarargsFrontend.lean` checks the frontend's `va_list`
 structure, the macros' nodes, the default argument promotions, the
 rejection of `va_start` outside a variadic function, and that the intake

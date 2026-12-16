@@ -573,9 +573,10 @@ theorem isFltTy_cases :
 the domain (`FltCallOut`; docs/C-SEMANTICS.md, *Floating point*). -/
 theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+    (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hk hc
+  .callUB hp ho hv hk hc
 
 /-- A call to a function of the environment with a `double` argument,
 which the call could make but for it, is outside the domain. -/

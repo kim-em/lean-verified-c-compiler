@@ -115,7 +115,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaStart => exact objPos_setAt (objPos_commit hp _ _) _ _ _
   | vaEnd hg => exact objPos_setAt (objPos_vaListGet hg hp) _ _ _
   | vaCopy _ hg => exact objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _
-  | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
+  | vaArgReg _ _ hg _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_vaListGet hg hp)) _ _ _
   | _ => exact hp
 
