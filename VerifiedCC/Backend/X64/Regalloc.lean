@@ -32,8 +32,11 @@ The order and the preferences only decide how many colours are used and
 which copies disappear. `Proof/Alloc/` proves that the renaming by a
 colouring with `Respects` refines the input (`Alloc.correct`).
 
-Emission places colour `k` in spill slot `k` (`spillAll`): an injective
-assignment, `Assignment.Valid` as it stands.
+The pass is not yet in `compileUnit`: wiring it in (before emission,
+which then places colour `k` in spill slot `k` with `spillAll`, an
+injective assignment, `Assignment.Valid` as it stands) is the next step
+of SSA.md section 10, with the composition lemmas generalised from the
+selected units to the allocated ones.
 -/
 
 namespace VerifiedCC.Backend.X64.Regalloc
