@@ -192,7 +192,7 @@ def fb : FunctionBody := { params := #[], locals := #[lvx, lvy], body := fBody }
 /-- `f`'s activation: `x` in block 0, `y` (an earlier, dead instance) in
 block 5. -/
 def actF : Act :=
-  { unit := 0, fn := mainFd fb, body := fb, locals := fun v => if v = "x" then some 0 else if v = "y" then some 5 else none }
+  { unit := 0, fn := mainFd fb, body := fb, locals := fun v => if v = "x" then some 0 else if v = "y" then some 5 else none, va := none }
 
 /-- The continuation at the `goto L` at the end of the outer block. -/
 def kOuter : Cont := .seq [] (.endBlock [0] (.endBlock [] .stop))

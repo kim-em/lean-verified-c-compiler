@@ -72,6 +72,14 @@ theorem act_retNotFlt (hU : Units L) {a : Act} {m : Mem} (h : ActOK L a m) : isF
   have ⟨_, hdef⟩ := h.defn
   def_retNotFlt hU hdef
 
+/-- A function of the units is not variadic. -/
+theorem def_noVariadic (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  exact Typed.func_noVariadic (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+
 /-- **Entering a function** of the units, by a call or a callback. -/
 theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOK L m [] stk)
@@ -403,8 +411,9 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hbind =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [def_noVariadic hU hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
       have hm₁ : MemOK L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,

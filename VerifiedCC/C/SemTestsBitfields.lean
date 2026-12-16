@@ -387,7 +387,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 def sE : Ast.Expr := ex (.var (.local "s")) s1Ty
@@ -1213,7 +1213,7 @@ def sVar : LocalVar := { name := "s", type := s1Ty, align := 8, loc := default }
 
 def actS : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[sVar], body := .null },
-    locals := fun x => if x = "s" then some 0 else none }
+    locals := fun x => if x = "s" then some 0 else none, va := none }
 
 /-- The initialiser `2` of `.b = 2`, converted to `unsigned`. -/
 def eB : Ast.Expr := ex (.intConst 2) uintTy

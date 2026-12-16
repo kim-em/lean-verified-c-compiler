@@ -7,6 +7,13 @@
 set -euo pipefail
 cc=${CC:-gcc}
 n=${1:-20000000}
+# GCC 11 and older divide without the scaling, so the profile does not
+# describe them: refuse them up front rather than report mismatches.
+major=$("$cc" -dumpversion | cut -d. -f1)
+if ! [[ "$major" =~ ^[0-9]+$ ]] || (( major < 12 )); then
+  echo "$cc is GCC $("$cc" -dumpversion); the profile check needs GCC 12 or later: set CC (e.g. CC=gcc14-gcc)" >&2
+  exit 2
+fi
 dir=$(mktemp -d "${TMPDIR:-/var/tmp}/complex-gcc.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
 "$cc" -O0 -ffp-contract=off -static-libgcc "$(dirname "$0")/profile.c" -o "$dir/profile" -lm

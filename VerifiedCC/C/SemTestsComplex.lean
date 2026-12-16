@@ -603,6 +603,22 @@ theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : Strin
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `__builtin_complex` is sequenced as the other builtins are (GCC
+documents it as a built-in function; *Builtins*, `RExpr.isBuiltin`): in
+`(x = 3.0, __builtin_complex(1.0, NaN))`, after the comma's first
+operand, the constructor's value settles the write of `x` as a call's
+return does (`PlugRet`, `byCall`), as `__builtin_popcount`'s does. -/
+theorem builtinComplex_settles (L : Linked) (E : EnvSpec) (log : List Event) (args : Array Ast.Expr)
+    (nm : String) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L E log (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, false, .plain⟩]
+        (.op (.builtin .complex args nm false) cdTy [.val (.f64 one64) [], .val (.f64 qnan64) []])) c k a stk m) none
+      (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, true, .plain⟩]
+        (.val (.c64 one64 qnan64) [])) c k a stk m) := by
+  refine .exprStep ?_ (by simp only [PlugRed, RExpr.isBuiltin]; exact .seqd .here) (builtinComplex_pair _ _ _ _)
+  rintro ⟨n', ty', kids', r', e', hp, hk⟩
+  cases hp with
+  | seqd hp => exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) ⟨_, _, _, _, _, hp, hk⟩
+
 /-! ### Arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2) -/
 
 /-- `x op y` with every floating operation's x86 result (a result the
@@ -1049,7 +1065,7 @@ theorem union_cplx_members_defined :
 start of block 1) whose choice is not made yet. -/
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 16 8 (.object true) .unit none false) else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `__real__ *p` with `p` ambiguous commits it to the object after it,
 the only one that holds a whole `double _Complex` from `p`: later
@@ -1791,7 +1807,7 @@ def actC : Act := Act.start 0 cidFd cidBody
 
 def mF : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cid") .unit none false) else none,
-    next := 1, clock := 1 }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
   .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy
@@ -1840,7 +1856,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     have h := (hc'.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
-    (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl
+    (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl
       (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
       (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil)), rfl⟩

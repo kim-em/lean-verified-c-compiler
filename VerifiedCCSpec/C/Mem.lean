@@ -225,10 +225,29 @@ structure Mem where
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
   extDefs : String → Option (CFrontend.Ast.FunType × Bool) := fun _ => none
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- The variadic argument slots of the register save areas and overflow
+  areas of the variadic activations (`Mem.vaInstall`): the slot at offset
+  `off` of block `b` holds an argument that the call from unit `u` passed
+  with the promoted type `t`, and it is the next argument when the
+  `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` at offset `o`
+  of block `bo` (the call's overflow area), recorded as `(u, t, gp, bo, o)`. The semantics keeps this record so that
+  `va_arg` can check that it reads the next argument, in the call's order,
+  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  argument are in the block itself. -/
+  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType × Nat × BlockId × Nat)
+  /-- The `va_list` structures that a `va_start` or `va_copy` initialised
+  and no `va_end` has ended since: the one at offset `off` of block `b`.
+  C makes that state abstract: after `ap` is passed to a function that
+  applies `va_arg` to it, the caller's `ap` is indeterminate and is to be
+  passed to `va_end` (C11 7.16p3), whatever its bytes then hold. So
+  `va_end` asks this record, or a structure that reads as a `va_list`
+  (`Red.vaEnd`); nothing else reads it. -/
+  vaLive : BlockId → Nat → Bool
 
 namespace Mem
 
-def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0 }
+def empty : Mem := { blocks := fun _ => none, next := 0, clock := 0, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }

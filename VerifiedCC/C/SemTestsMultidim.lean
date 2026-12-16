@@ -127,7 +127,7 @@ def LS : Linked := { target := T, units := [PS] }
 def sLv : LocalVar := { name := "s", type := smat, align := 4, loc := default }
 def sAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[sLv], body := .null },
-    locals := fun x => if x = "s" then some 0 else none }
+    locals := fun x => if x = "s" then some 0 else none, va := none }
 def sMem : Mem := mem1 (blk0 32 16 (.object true) .unit none false (.int 7))
 
 /-- **`struct S s[2][2] = ...;` first zeroes all 32 bytes**, both rows
