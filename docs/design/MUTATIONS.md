@@ -2668,3 +2668,37 @@ mutations cover them).
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
+
+### Milestone 4, the floats slice: the ABI at the target
+
+The register classes at the open-world boundary (`VerifiedCCSpec/Target/X64/Open.lean`:
+`AbiSlot`, `AbiSig.fitsRegs`, `argVals`, `retVal`, `abiSlot`, and the
+`fitsRegs` premises of `Step.extCall` and `Step.callIn`;
+docs/TARGET-SEMANTICS.md, *Register classes*). One mutation per rule or
+premise, each killed by a definitions-only test in
+`VerifiedCC/Target/OpenFloatTests.lean`. The runs measured only the named
+test; the compiler's proofs were not run against the mutants. Run once
+(`-j 8`, together with the five older Open mutations whose hunks this PR
+rewrote: `open-extcall-width`, `open-ret-width`, `open-callin-addr`,
+`extof-arity` and `open-boot-int`): all 19 killed in their named tests.
+`retVal`'s choice of `%xmm0` and the caller-saved xmm registers have no
+separate mutation: `fabi-ret-rax` covers the first, and the second is the
+absence of any premise on `zmms` across `extRet`, which a mutation would
+have to add.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fabi-sse-from-gpr` | Target/X64/Open | argValsIn: an SSE argument is read from the next INTEGER register | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-shared-count` | Target/X64/Open | argValsIn: an SSE argument also uses up an INTEGER register (one count for both classes) | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-class` | Target/X64/Open | sseOf: an SSE value is an INTEGER-class ABI value | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-sse-high` | Target/X64/Open | sseOf: an SSE value is not the register's low bits (it is taken from bit 64 on) | Target/OpenFloatTests `argVals_sse_low_bits` | not measured |
+| `fabi-xmm-order` | Target/X64/Open | xmmArgs: %xmm1 before %xmm0 | Target/OpenFloatTests `argVals_classes` | not measured |
+| `fabi-ret-rax` | Target/X64/Open | retVal: an SSE result is read from rax | Target/OpenFloatTests `retVal_sse` | not measured |
+| `fabi-fits-total` | Target/X64/Open | AbiSig.fitsRegs: at most six arguments in all, not six INTEGER ones | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-sse` | Target/X64/Open | AbiSig.fitsRegs: no bound on the SSE arguments | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-fits-width` | Target/X64/Open | AbiSig.fitsRegs: an argument or result wider than 64 bits fits | Target/OpenFloatTests `fitsRegs_counts` | not measured |
+| `fabi-extcall-fits` | Target/X64/Open | Step.extCall: a signature that does not fit the registers is called | Target/OpenFloatTests `extCall_needs_fit` | not measured |
+| `fabi-callin-fits` | Target/X64/Open | Step.callIn: an entry whose signature does not fit the registers is called | Target/OpenFloatTests `callIn_needs_fit` | not measured |
+| `fabi-slot-float` | Target/X64/Open | abiSlot: a floating type is an INTEGER slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-width` | Target/X64/Open | abiSlot: a float is passed as 64 bits | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-slot-ldouble` | Target/X64/Open | abiSlot: long double is an SSE slot | Target/OpenFloatTests `abiSlot_types` | not measured |

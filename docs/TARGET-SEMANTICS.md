@@ -914,7 +914,13 @@ No rule of the C semantics produces an `AbiVal.sse` yet, so the C
 semantics has no call event with a floating argument or result yet
 (`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
 *Floating point*). The intake refuses floating point, so no compiled
-program reaches such a step.
+program reaches such a step. Two checks outside the open semantics still
+count arguments rather than slots, until the compiler passes floating
+values (docs/design/FLOATS.md, section 8): the linked-image check's
+foreign functions (`ImageCheck.ForeignFn`, `--foreign=NAME:ARITY`,
+`LinkError.arity` above six) and emission's argument caps
+(`Emit.callArgsOk`, `unitChecks`). Both are about INTEGER-only units
+today, for which the count and the slots agree.
 
 **The floating-point environment at the boundary** (docs/TRUST.md,
 *The floating-point environment*). Kraken has no MXCSR: its SSE

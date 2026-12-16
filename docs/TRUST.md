@@ -394,7 +394,8 @@ are written to be read.
   `addps`/`subps` use per-lane `X86Float.F32` arithmetic instead of Lean's
   `Float32`, which changes those semantic fingerprints. Kraken does not
   model MXCSR: SSE results assume round-to-nearest-even, masked exceptions,
-  and no DAZ or FTZ, matching the MXCSR premise in PLAN.md.
+  and no DAZ or FTZ, matching the MXCSR premise in PLAN.md (stated for
+  the open semantics in *The floating-point environment* below).
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
   - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
@@ -520,8 +521,19 @@ its boundary assumes of the other code in the process:
 
 - **Calls out and returns** as above (the saved return address, the
   callee-saved registers, `rsp`, the direction flag), with the result in
-  the low bits of `rax` at the callee's result width; the upper bits are
-  any value.
+  the low bits of `rax`, or of `%xmm0` for an SSE (`float`, `double`)
+  result, at the callee's result width; the upper bits are any value.
+  The arguments are in the argument registers of their class, counted
+  per class (`%rdi … %r9` for INTEGER, `%xmm0 … %xmm7` for SSE;
+  `Open.AbiSlot`, `Open.argVals`; psABI §3.2.3). Every `%xmm` register
+  is caller-saved (§3.2.1), so the environment may return or call in
+  with any values in them. That the lifting's register rule is the
+  psABI's, as `lean-verified-asm`'s shared classifier computes it, is
+  proved outside the trusted base (`classify_scalar_agrees`,
+  `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
+  Until the C semantics gives floating values ABI values (the floats
+  slice's next PR), no C event has an `AbiVal.sse`, so no event with a
+  floating argument or result is in a source trace.
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
@@ -612,7 +624,9 @@ its boundary assumes of the other code in the process:
   with a registry unit (`--unit`, no source) they are assumed.
 - **Intercepted functions** (`Open.extOf`, integration round 3): the
   interface intercepts a declared foreign function only if a unit that
-  declares it uses it (`C.usedSyms`) and it has at most six parameters,
+  declares it uses it (`C.usedSyms`) and its signature fits the argument
+  registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
+  parameters, each of at most 64 bits; the floats slice, the ABI),
   so the loader assumption on intercepted functions (`Boundary.arity`)
   asks nothing of an unused header declaration (it would otherwise make
   the main theorems vacuous for any unit including one with seven
@@ -680,6 +694,32 @@ its boundary assumes of the other code in the process:
   object changing outside the modelled steps gets no guarantee about the
   values it reads**. The initialisation of a static volatile object is
   not in the trace (its bytes are in the startup memory).
+- **The floating-point environment** (the floats slice, the ABI;
+  docs/design/FLOATS.md, section 3, ledger decision 16; docs/PROFILE.md,
+  *MXCSR* and *Floating point at external calls*). Kraken has no MXCSR
+  and no x87 control word: its SSE operations are `lean-hardware-float`'s
+  default-environment functions (round to nearest, ties to even, all
+  exceptions masked, no FTZ or DAZ). Two premises on concrete
+  executions, not contracts the model can check, so an execution that
+  violates one is outside the theorems, not `envBad`:
+  - **Control bits**: at every transfer of control into compiled code
+    (process entry, a return from foreign code, a callback from it), the
+    MXCSR control bits are `0x1F80`'s and the x87 control word is
+    `0x037F`. At entry the psABI gives these (§3.4.1); across calls they
+    are callee-saved (§3.2.1), so foreign code may change them while it
+    runs if it restores them before control returns, and such executions
+    are covered. Compiled code never writes them: the selection subset
+    has no `ldmxcsr`, `fldcw`, `fxrstor` or `xrstor` (and Kraken has none
+    of them). So they hold whenever compiled code has control, and
+    Kraken's SSE semantics is the hardware's there. A callback entered
+    with a changed rounding mode violates the premise.
+  - **Status flags**: in a covered execution, no foreign component's
+    observable behaviour (its results, its memory effects, its events
+    and its I/O) depends on the MXCSR status flags or the x87 status
+    word as they are when compiled code transfers control to it. Neither
+    semantics has the flags; a unit's own test of them is undefined (C17
+    7.6.1p2), and a foreign component that reads flags the unit raised
+    is outside the covered executions in the same way.
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.

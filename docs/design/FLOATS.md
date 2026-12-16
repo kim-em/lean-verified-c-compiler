@@ -718,6 +718,22 @@ These are new cases plus one changed parameter type, so the
 statement-deps goldens change. The commit is marked TRUSTED and explains
 this.
 
+**Status (floats PR 2, the ABI at the target).** Landed:
+- `AbiVal.sse`, `AbiSlot`, `argVals`/`retVal` over the `%xmm` registers,
+  `AbiSig.fitsRegs` in `extOf`, both boundary steps and `Boundary`;
+- `abiSlot` for the interface;
+- the TRUST.md premises of section 3;
+- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
+
+Deferred:
+- to the C side's PR: the C semantics' `ToAbi`/`OfAbi` cases. Until
+  then no source event carries an `AbiVal.sse`;
+- to the compiler's ABI PR, which first passes a floating value:
+  `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
+  link check's per-class bound, and emission's per-class caps. The
+  intake refuses floating point, so these see INTEGER-only signatures,
+  for which a count and the slots agree.
+
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →
 List CType → CallLayout`. It already handles every scalar:

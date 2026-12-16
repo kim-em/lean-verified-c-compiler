@@ -537,8 +537,8 @@ inductive AbiVal where
 def abiWidth (T : Target) (t : CType) : Option Nat :=
   match t with
   | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
-  -- Floating values cross the boundary in SSE registers, which these
-  -- integer-register ABI values do not describe: none yet.
+  -- Floating values cross the boundary in SSE registers (`AbiVal.sse`),
+  -- which the C semantics does not produce yet: none.
   | _ => none
 
 /-- A unit value of type `t` as an ABI value. A pointer becomes its
