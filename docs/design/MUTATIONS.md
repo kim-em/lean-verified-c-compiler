@@ -2824,6 +2824,9 @@ not look at other declarations).
 | `la-direct-called` | C/LinkAttrs | directlyCalled: any reference in a body counts as a direct call | C/SemTestsLinkAttrs `addr_only_not_called` | not measured |
 | `la-item-ren` | C/LinkAttrs | mapItem: a flattened address of an alias is not renamed to its target | C/SemTestsLinkAttrs `alias_static_init_renamed` | not measured |
 | `la-copy-map` | C/LinkAttrs | inlineCopy: the copy's body keeps its references unresolved | C/SemTestsLinkAttrs `copy_refs_mapped` | not measured |
+| `la-weak-inline-decl` | C/LinkAttrs | ResolveOK.weakInline: a referenced weak inline declaration is not checked | C/SemTestsLinkAttrs `weak_inline_decl_refused` | not measured |
+| `la-direct-dropped` | C/LinkAttrs | Linked.directlyCalled: a call in a dropped weak body counts | C/SemTestsLinkAttrs `dropped_caller_not_called` | not measured |
+| `la-section-reserved` | C/LinkAttrs | sectionOK: COMMON and LARGE_COMMON are user sections | C/SemTestsLinkAttrs `section_names` | not measured |
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |

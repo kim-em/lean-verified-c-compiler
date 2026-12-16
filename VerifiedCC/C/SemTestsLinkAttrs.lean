@@ -1020,9 +1020,9 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
         | cases hi
         | exact ⟨rfl, fun _ _ _ _ _ _ => trivial⟩
         | trivial
-  · intro P hP f hf hi _ _
-    rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | exact ⟨by decide, rfl⟩ | cases hi | trivial
-  · intro P hP f hf _ _; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
+  · intro u P hP f hf hi _ _
+    rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> first | exact ⟨by decide, rfl⟩ | cases hi | trivial
+  · intro u P hP f hf _ _; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
   · intro u P hP f hf _ hdr
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
   · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
@@ -1208,7 +1208,9 @@ theorem section_names :
       sectionOK false false ".data.relx" = true ∧ sectionOK false false ".data.rel.ro.localfoo" = false ∧
       sectionOK false true ".data.rel.ro.localfoo" = true ∧ sectionOK true false ".text.foo bar" = false ∧
       sectionOK false false ".data.x-y" = false ∧ sectionOK false true ".rodata.str1.1" = false ∧
-      sectionOK false true ".rodata.cst8" = false ∧ sectionOK false true ".rodata.strong" = false := by
+      sectionOK false true ".rodata.cst8" = false ∧ sectionOK false true ".rodata.strong" = false ∧
+      sectionOK true false "COMMON" = false ∧ sectionOK false false "LARGE_COMMON" = false ∧
+      sectionOK false false "COMMONX" = true := by
   decide
 
 /-- An object in `.init_array` is refused. -/
@@ -1264,7 +1266,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
     fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
+    fun u P hP f h => (hf (hu hP) h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1418,8 +1420,8 @@ theorem noop_attrs_dropped :
     · exact this _ h1
     · first | (rw [funAliasDef_false (L := LNoop) (by decide) s] at h1; cases h1) | exact h1.elim
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
-  · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
-  · intro P hP f hf _ _; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; first | rfl | trivial
+  · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
+  · intro u P hP f hf _ _; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; first | rfl | trivial
   · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
     simp [Linked.dropped, mainD, mainFd, fd] at hdr
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
@@ -1548,7 +1550,7 @@ theorem weak_inline_refused :
     defUnits LinkEnv.plain noInl LWeakInl ⟨none, "f"⟩ = [1] ∧ ¬ ∃ ch, LWeakInl.ResolveOK LinkEnv.plain ch := by
   refine ⟨by decide, ?_⟩
   rintro ⟨ch, h⟩
-  exact absurd (h.weakInline _ List.mem_cons_self _ List.mem_cons_self (by decide) rfl) (by decide)
+  exact absurd (h.weakInline 0 _ rfl _ List.mem_cons_self (by decide) rfl) (by decide)
 
 /-- **An inline-only definition whose external function another unit
 declares `_Noreturn` is refused**: the copy, an alternative definition
@@ -1605,9 +1607,9 @@ theorem inline_foreign_refused :
       ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with attrs := weakA }]]).ResolveOK (overEnv "sq") ch := by
   constructor
   · rintro ⟨ch, h⟩
-    exact absurd (h.inlineExt _ List.mem_cons_self _ List.mem_cons_self rfl (by decide) (by decide)).1 (by decide)
+    exact absurd (h.inlineExt 0 _ rfl _ List.mem_cons_self rfl (by decide) (by decide)).1 (by decide)
   · rintro ⟨ch, h⟩
-    exact absurd (h.inlineExt _ List.mem_cons_self _ List.mem_cons_self rfl (by decide) (by decide)).2 (by decide)
+    exact absurd (h.inlineExt 0 _ rfl _ List.mem_cons_self rfl (by decide) (by decide)).2 (by decide)
 
 /-! ### An undefined weak reference at startup -/
 
@@ -1765,7 +1767,9 @@ calling `sq()` is one; `main` naming `sq` (as `int (*p)(void) = sq;`
 would) is not, though `sq` is a reference of its body, so `inlineExt`
 does not refuse that unit for a foreign `sq`. -/
 theorem addr_only_not_called :
-    directlyCalled U0 "sq" = true ∧ directlyCalled (unitOf #[] #[sqInl, mainNamesSq]) "sq" = false ∧
+    LMix.directlyCalled LinkEnv.plain 0 U0 "sq" = true ∧
+      (LOf [unitOf #[] #[sqInl, mainNamesSq]]).directlyCalled LinkEnv.plain 0 (unitOf #[] #[sqInl, mainNamesSq]) "sq" =
+        false ∧
       (usedSyms (unitOf #[] #[sqInl, mainNamesSq])).contains "sq" = true := by
   decide
 
@@ -1797,6 +1801,38 @@ every call using the copies, `sq@inline` calls `g@inline`. -/
 theorem copy_refs_mapped :
     refsOf ((((LOf [unitOf #[] #[gInl, sqInl (.ret (some callG)), mainSq]]).resolveWith LinkEnv.plain
       allInl).funDefIn 0 "sq@inline").map (·.2.body)) = ["g@inline"] := by
+  decide
+
+/-- `inline __attribute__((weak)) int f(void);`, a declaration only, that
+`main` calls. -/
+def fWeakInlDecl : FunctionDecl :=
+  { fd "f" .external .none none with type := mainTy, isInline := true, attrs := weakA }
+
+def callF : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+    default) #[] mainTy)
+
+/-- **A referenced weak inline declaration is refused too**: GCC ignores
+`weak` on it, so with no definition the reference is strong and does not
+link, whereas resolution would make it null. -/
+theorem weak_inline_decl_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[fWeakInlDecl, mainFd { mainRet0 with body := .ret (some callF) }]]).ResolveOK
+      (undefEnv "f") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.weakInline 0 _ rfl _ List.mem_cons_self (by decide) rfl) (by decide)
+
+/-- A weak `g` calling the inline-only `sq`, overridden by unit 1's `g`. -/
+def gCallsSq (weak : Bool) : FunctionDecl :=
+  { fd "g" .external .external (some { mainRet0 with body := .ret (some callSq) }) with
+    type := mainTy, attrs := { weak := weak } }
+
+def UDropCall : Program := unitOf #[] #[sqInl, gCallsSq true]
+
+/-- **A call in a dropped weak body is no direct call** (`directlyCalled`):
+resolution removes that body, so no call can use the copy. -/
+theorem dropped_caller_not_called :
+    (LOf [UDropCall]).directlyCalled LinkEnv.plain 0 UDropCall "sq" = true ∧
+      (LOf [UDropCall, unitOf #[] #[gCallsSq false]]).directlyCalled LinkEnv.plain 0 UDropCall "sq" = false := by
   decide
 
 /-! ### Startup of both resolutions -/

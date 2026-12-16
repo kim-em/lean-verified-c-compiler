@@ -398,11 +398,12 @@ def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : Fu
 `f ++ "()"` (no identifier has that spelling), and changes nothing else. -/
 def callMark : RefMap := ⟨id, fun _ => false, fun _ f => some (f ++ "()")⟩
 
-/-- A body of unit `P` calls `f` directly (`directCallee`, the calls whose
-callee a resolution may make a copy, `Linked.refMap`), not through a
-pointer: a reference to `f` that is no direct call (`p = f`) is not one. -/
-def directlyCalled (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => match g.body with
+/-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
+definition's) calls `f` directly (`directCallee`, the calls whose callee
+a resolution may make a copy, `Linked.refMap`), not through a pointer: a
+reference to `f` that is no direct call (`p = f`) is not one. -/
+def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && match g.body with
     | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
     | none => false
 
@@ -485,8 +486,11 @@ def sectionOK (fn isConst : Bool) (n : String) : Bool :=
   -- it fills itself (`.rodata.str1.1`, `.rodata.cst8`): an object
   -- placed there may meet them in a section type conflict.
   let merge : Bool := ".rodata.str".toList.isPrefixOf n.toList || ".rodata.cst".toList.isPrefixOf n.toList
+  -- The input-section names the x86-64 GNU ld default script interprets
+  -- (common symbols, into `.bss` and `.lbss`), not user sections.
+  let reserved : Bool := n == "COMMON" || n == "LARGE_COMMON"
   (n.toList.all fun c => c.isAlphanum || c == '_' || c == '.') &&
-  ((!n.toList.isEmpty && n.toList.all fun c => c.isAlphanum || c == '_') ||
+  ((!n.toList.isEmpty && n.toList.all (fun c => c.isAlphanum || c == '_') && !reserved) ||
   (if fn then pre ".text"
    else (pre ".data" && !relro) || (isConst && ((pre ".rodata" && !merge) || relro))))
 
@@ -763,15 +767,15 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   external function makes of the environment's definition (its type,
   6.2.7p2, `ExtDefOK`; its contract, a `_Noreturn` one) would not be made
   of a call of the copy. -/
-  inlineExt : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    inlineUsable P f.symbol = true → directlyCalled P f.symbol = true →
+  inlineExt : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    inlineUsable P f.symbol = true → L.directlyCalled LE u P f.symbol = true →
     L.anyDef f.symbol = true ∧ LE.overrides f.symbol = false
   /-- A function definition declared `inline` is not weak: GCC ignores
   `weak` on an inline function ("inline function declared weak") and
   emits a strong symbol, so resolution would drop a definition that the
   linker keeps, and accept a duplicate it rejects. -/
-  weakInline : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → f.isInline = true →
-    f.attrs.weak = false
+  weakInline : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.inertFun u P f = false →
+    f.isInline = true → f.attrs.weak = false
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -986,8 +990,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · first | (rw [hres]; exact h1) | trivial
     · first | (rw [hna s] at h1; cases h1) | exact h1.elim
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
-  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
-  · intro P hP f hf' hd _; first | (rw [hfd P hP f hf' hd]) | trivial
+  · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
+  · intro u P hP f hf' hi _; first | (rw [hfi u P hP f hf' hi]) | (rw [hfd P (hu u P hP) f hf' hi]) | trivial
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2

@@ -171,6 +171,12 @@ theorem frontend_weak_inline : True := by
     let c ← parseOk (kE ++ " int f(void) __attribute__((weak)); inline int f(void) { return 1; }")
     check "separate weak declaration merged"
       ((fun? c "f").any fun f => f.definition == .external && f.isInline && f.attrs.weak)
+    -- A weak inline declaration without a body, accepted in a system
+    -- header: both flags are kept, and `weakInline` refuses it once used.
+    let d ← parseOk ("# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\n" ++
+      "inline __attribute__((weak)) int f(void);\n# 2 \"m.c\" 2\nint g(void) { return f ? f() : 0; }\n")
+    check "weak inline declaration"
+      ((fun? d "f").any fun f => f.definition == .none && f.isInline && f.attrs.weak)
   trivial
 
 theorem frontend_weak_alias : True := by

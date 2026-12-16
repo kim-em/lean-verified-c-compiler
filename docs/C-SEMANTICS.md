@@ -4744,7 +4744,9 @@ resolution drops them.
   `.data.rel.ro` is made read-only after relocation (RELRO), so a
   modifiable object there would fault on a write that C allows. The
   rest is refused (`.init_array` and `.ctors`, whose function
-  pointers the runtime calls; `.bss`, `.tdata` and `.tbss`; a function
+  pointers the runtime calls; `.bss`, `.tdata` and `.tbss`; `COMMON` and
+  `LARGE_COMMON`, which the x86-64 default linker script reads as the
+  common symbols it gathers into `.bss` and `.lbss`; a function
   in a data section, and so on). A user section `S` named by the
   characters of C identifiers (letters, digits and `_`; a leading digit
   too, as `9x`) also gets the linker's `__start_S` and `__stop_S`, the
@@ -4970,7 +4972,10 @@ of that function (6.7.4p7), and a call of it that returned would resume
 its caller, where 6.7.4p8 makes the return undefined, which the
 semantics models for no function.
 
-An inline-only definition that a unit may call needs an external
+An inline-only definition that its unit calls directly, in a body that
+resolution keeps (`Linked.directlyCalled`: not a call through a pointer,
+`addr_only_not_called`, nor one in a dropped weak body,
+`dropped_caller_not_called`), needs an external
 definition in the units that the environment does not override
 (`ResolveOK.inlineExt`, `inline_foreign_refused`): a call of the
 environment's function checks its definition (its type against the
@@ -4980,9 +4985,11 @@ checks (**model restriction**: the semantics does not know the foreign
 definition's declaration when it chooses the copy; *Known
 imprecisions*).
 
-A function definition declared `inline` and `weak` is refused
-(`ResolveOK.weakInline`, `weak_inline_refused`,
-`frontend_weak_inline`): GCC ignores `weak` on an inline function
+A function definition declared `inline` and `weak` is refused, and so
+is such a declaration that the link refers to (`inline
+__attribute__((weak)) int f(void);`, which the frontend accepts in a
+system header; `ResolveOK.weakInline`, `weak_inline_refused`,
+`weak_inline_decl_refused`, `frontend_weak_inline`): GCC ignores `weak` on an inline function
 ("inline function declared weak") and emits a strong symbol, while the
 frontend records the attribute, so resolution would drop a definition
 that the linker keeps, and accept a duplicate definition the linker
@@ -5039,7 +5046,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
 | a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay or the weak function's decay | `nullTyped` | `null_typed_refused` |
 | an inline-only definition declared `_Noreturn`, or whose function a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused` |
-| a weak inline function definition | `weakInline` | `weak_inline_refused` |
+| a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
@@ -5927,8 +5934,12 @@ checked for compatibility (*Type compatibility*).
   call an inline-only definition and the external definition is the
   environment's (no unit defines the function, or the environment
   overrides a unit's weak one). C17 gives such a program a meaning
-  (each call uses either definition), so this refusal is spurious
-  undefinedness, a **model restriction**: a call of the copy would skip
+  (each call uses either definition). The refused units have no
+  resolution, so neither semantics has an initial state for them: the
+  program is excluded from the model, which is not undefined behaviour
+  (no execution goes wrong), but leaves its behaviours as unconstrained
+  as undefinedness would, so the refusal is spurious, a **model
+  restriction**: a call of the copy would skip
   the checks that a call of the environment's definition makes (its
   type, 6.2.7p2, `ExtDefOK`; its contract, which may be `_Noreturn`).
   No compiled program reaches it: the intake refuses every unit with an
