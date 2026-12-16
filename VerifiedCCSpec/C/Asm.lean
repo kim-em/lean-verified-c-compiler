@@ -310,7 +310,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
         (⟨true, b, off, c.size, false, false, .plain⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
-      m.Load c al p b off m₁ v → ToAbi T m₁ it.ty.ty v m₂ av →
+      m.Load c al p b off m₁ v → ToAbi T cs m₁ it.ty.ty v m₂ av →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false, false, .plain⟩] :: xs) (⟨true, b, off, c.size, false, false, .plain⟩ :: ws) (v :: roots)
@@ -321,7 +321,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true, !it.rw⟩ :: rs) ds ([] :: xs) ws roots
   | inVal {m it items v fp m₁ av m' ins vals rs ds xs ws roots} : it.output = false → it.res = .val v fp →
-      ToAbi T m it.ty.ty v m₁ av → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      ToAbi T cs m it.ty.ty v m₁ av → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
   | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
       it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →

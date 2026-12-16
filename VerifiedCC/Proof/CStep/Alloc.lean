@@ -167,6 +167,17 @@ theorem initialise_next {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} 
     (h : Initialise m c al p v b off m') : m'.next = m.next := by
   cases h; simp only [update_next, commit_next]
 
+theorem initAgg_pres {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b : BlockId} {off : Nat}
+    (h : InitAgg m n al p bs b off m') : Pres m m' := by
+  cases h with
+  | @mk blk _ hb _ =>
+    exact (commit_pres m p true).trans
+      (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
+theorem initAgg_next {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b : BlockId} {off : Nat}
+    (h : InitAgg m n al p bs b off m') : m'.next = m.next := by
+  cases h; simp only [update_next, commit_next]
+
 theorem store_next {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat}
     (h : Store m c al p v b off m') : m'.next = m.next := by
   cases h; simp only [update_next, commit_next]
@@ -185,6 +196,10 @@ theorem bindParams_facts {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs 
   | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ hn _ hc _ _ _ _ _ _ hs _ ih =>
     exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs)
       ⟨p.var, hlv p (List.mem_cons_self ..), objSize_of_sizeOf hn⟩
+      fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
+  | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ hn _ hc _ hs _ ih =>
+    exact AllocFacts.cons hw hc (initAgg_pres hs) (initAgg_next hs)
+      ⟨p.var, hlv p (List.mem_cons_self ..), hn⟩
       fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
 
 /-- In a list with distinct names, an object is found by its name. -/

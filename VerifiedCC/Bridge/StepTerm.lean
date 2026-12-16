@@ -146,6 +146,7 @@ theorem truth_rel {ta : TA} {m : Mem} {w : Bits} {s : Bool} {v : Val} {x : BitVe
   | c32 _ _ | c64 _ _ => exact hr.2.2.2.elim
   | undef => simp [C.truth] at ht
   | mixed => simp [C.truth] at ht
+  | agg => simp [C.truth] at ht
   | void => simp [C.truth] at ht
 
 theorem jump_sim (hok : ProgOk gs) {ta : TA} {fa : FAct} {e : Edge} {fstk : List FFrame} {f : FMem}

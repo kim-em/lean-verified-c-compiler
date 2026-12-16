@@ -155,7 +155,6 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     cases hs; cases hd
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
     rw [show fltToInt T .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
-  | castComp hs => cases hs
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `(unsigned __int128)-1.0f` and `(unsigned __int128)NAN` have no
@@ -171,7 +170,6 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .float = some .f32 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
-    | castComp hs => cases hs
     | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   · cases h with
     | fltToFlt _ _ _ hd => cases hd
@@ -180,7 +178,6 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f64 (.f64 SemTestsFloat.qnan64) = none by decide +kernel] at hr; cases hr
-    | castComp hs => cases hs
     | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-! ### Compound assignment -/

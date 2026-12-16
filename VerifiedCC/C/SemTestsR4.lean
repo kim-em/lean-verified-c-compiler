@@ -175,7 +175,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk _ _ hpre =>
+  | external hp hv _ hn hb _ hk _ _ _ hpre =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -603,7 +603,7 @@ theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Ac
     ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
   intro h
   cases h with
-  | external _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+  | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-- The memory after a call bound `int f(void)`. -/
 def boundMem : Mem := Mem.empty.bindExt "f" voidFty false

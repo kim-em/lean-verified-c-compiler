@@ -188,6 +188,15 @@ inductive Val where
   /-- A value of type `double _Complex`: the binary64 bit patterns of its
   parts. -/
   | c64 (re im : BitVec 64)
+  -- Structures and unions as values (milestone 4, the ABI step).
+  /-- A value of structure or union type: its object representation, the
+  `objSize` bytes of the object it was read from (C11 6.2.6.1p4),
+  padding included. Its bytes may be indeterminate: a structure or union
+  value is never a trap representation (6.2.6.1p6), so copying, passing
+  and returning one is defined whatever its bytes; only a use of an
+  indeterminate member is not (docs/C-SEMANTICS.md, *Structures and
+  unions as values*). -/
+  | agg (bytes : List AByte)
   deriving DecidableEq, Repr, Inhabited
 
 /-- An indeterminate or partly indeterminate value. Using it other than
@@ -677,6 +686,36 @@ may not change (6.7.3p6). -/
 inductive Initialise (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) : BlockId → Nat → Mem → Prop
   | mk {b off blk bs} : Resolve m (m.norm p) c.size al b off → m.blocks b = some blk →
       encode c v = some bs → Initialise m c al p v b off ((m.commit p true).update b (setBytes blk off bs))
+
+/-! ### Whole structures and unions (milestone 4, the ABI step)
+
+An access to a whole structure or union object reads or writes its
+`n` bytes as they are (C11 6.2.6.1p4: the object has an object
+representation of `n` bytes; 6.5.16.1p2), pointer fragments and
+indeterminate bytes included: this model represents the value by those
+bytes (`Val.agg`), though two byte sequences that differ only in padding
+represent the same value (docs/C-SEMANTICS.md, *Structures and unions as
+values*), with the same checks as a scalar access (`Resolve`: a live
+object, in bounds, aligned for the type). -/
+
+/-- Read the `n` bytes of a structure or union object at `p`, aligned to
+`al`. -/
+inductive LoadAgg (m : Mem) (n al : Nat) (p : Ptr) : BlockId → Nat → Mem → List AByte → Prop
+  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk →
+      LoadAgg m n al p b off (m.commit p true) (getBytes blk off n)
+
+/-- Store the `n` bytes `bs` into a structure or union object at `p`
+(C11 6.5.16.1p2); the object must be writable (6.7.3p6). -/
+inductive StoreAgg (m : Mem) (n al : Nat) (p : Ptr) (bs : List AByte) : BlockId → Nat → Mem → Prop
+  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable →
+      bs.length = n → StoreAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))
+
+/-- Initialise a structure or union (sub)object at `p` with the `n` bytes
+`bs` (C11 6.7.9p13, 6.9.1p10): a store, also into an object defined with
+a `const`-qualified type, as `Initialise`. -/
+inductive InitAgg (m : Mem) (n al : Nat) (p : Ptr) (bs : List AByte) : BlockId → Nat → Mem → Prop
+  | mk {b off blk} : Resolve m (m.norm p) n al b off → m.blocks b = some blk →
+      bs.length = n → InitAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))
 
 /-- The truth value of a pointer: whether it compares unequal to a null
 pointer (C11 6.8.4.1p2, 6.8.5p4, 6.3.2.3p3); the spike's

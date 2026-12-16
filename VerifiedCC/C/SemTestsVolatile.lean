@@ -128,6 +128,7 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
   cases h with
   | load hv => revert hv; decide
   | loadNullptr hv => revert hv; decide
+  | loadAgg hv => revert hv; decide
 
 /-- **Nor is a volatile store** (issue #79): no redex rule has a step for
 `v = 5` (`Red.assign` asks a non-volatile left operand), so it cannot
@@ -138,6 +139,7 @@ theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (
   cases h with
   | assign hv => revert hv; decide
   | assignNullptr hv => revert hv; decide
+  | assignAgg hv => revert hv; decide
 
 /-! `int *volatile p = &x; *p`, with `x` private: block 0 is `p` (8
 bytes, revealed at 16), holding the pointer to block 1, `x` (revealed at
@@ -693,7 +695,7 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
       (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by rintro ⟨x, hx, -⟩; simp at hx) (.known rfl rfl rfl) (.int rfl)),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.commaL rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here))) .intConst,
-    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩)),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .vol (noConflict_le1 _ (by decide)) .here
       (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc2
         (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
@@ -818,7 +820,7 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     rcases i with _ | _ | i
     · exact ⟨_, rfl⟩
     · have h0 : volStep L.target (L.comps a.unit) arrTy z0 = true := rfl
-      exact absurd (hord z0 (by simp)) (by rw [h0]; decide)
+      exact absurd (.inl h0) (hord z0 (by simp))
     · simp at hs
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub ht =>
     rcases i with _ | _ | i
@@ -853,7 +855,7 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
       first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
       first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub _ hord =>
     rcases i with _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
@@ -861,7 +863,7 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
     · simp [s1] at hs; obtain ⟨rfl, rfl⟩ := hs
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 1] = some (4, vintTy))
       have h0 : volStep L.target (L.comps a.unit) arrTy s0 = true := rfl
-      exact absurd (hord rfl s0 (by simp)) (by rw [h0]; decide)
+      exact absurd (.inl h0) (hord (.inl rfl) s0 (by simp))
     · simp at hs
   | initZero hs => exact absurd hs (s01_not_zero _ _)
   | initZeroVol hs => exact absurd hs (s01_not_zero _ _)
@@ -890,7 +892,7 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
       first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
       first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub _ hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 0] = some (0, vintTy))
@@ -898,7 +900,7 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
     · simp [z1] at hs
     · simp [t2] at hs; obtain ⟨rfl, rfl⟩ := hs
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 2] = some (8, vintTy))
-      exact absurd (hord rfl s0 (by simp)) (by rw [h0]; decide)
+      exact absurd (.inl h0) (hord (.inl rfl) s0 (by simp))
     · simp at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | _ | _ | i
@@ -911,7 +913,7 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
   | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs
-    · exact absurd (hord s0 (by simp)) (by rw [h0]; decide)
+    · exact absurd (.inl h0) (hord s0 (by simp))
     · simp [t2] at hs
     · simp at hs
   | @initZeroSplit _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub ht =>
@@ -941,12 +943,12 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
       first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
       first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub _ hord =>
     rcases i with _ | _ | i
     · simp [z1] at hs
     · simp [t2] at hs; obtain ⟨rfl, rfl⟩ := hs
       cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 2] = some (8, vintTy))
-      exact absurd (hord rfl z1 (by simp)) (by rw [h1]; decide)
+      exact absurd (.inl h1) (hord (.inl rfl) z1 (by simp))
     · simp at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | _ | i
@@ -1029,8 +1031,8 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
         (.stmt bodyV.body (.seq [] (.endBlock [] (.endBlock [0, 1] .stop))) a₁ [] m₂) := by
   refine ⟨_, _, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl)
       (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by decide) ?al2) rfl rfl) .nil),
-    fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl rfl,
-    .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h) (fun _ h => by simp at h),
+    fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl (.inl rfl),
+    .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue readB false false) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
@@ -1180,7 +1182,7 @@ theorem knr_float_callIn_linked (log : List Event) :
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
   refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil ?_ rfl hb, hm⟩
-  show OfAbiList LK.target mK [.float .double] _ _ _
+  show OfAbiList LK.target (LK.comps 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 
 /-- **The same callback has no step to undefined behaviour**: its one
@@ -1192,7 +1194,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
     ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [])) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht hops hv hno =>
+  | callInUB _ ht hops hv _ _ hno =>
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
     · subst h0
@@ -1240,6 +1242,7 @@ theorem bindParams_body {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a 
   | nil => rfl
   | cons _ _ _ _ _ ih => exact ih
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
+  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- **A call enters a function with volatile parameters at `volEntry`:**
 every internal call step is to the body, for a function with no volatile

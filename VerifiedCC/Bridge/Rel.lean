@@ -81,6 +81,8 @@ def ValRel (n : Nat) : Val → BitVec n → Prop
   | .f64 b, w => w = BitVec.ofNat n b.toNat
   | .c32 a b, w => w = ofBytes n (C.bytesOfInt 4 a.toNat ++ C.bytesOfInt 4 b.toNat)
   | .c64 a b, w => w = ofBytes n (C.bytesOfInt 8 a.toNat ++ C.bytesOfInt 8 b.toNat)
+  -- No structure or union value is held in a register (the intake has none).
+  | .agg _, _ => False
 
 end Rel
 
@@ -160,6 +162,7 @@ theorem valRel (h : MemExt ta ta' m m') {n : Nat} {v : Val} {w : BitVec n} (hv :
   | int | f32 | f64 | c32 | c64 => exact hv
   | ptr p => obtain ⟨t, ht, rfl⟩ := hv; exact ⟨t, h.ptrTgt ht, rfl⟩
   | mixed bs => exact ⟨hv.1, fun i hi => h.byteRel (hv.2 i hi)⟩
+  | agg _ => exact hv
 
 theorem cons (h : MemExt ta ta' m m') (hcs : m'.constraints = m.constraints)
     (hc : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq) :

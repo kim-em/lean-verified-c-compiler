@@ -560,8 +560,8 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
   intro h
   cases h with
   | complexPartLoc _ _ _ _ hal ha =>
-    rcases ha with ha | ⟨_, _, _, hm⟩
-    case inr => cases hm
+    rcases ha with ha | hm
+    case inr => exact absurd hm (by decide)
     rw [hX] at hal
     have e : scalarAlign T zLv.ty.ty = some 8 := rfl
     rw [e] at hal; cases hal
@@ -583,7 +583,20 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
-    (.inr ⟨_, _, _, rfl⟩) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
+
+/-- `&__real__ ({ s.z; })`, the packed member of `complexPart_packed_member`
+through an lvalue statement expression, is its address too, as GCC 14
+gives it (`isMemberLv`). -/
+theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : CFrontend.SrcPos) :
+    Red X (.op (.complexPart false (.mk (.stmtExpr #[] #[] (some (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy)))
+        cdTy .lvalue loc)) dblTy [.loc (.blk 0 1) []]) (cObj 24)
+      (.loc (.blk 0 1) []) ((cObj 24).commitAdd (.blk 0 1) 16) := by
+  have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
 `double _Complex`) is undefined, though the real part would fit: `*p`
@@ -1261,13 +1274,29 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
-      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      (fun n ty kids r' e' hp => ?_)
+      (fun n ty kids r' e' hp hn => by
+        cases hp with
+        | here => first | exact absurd hn.1 (by decide) | (obtain ⟨⟨_, h⟩, -⟩ := hn; cases h)
+        | kid hi hp =>
+          have h := List.mem_of_getElem? hi
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+          rcases h with rfl | rfl <;> cases hp)
+      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
         rcases h with rfl | rfl <;> cases hp),
     SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
-      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      (fun n ty kids r' e' hp => ?_)
+      (fun n ty kids r' e' hp hn => by
+        cases hp with
+        | here => first | exact absurd hn.1 (by decide) | (obtain ⟨⟨_, h⟩, -⟩ := hn; cases h)
+        | kid hi hp =>
+          have h := List.mem_of_getElem? hi
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+          rcases h with rfl | rfl <;> cases hp)
+      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1337,7 +1366,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     | exprStep _ hp hr =>
       obtain ⟨_, hp⟩ := hp.plug
       cases hp with
-      | here => cases hr with | load hv | loadNullptr hv => exact absurd hv (by decide)
+      | here => cases hr with | load hv | loadNullptr hv | loadAgg hv => exact absurd hv (by decide)
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
     | vol _ hp hv =>
       cases hp with
@@ -1513,7 +1542,7 @@ environment's violation. -/
 theorem callIn_cplx_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
     (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty) = [.int .int, .complex .double]) :
-    ArgsReadable L.target m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
+    ArgsReadable L.target (L.comps u) m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
       EnvViolation L E log stk m (.callIn f [] ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
   have hi : noAbiTy L.target (.int .int) = false := rfl
@@ -1566,6 +1595,7 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
   | initVolUB _ _ hc _ => exact absurd (by rw [hT]; exact rfl) hc
   | initVolCplxUB _ _ _ hi => exact .inr hi
   | initNullptrUB _ h _ => exact absurd h (by decide)
+  | initAggUB h => exact nomatch h
   | exprUBSome hp hu =>
     cases hp
     cases hu with
@@ -1915,8 +1945,10 @@ theorem lit_cplx_store_whole :
   ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
-/-- A compound literal's zero step over a complex subobject (`(float
-_Complex){}`, 6.7.9p21) is one write of the whole complex object
+/-- A compound literal's zero step over a complex subobject (the GNU
+empty initialiser `(float _Complex){}`; C17 6.7.9p11 asks a scalar's
+initialiser for one expression, and the frontend gives a zero step for
+it) is one write of the whole complex object
 (`Red.litZero`, `zeroWrites`), as its store would be, not one per byte:
 so for `union U { float _Complex z; unsigned long bits; }` it is not to
 the same object as a read of `bits` over the same bytes (`Touch.Same`),
@@ -1932,6 +1964,16 @@ theorem lit_cplx_zero_whole :
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
       ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩,
     by unfold Touch.Same; decide⟩
+
+/-- The zero step over a nested array of complex objects, a `float
+_Complex [2][2]` at offset 8 (32 bytes), writes each of its four
+complex objects whole, at their 8-byte stride (`zeroWrites`,
+`cplxElemSize`). -/
+theorem lit_cplx_zero_nested :
+    zeroWrites T (.array (.mk (.array cfTy (.fixed 2)) {} none) (.fixed 2)) 0 8 32 =
+      [⟨true, 0, 8, 8, true, false, .whole⟩, ⟨true, 0, 16, 8, true, false, .whole⟩,
+        ⟨true, 0, 24, 8, true, false, .whole⟩, ⟨true, 0, 32, 8, true, false, .whole⟩] := by
+  decide
 
 /-- An lvalue statement expression whose value is `__real__ z` is an
 access of a part (`touchKind`, `isPartLv`), as `__real__ z` is: so `(z

@@ -158,7 +158,7 @@ theorem mxWidth_n (t : Sty) : (width t).n = t.width := by
   | _ => rfl
 
 theorem abi_width (v : FVal) :
-    (match Cfg.FVal.abi v with | .mk w _ | .sse w _ => w) = v.1.width := by
+    (match Cfg.FVal.abi v with | .mk w _ | .sse w _ => w | .agg _ => 0) = v.1.width := by
   obtain ⟨t, x⟩ := v
   cases t <;> rfl
 
@@ -172,7 +172,7 @@ theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : Lis
     (hfdst : ∀ d, dst = some d → sig.ret = some d.1) :
     declFits (gs.map (selectWith opt)) name rs (selDst dst) = true := by
   have hw : rs.map (·.w.n) = sig.params.map Sty.width := by
-    have := congrArg (List.map fun v : C.AbiVal => match v with | .mk w _ | .sse w _ => w) hab
+    have := congrArg (List.map fun v : C.AbiVal => match v with | .mk w _ | .sse w _ => w | .agg _ => 0) hab
     simp only [abiArgs, List.map_map, Function.comp_def] at this
     rw [this, ← htypes, List.map_map]
     exact List.map_congr_left fun v _ => abi_width v

@@ -146,7 +146,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, h₁', h₂'⟩
         | retNoreturnUB h => exact hnr h
-        | retOutUB _ _ hno =>
+        | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
           rw [hm.eq_withExt]; exact toAbiRet_lc hrt (h.ext _)

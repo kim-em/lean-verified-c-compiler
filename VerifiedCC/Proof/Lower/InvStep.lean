@@ -82,6 +82,14 @@ theorem objPos_bfRead {m m' : Mem} {bf b o v} (h : m.BFRead bf b o m' v) (hp : O
 theorem objPos_bfWrite {m m' : Mem} {bf b o x} (h : m.BFWrite bf b o x m') (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | mk _ he hb₁ _ => exact objPos_setBytes (objPos_exposeFrags he hp) hb₁ _ _
+theorem objPos_loadAgg {m m' : Mem} {n al p b off bs} (h : m.LoadAgg n al p b off m' bs) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ _ => exact objPos_commit hp _ _
+
+theorem objPos_storeAgg {m m' : Mem} {n al p bs b off} (h : m.StoreAgg n al p bs b off m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | mk _ hb _ _ =>
+    exact objPos_setBytes (objPos_commit hp _ _) (by rw [commit_blocks]; exact hb) _ _
 
 theorem objPos_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) (hp : ObjPos m) : ObjPos m' := by
   cases h <;> first | exact hp | exact objPos_commit hp _ _
@@ -153,9 +161,12 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact objPos_bfWrite hw (objPos_bfRead hr (objPos_commit hp _ _))
   | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
     exact objPos_bfWrite hw (objPos_conv hc₂ (objPos_conv hc₁ (objPos_bfRead hr (objPos_commit hp _ _))))
+  | loadAgg _ _ _ _ _ hl => exact objPos_loadAgg hl hp
+  | assignAgg _ _ _ _ _ _ _ hs _ _ => exact objPos_storeAgg hs hp
+  | memberVal _ _ _ _ hd => exact objPos_decode hd hp
   | _ => exact hp
 
-theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_toAbiList {T : Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (objPos_toAbi h hp)
@@ -201,7 +212,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFIndet _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initZeroVol _ _ _ _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
-  | initAgg _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initAgg _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)
@@ -218,11 +229,12 @@ theorem objPos_step (hO : ObjsPos ps)
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
     | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
-    | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initAggV _ _ _ _ _ hi => cases hm'; exact objPos_initAgg hi (hp _ rfl)
   | initVol _ hv =>
     -- No volatile object in the slice (`GoodC`).
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
