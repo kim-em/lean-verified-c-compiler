@@ -1068,6 +1068,17 @@ data access before making it (`require_read_access`,
 accesses on the way to `o`, in order (`DataAccess.read span`, `DataAccess.write
 span`); a refused access ends in a fault before it is made and is not
 listed, and nor is the fetch. `OutA.out` and `Out.outA` relate the two.
+A granted check is listed as the access it asks for: Kraken checks
+both spans of an access that wraps around the address space before
+making it, so for a wrapping access whose first span is granted and
+whose second is refused `OutA` lists a read or write that was never
+made (and `Open.FaultOk` treats the fault as one after an access). A
+loaded image maps no byte at or above `2 ^ 47` (`X64.Canonical`; no step
+maps one, `Loaded.canonical_star`, and the environment maps only private
+bytes below `2 ^ 47`, `Open.Private`), so the first span of a wrapping
+access, which reaches `2 ^ 64`, is refused, and for the images the
+theorems are about every listed access is one that was made (Codex's
+eighth review of PR #142).
 
 **The table** (`Link.VolAcc`, `Link.Component.vols`,
 `Link.Component.ownVols`, `Link.Linked.vols`, `Object.vols`,
@@ -1173,9 +1184,16 @@ on any of its outcomes, and one of the table whose access is followed by
 a fault, has no step. (While the environment has control, its reads and
 writes of those bytes, `Open.Ops.read` and `Open.Ops.write`, are its own
 operations, `EnvOp`s, not volatile events.)
-so a compiled program making an unlisted access to volatile storage has
-no behaviour the refinement theorem allows (it would not be stuck at the
-source). An instruction of the table never steps silently to a running
+so a compiled program making an unlisted access to volatile storage is
+stuck there. This is the guarantee the target semantics gives: an
+untagged instruction that touches a tracked volatile range has no step.
+It is not yet a refinement result about programs with volatile objects:
+the theorems' open process has no volatile range (`NoVol`, below), and a
+stuck target is allowed after undefined behaviour of the source, which
+C17 6.7.3p6 makes of a non-volatile access to a volatile-defined object
+(the semantics defines it for now: docs/C-SEMANTICS.md, *Volatile
+accesses*), so the compiler's obligation for such accesses comes with
+part (c) (Codex's eighth review of PR #142). An instruction of the table never steps silently to a running
 state; it faults silently only when it made no data access (its access
 was refused, before it is made, or it faulted before asking for any, a
 `ud2` say). The table's kind and width are checked of a volatile step

@@ -347,7 +347,7 @@ at offset 12), and a declaration of no size whose symbol has size zero
 (`z` in `vfL 0`) fails it, beside a volatile object of either kind: the
 symbol table does not give its extent; so does one whose symbol's size
 is not a whole number of its elements (`z` of 2 bytes with `int`
-elements, `extern int z[];`, Codex's seventh review; with 2-byte
+elements, a declaration `int z[];` of no definition, Codex's seventh review; with 2-byte
 elements it passes). -/
 theorem vols_fit_complete :
     volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("v", 4, 4)] } = true ∧

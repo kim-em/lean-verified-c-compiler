@@ -1509,7 +1509,9 @@ object's bytes, which hold the last value stored, a refinement of C.
 The target semantics (docs/TARGET-SEMANTICS.md, *Volatile accesses*)
 gives such an access, an untagged instruction touching a volatile
 range, no step, so before volatile objects are lowered the source must
-make it undefined: PR "volatile c1" adds a volatile flag to `Mem.Block`
+make it undefined, and so must the byte copy of a volatile object that
+`Red.memcpy` defines (`memcpy_volatile_ok`, *Builtins*), or the intake
+must keep that combination out: PR "volatile c1" adds a volatile flag to `Mem.Block`
 and a rule `RedUB.volObj` for this (Codex's seventh review of PR #142;
 the intake refuses every volatile object until then, so no accepted
 program is affected).
