@@ -1,7 +1,8 @@
 # SSA, the proved allocator and rule-based selection (milestone 7)
 
-Status: **design for milestone 7**. Nothing here is in Lean yet except
-the baseline measurement (section 9). It fixes where SSA form sits in
+Status: **design for milestone 7**. Nothing here is in Lean yet. The
+baseline measurement (section 9), a shell script and its measured
+table, is a separate PR, #184. This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
 destruction, the register allocator and its proof, instruction selection
 from proved rules with its coverage check, how the new passes compose
@@ -402,12 +403,20 @@ Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 
 as a `BSim` with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
-of block `l` with current environment `σ`, the output's remaining code is
+of block `l` with current environment `σ`, **`σ` is the certified
+renaming replayed to that point**: `envIn l` updated, as C2 rewrites,
+by the version that each definition executed so far in the block
+gives its temporary. So at the terminator `σ` is `envOut l`, the
+environment C4 checks the edge arguments against, including for a
+live-through temporary that no remaining instruction mentions (a bare
+`jmp next`). Agreement on `ρ' (σ x)` is then agreement on the version
+the successor reads. The output's remaining code is
 the rewriting of the input's from `σ`, **`σ` maps every original temporary `x`
 to a version of `x`** (true of `envIn l` by C1, and kept by each
 definition, which C2 makes a version of the temporary it defines), and
 **for every temporary `x` live at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
-way at the point after their call, for every temporary live there other
+way at the point after their call, with `σ` the replay up to and
+including the call (its destination's new version among it), for every temporary live there other
 than the call's destination (the frame is saved before the result is
 written, so its destination's version may still hold anything; the
 return writes the result to both destinations and re-establishes the
@@ -917,17 +926,25 @@ wrapped result; the division and remainder tiles do not: for a zero
 divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
 `Mx.Instr.div`, whose execution is `.wrong`, which the same discipline
 also allows. That is the backward simulation's own discipline: a source that
-goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination (if any) and
-the scratch registers in `[k, k')`, the destination not among them, so
-a sibling tiled from `k'` cannot overwrite it. An expression rule's
+goes wrong licenses any target behaviour. It touches memory exactly
+as the matched instruction does, and leaves the flags dead (D4).
+
+The **register discipline** is not part of `RuleSound`. `RuleSound`
+assumes every hole has a defined flat value, so for a hole such as
+`1 / 0` it says nothing. The discipline is part of `Rule.ScratchSsa`
+(below), a property of the code for every match, operands and `k`,
+whatever the values. The code returns an index `k' ≥ k` and writes only
+the destination (if any) and the scratch registers in `[k, k')`, the
+destination not among them, so a sibling tiled from `k'` cannot
+overwrite it, and no tile redefines a register of an earlier tile. An
+expression rule's
 result operand is an immediate, one of the holes' operands (a `?x`
 hole's register among them), or a
 scratch register in `[k, k')` that the code writes. This is a property
 of the code (part of `Rule.ScratchSsa`), so it also holds when the
 source is undefined: a rule cannot return `tmpReg k` with empty code
 and `k' = k`. A register the parent reads therefore has a definition in
-the tile, and no sibling reuses it; it touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4).
+the tile, and no sibling reuses it.
 
 The destination **may be a hole's register**. Before SSA, `Cfg` is not
 in SSA form, and an instruction such as `i := i + 1` (legal `Cfg`,
@@ -1330,8 +1347,10 @@ generalisation is the largest proof, so the order is:
    block parameters and no edge arguments today, so no C program reaches
    the new copy and edge-splitting code before PR 5; the PR adds direct
    `Mx` tests: a back-edge swap of two parameters (a cycle that needs the
-   scratch colour) and a conditional edge with arguments whose copies
-   must run only when that edge is taken.
+   scratch colour), an acyclic dependency (`p ← q, r ← p` with distinct
+   initial values: `r` must get the old `p`, which emitting the copies
+   in list order would get wrong) and a conditional edge with arguments
+   whose copies must run only when that edge is taken.
 5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
    `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
    premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
@@ -1341,7 +1360,11 @@ generalisation is the largest proof, so the order is:
    zeroing of only the temporaries live at the entry (5.4) with
    `solve_least`; the first optional rules, measured.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
-   prerequisites of milestone 8's SSA passes and of optimal colouring.
+   prerequisites of milestone 8's SSA passes. The colouring changes
+   only the visiting order. Optimality is guaranteed for the full
+   interference graph, but the allocator colours the copy-aware graph
+   with a bias (5.3), so its colour count stays a measured quality
+   property.
 
 Each PR records its effect on the baseline (code size and compile time)
 in its description and in docs/BENCHMARKS.md.
