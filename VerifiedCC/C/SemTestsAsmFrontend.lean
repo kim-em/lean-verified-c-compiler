@@ -167,9 +167,10 @@ theorem frontend_basic_empty : True := by
 
 /-- **A bit-field operand** (`"=r"(p->a)` or `"r"(p->a)`, which GCC
 accepts) is a `.bitField` lvalue: the output itself, and the input as
-the operand of its lvalue conversion. The semantics does not evaluate a
-`.bitField` (`SemTestsAsm.asm_bitfield_operand_stuck`), so either block
-is stuck (docs/C-SEMANTICS.md, *Inline assembly*). -/
+the operand of its lvalue conversion. The input reads the field
+(`Red.bfLoad`); the output's designator has no step
+(`SemTestsAsm.asm_bitfield_output_stuck`), so that block is stuck
+(docs/C-SEMANTICS.md, *Inline assembly*). -/
 theorem frontend_bitfield_operand : True := by
   run_tac do
     let src := "struct S { unsigned a : 3; unsigned b; } *p; void f(void) { asm(\"\" : \"=r\"(p->a)); }"

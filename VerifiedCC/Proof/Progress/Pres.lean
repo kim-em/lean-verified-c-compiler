@@ -129,6 +129,38 @@ theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualT
   simp only [Bool.and_eq_true] at h₁
   exact ⟨h₁.1.1.1, h₁.1.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
 
+/-- A path ending in a bit-field (`bfSubobject`) names no subobject. -/
+theorem bfSubobject_subobject {T : Target} {cs : Array Composite} :
+    ∀ {ty : QualType} {path : List SubobjectStep} {x}, bfSubobject T cs ty path = some x → subobject T cs ty path = none := by
+  intro ty path
+  induction path generalizing ty with
+  | nil => intro x h; cases ty with | mk t q w => cases t <;> simp [bfSubobject] at h
+  | cons s rest ih =>
+    intro x h
+    rcases ty with ⟨t, q, w⟩
+    cases t <;> cases s <;> try simp [bfSubobject] at h
+    case array.element e len i =>
+      cases len <;> simp [bfSubobject] at h
+      obtain ⟨hi, h⟩ := h
+      simp only [subobject, hi, ite_true]
+      split at h
+      · rename_i heq; simp [ih heq]
+      · simp at h
+    case composite.member c c' i =>
+      cases rest with
+      | nil =>
+        simp only [bfSubobject] at h
+        simp only [subobject]
+        split at h <;> simp_all
+        split at h <;> simp_all
+      | cons s' rest' =>
+        simp only [bfSubobject] at h
+        simp only [subobject]
+        split at h <;> simp_all
+        split at h <;> simp_all
+        obtain ⟨-, a, b, hb, -⟩ := h
+        simp [ih _ _ hb]
+
 /-- **Preservation.** -/
 theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInv L s) :
     SInv L s' := by
@@ -237,6 +269,26 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_of_getElem? hi)
     simp [Typed.initStep] at h₁
+  | @initStoreBF _ _ _ _ _ _ _ a _ _ _ _ hi hbf =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hbf
+    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    simp only [Typed.initStep] at h₁
+    rw [hT, hPc, bfSubobject_subobject hbf] at h₁
+    cases h₁
+  | @initZeroBF _ _ _ _ _ _ a _ _ _ _ _ hi hbf _ _ =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hbf
+    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    simp only [Typed.initStep] at h₁
+    rw [hT, hPc, bfSubobject_subobject hbf] at h₁
+    cases h₁
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -409,6 +461,13 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
     rw [hc.2] at hv; cases hv
   | initUB => trivial
+  | initBFV =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
+    exact hc.elim
+  | initBFIndet =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
+    exact hc.elim
+  | initBFUB => trivial
   | initVolUB => trivial
   | initNullptr _ _ _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs

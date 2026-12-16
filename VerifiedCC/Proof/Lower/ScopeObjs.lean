@@ -191,6 +191,14 @@ theorem funBack_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al 
   | mk _ hb _ =>
     exact (funBack_commit _ _ _).trans (funBack_update_of (by rw [commit_blocks]; exact hb) (by rfl))
 
+theorem funBack_bfRead {m m' : Mem} {bf b o v} (h : m.BFRead bf b o m' v) : FunBack m m' := by
+  cases h with
+  | mk _ he => exact funBack_exposeFrags he
+
+theorem funBack_bfWrite {m m' : Mem} {bf b o x} (h : m.BFWrite bf b o x m') : FunBack m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (funBack_exposeFrags he).trans (funBack_update_of hb₁ (by rfl))
+
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
   cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
 
@@ -223,6 +231,16 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
   | loadNullptr _ _ hl => exact funBack_load hl
   | assignNullptr _ _ _ _ hs _ => exact funBack_store hs
+  | bfLoad _ _ _ hr => exact (funBack_commit _ _ _).trans (funBack_bfRead hr)
+  | bfAssign _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans (funBack_bfWrite hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -453,6 +471,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
+  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>
     simp only [StateObjs] at hs ⊢
     rw [breakOut_scopes hb, List.append_assoc] at hs

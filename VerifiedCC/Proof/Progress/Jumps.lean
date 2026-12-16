@@ -295,6 +295,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initZeroVol => exact ⟨jumps_null, hj.2.1, JF.recordEv hj.2.2 _⟩
   | initZeroSplit => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initString => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initStoreBF => exact ⟨trivial, hj.2.1, hj.2.2⟩
+  | initZeroBF => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | iteS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | whileS | forS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | doS | forNone =>
@@ -363,6 +365,9 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initIndet | initNullptr | pragmaS => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | initUB => trivial
+  | initBFV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initBFIndet => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initBFUB => trivial
   | retInternal =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

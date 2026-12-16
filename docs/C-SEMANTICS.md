@@ -20,6 +20,7 @@ summarised here, not re-argued.
 
 | File | Defines |
 |---|---|
+| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
@@ -37,6 +38,7 @@ summarised here, not re-argued.
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
+| `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -159,7 +161,8 @@ this implementation, not of C:
   a typing fact (PR 21's fourth review).
 
 TODO (later slices): copies, arguments and results of structures and
-unions, bit-fields,
+unions, bit-field accesses (the semantics has them, *Bit-fields*, but
+for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), varargs, volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
@@ -457,8 +460,14 @@ representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 | pointer to integer | 6.3.2.3p6 | the address |
 | representation of the null pointer | 6.3.2.3p3 | all-zero bits (psABI) |
 | sizes, alignments, signedness of `char` | 6.2.5, 6.2.8 | the frontend's `Target.x86_64_linux` (docs/PROFILE.md, *Data model*) |
+| signedness of a plain `int` bit-field | 6.7.2p5 | signed, as GCC (*Bit-fields*) |
+| bit-field types other than `_Bool`, `int`, `signed int` and `unsigned int` | 6.7.2.1p5 | every integer type and the enumerated types are allowed, as GCC (the semantics covers the integer types and `_Bool`; an enumerated bit-field is stuck: *Bit-fields*) |
+| order of bit-fields within a unit, and whether a bit-field that does not fit straddles units | 6.7.2.1p11 (implementation-defined) | System V x86-64 rules as GCC applies them: from the least significant bit; in an unpacked structure a field does not cross a unit of its declared type, and starts the next one (*Bit-fields*, *Layout*) |
+| alignment of a bit-field's addressable storage unit | 6.7.2.1p11 (unspecified) | the placement is GCC's System V one, in units of the declared type at that type's alignment; the unit the frontend records (`BitFieldLayout.unitOffset`, `unitSize`) is that unit when the declared type's alignment is at most the composite's, the unit lies within the composite and, in a structure, shares no byte with another memory location (in a union it may overlap other members), and otherwise only the bytes covering the field (`unsigned f:4` after a `char` in `struct S1`: one byte at offset 9) (*Bit-fields*, *Layout*) |
+| a signed bit-field's out-of-range value | 6.3.1.3p3 | reduction modulo `2 ^ width`, as GCC (*Bit-fields*, *Storing*) |
 
-`docs/PROFILE.md` (*Integers*) records these choices.
+`docs/PROFILE.md` (*Integers*) records these choices, the bit-field ones
+included.
 
 ### The integer types in the intake (milestone 4)
 
@@ -739,12 +748,18 @@ p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
 is defined, as C17 has it (`union_init_zeroes`). An automatic object
 of structure or union type (or an array of them) without an initialiser
-is outside the intake (`Slice.checkCompInit`): its bytes are
-indeterminate, and member stores write only the member's bytes
-(`Mem.Store`), so its padding would stay indeterminate and a
-character-typed read of it (through a union of a `struct s *` and an
-`unsigned char *`, say) undefined, where C17 6.2.6.1p6 makes it
-unspecified; so would a read of a union's other member after a store to
+is outside the intake (`Slice.checkCompInit`). In the semantics,
+reaching its declaration runs the frontend's initialisation with no
+steps (`struct S s;` is `.init x #[]`), which has two alternatives:
+`Step.initIndet` makes every byte indeterminate, as C17 6.7.9p10 has it,
+and `Step.initAgg` zeroes the object, more defined than C (*Known
+imprecisions*). Through the first, and after a jump past the declaration
+(the bytes as allocated), its bytes are indeterminate, and member stores
+write only the member's bytes (`Mem.Store`), so its padding stays
+indeterminate and a character-typed read of it (through a union of a
+`struct s *` and an `unsigned char *`, say) is undefined, where C17
+6.2.6.1p6 makes it unspecified; so is a read of a union's other member
+after a store to
 a shorter one (6.2.6.1p7). Nothing else leaves an object's padding
 indeterminate in the intake: static objects are zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
@@ -794,9 +809,12 @@ System V rules determine from the members).
 **Out of this step** (the intake rejects them, docs/design/SLICES.md):
 assignment, copy and initialisation of a whole structure or union from
 another (`x = y`, `struct s l = g;`), structure and union arguments and
-results (the ABI step), bit-field accesses, flexible array members,
+results (the ABI step), bit-field accesses (the semantics has them:
+*Bit-fields*), flexible array members,
 packed structures and members (a member with its own `packed` attribute,
-misaligned for its type), explicit alignments other than the type's own
+misaligned for its type; a bit-field member's alignment is not checked,
+so a packed bit-field member of an unpacked structure is accepted,
+*Bit-fields*), explicit alignments other than the type's own
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
@@ -964,6 +982,323 @@ the VLA slice's.
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests).
+
+## Bit-fields (`BitField.lean`, `Red.bfLoad`, milestone 4)
+
+A bit-field member (C17 6.7.2.1p9–p12) is an object of its own of a
+given number of bits inside the bytes of its structure or union. The
+semantics covers reads, stores, compound assignment (with an integer or
+a floating computation type, `s.a += 1.5`: `Red.bfFCompound`), `++`/`--`
+and initialisation, of non-volatile bit-fields of integer type. A field
+whose declared type is a 128-bit type converts to and from the floating
+types as an `__int128` object does (`Conv.wideToFlt`, `Conv.fltToWide`):
+`unsigned __int128 b:5` holding 0 with `s.b += 1.5` stores 1
+(`bf_fcompound_int128`), and the result must fit the field's 5 bits. The intake
+still refuses every bit-field access (*Structures and unions*, *Out of
+this step*; `SemTestsStructs.bitfield_no_subobject`), so the rules are
+the semantics for a later intake step. The tests are in
+`SemTestsBitfields.lean`.
+
+**Layout.** As for other members, the frontend computes it and the
+semantics never recomputes it: each bit-field member carries a
+`BitFieldLayout`, its storage unit (byte offset `unitOffset` and size
+`unitSize` within the structure), the position of its least significant
+bit within the unit, read as a little-endian integer (`bitPos`), its
+`width`, and whether it is signed. The *placement* of the bits (which
+bits of the structure the field occupies) follows the System V x86-64
+ABI (§3.1.2, *Bit-Fields*) as GCC applies it; the tests check the
+frontend's layouts and startup bytes against GCC's
+(`frontend_s1_layout`, `frontend_startup_bytes`). The *recorded unit* is
+a separate choice of the frontend (`CFrontend.Layout.bitFieldUnit`): the
+naturally aligned unit of the declared type that contains the field
+when the declared type's alignment is at most the composite's, that
+unit lies within the composite and, in a structure, shares no byte with
+another memory location, and otherwise only the bytes that cover the
+field (in `struct S1`, the `unsigned f:4` after a `char` has a one-byte
+unit at offset 9). In a union the unit may overlap other members,
+since only the union's bounds are checked: in `union U1 { unsigned a:3;
+unsigned char b; }`, `a`'s unit is the four bytes at offset 0, not the
+one byte that holds its bits. The semantics reads and writes only the bytes that
+hold the field's bits (`bfBytes`), whatever the unit; the unit bounds
+an initialisation (`BFInit`). The placement rules:
+
+* fields are allocated from the least significant bit of a unit of
+  their declared type's size and alignment; a field that would cross
+  such a unit boundary starts the next one (`struct { unsigned a:30;
+  unsigned b:4; }`: `b` at byte 4), but consecutive fields of different
+  types share bytes (`int a:3; unsigned b:5; _Bool c:1;` in one byte
+  and the next), and a field may extend past the bytes of the previous
+  unit into a wider one (`unsigned long d:40` from bit 9 of an 8-byte
+  unit at offset 0) (implementation-defined, 6.7.2.1p11). This is the
+  rule for a bit-field that is not packed. A packed bit-field (one in a
+  packed structure, or one with its own `packed` attribute) skips the
+  unit check: the frontend places it at the next bit after any explicit
+  alignment of the member (`Layout.placeField`), so it may cross a unit
+  boundary. The intake refuses packed structures and explicit member
+  alignments (*Structures and unions*), but not a bit-field member with
+  its own `packed` attribute in an unpacked structure: `Slice.memberOk`
+  does not check a bit-field's alignment, so such a structure reaches
+  the intake (in a static initialiser, say) with the crossing layout.
+  The semantics takes whatever layout the frontend gives (`BFAt` and
+  `bfSubobject` do not ask whether the composite or member is packed),
+  and reads and writes the bytes that hold the field's bits either way;
+* a zero-width bit-field ends its unit: no later bit-field is packed
+  into the unit of the bit-field before it (6.7.2.1p12). That the next
+  member, bit-field or not, moves to the next boundary of the zero-width
+  field's declared type is GCC's System V layout, not a requirement of
+  C17 (docs/PROFILE.md);
+* an unnamed bit-field is padding (6.7.2.1p12, footnote 126), and does
+  not raise the structure's alignment (`struct { char c; int :4; }` has
+  size 2 and alignment 1);
+* a plain `int` bit-field is signed (implementation-defined, 6.7.2p5;
+  GCC's choice, docs/PROFILE.md); `_Bool`, signed and unsigned integer
+  types of any width are allowed (6.7.2.1p5, implementation-defined
+  beyond `_Bool`, `int` and `unsigned int`; GCC allows them all);
+* a union's bit-fields are at its start.
+
+**Reading** (`Mem.BFRead`, `Red.bfLoad`; 6.3.2.1p2, 6.7.2.1p10). The
+value is the field's `width` bits, as an unsigned integer or, for a
+signed field, as a two's complement one (`bfValue`), of the field's
+declared type; the frontend's integer promotion of a bit-field follows
+as an ordinary conversion (6.3.1.1p2: to `int` if `int` represents
+every value of the field, so `unsigned a:31` promotes to `int`; to
+`unsigned int` otherwise, so `unsigned a:32` promotes to `unsigned int`
+and `s.a < -1` compares as `unsigned`; and per GCC a field wider than
+`int`, `unsigned long d:40`, to the bit-precise type of its `width`
+bits). Only the
+bytes that hold the field's bits are read (`bfBytes`: from
+`unitOffset + bitPos / 8`, `bfCoverLen` of them); a pointer fragment
+among them is exposed as for any read of a pointer's bytes as an
+integer (`Mem.ExposeFrags`, *Pointers through bytes*), and if one of
+them is indeterminate the value is indeterminate (`.undef`), so using it
+is undefined as for any indeterminate value (*Bytes and the
+uninitialised-read rule*). Bytes are determinate or indeterminate as a
+whole, and a store makes every byte it writes determinate (below), so a
+byte holding some of a field's bits is indeterminate only if those bits
+are: none of the stores that wrote it gave them a value.
+
+**Storing** (`Mem.BFWrite`, `Red.bfAssign`; 6.5.16.1p2, 6.3.1.3). The
+value, already converted to the field's declared type by the frontend
+(as if by assignment), is reduced modulo `2 ^ width` (`bfWrap`) and its
+bits replace the field's bits in the bytes that hold them, every other
+bit kept (`bfMerge`): the read-modify-write of those bytes, as one step.
+*Compiler obligation:* the compiled code must not interleave a
+bit-field's read-modify-write with another store to the bytes it reads
+and writes (a store to another bit-field of those bytes, or an ordinary
+store to one of them): between its load of the bytes and its store of
+them there is no other store to them. The semantics, whose store is one
+step, gives only the results of the orders in which one store follows
+the other (*Unsequenced accesses* below, and *Known imprecisions*).
+*Model choice:* only the bytes of which the store keeps some bits are
+read (`bfKept`, byte by byte): a byte the field fills is overwritten
+unread, so a pointer fragment in it is not exposed
+(`bf_write_full_no_expose`, `bf_write_mixed_no_expose`), while one in a
+byte that is kept in part is, as by any integer read of pointer bytes
+(`bf_write_frag`). This is not GCC's access width (for `unsigned a:12`,
+GCC 11.5 at `-O0` loads and stores both bytes; for a field that fills
+its only byte it stores it unread). In C a store reads no byte; the model
+reads the bytes it keeps bits of only to keep them, and reading one as
+an integer exposes a pointer fragment in it (TS 6010), so it reads no
+byte the store overwrites whole, the closest to C a byte model gets.
+The width of the machine's access is not the semantics' concern.
+For an unsigned field the reduction is 6.3.1.3p2's; for a signed field a
+value out of range is implementation-defined (6.3.1.3p3), and GCC
+reduces it modulo `2 ^ width` (GCC manual, *Integers implementation*;
+`s.a = 5` for `int a:3` stores −3, `bf_assign_wraps`). The reduction
+applies to integer sources only: a real floating value converted to the
+field (the frontend's implicit conversion, `bfFromFloat`) converts to a
+type of `width` bits (6.7.2.1p10), which is undefined if its integral
+part does not fit (6.3.1.4p1): `s.a = 8.0` for `int a:3` is undefined,
+`s.b = 8.0` for `unsigned b:5` stores 8 (`bf_assign_float`); an explicit
+cast converts to its own type first (`s.a = (unsigned)8.0` stores 0;
+`frontend_float_sources`). A `_Bool` field is no exception to the
+conversion rule of `_Bool` (6.3.1.4p1 excludes it): the frontend
+converts to `_Bool` first (6.3.1.2, `s.c = 2.0` stores 1), and that
+conversion is no `bfFromFloat` one. The value of the
+assignment is the value of the field after the store (6.5.16p3), so the
+reduced one. Compound assignment (`Red.bfCompound`) reads the field once
+(6.5.16.2p3), computes in the computation type and stores the result
+converted back to the field's type and reduced (`s.b += 1` with
+`unsigned b:5` holding 31 stores 0, `bf_compound_wraps`). Its read is
+checked against the right operand as an ordinary compound assignment's
+is (`BFCompoundNoConflict`, as `CompoundNoConflict`): `s.b += (s.b = 3,
+4)` is undefined (`bf_compound_read_conflict_ub`), and `s.b += f(s.b =
+3)` defined, the call's settled accesses preceding the compound's
+operation (6.5.2.2p10, `bf_compound_call_ok`), as is `s.b += (s.b = 3,
+f())`, the comma's first operand settled by the call's return
+(`PlugRet`, `bf_compound_comma_call_ok`). With a
+floating computation type (`Red.bfFCompound`, as `Red.fcompound`:
+*Floating compound assignment and `++`/`--`*) the result converts back
+to the field's declared type and must fit its width, the field being of
+a type of `width` bits (6.7.2.1p10, 6.3.1.4p1): `s.b += 1.5` with `b`
+holding 0 stores 1 (`bf_fcompound`), and with `b` holding 31 it is
+undefined, since 32 does not fit (`bf_fcompound_range_ub`,
+`bf_fcompound_range_no_step`; `RedUB.bfFcompoundBack` where
+`FltArith` permits several results and some do not fit). `++` and `--`
+likewise (`Red.bfIncDec`; a prefix operator's value is the reduced new
+value, a postfix one's the old value, 6.5.2.4p2, 6.5.3.1p2;
+`bf_postinc`, `bf_preinc`). The tests replay GCC's stores on GCC's
+startup bytes and compare the bytes (`frontend_stores_gcc`).
+
+*Model choice (indeterminate neighbours).* If a byte the store writes is
+indeterminate, its bits outside the field take arbitrary values
+(`fill`): the store makes the whole byte determinate, nondeterministically
+(`bf_store_indet_fill`). C leaves those bits' representation as it was
+(indeterminate), so this is more defined than C, and holds of the
+compiler, whose read-modify-write of the unit writes some value into
+them. Objects without an initialiser have their bits settled in this way
+too: when a `goto` jumps past the declaration of an automatic structure,
+its bytes stay indeterminate (6.2.4p6, 6.8p3), as they are after
+`Step.initIndet`. A store to `s.a` then gives
+`s.b`, in the same byte, an arbitrary determinate value, so a later
+branch on `s.b` is defined (on an arbitrary value) where C makes it
+undefined (*Known imprecisions*). Per-bit determinacy would need bytes
+whose bits are determinate one by one, a change to `Mem`'s bytes.
+
+*Model choice (indeterminate values copied).* An indeterminate value
+(`undef`, or a partly indeterminate `mixed`: `bfIndetVal`) may be copied
+(*Bytes and the uninitialised-read rule*). The frontend gives the right
+operand of an assignment to a bit-field, or its initialiser, without a
+conversion when it already has the field's declared type (`s.b = s.a`,
+both `unsigned` fields, or `unsigned u; s.b = u;`). Such a copy is
+defined (`Red.bfAssignIndet`, `Step.initBFIndet`): the field's bits take
+an arbitrary value of its width, as the neighbouring bits do above, and
+the assignment's value is indeterminate (`bf_store_indet_copy`,
+`bf_init_indet`). C leaves the field indeterminate, so this is more
+defined than C, and holds of the compiler, which copies some bits. With
+a conversion (`s.a = u` for `int a:3`), the conversion has no rule for an
+indeterminate operand, so the use is undefined.
+
+**Undefined behaviour** (`BFRedex`, `RedUB.bitField`, `RedUB.bitFieldAt`). A bit-field
+access is undefined if the structure or union does not designate a live
+object large enough for the entry's size from its address (`BFAt`, as
+`Red.member` asks: a null or dangling pointer, `bf_null_ub`; a pointer
+into an object too short, `bf_too_short_ub`; and the designator alone,
+once its operand is a value, whatever the state of the access's other
+operands: `RedUB.bitFieldAt`, `bf_null_designator_ub`. The operands are
+unsequenced, so for `p->a = f()` with `p` null an execution may
+evaluate `p` first and be undefined before `f` is called, or call `f`
+first: the rule allows the undefined step as soon as the designator is
+evaluated, and does not force that order), if a store writes a
+read-only object (6.7.3p6, `bf_readonly_ub`), if the value stored is
+indeterminate and needs a conversion (above), or if its footprint
+conflicts (below). These redexes are
+not `RedInSlice` (their operand, the bit-field designator, is no
+value), so `RedUB.bitField` makes a bit-field redex with no step
+undefined, as `Step.exprUB` does for the others. No alignment is checked:
+the structure's accesses in C are of its members, and the semantics
+reads only bytes, so a misaligned structure pointer gives a defined
+access, more defined than C (6.3.2.3p7 makes the pointer's conversion
+undefined), as for members (*Structures and unions*, *Alignment checks*).
+
+**Unsequenced accesses** (6.5p2). A bit-field is a scalar object of its
+own, distinct from the other bit-fields of its memory location (3.14:
+the memory location, a maximal run of adjacent bit-fields, concerns data
+races between threads, 5.1.2.4p4, not unsequenced evaluation). Its
+footprint (`bfFoot`) is its own bits (`bfTouch`: a touch whose offset
+and size number bits, in a range of offsets above every byte offset,
+`bfTouchBase`) and a read of each byte that holds them. So accesses to
+the same bit-field conflict and accesses to two bit-fields do not, even
+in one byte, their byte entries being reads (`bf_conflicts`): `s.a =
+s.b++` is defined (`bf_assign_other_incdec`), `s.a = s.a++` is not
+(`bf_assign_same_incdec`, `bf_assign_clash_ub`). A load, too, asks
+that its designator's footprint have no write clashing with the field
+(`BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined
+(`bf_load_clash`). A write to a byte that
+holds the field (a character store, or a store through an overlapping
+member of a union) conflicts with an access to the field, and clashes
+with a store to it (`BFClash`): it modifies the field's representation
+(*Unsequenced accesses*: a byte access conflicts with the scalar
+holding it), so `(s.a = 1) + (*(unsigned char *)&s = 2)` and `s.a =
+(*(unsigned char *)&s = 2)` are undefined. An unsequenced character
+*read* of such a byte is not in conflict with a store to the field, more
+defined than C: it reads the byte before or after the field's
+read-modify-write, the result of one of the orders. Two unsequenced
+stores to two bit-fields of one byte compose in either order
+(`bf_merge_keeps`), because each is one step that reads and writes the
+bytes at once. *Compiler obligation:* the compiled code must not
+interleave two such read-modify-writes (load both units, then store
+both), which would lose one of the stores; the semantics, which has no
+state between the read and the write, does not allow it. Bit-fields of
+two members of a union (two structures) are compared as `Touch.Same`
+compares touches, by bit: they conflict if they have the same first bit
+and width, or if one is one bit wide and inside the other, and not
+otherwise (as an `int` and a `short` inside it do not, *Unsequenced
+accesses*); their byte entries are reads, so they add no conflict
+between two bit-fields. Two overlapping fields of different widths
+above one bit therefore do not conflict, more defined than C.
+
+**Initialisation.** A static object's bit-fields are in the frontend's
+flattened initialiser, byte by byte, the bits of unnamed bit-fields and
+padding zero (*The startup state*; `frontend_startup_values` reads them
+back). For an automatic object, whose bytes are zeroed first
+(`Step.initAgg`), each initialiser step at a path that ends at a
+bit-field (`bfSubobject`: through elements and members, as `subobject`
+for other members, which gives none for a bit-field) evaluates its
+initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
+stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
+(`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
+(`bf_init_store`), in any order among those remaining as `Step.initStore`
+takes them, a bit-field step never being volatile (6.7.9p23;
+*Known imprecisions*); the frontend gives no step for an unnamed bit-field
+(6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
+value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
+arbitrary value of its width, the model choice above); the missing value
+of a call is undefined (`Step.initBFUB`, `bf_init_indet`), as is a
+floating initialiser that does not fit the field (as for assignment;
+`ExprCont.initBF` records whether the initialiser is one,
+`bf_init_float`), and a unit beyond the object (`BFInit`,
+`bf_init_bounds`), which the frontend's layouts never give. A path
+through a volatile structure, union or array, or to a volatile
+bit-field, gives no bit-field (`bfSubobject`, `bf_subobject`): the
+initialisation of a volatile bit-field is stuck, as its stores are.
+Ordinary members of a volatile structure are still found (`subobject`
+is unchanged). A zero step for a whole subobject that contains a
+volatile bit-field (`struct O { int x; struct S s; } o = { 1 };`, with a
+volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
+ordinary `Step.initZero`, silent, as for a structure with a volatile
+ordinary member (`hasVolatile` does not look inside structures;
+structures with volatile members are outside the intake, *Structures
+and unions*).
+
+*Objects without an initialiser.* The frontend gives `struct S s;` an
+initialisation with no steps, which has the two alternatives of every
+such structure (*Structures and unions*): `Step.initIndet` makes its
+bytes indeterminate, so its bit-fields read indeterminate (6.7.9p10) and
+an execution that uses such a value is undefined, as in C; `Step.initAgg`
+zeroes it, so they read 0 (*Known imprecisions*: that alternative should
+go). The intake refuses such objects (`Slice.checkCompInit`).
+
+**Outside the semantics.**
+
+* *Volatile bit-fields* (6.7.3p7) are stuck (`bf_volatile_stuck`): the
+  bit-field rules ask a non-volatile lvalue, and neither `VolStep` nor
+  `Step.initStoreBF` takes one (`bfSubobject` gives none for one). A
+  store that must keep other bits of the bytes it writes is a
+  read-modify-write, so two events (GCC reads the bytes, then writes
+  them), as volatile compound assignment is (a field that fills its
+  bytes, `volatile unsigned char a:8`, is stored by GCC with a single
+  byte store, no read). Multi-event steps (`State.emit`, *Multi-event
+  steps*) can carry those events; the rules for volatile bit-fields are
+  a later change.
+  The width of GCC's accesses is not the frontend's unit either, nor
+  determined by where `volatile` is written: it depends on the layout.
+  Observed with GCC 11.5 on x86-64 (`-O0`), each store a load and a
+  store of the same width: through a `volatile struct { int a:3; int
+  b; } *`, 1 byte for `a`; `volatile int a:12` as the first member of a
+  non-volatile structure, 2 bytes; a member `b:5` of a `volatile struct
+  { unsigned a:3, b:5, c:24; }`, 4 bytes (and a read of it, a 4-byte
+  load); `volatile unsigned a:3` followed by `unsigned b:5`, 1 byte.
+  These are observations, not a rule: the later change must fix the
+  address and width of each access from GCC's documented behaviour
+  (and test them against GCC), not from `unitOffset`/`unitSize`.
+* *Bit-fields of an enumerated type* (allowed by GCC, implementation-defined
+  under 6.7.2.1p5) are not bit-field redexes (`bf_enum_not_redex`), as
+  enumerated objects are outside the semantics.
+* `&` of a bit-field, and `sizeof` of one, are constraint violations
+  (6.5.3.2p1, 6.5.3.4p1) the frontend rejects, and `offsetof` of one
+  (`__builtin_offsetof`) is undefined (7.19p3) and also rejected
+  (`frontend_bitfield_rejects`), so no rule applies to them.
 
 ## Conversions (`Conv`)
 
@@ -1919,7 +2254,10 @@ the intake refuses every volatile object until then, so no accepted
 program is affected).
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
-read-modify-write* below). The target's events for
+read-modify-write* below). Accesses to volatile bit-fields have no
+rules yet: they are stuck, outside the semantics, as constructs outside
+the slice are (*Bit-fields*, with GCC's access widths for the change
+that adds them). The target's events for
 these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
 *Volatile accesses*: `Open.Step.vol` for an instruction of the link's
 table of volatile accesses). The intake does not accept volatile yet,
@@ -2645,15 +2983,15 @@ These kinds of block are refused, that is, stuck rather than undefined
   `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
   (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
   so every end of the block would be a violation;
-* an operand that is a bit-field, as a register output (`"=r"(p->a)`
-  or `"+r"(p->a)` for `unsigned a : 3`) or a register input
-  (`"r"(p->a)`), which GCC accepts (it refuses a bit-field memory
-  operand): the frontend gives a `.bitField` lvalue, the output itself
-  and the input as the operand of its lvalue conversion
-  (`SemTestsAsmFrontend.frontend_bitfield_operand`). Bit-field accesses
-  are out of this step (*Out of this step*): no rule evaluates a
-  `.bitField`, so the block is stuck before its operands are prepared
-  (`asm_bitfield_operand_stuck`);
+* an operand that is a bit-field as a register output (`"=r"(p->a)`
+  or `"+r"(p->a)` for `unsigned a : 3`), which GCC accepts (it refuses a
+  bit-field memory operand): the frontend gives a `.bitField` lvalue
+  (`SemTestsAsmFrontend.frontend_bitfield_operand`), whose designator
+  only the bit-field rules of its parent consume (*Bit-fields*), and an
+  operand is no such parent, so the block is stuck before its operands
+  are prepared (`asm_bitfield_output_stuck`). A register input
+  (`"r"(p->a)`) is the lvalue conversion of the field, which reads it
+  (`Red.bfLoad`) as any other read does;
 * a memory operand of a type without a layout in the semantics
   (`objSize`, `objAlign`): an incomplete type (`"m"(*p)` for
   `int (*p)[]`, `asm_mem_layout_refused`), which has no extent the block
@@ -4108,12 +4446,15 @@ checked for compatibility (*Type compatibility*).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
-  `initString`) in any order among those remaining, except for volatile
-  ones. C17 6.7.9p19 puts the initialisations in list order, and only the
+  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
+  order among those remaining, except for volatile ones (a bit-field
+  step is never volatile: `bfSubobject`). C17 6.7.9p19 puts the initialisations in list order, and only the
   evaluations of the initialiser expressions are indeterminately
   sequenced (p23 and its footnote). An initialiser expression that writes
   into another subobject of the object it initialises can therefore end
-  with values C17 excludes (*String literals*). The fix is to order the
+  with values C17 excludes (*String literals*; for bit-fields, `struct S s
+  = { (s.b = 1, 0), 0 };` may store `b`'s initialiser before evaluating
+  `a`'s, leaving `s.b` 1). The fix is to order the
   writes of all steps, while still evaluating the expressions in any
   order. It changes the existing rules, so it is a follow-up for all of
   them together.
@@ -4213,7 +4554,10 @@ checked for compatibility (*Type compatibility*).
   evaluation-and-store steps in any order (`Step.initStore`), so the
   store of 2 into `a[1]` may come before the comma's write of 9. C17
   6.7.9p19 orders the initialisation of the subobjects in list order, so
-  `a[1]` ends as 2 in C and may end as 9 here. The fix is to order a step
+  `a[1]` ends as 2 in C and may end as 9 here. Bit-field steps
+  (`Step.initStoreBF`, `initZeroBF`) are taken in any order likewise:
+  `struct S s = { (s.b = 1, 0), 0 };` may store `b`'s initialiser first
+  and leave `s.b` 1. The fix is to order a step
   after the earlier steps whose evaluations write the object, as the
   range temporaries are ordered (*Small constructs*).
 * A structure or union declaration with an initialiser, reached again
@@ -4326,6 +4670,79 @@ checked for compatibility (*Type compatibility*).
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
+* A static object's bit-field initialised from a floating constant out
+  of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
+  by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
+  the declared type first and then reduce to the width (here 0; GCC
+  warns and emits 3): the startup state takes the frontend's items
+  (*The startup state*), so this is more defined than C. The intake
+  refuses bit-field accesses, but not this initialiser: the frontend
+  folds it into bytes before `Slice.checkStaticInit` sees it, and
+  `Slice.memberOk` allows the member, so `lean-cc` accepts
+  `struct { int a:3; } s = { 8.0 };` (and a union of it with an
+  `unsigned char raw` member read by `return u.raw;`). The folded bytes
+  thus reach an accepted program, whose compiled image holds them: the
+  compiled code agrees with the semantics, both more defined than C.
+* A bit-field designator does not commit an ambiguous pointer (one past
+  one object and the start of the next): the choice is made at the
+  access (`m.commit p true` in the bit-field rules), not at designation
+  as `Red.member` does. In `p->a = f(p)`, `f` may compute `p - 1` and
+  produce events before the store finds the choice incompatible and is
+  undefined, where C (designator first) is undefined before them. The
+  undefined behaviour comes later, after more events, so this is more
+  defined than C. Committing at designation needs a step of the
+  designator of its own.
+* No assignment checks C17 6.5.16.1p3 (a value read from an object
+  that overlaps the one stored, other than exactly and with a compatible
+  type, is undefined): `u.narrow = u.wide`, of two overlapping
+  bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
+  defined, the stored value being the one read; more defined than C.
+  The compiled code, which reads before it stores, gives that value.
+* A bit-field access reads the bytes that hold it, in its footprint
+  (*Bit-fields*, *Unsequenced accesses*), so an unsequenced character
+  read of such a byte is not in conflict with a store to the field, and
+  two overlapping bit-fields of a union of different widths above one
+  bit are not in conflict with each other: more defined than C.
+  Bit-level footprints for every access would give the conflict.
+* A pending store to a bit-field is in its footprint as its bits and a
+  *read* of the bytes that hold them (`bfFoot`), so an ordinary store
+  to such a byte unsequenced with it (`*(unsigned char *)&s = s.a++`)
+  does not clash (`WriteClash` compares the store with the operands'
+  writes, and the bit-field's write is at its bit offsets): defined,
+  more defined than C (6.5p2, 6.5.16p3). The other direction,
+  `s.a = (*(unsigned char *)&s = 2)`, is undefined (`BFClash`). The
+  compiler must not interleave the field's read-modify-write with the
+  other store, so it gives the result of one of the orders.
+  Bit-level footprints for every access would give the clash.
+* An ordinary load's designator is not checked against the unsettled
+  writes in its own footprint: `a[a[0]++]` reads `a[0]` unsequenced with
+  its increment (6.5p2, 6.5.2.4p2), and is defined here (`Red.load`);
+  more defined than C. A bit-field load checks it (`Red.bfLoad` asks no
+  `BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined, and
+  `s[(s[0].a++, 0)].a` defined (`bf_load_clash`); `++`/`--` and
+  assignment check it for both (`WriteClash`, `BFClash`).
+* An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
+  `Step.initBFIndet`) gives the field an arbitrary determinate value of
+  its width, where C leaves it indeterminate: more defined than C, as
+  for the neighbouring bits below.
+* A bit-field store into indeterminate bytes gives the other bits of
+  those bytes arbitrary determinate values (`fillIndet`; *Bit-fields*,
+  *Model choice (indeterminate neighbours)*). After a `goto` past the
+  declaration of `struct S s;`, a store to `s.a` makes `s.b` in the same
+  byte determinate, so branching on `s.b` is defined, more defined than
+  C. Per-bit determinacy in `Mem` would make it undefined.
+* Bit-field accesses are value-level about indeterminacy, where the byte
+  model would keep more. A read of a partly initialised field is wholly
+  indeterminate (`bfVal` gives `undef`, not a `mixed` value): copying a
+  full-width `unsigned a:32` whose low byte alone was written through a
+  character pointer (`unsigned copy = s.a;`) leaves every byte of `copy`
+  indeterminate, where a copy of an ordinary `unsigned` keeps the
+  initialised byte. And copying a `mixed` value into a field
+  (`Red.bfAssignIndet`, `Step.initBFIndet`) stores arbitrary bits, even
+  those whose source bytes are known (`u` with only its low byte 42,
+  assigned to `unsigned a:8`, may store any byte). C17 makes both values
+  wholly indeterminate, so neither is undefined where C is not. The
+  per-bit determinacy above would give both precisely.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
