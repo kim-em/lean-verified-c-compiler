@@ -132,7 +132,15 @@ def sMem : Mem := mem1 (blk0 32 16 (.object true) .unit none false (.int 7))
 
 /-- **`struct S s[2][2] = ...;` first zeroes all 32 bytes**, both rows
 (`Step.initAgg`, with the whole matrix's `objSize`), before any of its
-steps; it is the only step. -/
+steps: that step is taken (`init_agg_steps`), and it is the only one. -/
+theorem init_agg_steps (E : EnvSpec) (steps : Array InitStep) (k : Cont) (stk : List Frame) :
+    Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) none
+      (.stmt .null (.initRest 0 smat steps.toList k) sAct stk
+        (sMem.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0))))) :=
+  .initAgg (lv := sLv) (n := 32) (blk := blk0 32 16 (.object true) .unit none false (.int 7)) rfl rfl rfl rfl rfl rfl
+    (by decide)
+
+/-- Every step of that declaration is `init_agg_steps`'s. -/
 theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 smat steps.toList k) sAct stk
@@ -369,7 +377,7 @@ def tyStr : CType → String
   | .pointer p => s!"ptr({qtStr p})"
   | _ => "?"
 def qtStr : QualType → String
-  | .mk t q _ => (if q.const then "const " else "") ++ tyStr t
+  | .mk t q _ => (if q.const then "const " else "") ++ (if q.volatile then "volatile " else "") ++ tyStr t
 end
 
 partial def shape (e : Ast.Expr) : String :=
@@ -550,7 +558,8 @@ def src2 : String :=
 
 /-- The steps of the local `x`'s initialiser in a source, each with the
 offset and type of the subobject its path names (`subobject`, with the
-unit's table). -/
+unit's table), marked when it has a volatile part (`hasVolatile`, so a
+zero step over it splits, `Step.initZeroSplit`). -/
 def initOffsets (src x : String) : Except String (List String) :=
   match parse src with
   | .error ids => .error s!"rejected: {ids}"
@@ -560,7 +569,7 @@ def initOffsets (src x : String) : Except String (List String) :=
       | some lv, some (_, steps) => .ok (steps.map fun st =>
           let path := match st with | .store p _ | .zero p | .string p _ _ => p
           s!"{stepStr st}@" ++ match subobject T p.composites lv.type path.toList with
-            | some (o, t) => s!"{o}:{qtStr t}"
+            | some (o, t) => s!"{o}:{qtStr t}" ++ (if hasVolatile t then " (volatile part)" else "")
             | none => "none")
       | _, _ => .error s!"no {x}"
     | _ => .error "no f"
@@ -587,7 +596,9 @@ theorem frontend_init_paths : True := by
         "[1][1]=0@16:int", "[1][2]=0@20:int"]
     | .error e => throwError m!"{e}"
     match initOffsets "int f(void) { volatile int v[2][2][2] = {{{1}}}; return 0; }" "v" with
-    | .ok got => expectEq got ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1]=0@16:[2][2]int"]
+    -- The frontend keeps `volatile` on every scalar leaf (C17 6.7.3p9), so the omitted plane `[1]` has a volatile part.
+    | .ok got => expectEq got ["[0][0][0]=1@0:volatile int (volatile part)", "[0][0][1]=0@4:volatile int (volatile part)",
+        "[0][1]=0@8:[2]volatile int (volatile part)", "[1]=0@16:[2][2]volatile int (volatile part)"]
     | .error e => throwError m!"{e}"
     check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
       "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]

@@ -835,8 +835,14 @@ element objects, each of which is an array of five `int`s"). The frontend
 gives `int a[2][3]` as an array of 2 of an array of 3 of `int`, with the
 qualifiers on `int` (6.7.3p9). The semantics reads every such type
 structurally, through each dimension; nothing about it is
-one-dimensional. The intake (`Slice.QualType.object?`) still refuses
-arrays of arrays, so the compiler and its proofs are unchanged.
+one-dimensional. The intake (`Slice.QualType.object?`) still refuses an
+object (static or automatic) whose type is an array of arrays, and an
+automatic initialiser whose path goes through a member that is one
+(`Slice.rowsOnPath`, *Refused* below). A structure with such a member is
+otherwise in the slice as before: a static `struct S { int m[2][3]; int
+x; } g = {{{1}}, 7};` is the frontend's flattened data (`initBytes`), and
+reading `g.x` never involves the member. The compiler's handling of these
+is unchanged.
 
 | Rule | Clause | Where |
 |---|---|---|
@@ -3260,6 +3266,15 @@ checked for compatibility (*Type compatibility*).
   The same for subtraction and relational comparison of pointers into
   different rows. More defined than C; the compiler must not use row
   bounds.
+* A conversion to a pointer to a structure or union, or to an array (of
+  arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
+  and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
+  `int` member, are defined here, where C17 6.3.2.3p7 makes the
+  conversion itself undefined (*Alignment checks*). `ptrAlign` reaches
+  the innermost element type (`arrayBase`), but `alignOf` has no
+  composite case and `Conv` no composite table. More defined than C. The
+  fix, queued as one trusted follow-up, gives `Conv` the unit's table so
+  that `ptrAlign` uses the composite's alignment.
 * `Step.initAgg` zeroes an automatic structure or union declared
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
