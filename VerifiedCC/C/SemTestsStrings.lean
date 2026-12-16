@@ -567,8 +567,8 @@ theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
 string step has no rule (`volAbove`). -/
 theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
     (l : Option Event) (s : State) :
-    ¬ Step LC E log (.stmt .null (.initRest 0 (sTy { volatile := true }) [.string #[.member 0 1] #[97, 98, 0] 3] k)
-      a [] mC) l s := by
+    ¬ Step LC E log
+      (.stmt .null (.initRest 0 (sTy { volatile := true }) [.string #[.member 0 1] #[97, 98, 0] 3] k) a [] mC) l s := by
   intro h
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ hva =>
