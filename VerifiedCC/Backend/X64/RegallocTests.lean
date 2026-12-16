@@ -19,7 +19,9 @@ is.
 * `all_alloc_check`: the allocated unit of `SelectTests.allU` (every
   instruction and expression former) passes `Mx.Unit.check`, with fewer
   registers;
-* small functions: registers whose lives do not overlap share a colour
+* small functions: a dead write before a `ret` does not take the
+  returned register's colour (`retDead`); registers whose lives do not
+  overlap share a colour
   (`disjoint_share`), interfering ones do not (`interfere_differ`); a
   64-bit copy's two sides share one (`copy_coalesced`), a 32-bit move's
   do not (`narrow_move_differs`: it is not a copy, since it changes the
@@ -85,6 +87,13 @@ def chain : Mx.Func :=
 #guard σ chain (r 1) == σ chain (r 3)
 #guard σ chain (r 2) != σ chain (r 3)
 #guard regCount (Regalloc.func chain) = 2
+
+/-- `r1 := 7; r2 := 8; ret r1`: `r2` is dead, but `r1` is live at the
+`ret` (a terminator's operands are live before it), so the dead write
+must not take `r1`'s colour (it would return 8). -/
+def retDead : Mx.Func := fn1 [.mov .b64 (r 1) (.imm 7), .mov .b64 (r 2) (.imm 8)] (r 1)
+
+#guard σ retDead (r 1) != σ retDead (r 2)
 
 /-- `r1 := 1; r2 := 2; r3 := r1 + r2`: both live at once. -/
 def both : Mx.Func :=
