@@ -569,8 +569,13 @@ just past an object is not (`memcpy_zero_null_ub`,
 `memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
 pointer keeps both of its blocks, by the first-use rule
 (`docs/design/MEMORY-SPIKE.md`), so a later `p - 1` stays defined
-(`memcpy_zero_keeps_amb`), and the destination need not be writable
-(`memcpy_zero_readonly_ok`). Any
+(`memcpy_zero_keeps_amb`), and the value is `d` with the operands
+settled (`memcpy_zero_result`). The source must be valid too
+(`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
+storage that cannot be modified is an invalid argument for the builtin's
+`void *` destination (7.1.4p1), even when nothing is written
+(`memcpy_zero_readonly_ub`). A nonempty copy picks the upper block of
+each ambiguous operand (`memcpy_commits_amb`). Any
 other copy is undefined, as the builtin is in the slice of the semantics
 (`NodeInSlice`, `RedUB.placed`). The operands are unsequenced with each
 other and settled when it returns (`memcpy_count_settled`; a count

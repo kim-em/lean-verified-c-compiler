@@ -20,8 +20,14 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   `memcpy_count_settled` (the count's side effect is settled on return);
 * the empty copy: `memcpy_zero_past_ok` (a pointer just past an object),
   `memcpy_zero_null_ub` (a null pointer is undefined also for 0 bytes,
-  7.24.1p2), `memcpy_zero_keeps_amb` (an ambiguous pointer keeps both of
-  its blocks, so a later `p - 1` is defined), `memcpy_zero_readonly_ok`;
+  7.24.1p2), `memcpy_zero_null_src_ub` (the same for the source),
+  `memcpy_zero_keeps_amb` (an ambiguous pointer keeps both of its
+  blocks, so a later `p - 1` is defined), `memcpy_zero_result` (the value
+  is `d`, the operands settled, the memory unchanged),
+  `memcpy_zero_readonly_ub` (a `const` destination is an invalid
+  argument, 7.1.4p1);
+* ambiguous pointers: `memcpy_commits_amb` (a copy picks the upper block
+  of each of two ambiguous operands);
 * undefined copies: `memcpy_overlap_ub`, `memcpy_oob_ub` (the
   destination's range), `memcpy_src_oob_ub` (the source's range),
   `memcpy_readonly_ub`, `memcpy_dead_ub`, `memcpy_conflict_ub` and
@@ -133,7 +139,7 @@ theorem memcpy_count_settled :
 theorem memcpy_zero_past_ok :
     ∃ r m', Red ctxA (mcR (.blk 1 16) (.blk 0 0) 0) mcMem r m' :=
   ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩
 
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
@@ -145,6 +151,27 @@ theorem memcpy_zero_null_ub :
   | memcpy _ _ hd => cases hd
   | memcpyZero _ _ hd => cases hd
 
+/-- Copying 0 bytes from a null pointer, to a valid destination, is
+undefined too (7.24.1p2). -/
+theorem memcpy_zero_null_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr 0) 0) mcMem r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ _ hs => cases hs
+
+/-- An empty copy, `memcpy(d, s, i++)` with `n` 0: its value is `d`, the
+count's write is settled on return, and the memory is unchanged. -/
+theorem memcpy_zero_result :
+    (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m') ∧
+      ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m' →
+        r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true⟩] ∧ m' = mcMem := by
+  refine ⟨⟨_, _, .memcpyZero ?_ rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩, fun r m' h => ?_⟩
+  · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+  · cases h with
+    | memcpy _ hn => simp at hn
+    | memcpyZero => exact ⟨rfl, rfl⟩
+
 /-- **An empty copy picks no block.** `p`, ambiguous between the end of
 block 1 and the start of block 2 (an integer-to-pointer cast at their
 common address), is valid for `memcpy(p, s, 0)`, and the copy leaves it
@@ -155,19 +182,41 @@ theorem memcpy_zero_keeps_amb :
       ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m' →
         Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.amb rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩, fun r m' h => ?_⟩
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩, fun r m' h => ?_⟩
   cases h with
   | memcpy _ hn => simp at hn
   | memcpyZero =>
     show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
     exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
 
-/-- Copying 0 bytes into an object defined `const` is defined: nothing is
-modified. -/
-theorem memcpy_zero_readonly_ok :
-    ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcMem false) r m' :=
-  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩
+/-- Copying 0 bytes into an object defined `const` is undefined: a
+pointer to storage that cannot be modified is an invalid argument for the
+destination (C17 7.1.4p1), even when nothing is written. -/
+theorem memcpy_zero_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcMem false) r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd _ hb hw =>
+    cases hd
+    simp only [mcMem] at hb
+    simp at hb; subst hb
+    simp [obj16, Block.isWritable] at hw
+
+/-! ### Ambiguous pointers -/
+
+/-- **A copy picks the upper blocks.** `d`, ambiguous between blocks 2
+and 1 (identifier 0), and `s`, ambiguous between blocks 2 and 0
+(identifier 1): a copy of 16 bytes accesses the upper block of each, and
+afterwards both resolve to it (`Mem.commit`, the first-use rule). -/
+theorem memcpy_commits_amb :
+    (∃ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 2 0 1) 16) mcMem r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 2 0 1) 16) mcMem r m' →
+        m'.norm (.amb 2 1 0) = .blk 1 0 ∧ m'.norm (.amb 2 0 1) = .blk 0 0 := by
+  refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl (by decide) (aligned_one _ _))
+    (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | memcpy => constructor <;> rfl
+  | memcpyZero _ hn => simp at hn
 
 /-! ### Undefined copies -/
 

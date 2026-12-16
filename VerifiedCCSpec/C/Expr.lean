@@ -348,11 +348,14 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   pointer just past an object is not; `Mem.Resolve` of 0 bytes), and the
   operands are settled as for `memcpy`, but the memory is unchanged: no
   byte is accessed, so an ambiguous pointer keeps both of its blocks (the
-  first use that tells them apart picks one, `Mem.commit`), and the
-  destination need not be writable (no object is modified). -/
-  | memcpyZero {args ty d s n fd fs fn m bd od bs os} :
+  first use that tells them apart picks one, `Mem.commit`). The
+  destination must still be writable: a pointer to storage that cannot be
+  modified is an invalid argument for the builtin's `void *` destination
+  (7.1.4p1), even when nothing is written. -/
+  | memcpyZero {args ty d s n fd fs fn m bd od bs os blkd} :
       NoConflict [fd, fs, fn] → n.toNat = 0 →
       Mem.Resolve m (m.norm d) 0 1 bd od → Mem.Resolve m (m.norm s) 0 1 bs os →
+      m.blocks bd = some blkd → blkd.isWritable →
       Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
