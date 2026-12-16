@@ -887,8 +887,10 @@ declaration is reached, also with no steps (no initialiser): for `struct
 S a[2][3];` at block scope, as already for `struct S s;` and `struct S
 a[2];`, the semantics gives the members the value zero, where C17
 6.7.9p10 leaves them indeterminate. More defined than C; the intake
-refuses every such declaration (`Slice.checkCompInit`, *Structures and
-unions*), so no compiled program meets it (*Known imprecisions*).
+refuses every such declaration (`struct S s;` and `struct S a[2];` by
+`Slice.checkCompInit`, *Structures and unions*; `struct S a[2][3]` by
+its type, `Slice.checkObjTy`, with or without an initialiser), so no
+compiled program meets it (*Known imprecisions*).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
@@ -922,12 +924,14 @@ first three; the last two are more defined than C:
   [1]` to `int b[static 2]` is, where C17 6.7.6.3p7 makes it undefined.
   It restricts only the compiler.
 
-**Refused.** A string literal initialising a row of an automatic array
-(`void f(void) { char a[2][4] = {"ab", "cd"}; }`, 6.7.9p14): the
-frontend gives one `InitStep.string` per row, and no rule takes a string
-step (of any array, one-dimensional too), so the declaration has no
-step. (A static one is the frontend's flattened data, `initBytes`, as any
-static initialiser.) An automatic initialiser through an array of arrays
+A string literal initialises a row of an automatic array (`char a[2][4]
+= {"ab", "cd"};`, 6.7.9p14): the frontend gives one `InitStep.string`
+per row, and `Step.initString` writes each row through its path
+(`init_string_rows`); a static one is the frontend's flattened data,
+`initBytes`, as any static initialiser. The intake refuses the
+declaration with every array of arrays.
+
+**Refused.** An automatic initialiser through an array of arrays
 is refused by the intake also where it is a member of a structure
 (`Slice.rowsOnPath`: `void f(void) { struct S { int m[2][3]; } s =
 {.m[1][2] = 7}; }`); a static one is flattened data, as before.
@@ -3076,7 +3080,14 @@ undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
 less aligned than a declaration of its object in another unit (6.7.5p7
-makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`); a
+makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`). The
+declaration's alignment is the one the frontend gives it, the ABI's 16
+for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
+g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
+another unit is unlinkable here too, although C17 6.7.5p7 asks no
+specifier of the declaration and GCC links it; a refusal, which the
+intake makes anyway (`Slice.checkAlign` refuses the explicit alignment);
+a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
@@ -3279,7 +3290,8 @@ checked for compatibility (*Type compatibility*).
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
   so its members read 0 rather than indeterminate (6.7.9p10). The intake
-  refuses such objects (`Slice.checkCompInit`). The fix is for `initAgg`
+  refuses such objects (`Slice.checkCompInit`; an array of arrays of
+  them by its type, `Slice.checkObjTy`). The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
   otherwise left as allocated (indeterminate).
   (Left as allocated is indeterminate on entry to the block; a

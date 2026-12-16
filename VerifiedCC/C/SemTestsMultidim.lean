@@ -255,6 +255,17 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
+/-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
+evaluates neither operator, and `a + 2` is the one-past pointer of
+6.5.6p8): `*(a + 2)` designates without any access, and `&` gives the
+pointer back; no decay is evaluated (`frontend_index`: the frontend gives
+`&a[2]` as `&*(a + 2)` with no row decay, and `&a[2][0]` with one, which
+`row_decay_one_past_ub` makes undefined). -/
+theorem row_addr_one_past :
+    Red ctxA (.op rowLv.node row3 [.val (.ptr (.blk 0 24)) []]) matObj (.loc (.blk 0 24) []) matObj ∧
+      Red ctxA (.op (.addrOf rowLv) rowPtrTy [.loc (.blk 0 24) []]) matObj (.val (.ptr (.blk 0 24)) []) matObj :=
+  ⟨.deref, .addrOf⟩
+
 /-- **`a[1][2]`** is the `int` 20 bytes in: the row's pointer plus 2
 `int`s. -/
 theorem elem_add : Red ctxA (elemR (.blk 0 12) 2) matObj (.val (.ptr (.blk 0 20)) []) matObj :=
@@ -341,6 +352,32 @@ theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer
 
 /-- An activation in which `a` is block 0. -/
 def actA0 : Act := actM.bind "a" 0
+
+/-- `char [4]`, a row of `char [2][4]`. -/
+def crow : QualType := .mk (.array charTy (.fixed 4)) {} none
+def cmat2 : QualType := .mk (.array crow (.fixed 2)) {} none
+/-- The frontend's steps of `char a[2][4] = {"ab", "cd"}` (`frontend_init_paths`): one string step per row. -/
+def strRow0 : InitStep := .string #[.element 0] #[97, 98, 0] 3
+def strRow1 : InitStep := .string #[.element 1] #[99, 100, 0] 3
+def blkC : Block := blk0 8 16 (.object true) .unit none false .undef
+def memC : Mem := mem1 blkC
+def blkC1 : Block := Mem.setBytes blkC 0 (strInitBytes (unitSize T .char) #[97, 98, 0] 3 4)
+def blkC2 : Block := Mem.setBytes blkC1 4 (strInitBytes (unitSize T .char) #[99, 100, 0] 3 4)
+
+/-- **A string literal initialises each row of `char a[2][4]`**
+(C17 6.7.9p14, p21; `Step.initString`, through `subobject`'s row paths):
+the first step writes `a[0]`, the second `a[1]` four bytes in, each with
+its null and a zero after it. -/
+theorem init_string_rows (E : EnvSpec) (k : Cont) :
+    Step L2 E log (.stmt .null (.initRest 0 cmat2 [strRow0, strRow1] k) actA0 [] memC) none
+      (.stmt .null (.initRest 0 cmat2 [strRow1] k) actA0 [] (memC.update 0 blkC1)) ∧
+    Step L2 E log (.stmt .null (.initRest 0 cmat2 [strRow1] k) actA0 [] (memC.update 0 blkC1)) none
+      (.stmt .null (.initRest 0 cmat2 [] k) actA0 [] ((memC.update 0 blkC1).update 0 blkC2)) ∧
+    (List.range 8).map blkC2.contents =
+      [.int 97, .int 98, .int 0, .int 0, .int 99, .int 100, .int 0, .int 0] :=
+  ⟨.initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
+    .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
+    by decide⟩
 
 /-- **A store at `[1][2]` of `int a[2][3]`** evaluates its initialiser
 into the `int` 20 bytes in (`Step.initStore`, `subobject`). -/
@@ -522,11 +559,11 @@ def fBody (src : String) : Except String FunctionBody :=
       | none => .error "no body"
     | none => .error "no f"
 
-/-- `a[1][2]`, `(*r)[0]`, `sizeof a`, `sizeof a[0]` and `r - a` for
-`int a[2][3]; int (*r)[3] = a + 1;`. -/
+/-- `a[1][2]`, `(*r)[0]`, `sizeof a`, `sizeof a[0]`, `r - a`, `&a[2]` and
+`&a[2][0]` for `int a[2][3]; int (*r)[3] = a + 1;`. -/
 def src1 : String :=
   "int f(void) { int a[2][3]; int (*r)[3] = a + 1; int x = a[1][2]; int y = (*r)[0]; " ++
-  "long s = sizeof a; long t = sizeof a[0]; long d = r - a; return 0; }"
+  "long s = sizeof a; long t = sizeof a[0]; long d = r - a; int (*p)[3] = &a[2]; int *q = &a[2][0]; return 0; }"
 
 def expectEq {α} [BEq α] [ToString α] (got want : α) : TacticM Unit :=
   unless got == want do throwError m!"got {got}, want {want}"
@@ -536,14 +573,18 @@ them**: `a` decays to `int (*)[3]` and `a + 1` scales by 12; `a[1][2]`
 is `*(*(a + 1) + 2)`, the row `*(a + 1)` an `int [3]` that decays to
 `int *` and `+ 2` scaled by 4 (C11 6.5.2.1p2, p3); `(*r)[0]` decays the
 row `*r`; `sizeof a` is 24 and `sizeof a[0]` 12, folded (6.5.3.4p2);
-`r - a` counts rows of 12 bytes (6.5.6p9). Each node is one the steps
-above take (`row_add`, `row_decay`, `elem_add`, `row_diff`). -/
+`r - a` counts rows of 12 bytes (6.5.6p9); `&a[2]` is `&*(a + 2)` with no
+row decay, `&a[2][0]` decays the row `*(a + 2)` (6.5.3.2p3). Each node is
+one the steps above take (`row_add`, `row_decay`, `elem_add`, `row_diff`,
+`row_addr_one_past`, `row_decay_one_past_ub`). -/
 theorem frontend_index : True := by
   run_tac do
     let want := ["add12(decay(a):ptr([3]int), 1)",
       "lv(*(add4(decay(*(add12(decay(a):ptr([3]int), 1)):[3]int):ptr(int), 2)):int)",
       "lv(*(add4(decay(*(lv(r)):[3]int):ptr(int), 0)):int)", "assign(sizeof=24):long",
-      "assign(sizeof=12):long", "diff12(lv(r), decay(a):ptr([3]int))", "0"]
+      "assign(sizeof=12):long", "diff12(lv(r), decay(a):ptr([3]int))",
+      "&(*(add12(decay(a):ptr([3]int), 2)):[3]int)",
+      "&(*(add4(decay(*(add12(decay(a):ptr([3]int), 2)):[3]int):ptr(int), 0)):int)", "0"]
     match fBody src1 with
     | .ok b => expectEq ((exprs b.body).map shape) want
     | .error e => throwError m!"{e}"
@@ -599,6 +640,10 @@ theorem frontend_init_paths : True := by
     -- The frontend keeps `volatile` on every scalar leaf (C17 6.7.3p9), so the omitted plane `[1]` has a volatile part.
     | .ok got => expectEq got ["[0][0][0]=1@0:volatile int (volatile part)", "[0][0][1]=0@4:volatile int (volatile part)",
         "[0][1]=0@8:[2]volatile int (volatile part)", "[1]=0@16:[2][2]volatile int (volatile part)"]
+    | .error e => throwError m!"{e}"
+    -- A string literal per row of `char [2][4]` (C17 6.7.9p14): one string step for each, at 0 and 4.
+    match initOffsets "int f(void) { char a[2][4] = {\"ab\", \"cd\"}; return 0; }" "a" with
+    | .ok got => expectEq got ["[0]=str@0:[4]char", "[1]=str@4:[4]char"]
     | .error e => throwError m!"{e}"
     check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
       "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
