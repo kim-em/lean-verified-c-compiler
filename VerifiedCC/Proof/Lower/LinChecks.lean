@@ -455,6 +455,21 @@ theorem arithR_ok {op va vb r} (h : ArithR op va vb r) (ha : SlotsLt N va.2) (hb
 theorem zeroL_ok {base es k n cs n'} (h : ZeroL base es k n cs n') (hb : SlotsLt N base) : CodeOk N cs := by
   cases h <;> simp_all [constOf, zeroBody, CodeOk]
 
+theorem setsFrom_ok : ∀ (n : Nat) (es : List AExpr), (∀ e ∈ es, SlotsLt N e.2) → CodeOk N (Overflow.setsFrom n es)
+  | _, [], _ => by simp [Overflow.setsFrom, CodeOk]
+  | n, ⟨t, e⟩ :: es, h => by
+    intro st hst
+    simp only [Overflow.setsFrom, List.mem_cons] at hst
+    rcases hst with rfl | hst
+    · simpa using h ⟨t, e⟩ (by simp)
+    · exact setsFrom_ok (n + 1) es (fun e' he' => h e' (List.mem_cons_of_mem _ he')) st hst
+
+theorem ovfSets_ok {o : OverflowOp} {wa sa wb sb} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
+    {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) (ha : SlotsLt N ea) (hb : SlotsLt N eb) :
+    ∀ e ∈ es, SlotsLt N e.2 := by
+  cases o <;> simp only [Overflow.sets, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
+    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf]
+
 /-- The callee of a `Typed` call is direct and has no code. -/
 theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
     (ht : Typed.callee Y fn = true) : code = [] ∧ ∃ f, callee = .direct f := by
@@ -605,6 +620,21 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
   | _, _, _, _, _, .ptrIncDec hl _, ht => by
     have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all [constOf]
+  | _, _, _, _, _, .overflow _ (.cons h₁ (.cons h₂ (.cons h₃ .nil))) _ _ hs, ht => by
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
+    have k₁ := lowR_ok h₁ ht.2.1
+    have k₂ := lowR_ok h₂ ht.2.2.1
+    have k₃ := lowR_ok h₃ ht.2.2.2.1
+    have hes := ovfSets_ok (N := N) hs (k₁.2 _ rfl) (k₂.2 _ rfl)
+    refine ⟨?_, by simp [ROk]⟩
+    intro st hst
+    simp only [Overflow.code, List.mem_append, List.append_nil, List.mem_singleton, or_assoc] at hst
+    rcases hst with hst | hst | hst | hst | rfl
+    · exact k₁.1 st hst
+    · exact k₂.1 st hst
+    · exact k₃.1 st hst
+    · exact setsFrom_ok _ _ hes st hst
+    · simpa using k₃.2 _ rfl
   | _, _, _, _, _, .callVoid hc ha _ _, ht => by
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1

@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.IR.Lc.Sem
+import VerifiedCC.Proof.Lower.OverflowVals
 
 /-!
 # The match relation, expressions in mid-evaluation
@@ -133,6 +134,27 @@ inductive PtrTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (vp : Expr .ptr) (sc : Nat) (i 
       PtrTail G ρ vp sc i sub
         [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc)]
         (.temp ⟨x⟩)
+
+/-- The lowered overflow-checking builtin `o` (`Compile.Overflow`, its
+`set`s `es` into the temporaries from `n₀`) with its first `i` `set`s
+run: the operands' lowered values `ea`, `eb`, `ep`, reading temporaries
+below `n₀`, are the integers `x`, `y` (of 64-bit range) and the pointer
+`q`, and the temporaries set hold their values (`OvfDone`). -/
+structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q : C.Ptr) (n n₀ : Nat)
+    {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} (ea : Expr (.int wa sa)) (eb : Expr (.int wb sb))
+    (ep : Expr .ptr) (wk : Bits) (sk : Bool) (es : List AExpr) (i : Nat) : Prop where
+  sets : Overflow.sets o ea eb wk sk n₀ = some es
+  le : n ≤ n₀
+  i_le : i ≤ 11
+  ra : ReadsBelow n₀ ea
+  rb : ReadsBelow n₀ eb
+  rp : ReadsBelow n₀ ep
+  va : ea.eval G ρ = some (.int x)
+  vb : eb.eval G ρ = some (.int y)
+  vp : ep.eval G ρ = some (.ptr q)
+  fx : In64 x
+  fy : In64 y
+  done : OvfDone ρ o x y wk sk n₀ i
 
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
@@ -324,6 +346,25 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
+  /-- An overflow-checking builtin: its operands, left to right, then its
+  `set`s and the store. -/
+  | overflow {o a b p ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
+      C.ovfTarget [a, b, p] = some (k, pq) →
+      MArgs ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
+      styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      Overflow.sets o ea eb wk sk n₁ = some es →
+      MR (.op (.builtin (.overflow o) ⟨[a, b, p]⟩) ty ks) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+        (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
+  /-- An overflow-checking builtin on values, its first `i` `set`s run
+  (`OvfTail`); C steps at the store. -/
+  | ovfTail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
+      {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
+      C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty = some (.int wk sk) →
+      C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
+      MR (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
+        (Overflow.setsFrom (n₀ + i) (es.drop i) ++
+          [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
+        (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
@@ -416,8 +457,10 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .ptrDiff .., hc, _ | _, _, _, _, _, .logAnd .., hc, _ | _, _, _, _, _, .logOr .., hc, _
   | _, _, _, _, _, .condVoid .., hc, _ | _, _, _, _, _, .condVal .., hc, _ | _, _, _, _, _, .assign .., hc, _
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
-  | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _ => by
+  | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
+  | _, _, _, _, _, .ovfTail .., hc, _ => by
     simp at hc
+  | _, _, _, _, _, .overflow .., hc, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
   | _, _, _, _, _, .toBoolReady .., hc, _
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
@@ -596,6 +639,17 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     obtain ⟨h₄, h₅, -⟩ := MArgs.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .overflow _ ha _ _ hs => by
+    obtain ⟨h₁, h₂, -⟩ := MArgs.bounds ha
+    have hl := ovfSets_length hs
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
+      .some (.temp (by omega))⟩
+  | _, _, _, _, _, .ovfTail (i := i) (es := es) (n₀ := n₀) _ _ _ ht => by
+    have hl := ovfSets_length ht.sets
+    have hw := setsFrom_writes (n₀ + i) (es.drop i)
+    simp only [List.length_drop] at hw
+    have := ht.i_le; have := ht.le
+    exact ⟨by omega, (hw.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .some (.temp (by omega))⟩
 
 theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code a n'}, ML X G ρ m e n code a n' → n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a

@@ -57,6 +57,11 @@ theorem HeadOf.cons {c : List St} (h : HeadOf c) : ∃ s rest, c = s :: rest ∧
   | nil => exact h.elim
   | cons s rest => exact ⟨s, rest, rfl, h⟩
 
+theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overflow.setsFrom n es ++ [.instr i]) := by
+  cases es with
+  | nil => exact trivial
+  | cons e es => obtain ⟨t, e⟩ := e; exact trivial
+
 /-- **A head's own code starts with an instruction or an `ite`**, or is
 the `trap` of `__builtin_trap()`. -/
 theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
@@ -72,6 +77,7 @@ theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
     cases h with
     | conv _ _ hx => cases hx <;> exact trivial
     | neg => exact trivial
+  | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _
   | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
   | trap => exact .inr ⟨_, rfl, rfl⟩

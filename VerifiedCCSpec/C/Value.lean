@@ -374,6 +374,15 @@ def bitBuiltin (b : Builtin) (a : Int) : Option Int :=
   | .popcount w => if w = 32 ∨ w = 64 then some (BitVec.ofInt w a).cpop.toNat else none
   | _ => none
 
+/-- The infinitely precise result of an overflow-checking builtin
+(`__builtin_add_overflow`, `sub`, `mul`; GCC's manual, *Integer Overflow
+Builtins*): the operation on the operands' values as mathematical
+integers. -/
+def ovfOp : OverflowOp → Int → Int → Int
+  | .add, x, y => x + y
+  | .sub, x, y => x - y
+  | .mul, x, y => x * y
+
 /-! ### Truth values -/
 
 /-- The truth value of a scalar used as a condition, or as an operand of

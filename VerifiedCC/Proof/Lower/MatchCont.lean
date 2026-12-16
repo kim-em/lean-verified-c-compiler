@@ -298,6 +298,13 @@ theorem condR_atoms {v n cc cv n'} (h : CondR v n cc cv n') : Atoms cc := by
 theorem ptrAddR_atoms {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : Atoms c := by
   cases h <;> rfl
 
+theorem setsFrom_atoms : ∀ (n : Nat) (es : List AExpr), Atoms (Overflow.setsFrom n es)
+  | _, [] => .nil
+  | n, ⟨_, _⟩ :: es => (Atoms.instr _).append (setsFrom_atoms (n + 1) es)
+
+theorem ovfCode_atoms (n : Nat) (es : List AExpr) (wk sk rk ep al) : Atoms (Overflow.code n es wk sk rk ep al) :=
+  (setsFrom_atoms n es).append (.instr _)
+
 mutual
 theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms code
   | .intConst _ => .nil
@@ -312,6 +319,7 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
   | .builtin h _ => (lowR_atoms h).append (.instr _)
   | .unreachable => .nil
   | .trap => rfl
+  | .overflow _ ha _ _ _ => (lowArgs_atoms ha).append (ovfCode_atoms _ _ _ _ _ _ _)
   | .logNot h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
   | .toBool h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)

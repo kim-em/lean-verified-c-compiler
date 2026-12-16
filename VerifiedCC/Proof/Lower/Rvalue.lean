@@ -225,6 +225,86 @@ theorem node_builtin {ty : QualType} {b e} (ih : IH X Y e)
   exact Succ.map (succ_setFresh _) fun r hr' => valOk_some fun τ hτ => by
     rw [hr', hr τ hτ]
 
+theorem setsFrom_stOk : ∀ (n : Nat) (es : List AExpr), ∀ st ∈ Overflow.setsFrom n es, StOk st
+  | _, [], _, h => by simp [Overflow.setsFrom] at h
+  | n, ⟨_, _⟩ :: es, st, h => by
+    simp only [Overflow.setsFrom, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact stOk_instr
+    · exact setsFrom_stOk (n + 1) es st h
+
+theorem ovfCode_stOk {n es wk sk rk ep al} : ∀ st ∈ Overflow.code n es wk sk rk ep al, StOk st := by
+  intro st h
+  simp only [Overflow.code, List.mem_append, List.mem_singleton] at h
+  rcases h with h | rfl
+  · exact setsFrom_stOk n es st h
+  · exact stOk_instr
+
+theorem node_overflow (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y a) (ihb : IH X Y b)
+    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin (.overflow o) ⟨[a, b, p]⟩) = true) :
+    Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨hno, ha, hb, hp, hia, hib, hpp, hok, hty⟩ := h
+  unfold Typed.ovfTargetOk at hok
+  split at hok
+  case h_2 => cases hok
+  rename_i k pq hov
+  simp only [beq_iff_eq] at hok
+  obtain ⟨ka, hka⟩ := intTy_of hia
+  obtain ⟨kb, hkb⟩ := intTy_of hib
+  obtain ⟨τ, hτ⟩ := ptr_of hpp
+  rw [rvalueNode]
+  case x_1 => intro e he; simp at he
+  simp only [hov]
+  refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
+    ?_ fun vs hvs => ?_
+  · show Succ (rvalueList X [a, b, p]) _
+    rw [rvalueList]
+    refine Succ.bindVal (iha ha) hka fun va hva => ?_
+    refine Succ.bind (Q := fun vs => ∃ eb ep, vs = [⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩]) ?_ fun vs hvs => ?_
+    · rw [rvalueList]
+      refine Succ.bindVal (ihb hb) hkb fun vb hvb => ?_
+      refine Succ.bind (Q := fun vs => ∃ ep, vs = [⟨.ptr, ep⟩]) ?_ fun vs hvs => ?_
+      · rw [rvalueList]
+        refine Succ.bindVal (ihp hp) hτ fun vp hvp => ?_
+        refine Succ.bind (Q := fun vs => vs = []) (by rw [rvalueList]; exact Succ.pure rfl) fun vs hvs => ?_
+        subst hvs
+        obtain ⟨_, ep⟩ := vp; simp only at hvp; subst hvp
+        exact Succ.pure ⟨ep, rfl⟩
+      · obtain ⟨ep, rfl⟩ := hvs
+        obtain ⟨_, eb⟩ := vb; simp only at hvb; subst hvb
+        exact Succ.pure ⟨eb, ep, rfl⟩
+    · obtain ⟨eb, ep, rfl⟩ := hvs
+      obtain ⟨_, ea⟩ := va; simp only at hva; subst hva
+      exact Succ.pure ⟨ea, eb, ep, rfl⟩
+  obtain ⟨ea, eb, ep, rfl⟩ := hvs
+  refine Succ.bind (succ_styOf' hc.T hok) fun t ht => ?_
+  refine Succ.bind (succ_alignOfQ' hc.T hok) fun al _ => ?_
+  subst ht
+  simp only [sty_intK]
+  intro s hs
+  have hes : ∃ es, Overflow.sets o ea eb (kbits k) (Target.x86_64_linux.isSigned k) s.next = some es := by
+    cases o
+    · exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+    · exact absurd hno (by decide)
+  obtain ⟨es, hes⟩ := hes
+  have hsucc := succ_emitList (ovfCode_stOk (n := s.next) (es := es) (wk := kbits k)
+    (sk := Target.x86_64_linux.isSigned k) (rk := Overflow.rkOff o) (ep := ep) (al := al))
+    { s with next := s.next + es.length } hs
+  obtain ⟨u, s', hrun, hok', -⟩ := hsucc
+  refine ⟨some ⟨.int .b8 false, .temp ⟨s.next + es.length - 1⟩⟩, s', ?_, hok', valOk_bool hty _⟩
+  simp only [StateT.run_bind, StateT.run_get, pure_bind, hes, StateT.run_modify, hrun]
+  rfl
+
+/-- A builtin with three operands: an overflow-checking one. -/
+theorem node_three (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)
+    (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩) = true) :
+    Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩)) (ValOk ty) := by
+  cases bi
+  case overflow o => exact node_overflow hc iha ihb ihp h
+  all_goals simp [Typed.node'] at h
+
 theorem node_unreachable {ty : QualType} {b}
     (h : Typed.node' Y ty (.builtin b ⟨[]⟩) = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩)) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
@@ -621,7 +701,9 @@ theorem node_succ (hc : Compat X Y) :
   | _, (.bitField _ _ _), h => by simp [Typed.node'] at h
   | _, .builtin _ ⟨[e]⟩, h => node_builtin (rvalue_succ hc e) h
   | _, .builtin b ⟨[]⟩, h => node_unreachable h
-  | _, .builtin _ ⟨_ :: _ :: _⟩, h => by simp [Typed.node'] at h
+  | _, .builtin _ ⟨[a, b, p]⟩, h => node_three hc (rvalue_succ hc a) (rvalue_succ hc b) (rvalue_succ hc p) h
+  | _, .builtin _ ⟨[_, _]⟩, h => by simp [Typed.node'] at h
+  | _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩, h => by simp [Typed.node'] at h
   | _, (.vaArg _), h => by simp [Typed.node'] at h
   | _, (.compoundLit _ _), h => by simp [Typed.node'] at h
   | _, (.stmtExpr _ _ _), h => by simp [Typed.node'] at h

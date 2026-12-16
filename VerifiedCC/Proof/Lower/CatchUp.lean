@@ -79,10 +79,21 @@ theorem srcT_kids {Y : Typed.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk 
       cases k <;> simp_all [SrcT]
     case builtin b args =>
       obtain rfl := builtinKids_eq hk
-      rcases args with ⟨_ | ⟨e, _ | ⟨_, _⟩⟩⟩
+      rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩
       · simp
       · simp only [Typed.node', Bool.and_eq_true] at h
         intro x hx; simp at hx; subst hx; exact .inl h.1
+      · simp [Typed.node'] at h
+      · cases b
+        case overflow =>
+          simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+          intro x hx
+          simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+          rcases hx with rfl | rfl | rfl
+          · exact .inl h.2.1
+          · exact .inl h.2.2.1
+          · exact .inl h.2.2.2.1
+        all_goals simp [Typed.node'] at h
       · simp [Typed.node'] at h
     all_goals first
       | (rename_i k _; cases k) <;> simp_all [Typed.node', SrcT]
@@ -441,6 +452,7 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, .trap, hc, _, _ => by simp at hc
   | _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
+  | _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
 
 /-- A source designator whose lowering emits no code. -/
 theorem LowL.catchUp (hA : AtomR X G L a) :
@@ -538,7 +550,8 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, .compound .., hc, _, _
   | _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
-  | _, _, _, _, _, .callVal .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
 

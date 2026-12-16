@@ -90,13 +90,20 @@ theorem ptrTail_plain {G ρ vp sc i sub code x} (h : PtrTail G ρ vp sc i sub co
   · exact Plain.instr _
   · exact Plain.cons trivial (Plain.instr _)
 
+theorem setsFrom_plain : ∀ (n : Nat) (es : List AExpr), Plain (Overflow.setsFrom n es)
+  | _, [] => Plain.nil
+  | n, ⟨_, _⟩ :: es => Plain.cons trivial (setsFrom_plain (n + 1) es)
+
+theorem ovfCode_plain {n es wk sk rk ep al} : Plain (Overflow.code n es wk sk rk ep al) :=
+  Plain.append (setsFrom_plain n es) (Plain.instr _)
+
 /-- The tactic closing each case of the code of an expression. -/
 syntax "plain_tac" : tactic
 set_option hygiene false in
 macro_rules
   | `(tactic| plain_tac) => `(tactic| (intros; (try simp only [] at *); repeat (first
       | assumption | exact Plain.nil | exact Plain.instr _ | exact Plain.ite _ _ _
-      | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_›
+      | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_› | exact ovfCode_plain | exact setsFrom_plain _ _
       | exact Plain.cons (truthR_plain ‹_›) Plain.nil
       | apply Plain.append | refine Plain.cons (by trivial) ?_)))
 

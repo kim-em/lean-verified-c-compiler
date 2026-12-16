@@ -3001,6 +3001,47 @@ docs.
 | `i78-hasjumps-switch` | Frontend/Slice | hasJumps: a switch skipped | tests/lean/IntakeTests `hasJumps_found` | not measured |
 | `i78-hasjumps-case` | Frontend/Slice | hasJumps: under case or default not found | tests/lean/IntakeTests `hasJumps_found` | not measured |
 
+## Milestone 4, the overflow-checking builtins: the semantics
+
+`__builtin_add_overflow`, `sub` and `mul` (`C.ovfOp`, `Red.overflow`,
+`ovfTarget`, `NodeInSlice`), each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsOverflow.lean`. Not mutated: the conversion of the
+stored value (`convInt`), since the store's encoding wraps it to the
+chunk's width anyway, so a test cannot tell it apart.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-ovf-sub-op` | C/Value | ovfOp: sub adds | C/SemTestsOverflow `ovf_values` | not measured |
+| `m4-ovf-flag` | C/Expr | Red.overflow: the value is whether the result fit | C/SemTestsOverflow `ovf_add_step` | not measured |
+| `m4-ovf-range-kind` | C/Expr | Red.overflow: the result is checked against `long`, not the type of `*p` | C/SemTestsOverflow `ovf_add_step` | not measured |
+| `m4-ovf-settle` | C/Expr | Red.overflow: the operands' accesses stay unsettled | C/SemTestsOverflow `ovf_add_step` | not measured |
+| `m4-ovf-store-in-footprint` | C/Expr | Red.overflow: the store is in the value's footprint, unsettled | C/SemTestsOverflow `ovf_assign_same_ok` | not measured |
+| `m4-ovf-initialise` | C/Expr | Red.overflow: the store may write a read-only object | C/SemTestsOverflow `ovf_readonly_ub` | not measured |
+| `m4-ovf-noconflict` | C/Expr | Red.overflow: the operands may conflict | C/SemTestsOverflow `ovf_operands_conflict_ub` | not measured |
+| `m4-ovf-noconflict-dest` | C/Expr | Red.overflow: the destination may conflict with the operands | C/SemTestsOverflow `ovf_dest_conflict_ub` | not measured |
+| `m4-ovf-nis-volatile` | C/Expr | NodeInSlice: an overflow builtin storing to a volatile object is in the slice | C/SemTestsOverflow `ovf_volatile_stuck` | not measured |
+| `m4-ovf-kids` | C/Expr | builtinKids: the overflow builtins do not unfold | C/SemTestsOverflow `ovf_unfolds` | not measured |
+
+## Milestone 4, the overflow-checking builtins: add and sub, lowered
+
+The lowering of `__builtin_add_overflow` and `__builtin_sub_overflow` to
+eleven `set`s of two-word `unsigned long` arithmetic and the store
+(`Compile.Overflow`), and the intake (`Slice` refuses only
+`__builtin_mul_overflow`; `Typed`). The value mutations are killed by
+the lowered code run on constants (`lower_ovf_values`); each also breaks
+`ovf_eval` and the step proof (`Proof/Lower/ExprOverflow`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-ovf-lower-carry` | Compile/Overflow | sets: the carry of an addition compares the operands the wrong way round | IR/Lc/LowerTests `lower_ovf_values` | not measured |
+| `m4-ovf-lower-borrow` | Compile/Overflow | sets: a subtraction borrows when the low words are equal | IR/Lc/LowerTests `lower_ovf_values` | not measured |
+| `m4-ovf-lower-high` | Compile/Overflow | highOf: zero has the high word of a negative operand | IR/Lc/LowerTests `lower_ovf_values` | not measured |
+| `m4-ovf-lower-fit-hi` | Compile/Overflow | fit: only the low words are compared | IR/Lc/LowerTests `lower_ovf_values` | not measured |
+| `m4-ovf-lower-store-lo` | Compile/Overflow | rkOff: the store is of the unconverted low word's temporary | Proof/Lower/ExprOverflow `ovf_tail` | not measured |
+| `m4-ovf-slice-mul` | Frontend/Slice | `__builtin_mul_overflow` is accepted | tests/lean/IntakeTests `overflow_builtins` | not measured |
+| `m4-ovf-typed-mul` | Frontend/Typed | an overflow-checking multiplication is typed | IR/Lc/LowerTests `typed_overflow_builtins` | not measured |
+| `m4-ovf-typed-target` | Frontend/Typed | the object need not be of a slice type | Proof/Lower/Rvalue `node_overflow` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |

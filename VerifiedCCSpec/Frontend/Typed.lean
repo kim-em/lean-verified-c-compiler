@@ -231,6 +231,14 @@ def bitBuiltinOk (b : Builtin) (arg res : Option Ty) : Bool :=
   | .clz w | .ctz w | .popcount w => (w == 32 || w == 64) && bitOperandOk w arg && res == some (.int .int)
   | _ => false
 
+/-- The object an overflow-checking builtin stores to (`C.ovfTarget`)
+has an unqualified integer type of the slice, so that the lowering has
+its type, and the store is not volatile. -/
+def ovfTargetOk (es : List Expr) : Bool :=
+  match C.ovfTarget es with
+  | some (k, pq) => QualType.slice? pq == some (.int k)
+  | none => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). -/
 def expr (X : Ctx) : Expr → Bool
@@ -288,6 +296,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
   | .builtin b ⟨[]⟩ => (b == .unreachable || b == .trap) && isVoidTy ty
+  -- An overflow-checking addition or subtraction (`C.Red.overflow`; the
+  -- lowering has no multiplication yet): two integer operands and a
+  -- pointer to an unqualified integer type of the slice (`ovfTargetOk`),
+  -- of type `_Bool`.
+  | .builtin (.overflow o) ⟨[a, b, p]⟩ => o != .mul && expr X a && expr X b && expr X p && isIntTy a &&
+      isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
   | _ => false
 
 /-- A designator the lowering takes the address of. -/

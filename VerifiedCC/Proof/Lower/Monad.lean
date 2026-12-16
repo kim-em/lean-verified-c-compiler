@@ -177,6 +177,11 @@ theorem succ_emit (st : IR.Lc.Stmt) (h : StOk st) : Succ (emit st) (fun _ => Tru
 theorem succ_emitI (i : IR.Instr) (h : i.sigOk = true := by rfl) : Succ (emitI i) (fun _ => True) :=
   succ_emit _ ⟨fun _ _ => h, rfl, rfl⟩
 
+theorem succ_emitList : ∀ {sts : List IR.Lc.Stmt}, (∀ st ∈ sts, StOk st) → Succ (emitList sts) (fun _ => True)
+  | [], _ => Succ.pure trivial
+  | st :: sts, h => Succ.bind (succ_emit st (h st (by simp)))
+      fun _ _ => succ_emitList fun st' h' => h st' (List.mem_cons_of_mem _ h')
+
 theorem stOk_seqList : ∀ {l : List IR.Lc.Stmt}, (∀ st ∈ l, StOk st) → StOk (seqList l)
   | [], _ => ⟨fun _ _ => rfl, rfl, rfl⟩
   | [st], h => h st (by simp)

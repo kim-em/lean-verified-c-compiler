@@ -379,7 +379,28 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     cases b <;> try cases hb
     · exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
     · exact .node rfl (.inr (.inr rfl)) (by simp) (by simp [seqRest])
-  | _, _, _, .builtin _ ⟨_ :: _ :: _⟩, h, _, _ => by simp [Typed.node'] at h
+  | _, _, _, .builtin bi ⟨[x, y, z]⟩, h₁, h₂, h₃ => by
+    cases bi
+    case overflow o =>
+      simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
+      obtain ⟨-, hx, hy, hz, -, -, -, hok, -⟩ := h₁
+      simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
+      simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
+      unfold Typed.ovfTargetOk at hok
+      split at hok
+      · rename_i k pq hov
+        simp only [beq_iff_eq] at hok
+        have hs := scalar_access (q := pq) (by rw [hok]; rfl)
+        refine .node rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
+        rcases he with rfl | rfl | rfl
+        · exact ge_expr hc _ hx h₂.1 (refs_sub h₃).1
+        · exact ge_expr hc _ hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
+        · exact ge_expr hc _ hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
+      · cases hok
+    all_goals simp [Typed.node'] at h₁
+  | _, _, _, .builtin _ ⟨[_, _]⟩, h, _, _ => by simp [Typed.node'] at h
+  | _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .vaArg _, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .compoundLit _ _, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .stmtExpr _ _ _, h, _, _ => by simp [Typed.node'] at h

@@ -176,6 +176,25 @@ inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat →
         [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]
         (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
 
+/-- **An overflow-checking builtin at its own code**: its operands' code
+has run (`MR.overflow`), or some of its `set`s have (`MR.ovfTail`). -/
+inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | start {o a b p ty ks n wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
+      C.ovfTarget [a, b, p] = some (k, pq) →
+      MArgs X G ρ m ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
+      styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      Overflow.sets o ea eb wk sk n₁ = some es →
+      OvfHead (.op (.builtin (.overflow o) ⟨[a, b, p]⟩) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+        (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
+  | tail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
+      {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
+      C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty = some (.int wk sk) →
+      C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
+      OvfHead (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
+        (Overflow.setsFrom (n₀ + i) (es.drop i) ++
+          [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
+        (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
+
 end
 
 /-! ### The full-expression steps -/
@@ -236,6 +255,8 @@ structure StepParts : Prop where
   cond : HeadSteps CondHead
   /-- The offset conversion and negation of pointer arithmetic. -/
   ptrConv : HeadSteps PtrConvHead
+  /-- The `set`s and the store of the overflow-checking builtins. -/
+  ovf : HeadSteps OvfHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk}, e.ty.quals.volatile = false →

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprIte
 import VerifiedCC.Proof.Lower.ExprPtrConv
+import VerifiedCC.Proof.Lower.ExprOverflow
 import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprStuck
@@ -79,6 +80,7 @@ theorem stepParts : StepParts where
     subst he; exact .inl (ready_step hx hinv hns hr hc hcond hf hst)
   cond := cond_heads
   ptrConv := ptrConv_heads
+  ovf := ovf_heads
   loadStuck := step_load_stuck
   unaryStuck := by
     intro L a G ρ m op ak e ty k w s v n₁ hn hka hk h
