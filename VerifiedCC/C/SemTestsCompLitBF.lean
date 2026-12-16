@@ -31,11 +31,19 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   = 'x'}`, whose zero step of `inner` splits into its members' (the
   unnamed bit-field left out, 6.7.9p9), the bit-fields among them
   zeroed by `Red.litZeroBF`, the bits around them kept;
+* `lit_bf_zero_keeps_neighbour`: a zero step keeps the other bits of its
+  bytes (`b` beside `a` in `struct S1`);
+* `lit_bf_store_keeps_fp`: the footprints before the store and of its
+  value are kept, the field's write added;
 * `lit_bf_indet_copied`: an indeterminate value is copied, the field
   taking a value of its width;
+* `lit_bf_cover`, `lit_bf_reeval_full`: the bytes a bit-field fills are
+  covered by its step, so a literal evaluated again whose one bit-field
+  store fills it starts, keeping the earlier bytes (6.5.2.5p15);
 * `lit_bf_void_ub`, `lit_bf_float_ub` (undefined: the missing value of a
   call, 6.9.1p12; a floating value that does not fit the field,
-  6.3.1.4p1), `lit_bf_int_wraps` (an integer is reduced, GCC's choice);
+  6.3.1.4p1), `lit_bf_float_fits` (one that fits is stored),
+  `lit_bf_int_wraps` (an integer is reduced, GCC's choice);
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
 * `lit_bf_settled` (the initialisation's writes do not clash with an
   update of the literal's own field, `++((struct bfs){.a = 1}).a`, and
@@ -239,6 +247,18 @@ theorem lit_bf_nested_store :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
 
+/-- **A zero step keeps the other bits of its bytes**: in a `struct S1`
+literal whose byte 0 is 255 (`a` −1, `b` 31, as after the store of `b`,
+`(struct S1){.b = 31}`), the zero step of `a` makes `a` zero and leaves
+`b`, in the same byte, 31. -/
+theorem lit_bf_zero_keeps_neighbour :
+    ∃ m', Red (XB s1Ty) (.op (litN #[.zero #[.member 0 0]]) s1Ty [.val .void []]) (memB [255])
+      (.op (litN ⟨[]⟩) s1Ty [.val .void wA]) m' ∧
+      Mem.BFRead m' bfA 0 0 m' (.int 0) ∧ Mem.BFRead m' bfB 0 0 m' (.int 31) :=
+  ⟨_, .litZeroBF rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+    bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
+
 /-- The zero steps of `struct S1`'s named members at `inner` (`zeroParts`:
 the unnamed zero-width bit-field, member 4, left out, 6.7.9p9). -/
 def innerParts : List InitStep :=
@@ -313,19 +333,43 @@ theorem lit_bf_void_ub :
       ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val .void [])) litMem r' m' :=
   ⟨by simp [RedInSlice, RExpr.done], bf_store_none _ _ _ (fun _ _ _ h => by cases h) rfl⟩
 
-/-- `8.0` converted to `int a:3`'s declared type (`bfFromFloat`). -/
-def flt8 : Ast.Expr := SemTestsBitfields.ex (.conv .assign
+/-- A `double` converted to `int a:3`'s declared type (`bfFromFloat`). -/
+def fltI : Ast.Expr := SemTestsBitfields.ex (.conv .assign
   (SemTestsBitfields.ex (.var (.local "x")) (.mk (.float .double) {} none)) false false) intTy
 
 /-- **A floating initialiser that does not fit the field is undefined**
 (6.3.1.4p1, as `Step.initBFUB`): `(struct bfs){.a = 8.0}`, 8 not fitting
 `int a:3`, is in the slice and has no step. -/
 theorem lit_bf_float_ub :
-    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] flt8]⟩) bfsTy [] (.val (.int 8) [])) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] flt8]⟩) bfsTy [] (.val (.int 8) [])) (memB [])
+    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 8) [])) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 8) [])) (memB [])
         r' m' :=
   ⟨by simp [RedInSlice, RExpr.done],
     bf_store_none _ _ _ (fun _ _ _ h _ hf _ => by cases h; exact absurd (hf rfl) (by decide)) rfl⟩
+
+/-- **A floating initialiser that fits the field is stored**: `(struct
+bfs){.a = 3.75}`, converted (truncated, 6.3.1.4p1) to 3, which fits `int
+a:3`, stores 3. -/
+theorem lit_bf_float_fits :
+    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 3) [])) (memB [])
+      (.val .void wA) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 3) :=
+  ⟨_, .litStoreBF (z := 3) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+    bfRead_ints rfl rfl (by decide)⟩
+
+/-- **The footprints of the steps taken and of the value are kept**: the
+store of `(struct bfs){.a = i++}` ends with the footprint before it
+(here a settled read of `i`), the value's (the write of `i++`, which
+stays unsettled, so it still conflicts with an unsequenced read of `i`
+beside the literal, 6.5p2), and the field's write. -/
+def fpI : Footprint := [⟨false, 1, 0, 4, true, false⟩]
+def fpInc : Footprint := [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩]
+
+theorem lit_bf_store_keeps_fp :
+    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
+      (.val .void (fpI ++ fpInc ++ wA)) m' :=
+  ⟨_, .litStoreBF (z := 0) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl)⟩
 
 /-- **An integer initialiser is reduced modulo `2 ^ width`** (GCC's
 choice for a signed field, 6.3.1.3p3): `(struct bfs){.a = 8}` stores 0. -/
@@ -375,5 +419,101 @@ earlier instance (6.5p2). -/
 theorem lit_bf_settled :
     ¬ BFClash wA bfA 0 0 ∧ Conflict wA (bfFoot bfA false 0 0) := by
   decide
+
+/-! ### A bit-field that fills its object -/
+
+/-- `struct F { unsigned a : 32; }`: the field fills the 4 bytes. -/
+def bfF32 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false }
+
+def fComp : Composite :=
+  { tag := some "F", isUnion := false,
+    members := #[{ name := some "a", type := uintTy, offset := 0, bitField := some bfF32, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def PF : Program := { SemTestsBitfields.P with composites := #[fComp] }
+def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
+def fTy : QualType := .mk (.composite 0) {} none
+
+/-- **The bytes a bit-field fills are covered by its step** (`stepsCover`),
+so the start does not zero them; a byte the field holds only some bits of
+is not: `struct F`'s 4 bytes are covered by its store, and of `struct
+bfs`'s literal `(struct bfs){.a = 1}` only `b`'s bytes. -/
+theorem lit_bf_cover :
+    (List.range 4).map (stepsCover T #[fComp] fTy [.store #[.member 0 0] one]) = [true, true, true, true] ∧
+      (List.range 8).map (stepsCover (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy stA.toList) =
+        [false, false, false, false, true, true, true, true] := by
+  decide
+
+theorem noVol_f : ¬ VolPart (XF.L.comps XF.act.unit) fTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm
+
+theorem noConst_f : ¬ ConstPart (XF.L.comps XF.act.unit) fTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm
+
+theorem noFlex_f : ¬ FlexPart (XF.L.comps XF.act.unit) fTy := by
+  intro h
+  cases h with
+  | here hd hf => cases hd; cases hf
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv
+    · cases hm
+
+theorem noMis_f : ¬ MisalignedPart XF.L.target (XF.L.comps XF.act.unit) fTy := by
+  intro h
+  cases h with
+  | @here _ _ _ d i mb al hd hm hbf =>
+    have e : (XF.L.comps XF.act.unit)[0]? = some fComp := rfl
+    rw [e] at hd; cases hd
+    rcases i with _ | i
+    · simp [fComp] at hm; subst hm; cases hbf
+    · simp [fComp] at hm
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv
+    · cases hm
+
+/-- **A literal evaluated again whose one bit-field store fills it
+starts** (C17 6.5.2.5p15, as `while (((struct F){.a = ++n}).a < 2)`): its
+object is not fresh (`SemTestsCompLit.oldMem`, every byte 1), but the
+store covers it (`oneStep`), so the start keeps the earlier instance's
+bytes (the field is not cleared before its initialiser is evaluated), and
+the store writes the new value, 2. -/
+theorem lit_bf_reeval_full :
+    Red XF (litSrc fTy #[.store #[.member 0 0] one]) SemTestsCompLit.oldMem
+        (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void []])
+        (SemTestsCompLit.oldMem.update 0 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 1)) 0
+          (List.replicate 4 (.int 1)))) ∧
+    ∃ m', Red XF (.seqd (litN ⟨[.store #[.member 0 0] one]⟩) fTy [] (.val (.int 2) [])) SemTestsCompLit.oldMem
+        (.val .void (bfFoot bfF32 true 0 0).settle) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
+  refine ⟨?_, _, .litStoreBF (z := 2) rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0, 0, 0, 0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide)⟩
+  have h := Red.litStartAgg (X := XF) (x := litName) (steps := #[.store #[.member 0 0] one]) (ty := fTy)
+    (cat := .lvalue) (loc := default) (m := SemTestsCompLit.oldMem) (b := 0) (lv := lvOf fTy) (n := 4)
+    (blk := SemTestsMemcpy.obj16 (fun _ => .int 1)) rfl rfl rfl noVol_f (.inr noConst_f) rfl rfl rfl (by decide)
+    (.inr (by decide)) noMis_f (SemTestsCompLit.noShared1 _)
+    (SemTestsCompLit.noRange1 _ fun _ _ h => by cases h; intro _ _ _ _ _ h; cases h) noFlex_f
+  have e : ((List.range 4).map fun j =>
+      if stepsCover XF.L.target (XF.L.comps XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j then
+        (SemTestsMemcpy.obj16 (fun _ => .int 1)).contents j else .int 0) = List.replicate 4 (.int 1) := by
+    decide
+  rw [e] at h
+  exact h
 
 end VerifiedCC.C.SemTestsCompLitBF

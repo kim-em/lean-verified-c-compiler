@@ -2214,9 +2214,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
   ends at a named bit-field (`bfSubobject`: through elements and members,
   as `subobject` for other members, which gives none for a bit-field) is
   taken as `Step.initStoreBF` to `Step.initZeroBF` take a declared
-  object's (*Bit-fields*). The frontend gives a step for every named
-  member, a bit-field's among them, none for an unnamed bit-field
-  (`frontend_lit_bf_steps`). A store at a bit-field is picked as any
+  object's (*Bit-fields*). For a structure the frontend gives a step for
+  every named member, a bit-field's among them, none for an unnamed
+  bit-field (`frontend_lit_bf_steps`); for a union, one for the member
+  initialised only (6.7.9p17, p10). A store at a bit-field is picked as any
   store, from any place among the pending ones, the steps taken settled
   (`Red.litPickBF`; `lit_bf_any_order`). Its value, already converted to
   the field's declared type, is written in the field's width
@@ -2229,9 +2230,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
   `lit_bf_nested_store` stores through it). A bit-field is written byte
   by byte, keeping the other bits of its bytes, so no access or
-  alignment is asked. The literal's start has zeroed those bytes before
-  (`Red.litStartAgg`: no ordinary step covers them, `stepsCover`), as
-  `Step.initAgg` does for a declared object. The writes are in the
+  alignment is asked. A byte that the field holds only some bits of is
+  zeroed by the literal's start (`Red.litStartAgg`) when no other step
+  covers it (`stepsCover`), as `Step.initAgg` does for a declared object,
+  or by the zero step of a structure holding the field
+  (`Red.litZeroSplit`). A byte every bit of which is the field's is
+  covered by the field's step, which writes all of it (`stepsCover`,
+  `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
   read of each byte holding them), settled as `Red.litStore`'s write is:
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
@@ -2246,10 +2251,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
   unit beyond the object (`BFInit`), which the frontend's layouts never
   give. A zero step whose unit is beyond the object is stuck, as
-  `Step.initZeroBF` is. A literal with a bit-field step is never taken
-  as one covering step (`oneStep`, since `stepsCover` counts no
-  bit-field bytes), so a literal evaluated again in its object's
-  lifetime that has one is refused (*Order*). A volatile bit-field, or
+  `Step.initZeroBF` is. A literal whose one store is at a bit-field that
+  fills every byte of the object (`struct F { unsigned a : 32; }`) is one
+  covering step (`oneStep`), so it may be evaluated again in its
+  object's lifetime: `while (((struct F){.a = ++n}).a < 2)` starts again,
+  the start keeping the earlier instance's bytes, and stores the new
+  value (`lit_bf_reeval_full`, 6.5.2.5p15). Any other literal with a
+  bit-field step evaluated again is refused (*Order*): stuck. A volatile bit-field, or
   one in a volatile structure, gives no `bfSubobject` (its store would be
   a volatile access, *Volatile accesses*), and a literal with one has no
   start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
@@ -2293,7 +2301,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
   union's other members, which take unspecified values (6.2.6.1p6, p7);
   zero is the model's choice, as for `Step.initAgg`. These bytes are no
-  scalar's, so they are not in the footprint. The members are not
+  scalar's, so they are not in the footprint. The start also
+  zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
+  above), whose field bits the field's step then writes. The members are not
   touched before their own steps (`lit_agg_zeroes`,
   `lit_agg_keeps_members`).
 * **Sequencing with the enclosing expression.** A literal's initialisers

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.BitField
 
 /-!
 # Subobjects of an object
@@ -175,17 +175,22 @@ def RangeTemp (steps : List InitStep) : Prop :=
 
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
 of the initialisation steps `steps` (a store, a zero step, or a string
-step, which writes its whole array). The other bytes are padding, or
-bytes of the members
-of a union other than the one initialised. -/
+step, which writes its whole array), or is a byte that a store or zero
+step at a bit-field (`bfSubobject`) fills, every bit of it the field's
+(`bfByteMask`: the step writes all of it, keeping no bit). The other
+bytes are padding, bytes of the members of a union other than the one
+initialised, or bytes of which a bit-field holds only some bits. -/
 def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
   steps.any fun
     | .store path _ | .zero path | .string path _ _ => match subobject T cs ty path.toList with
       | some (off, sty) => match objSize T cs sty.ty with
         | some n => decide (off ≤ j ∧ j < off + n)
         | none => false
-      | none => false
-
+      | none => match bfSubobject T cs ty path.toList with
+        | some (off, bf) =>
+          decide (off + bfCoverOff bf ≤ j ∧ j < off + bfCoverOff bf + bfCoverLen bf) &&
+            bfByteMask bf (j - (off + bfCoverOff bf)) == 255
+        | none => false
 
 /-- An array of unknown size: a flexible array member (C17 6.7.2.1p18),
 which has no elements to initialise. -/
