@@ -249,6 +249,16 @@ theorem layout :
       sizeOf T (.complex .longDouble) = none ∧ chunkOf T (.complex .longDouble) = none := by
   decide
 
+/-- Where `long double` has the format of a `double`
+(`x86_64_linux_ldbl64`), `long double _Complex` still has no values:
+no part format, no chunk, no scalar size. -/
+theorem layout_ldbl64 :
+    cplxFmt CFrontend.Target.x86_64_linux_ldbl64 .longDouble = none ∧
+      chunkOf CFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
+      scalarSize CFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
+      cplxFmt CFrontend.Target.x86_64_linux_ldbl64 .double = some .f64 := by
+  decide
+
 /-- Two complex types are compatible only when their real types are
 (6.2.7): `float _Complex` is not `double _Complex`. -/
 theorem compat :
@@ -938,14 +948,22 @@ _Complex f; } u;`: `u.d` (16 bytes at 0) and a part of `u.f` (4 bytes at
 0.0) + (__imag__ u.f != 0.0f)` has no conflict: only a part at one of
 `u.d`'s own parts' places (8 bytes at 0 or 8) is one of its parts. So
 are `u.f` (8 bytes at 0) and `__real__ u.d` (the same 8 bytes): `(u.f =
-1.0f) + __real__ u.d` has no conflict either. -/
+1.0f) + __real__ u.d` has no conflict either, nor, for `union { float
+_Complex z; unsigned long bits; }`, does `((u.z = 2.0f) != 0.0f) +
+(u.bits != 0)`, of the same 8 bytes. Two whole accesses of the same
+bytes, and a part and a plain access of the same bytes, are to the same
+object (identity by bytes, as for plain members). -/
 theorem union_cplx_members_defined :
     (¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 4, 4, false, .part⟩ ∧
       ¬ Touch.Same ⟨false, 0, 4, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩ ∧
       ¬ Touch.Same ⟨true, 0, 0, 16, false, .whole⟩ ⟨false, 0, 0, 4, false, .part⟩ ∧
       ¬ Touch.Same ⟨false, 0, 0, 4, false, .part⟩ ⟨true, 0, 0, 16, false, .whole⟩ ∧
       ¬ Touch.Same ⟨true, 0, 0, 8, false, .whole⟩ ⟨false, 0, 0, 8, false, .part⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 0, 8, false, .part⟩ ⟨true, 0, 0, 8, false, .whole⟩) ∧
+      ¬ Touch.Same ⟨false, 0, 0, 8, false, .part⟩ ⟨true, 0, 0, 8, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 8, false, .whole⟩ ⟨false, 0, 0, 8, false, .plain⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 8, false, .plain⟩ ⟨true, 0, 0, 8, false, .whole⟩ ∧
+      Touch.Same ⟨true, 0, 0, 8, false, .whole⟩ ⟨false, 0, 0, 8, false, .whole⟩ ∧
+      Touch.Same ⟨true, 0, 0, 8, false, .part⟩ ⟨false, 0, 0, 8, false, .plain⟩) ∧
       ¬ Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 4, 4, false, .part⟩] ∧
       Conflict [⟨true, 0, 0, 16, false, .whole⟩] [⟨false, 0, 8, 8, false, .part⟩] := by
   refine ⟨by simp [Touch.Same], ?_,

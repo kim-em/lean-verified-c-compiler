@@ -11,8 +11,9 @@
    random powers of two) and compares the compiler's `*` and `/` with
    the profile, bit for bit, every NaN counting as one value (payloads
    and NaN signs are left to the NaN choice rule). First, the fixed
-   quotients of `gcc_boundaries` are checked against the bits that test
-   expects, so a short run checks them too.
+   quotients of `gcc_boundaries`, `nan_sign_scaled` (the signed zeros a
+   NaN part's sign gives) and `annexG_f32_overflow` are checked against
+   the bits those tests expect, so a short run checks them too.
 
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
    GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
@@ -209,6 +210,18 @@ static const uint64_t fixed[][6] = {
    0x0023333333333333ull, 0x000ccccccccccccdull},
   {0x0000000000000001ull, 0x3cb0000000000000ull, 0x7ff8000000000000ull, 0x7ff0000000000000ull,
    0x0000000000000000ull, 0x8000000000000000ull},
+  /* `nan_sign_scaled`: (-0 + 1i)/(inf + NaN i), the NaN's sign read by the recovery. */
+  {0x8000000000000000ull, 0x3ff0000000000000ull, 0x7ff0000000000000ull, 0x7ff8000000000000ull,
+   0x0000000000000000ull, 0x0000000000000000ull},
+  {0x8000000000000000ull, 0x3ff0000000000000ull, 0x7ff0000000000000ull, 0xfff8000000000000ull,
+   0x8000000000000000ull, 0x0000000000000000ull},
+};
+
+static float bits32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
+
+/* `annexG_f32_overflow`: (FLT_MAX + FLT_MAX i)/(inf + inf i) is NaN + 0i. */
+static const uint32_t fixed32[][6] = {
+  {0x7f7fffffu, 0x7f7fffffu, 0x7f800000u, 0x7f800000u, 0xffc00000u, 0x00000000u},
 };
 
 static long check_fixed(void) {
@@ -225,7 +238,19 @@ static long check_fixed(void) {
       bad++;
     }
   }
-  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0]);
+  for (size_t i = 0; i < sizeof fixed32 / sizeof fixed32[0]; i++) {
+    volatile float a = bits32(fixed32[i][0]), b = bits32(fixed32[i][1]), c = bits32(fixed32[i][2]), d = bits32(fixed32[i][3]);
+    float ex = bits32(fixed32[i][4]), ey = bits32(fixed32[i][5]);
+    float _Complex z = __builtin_complex((float)a, (float)b) / __builtin_complex((float)c, (float)d);
+    float x, y;
+    cdiv32(a, b, c, d, &x, &y);
+    if (!same32(__real__ z, ex) || !same32(__imag__ z, ey) || !same32(x, ex) || !same32(y, ey)) {
+      printf("fixed32 %zu: %a %a / %a %a: compiler %a %a, profile %a %a, expected %a %a\n", i, a, b, c, d,
+             __real__ z, __imag__ z, x, y, ex, ey);
+      bad++;
+    }
+  }
+  printf("fixed: %ld mismatches of %zu\n", bad, sizeof fixed / sizeof fixed[0] + sizeof fixed32 / sizeof fixed32[0]);
   return bad;
 }
 

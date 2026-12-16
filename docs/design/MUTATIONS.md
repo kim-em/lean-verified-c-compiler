@@ -2780,6 +2780,13 @@ exclusion is `noAbiTy`, so `cx-fltty` moved to its complex case (test
 `noAbiTy_complex`), and `cx-part-commit`'s hunk names its rule, since
 `Red.member` now commits by the size too (#181); both were rerun once,
 each killed in its named test.
+After Codex round 8 a whole complex access and a plain access of the
+same bytes are different objects (`cx-same-bytes-plain` restores the
+round 7 rule, `cx-same-bytes-kind` moved to the new condition), and
+`cplxFmt` excludes `long double _Complex` on every target
+(`cx-cplxfmt-ldbl`); the three, with `cx-same-overlap`, `cx-same-any`,
+`cx-same-part-place`, `c-r4-char-alias` and `c-r4-char-alias-span`,
+were run once, each killed in its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2853,6 +2860,8 @@ each killed in its named test.
 | `cx-same-any` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping one are to the same location, so a complex union member conflicts with another member | C/SemTestsComplex `union_members_defined` | not measured |
 | `cx-same-part-place` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping part access are to the same location, so a part of a narrower complex union member conflicts with a wider one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
 | `cx-same-bytes-kind` | C/Expr | Touch.Same: a whole complex access and a part access of the same bytes are to the same location, so a float _Complex union member conflicts with a part of a double _Complex one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-same-bytes-plain` | C/Expr | Touch.Same: a whole complex access and a plain access of the same bytes are to the same location, so a float _Complex union member conflicts with an unsigned long one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-cplxfmt-ldbl` | C/Complex | cplxFmt: long double _Complex has values where long double has the format of a double | C/SemTestsComplex `layout_ldbl64` | not measured |
 | `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
 | `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |

@@ -101,14 +101,17 @@ members of other types (`(u.l = 1) + u.a[1]`, for an `int a[2]` over a
 one; a `double _Complex d` and a part of a `float _Complex f`, so
 `(u.d = 2.0) + __imag__ u.f`; a `float _Complex f` and a part of a
 `double _Complex d`, of the same bytes, so `(u.f = 1.0f) + __real__
-u.d`; 6.5.2.3p3): a whole access and a part access are related only by
-the part's place. Otherwise, as for the other accesses, the scalar
+u.d`; a `float _Complex z` and an `unsigned long bits` of the same
+bytes, so `(u.z = 2.0f) + u.bits`; 6.5.2.3p3): a whole complex access
+and another access of the same bytes are the same object only if that
+one is of a whole complex object too, and a whole access and a part
+access are related only by the part's place. Otherwise, as for the
+other accesses, the scalar
 object is identified by its place and size: a part of a complex member
 at the place of a part of another complex member of the same type is
 the same scalar object. -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ ¬ (x.kind = .whole ∧ y.kind = .part) ∧
-      ¬ (x.kind = .part ∧ y.kind = .whole)) ∨
+  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
     (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
     (x.kind = .whole ∧ y.kind = .part ∧ x.size = 2 * y.size ∧ (y.off = x.off ∨ y.off = x.off + y.size)) ∨
     (x.kind = .part ∧ y.kind = .whole ∧ y.size = 2 * x.size ∧ (x.off = y.off ∨ x.off = y.off + x.size)))

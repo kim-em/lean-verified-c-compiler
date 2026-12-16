@@ -1040,7 +1040,9 @@ array types): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
 first, without canonicalising (`Chunk.cplx`, `Decode.cplx`,
 `cplxOfBytes`), and a store writes them (`Mem.encode`; `encode_parts`,
 `decode_parts`). `long double _Complex` has no values here, as `long
-double` has none (no size or chunk: the frontend refuses it as a value).
+double` has none (no size or chunk: the frontend refuses it as a value),
+on every target: also where `long double` has the format of a `double`
+(`x86_64_linux_ldbl64`; `cplxFmt`, `layout_ldbl64`).
 The operations follow Annex G as GCC applies it by default (`-O0`, no
 `-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), where GCC
 departs from Annex G too (**model choice**, GCC compatibility:
@@ -1157,7 +1159,9 @@ results are those of a GCC-compiled program in the profile's dialect.
   `*` and `/`, in C and compares it with the compiler's results. With
   GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
   quadruples (special values, the ends of the range, these boundaries,
-  random bit patterns and random powers of two). The profile entry as
+  random bit patterns and random powers of two), nor on the fixed
+  quotients of `gcc_boundaries`, `nan_sign_scaled` and
+  `annexG_f32_overflow`, which it checks first. The profile entry as
   written has 2245 mismatches on the same quadruples.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
@@ -1243,11 +1247,14 @@ defined:
   stuck, with no step to `.wrong` (`vol_cplx_valid_stuck`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`). A
-  part is a floating lvalue, so `__real__ z += 1.0` and `__imag__ z++`
-  are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
+  part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
+  1.0` and `__imag__ z++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
   *Floating compound assignment and `++`/`--`*) whose accesses are
   `.part` touches (`touchKind`), conflicting with an unsequenced access
-  of the whole of `z` as any other part access does.
+  of the whole of `z` as any other part access does. For a volatile `z`
+  the part keeps the qualifier, and these updates are outside the domain
+  (`Red.fcompound` and `Red.fincDec` take non-volatile lvalues, and
+  `VolRMW` has no floating case).
 
 The frontend refuses `~z` (GCC's conjugation), `++` and `--` on a complex
 lvalue, integer complex types (`_Complex int`), and `long double _Complex`
@@ -1491,7 +1498,11 @@ _Complex d; float _Complex f; } u`: a part of `u.f` is 4 bytes, not
 one of `u.d`'s parts; nor is `__real__ u.d` the object `u.f`, though
 it has the same 8 bytes, so `(u.f = 1.0f) + __real__ u.d` is defined
 too: a whole access and a part access are related only by the part's
-place (`union_cplx_members_defined`). Model choice:
+place; and `((u.z = 2.0f) != 0.0f) + (u.bits != 0)`, for `union {
+float _Complex z; unsigned long bits; } u`, is defined: a whole complex
+access is the same object as another access of its bytes only if that
+one is of a whole complex object too (`union_cplx_members_defined`).
+Model choice:
 as for the other accesses, a scalar object is identified by its bytes,
 so a part at the place of one of a whole access's parts is that part,
 even when it belongs to another union member: for `union { double
