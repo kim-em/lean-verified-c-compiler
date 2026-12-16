@@ -243,7 +243,7 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
     ¬ CallStep LNull E [] (.op callNullNode intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -260,7 +260,7 @@ theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : Expr
     ¬ CallStep L E [] (.op (.call fn #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | external hp hv _ hn =>
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -299,8 +299,13 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
         [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
       Step (LCallW.resolveWith (undefEnv "w") noInl) E []
         (.expr (.op (.call calleeNull #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
-  refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_ (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h)⟩
+  refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_ ?_
+    (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h)⟩
   · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
+    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn
+  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
@@ -1916,7 +1921,9 @@ def pBlk : Block :=
     addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
     owner := .unit }
 
-def mP : Mem := { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1 }
+def mP : Mem :=
+  { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
+    vaLive := fun _ _ => false }
 
 theorem mP_init : InitMem LP' mP := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
@@ -1925,7 +1932,7 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩⟩
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -2059,7 +2066,8 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
 
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=
-  { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1 }
+  { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1, vaSlots := fun _ _ => none,
+    vaLive := fun _ _ => false }
 
 theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv.Grid (startMem L) := by
   intro b blk hb
@@ -2074,7 +2082,8 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩⟩
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
+    fun _ _ => rfl, fun _ _ => rfl⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
     exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl, rfl, rfl, rfl⟩
