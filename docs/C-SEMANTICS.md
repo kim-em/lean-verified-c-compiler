@@ -1032,7 +1032,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   whole complex object (`Mem.PtrAdd` by its size, within the object):
   `__real__ *p` with `p` pointing to an 8-byte object is undefined, as
   `(*p)` designates no `double _Complex` (6.5.3.2p4, 6.5.6p8;
-  `complexPart_small_ub`). An ambiguous `p` (one past one object and the
+  `complexPart_small_ub`), and so is `__real__ *p` with `p` not aligned
+  for the complex type, though the whole object fits and no access
+  follows (6.3.2.3p7: `(*p)` designates no object of that type;
+  `complexPart_misaligned_ub`). An ambiguous `p` (one past one object and the
   start of another) is committed to the object after it, the one that
   holds the whole complex object (`complexPart_amb_commits`). The
   frontend gives `__real__ e` of a real operand as `e` itself, and
@@ -1054,10 +1057,16 @@ results are those of a GCC-compiled program in the profile's dialect.
   `cplx_to_real`), undefined where that conversion is (an out-of-range
   real part to an integer type, 6.3.1.4p1; `cplx_to_int_ub`). To `_Bool`
   the conversion is `toBool` (6.3.1.2): true when either part is nonzero
-  (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions keep
-  each operand's domain (6.3.1.8p1): a complex operand converts to a
-  complex type, a real or integer one to the real type
-  (`usualArith_keeps_domain`, `frontend_mixed`); the default argument
+  (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions of
+  `+ - * /` keep each operand's domain (6.3.1.8p1): a complex operand
+  converts to a complex type, a real or integer one to the real type
+  (`usualArith_keeps_domain`, `frontend_mixed`). Where the operation
+  needs one complex type, the real operand does convert to it, with an
+  imaginary part of `+0`: the operands of `==` and `!=` (`z == 1`
+  compares `z` with `1 + 0i`, 6.5.9p4), the arms of `?:` with a complex
+  and a real arm (the result has the common type, 6.5.15p5;
+  `frontend_ops`), and the right operand of an assignment (6.5.16.1p2;
+  `frontend_convs`); the default argument
   promotions do not apply to a complex value (6.5.2.2p6 promotes only
   `float`; `slice_convs`).
 * **Arithmetic** `+ - * /` (6.5.5, 6.5.6, G.5.1, G.5.2; `Red.carith`,
@@ -1092,9 +1101,11 @@ results are those of a GCC-compiled program in the profile's dialect.
   NaN operand), chosen independently (`FComp.Results`: `results_nan`,
   `results_widen`), and the branches follow the chosen results; where no
   choice arises the result is the correctly rounded one
-  (`carith_add_only`). The scaling multiplies a NaN part too, as GCC's
-  code does, so it becomes any quiet NaN (x86 keeps its sign; the
-  quotient does not depend on it). Never undefined, except on an indeterminate operand (no
+  (`carith_add_only`). The scaling keeps a NaN part as that NaN,
+  quietened, its sign and payload kept (the profile entry; x86's
+  multiplication of a NaN does so). This is not left to the NaN choice
+  rule, because the recovery reads the sign: `(-0 + 1i)/(∞ + NaN i)` has
+  the real part `+0` for a positive NaN (`nan_sign_scaled`). Never undefined, except on an indeterminate operand (no
   rule): division by zero, overflow and invalid operations have their
   IEEE results, then the recovery (`(1 + 1i)/(0 + 0i)` is `∞ + ∞i`,
   `muldiv`). The kind of the operator gives the format: a
@@ -1138,7 +1149,7 @@ defined:
   types have no ABI value yet, so they are floating types for
   `FltCallOut`, `Step.retOutUB` and `ArgsReadable` (`isFltTy`,
   `isFltTy_complex`), with the same exceptions as floating values (an
-  indeterminate value stays undefined). The SysV ABI passes a `float
+  indeterminate value stays undefined; `cplx_boundary`). The SysV ABI passes a `float
   _Complex` in one SSE register and a `double _Complex` in two; that
   comes with the floats' ABI values, in a later PR;
 * volatile accesses of a complex object, and the initialisation of a
@@ -1150,7 +1161,8 @@ defined:
   store can make or whose operands conflict, for some placement
   (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
   `*(volatile double _Complex *)0`, `vol_cplx_null_ub`), and an
-  initialisation that cannot be stored (`Step.initUB`);
+  initialisation that cannot be stored (`Step.initUB`). A valid one is
+  stuck, with no step to `.wrong` (`vol_cplx_valid_stuck`);
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`).
 
@@ -2712,6 +2724,17 @@ checked for compatibility (*Type compatibility*).
   `Red.complexPartLoc` does, with the compiler's lowering committing
   the same way (the lowered member access is a `ptrAdd` by the offset,
   which commits nothing at offset 0).
+* The initialisation of a member of a volatile structure object is not
+  treated as a volatile store. Given `volatile struct { int n; int m; }
+  s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
+  is an ordinary initialisation, with no event (C17 6.7.9p10, p19 zero
+  the member; 6.7.3p7 makes every access to an object of volatile type
+  an event): the initialiser's subobjects carry the member's own type,
+  which drops the enclosing object's qualifiers, so `Step.initVolUB` and
+  `Step.initZeroVol` do not see the volatile. This predates the complex
+  types and belongs to the volatile semantics: the fix is for the
+  initialisation to carry the qualifiers of the object being
+  initialised down to its subobjects.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

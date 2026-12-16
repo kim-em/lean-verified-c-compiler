@@ -2694,7 +2694,17 @@ ambiguous pointer by `__real__`, and `Touch.Same` as byte overlap; all
 killed in their named tests. That change of `Touch.Same` also retargeted
 `c-r4-char-alias` (now: a byte access must start where the other does)
 and `c-r4-char-alias-span` (now: any two accesses to one block), both
-rerun and killed in their named tests.
+rerun and killed in their named tests. The three after Codex round 2
+(`cx-scale-nan`, `cx-part-align`, `cx-volub-valid`) cover the scaling's
+kept NaN, the alignment of a complex operand of `__real__` and
+`__imag__`, and a valid volatile complex read staying stuck; all killed
+in their named tests (`-j 3`). The hunks that the complex rules had
+moved were retargeted, each to the same change of its rule, and rerun
+once, all killed in their named tests: `c-truth-indet` (the fallback of
+`truth`, now after the complex case), `m4v-ub-none` (`VolRedex`'s read
+case, now on two lines), `flt-isflt-double` (`isFltTy`, now with a
+complex case), and `cx-div64-halve` and `cx-div64-up` (the scaling, now
+`cscale`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2764,6 +2774,9 @@ rerun and killed in their named tests.
 | `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
 | `cx-same-overlap` | C/Expr | Touch.Same: only accesses of the same bytes and size are to the same location (a part is not its complex object's) | C/SemTestsComplex `part_conflicts` | not measured |
 | `cx-fltty` | C/Float | isFltTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `isFltTy_complex` | not measured |
+| `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
+| `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
+| `cx-volub-valid` | C/Expr | RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too | C/SemTestsComplex `vol_cplx_valid_stuck` | not measured |
 
 ## The CFrontend repin (lean-c-frontend's current AST)
 

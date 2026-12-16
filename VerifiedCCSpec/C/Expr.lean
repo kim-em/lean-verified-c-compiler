@@ -538,12 +538,16 @@ format has no rule). -/
   representation and alignment of an array of two elements of the real
   type). As for a member (`Red.member`), the part is found by pointer
   arithmetic within the object, and `e` must designate a whole complex
-  object (`Mem.PtrAdd` by its size): undefined otherwise. That check
+  object (`Mem.PtrAdd` by its size), aligned for its type in every
+  placement (C11 6.3.2.3p7, 6.5.3.2p4: a misaligned `p` designates no
+  complex object, even where no access follows, as in `&__real__ *p`):
+  undefined otherwise. That check
   commits an ambiguous `p` (one past one object and the start of
   another) to the object after it, for either part (`commitAdd` by the
   size). Whether the part may be accessed is decided by the access. -/
-  | complexPartLoc {imag e ty p fp m fk f sz q p'} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
+  | complexPartLoc {imag e ty p fp m fk f sz q p' al} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
       scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
+      scalarAlign X.L.target e.ty.ty = some al → m.Aligned (m.norm p) al →
       m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
       Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
   /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/

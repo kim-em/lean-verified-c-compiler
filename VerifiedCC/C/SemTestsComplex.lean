@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsFloat
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -483,10 +484,31 @@ theorem complexPart_lvalue (X : Ctx) (hX : X.L.target = T) :
         (.loc (.blk 0 0) []) ((cObj 16).commitAdd (.blk 0 0) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
+  have hal : (cObj 16).Aligned ((cObj 16).norm (.blk 0 0)) 8 := fun pl hc => by
+    have h := (hc.1 0 _ rfl).1
+    simp only [Mem.norm, Mem.locOf, Nat.add_zero]
+    simpa [blk0] using h
   exact ⟨.complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
+      ha hal (.blk (k := 8) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
     .complexPartLoc (f := .f64) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
+      ha hal (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
+
+/-- `&__real__ *p` with `p` at offset 4 of a 24-byte object aligned to 8
+(a `double _Complex *` not aligned for its type) is undefined, though
+the whole complex object would fit and no access follows. -/
+theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.complexPart false zLv) dblTy [.loc (.blk 0 4) []]) (cObj 24) r m' := by
+  intro h
+  cases h with
+  | complexPartLoc _ _ _ _ hal ha =>
+    rw [hX] at hal
+    have e : scalarAlign T zLv.ty.ty = some 8 := rfl
+    rw [e] at hal; cases hal
+    have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+      (by decide) (by simp [blk0])
+    exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
 `double _Complex`) is undefined, though the real part would fit: `*p`
@@ -688,6 +710,24 @@ theorem results_widen :
   rintro ⟨x, hx, rfl⟩
   exact absurd hx (by decide +kernel)
 
+/-- The scaling of `double _Complex` division keeps a NaN part's sign
+(`cscale`), and the recovery reads it: `(-0 + 1i)/(∞ + NaN i)` is `+0 +
+0i` for a positive NaN and `-0 + 0i` for a negative one; the scaling
+of these parts has a positive NaN as its last part in every permitted
+run, not a NaN of the other sign. -/
+theorem nan_sign_scaled :
+    cplxArithRun .f64 .div (.c64 nz64 one64) (.c64 inf64 qnan64) = some (.c64 z64 z64) ∧
+      cplxArithRun .f64 .div (.c64 nz64 one64) (.c64 inf64 negQnan64) = some (.c64 nz64 z64) ∧
+      ∀ r, (cscale dHalf nz64 one64 inf64 qnan64).Results r → r.2.2.2 = qnan64 := by
+  refine ⟨by decide +kernel, by decide +kernel, fun r h => ?_⟩
+  have hn : ∀ v : FFmt.f64.Bits, v = nz64 ∨ v = one64 ∨ v = inf64 → v.isNaN = false := by
+    rintro v (rfl | rfl | rfl) <;> decide
+  have hq : ∀ v : FFmt.f64.Bits, v = qnan64 → v.isNaN = true := by rintro v rfl; decide
+  simp only [cscale, bind, pure, FComp.op] at h
+  simp only [hn _ (.inl rfl), hn _ (.inr (.inl rfl)), hn _ (.inr (.inr rfl)), hq _ rfl, ↓reduceIte] at h
+  obtain ⟨_, -, _, -, _, -, rfl⟩ := h
+  rfl
+
 /-! ### Negation and comparison -/
 
 /-- `-(0 + 0i)` is `-0 - 0i` through the expression rule (`Red.cneg`). -/
@@ -844,6 +884,139 @@ theorem vol_cplx_null_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
   · rintro ⟨_, _, _, _, ⟨hr, _, _⟩⟩; cases hr
   · rintro ⟨_, _, _, _, ⟨hr, _, _, _⟩, _⟩; cases hr
 
+/-- Revealing addresses in a one-block memory only fixes that block's
+address. -/
+theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk) m₁) :
+    ∃ o, m₁ = mem1 { blk with addr := o } := by
+  generalize hm : mem1 blk = m at h
+  induction h generalizing blk with
+  | refl => subst hm; exact ⟨blk.addr, rfl⟩
+  | @step m m₁ m₂ b a hr _ ih =>
+    subst hm
+    cases hr with
+    | known => exact ih rfl
+    | fresh hb _ _ _ =>
+      by_cases h0 : b = 0
+      · subst h0
+        simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        obtain ⟨o, rfl⟩ := ih (blk := { blk with addr := some a }) (by
+          simp only [mem1, Mem.update, Mem.mk.injEq, and_true]; funext b'; split <;> simp_all)
+        exact ⟨o, rfl⟩
+      · simp [mem1, h0] at hb
+
+/-- In every such memory, the 16 bytes of block 0 (zero bytes, an
+8-aligned writable object) can be loaded and stored as a `double
+_Complex`. -/
+theorem cplx_access_one (o : Option Nat) :
+    let m := mem1 { blk0 16 8 (.object true) .unit none false with addr := o }
+    (∃ b off m' v, m.Load (.cplx .f64) 8 (.blk 0 0) b off m' v) ∧
+      ∃ b off m', m.Store (.cplx .f64) 8 (.blk 0 0) (.c64 one64 two64) b off m' := by
+  intro m
+  have hres : Mem.Resolve m (m.norm (.blk 0 0)) (Chunk.cplx .f64).size 8 0 0 :=
+    .blk rfl rfl rfl (Nat.le_refl 16) fun pl hc => by
+      have h := (hc.1 0 _ rfl).1
+      simp only [Mem.locOf, Nat.add_zero]
+      simpa [blk0] using h
+  have hx : ∀ (l : List Nat), Mem.ExposeFrags m (l.map fun _ => .int 0) m := by
+    intro l
+    induction l with
+    | nil => exact .nil
+    | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
+  exact ⟨⟨_, _, _, _, .mk hres rfl (.cplx (hx (List.range 16)) rfl)⟩, ⟨_, _, _, .mk hres rfl rfl rfl⟩⟩
+
+/-- **A valid volatile complex access is stuck, not undefined**: a read
+of a volatile `double _Complex` object, and a store of `1 + 2i` to it,
+have no step to `.wrong` (no event yet: outside the domain,
+`vol_cplx_outside`; not `RedUB.volCplxLoad`, `volCplxStore`, as a load
+and a store exist once any addresses are revealed). -/
+theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (r : Ast.Expr) :
+    ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
+      [.loc (.blk 0 0) []]) c k a stk (cObj 16)) none .wrong ∧
+      ¬ Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
+        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj 16)) none .wrong := by
+  let ks : List RExpr := [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]
+  have mem : ∀ {i : Nat} {q : RExpr} {l : List RExpr}, l[i]? = some q → q ∈ l := fun h =>
+    List.mem_of_getElem? h
+  have kid : ∀ (q : RExpr) r r' e', q ∈ ks → Plug q r r' e' →
+      ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r (cObj 16) ∧ ¬ VolRedex L.target r := by
+    intro q r r' e' hq hp
+    simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl <;> cases hp <;>
+      exact ⟨id, fun h => by cases h with | placed _ hin _ => exact hin, id⟩
+  have kidOp : ∀ (q : RExpr) n ty kids r' e', q ∈ ks → ¬ Plug q (.op n ty kids) r' e' := by
+    intro q n ty kids r' e' hq hp
+    simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl <;> cases hp
+  have nc : ∀ l : List RExpr, (∀ q ∈ l, q ∈ ks) → ¬ KidsConflict l := by
+    rintro l hl ⟨_, _, ki, _, -, hi, -, x, hx, -⟩
+    have := hl ki (mem hi)
+    simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at this
+    rcases this with rfl | rfl <;> cases hx
+  have sub1 : ∀ q ∈ [RExpr.loc (.blk 0 0) []], q ∈ ks := by simp [ks]
+  have sub2 : ∀ q ∈ ks, q ∈ ks := fun _ h => h
+  have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
+  have hacc : accessOf L.target vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
+  refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) (fun r r' e' hp => ?_)
+      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_),
+    SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) (fun r r' e' hp => ?_)
+      (fun n ty kids r' e' hp => ?_) (fun _ _ _ _ _ r' e' hp => ?_)⟩
+  · cases hp with
+    | here =>
+      refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
+      cases h with
+      | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | volCplxLoad _ _ ha hm hno =>
+        cases hacc.symm.trans ha
+        obtain ⟨o, rfl⟩ := revealMore_one hm
+        exact hno (cplx_access_one o).1
+    | kid hi hp => exact kid _ _ _ _ (sub1 _ (mem hi)) hp
+  · cases hp with
+    | here => exact nc _ sub1
+    | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (sub1 _ (mem hi)))
+  · cases hp with
+    | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (sub1 _ (mem hi)))
+  · cases hp with
+    | here =>
+      refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
+      cases h with
+      | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | volCplxStore _ _ ha hm hno =>
+        cases hacc.symm.trans ha
+        obtain ⟨o, rfl⟩ := revealMore_one hm
+        obtain ⟨b, off, m', hs⟩ := (cplx_access_one o).2
+        exact hno ⟨b, off, m', noConflict_nil, hs, fun ⟨_, h, _⟩ => by cases h⟩
+    | kid hi hp => exact kid _ _ _ _ (mem hi) hp
+  · cases hp with
+    | here => exact nc _ sub2
+    | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (mem hi))
+  · cases hp with
+    | kid hi hp => exact absurd hp (kidOp _ _ _ _ _ _ (mem hi))
+
+/-- At the environment boundary a complex value is as a floating one
+(`isFltTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
+`double _Complex` result to the environment has no step to `.wrong`,
+and a call to the environment with a complex argument is a call outside
+the domain (`FltCallOut`: stuck, `fltCallOut_no_ub`), unless an argument
+cannot be passed (an indeterminate complex value, which stays
+undefined). -/
+theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem) (x : Ast.Expr)
+    (hx : x.ty.ty = .complex .double) (fty : FunType) (k : Cont) (a : Act)
+    (ha : a.fn.type.ret.ty = .complex .float)
+    {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
+    (hkd : blk.kind = .function none "f") {t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs t knr)
+    (hpre : (E.contract "f").pre log vs m.envView) {kids' fps'}
+    (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
+    ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
+      FltCallOut L E log u₀ m #[x] fty kids ∧
+      ¬ FltCallOut L E log u₀ m #[x] fty kids' :=
+  ⟨SemTestsFloat.retOut_flt_no_ub L E log (by rw [ha]; rfl) (by simp [Passable, Val.Indet]),
+    SemTestsFloat.fltCallOut_ext_arg L E log u₀ m x (by rw [hx]; rfl) fty hk hnc hn hb hal hpass hkd hok hpre,
+    SemTestsFloat.not_fltCallOut_indet L E log u₀ m #[x] fty hk' ⟨_, List.mem_singleton_self _, by
+      simp [Passable, Val.Indet]⟩⟩
+
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
 indeterminate), and its bytes, stored by the parameter's initialisation
@@ -953,6 +1126,7 @@ partial def shape (e : Ast.Expr) : String :=
   | .logNot a => s!"not({shape a})"
   | .arith op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | .cmp op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | .cond c a b => s!"cond({shape c}, {shape a}, {shape b}):{tyName e.ty.ty}"
   | _ => "?"
 
 /-- The shape of the expression `f` returns. -/
@@ -997,12 +1171,16 @@ theorem frontend_mixed : True := by
 
 /-- `z == 1` converts `1` to `double _Complex` (6.5.9p4: both operands
 complex in a comparison; `cmpCplx_zero`), `-z` is a complex negation
-(`cneg_zero`), and `!z` takes the truth value of `z` (`truth_values`). -/
+(`cneg_zero`), `!z` takes the truth value of `z` (`truth_values`), and
+`c ? z : x` (`double x`) converts `x` to `double _Complex`, the type of
+the result (6.5.15p5). -/
 theorem frontend_ops : True := by
   run_tac do
     expectShape "int f(double _Complex z) { return z == 1; }" "eq.complexDouble(lv(x), usualArith(1):cdouble)"
     expectShape "double _Complex f(double _Complex z) { return -z; }" "neg.complexDouble(lv(x))"
     expectShape "int f(double _Complex z) { return !z; }" "not(lv(x))"
+    expectShape "double _Complex f(int c, double _Complex z, double x) { return c ? z : x; }"
+      "cond(lv(x), lv(x), usualArith(lv(x)):cdouble):cdouble"
   trivial
 
 /-- `__imag__ z` is an lvalue of type `double`, read by an lvalue
@@ -1018,12 +1196,14 @@ theorem frontend_parts : True := by
       "cmplx(lv(x), lv(x))"
   trivial
 
-/-- The conversions: a `return` converts as by assignment (`cplx_to_cplx`),
+/-- The conversions: a `return` converts as by assignment (`cplx_to_cplx`;
+a real value to a complex type, `flt_to_cplx`),
 `(double)z` is a cast (`cplx_to_real`), and `(_Bool)z` a `toBool`
 (`cplx_to_bool`). -/
 theorem frontend_convs : True := by
   run_tac do
     expectShape "float _Complex f(double _Complex z) { return z; }" "assign(lv(x)):cfloat"
+    expectShape "double _Complex f(double x) { return x; }" "assign(lv(x)):cdouble"
     expectShape "double f(double _Complex z) { return (double)z; }" "cast(lv(x)):double"
     expectShape "_Bool f(double _Complex z) { return (_Bool)z; }" "toBool(lv(x)):_Bool"
   trivial

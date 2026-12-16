@@ -306,11 +306,21 @@ def dBigDivS : FFmt.f64.Bits := (0x7C9FFFFFFFFFFFFF : BitVec 64)
 def dHalf : FFmt.f64.Bits := (0x3FE0000000000000 : BitVec 64)
 def dMin : FFmt.f64.Bits := (0x0010000000000000 : BitVec 64)
 
-/-- `double _Complex` division on x86-64: the scaling (all four parts
-halved if `max(|c|, |d|) ≥ BIG`, else multiplied by `2^52` if it is
-`< 2^-52` or both maxima are `< BIG/2^52`; a NaN part is multiplied
-too, as GCC's code does, so it becomes any quiet NaN: x86 keeps its sign,
-which nothing after depends on),
+/-- The scaling of `double _Complex` division: each part multiplied by
+`k`, except a NaN part, which stays that NaN, quietened (its sign and
+payload kept). -/
+def cscale (k a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits × FFmt.f64.Bits × FFmt.f64.Bits) := do
+  let s (v : FFmt.f64.Bits) : FComp FFmt.f64.Bits :=
+    if v.isNaN then pure (IEEEFloat.Bits.quiet (f := FFmt.f64.format) v) else op .f64 .mul v k
+  return (← s a, ← s b, ← s c, ← s d)
+
+/-- `double _Complex` division on x86-64: the scaling (`cscale`: all four
+parts halved if `max(|c|, |d|) ≥ BIG`, else multiplied by `2^52` if it is
+`< 2^-52` or both maxima are `< BIG/2^52`; a NaN part stays that NaN,
+quietened, its sign and payload kept, as on x86 and in the profile
+entry: the recovery's `box` reads its sign, so `(-0 + 1i)/(∞ + NaN i)`
+has the real part `+0` for a positive NaN, and would have `-0` if the
+scaling could flip it),
 Smith's algorithm with GCC's alternative for `|r| < DBL_MIN`, each `p·q +
 s` a product then a sum, and the recovery on the scaled values. -/
 def cdiv64 (a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits) := do
@@ -321,11 +331,9 @@ def cdiv64 (a b c d : FFmt.f64.Bits) : FComp (FFmt.f64.Bits × FFmt.f64.Bits) :=
   let ms (p q s : f.Bits) : FComp f.Bits := do op f .sub s (← m p q)
   let ab := cmax f (cabs f a) (cabs f b)
   let cd := cmax f (cabs f c) (cabs f d)
-  let sc (k : f.Bits) : FComp (f.Bits × f.Bits × f.Bits × f.Bits) := do
-    return (← m a k, ← m b k, ← m c k, ← m d k)
   let (a, b, c, d) ←
-    if cge f cd dBig then sc dHalf
-    else if clt f cd dScaleDown || (clt f ab dBigDivS && clt f cd dBigDivS) then sc dScaleUp
+    if cge f cd dBig then cscale dHalf a b c d
+    else if clt f cd dScaleDown || (clt f ab dBigDivS && clt f cd dBigDivS) then cscale dScaleUp a b c d
     else pure (a, b, c, d)
   let (x, y) ← do
     if clt f (cabs f c) (cabs f d) then
