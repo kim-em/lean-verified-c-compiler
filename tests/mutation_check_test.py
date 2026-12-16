@@ -676,6 +676,20 @@ try:
           err("treedir", "not a regular file") and err("fifo", "not a regular file")
           and err("treebytes", "cannot be read") and err("after", "occurs 0"))
     check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
+    # With a Git too old to be kept from fetching, a checkout is still
+    # validated before its blobs are skipped.
+    real_ok = mc.git_no_fetch_ok
+    try:
+        mc.git_no_fetch_ok = lambda: False
+        osk = {}
+        oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
+                                      pm("old-r", ".lake/packages/R/A.lean")],
+                               source=mc.pinned_source(pins, osk, set()))
+    finally:
+        mc.git_no_fetch_ok = real_ok
+    check("pinned_source: with an old Git, a package directory with no .git still fails, a checkout is skipped",
+          any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
+          and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
               not err("at-pin") and err("drifted"))
@@ -752,6 +766,25 @@ try:
     except SystemExit:
         corrupt_stops = True
     check("copied_files: a checkout whose index is corrupt stops the check", corrupt_stops)
+    # So does one whose configuration Git rejects (it cannot even be
+    # inspected), rather than being taken for an archive.
+    bad = os.path.join(work, "badcfg")
+    subprocess.run(["git", "init", "-q", bad], check=True, env=genv)
+    with open(os.path.join(bad, ".git", "config"), "w", encoding="utf-8") as f:
+        f.write("[core\n")
+    try:
+        mc.copied_files(bad, env=genv)
+        badcfg_stops = False
+    except SystemExit:
+        badcfg_stops = True
+    check("copied_files: a checkout Git cannot inspect (malformed configuration) stops the check", badcfg_stops)
+    # A checkout whose directory name ends in a newline is a checkout.
+    nl = os.path.join(work, "nl\n")
+    subprocess.run(["git", "init", "-q", nl], check=True, env=genv)
+    with open(os.path.join(nl, "N.lean"), "w", encoding="utf-8") as f:
+        f.write("def n := 1\n")
+    g(nl, "add", "N.lean")
+    check("copied_files: a checkout whose path ends in a newline is listed", mc.copied_files(nl, env=genv) == ["N.lean"])
     # A package directory that cannot be reached is reported, not skipped.
     locked = os.path.join(work, "locked")
     os.makedirs(os.path.join(locked, ".lake", "packages", "L"))

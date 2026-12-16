@@ -5643,11 +5643,11 @@ def copied_files(root, env=None):
     regular files, links to them followed (a tracked link to a directory
     is one entry, not its files, so none is copied). The list is read as
     bytes and each path decoded as the file system does. None if ROOT is
-    not itself the top of a Git checkout (an extracted archive, also one
-    inside another checkout); a checkout whose files Git cannot list
-    (a corrupt index, say) exits."""
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
-    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
+    not itself the top of a Git checkout (no .git there: an extracted
+    archive, also one inside another checkout); a checkout whose files Git
+    cannot list (a corrupt index, a malformed configuration, an owner Git
+    distrusts) exits with Git's message."""
+    if not os.path.lexists(os.path.join(root, ".git")):
         return None
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
@@ -6049,12 +6049,12 @@ def pinned_source(pins, skipped, unpinned, copied=None):
             raise SourceError(f"{repo} cannot be reached: {e}")
         if not os.path.isdir(repo):
             raise SourceError(f"{repo} is not a directory")
-        if not fetch_safe:
-            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
-            return ""
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
         entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
             return None
