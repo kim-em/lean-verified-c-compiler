@@ -254,7 +254,7 @@ of signature `sig` that fits the argument registers, is intercepted with
 `sig` (`Image.ext` of `ifaceOf`). -/
 theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none, name⟩ : C.Sym) ∈ S.syms)
     {u : Nat} {f : FunctionDecl} (hf : (u, f) ∈ S.funDecls ⟨none, name⟩) (hp : f.type.prototyped = true)
-    (hnd : S.funDefs ⟨none, name⟩ = []) {sig : AbiSig}
+    (hv : f.type.variadic = false) (hnd : S.funDefs ⟨none, name⟩ = []) {sig : AbiSig}
     (hsig : abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty = some sig)
     (hu : ∀ P, S.units[u]? = some P → (C.usedSyms P).contains name = true) (hlen : sig.fitsRegs = true) :
     (extOf S).lookup name = some sig := by
@@ -275,10 +275,10 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
       split at hgp
       · cases hgp
         simp only at hk ⊢
-        obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1 hk
+        obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1.1 hk
         obtain ⟨R, -, -, hc'⟩ := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
         simp only [C.tyCompatIn] at hc'
-        have := abiSig_of_compatIn S.target hc' hp hc.1.1.2
+        have := abiSig_of_compatIn S.target hc' hp hc.1.1.1.2
         rw [hsig] at this
         exact Option.some.inj (this.trans hs').symm
       · cases hgp
@@ -298,6 +298,7 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
     refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
     have hp' : g.type.prototyped = true := hp
     have hu' := hu P (by simpa using hP)
-    simpa [hl, hp', hn, hnd, hsig, hlen, linkage_beq] using hu'
+    have hv' : g.type.variadic = false := hv
+    simpa [hl, hp', hv', hn, hnd, hsig, hlen, linkage_beq] using hu'
 
 end VerifiedCC.Target.Open

@@ -35,13 +35,20 @@ target*).
 * `iface_double`, `iface_fourteen`, `iface_nine_doubles`: the interface
   intercepts a used `double ext(double, int)` with its classes, and one
   with six `long` and eight `double` parameters, but not one with nine
-  `double` parameters.
+  `double` parameters;
+* `extCall_full_banks_steps`, `callIn_full_banks_steps`,
+  `extCall_full_banks`, `callIn_full_banks`: a call out, and a call in,
+  with six INTEGER and eight SSE arguments step, reading `%rdi`..`%r9`
+  and `%xmm0`..`%xmm7` in order (`argVals_full`);
+* `iface_variadic`: the interface neither intercepts a used variadic
+  declaration nor lists a variadic definition as an entry (their `%al`
+  count and the arguments past the fixed ones are not modelled).
 -/
 
 namespace VerifiedCC.Target.OpenFloatTests
 
 open VerifiedCC.Target VerifiedCC.Target.Open
-open VerifiedCC.Target.X64 (Saved argRegs)
+open VerifiedCC.Target.X64 (Saved argRegs load64)
 open VerifiedCC.C (Event EnvOp AbiVal)
 
 /-! ### ABI values -/
@@ -112,6 +119,59 @@ theorem retOut_sse_value (I : Image) (s : MachineState) (sv : Saved) (ra : BitVe
       (some (.retOut (some (.sse 64 (s.data.zmms.zmm0.setWidth 64))))) (.wait s ctl h) :=
   .retOut hpc hsv hdf
 
+/-- Fourteen arguments: six INTEGER, eight SSE. -/
+def fullSig : AbiSig := ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), none⟩
+
+def fullArgs (d : MachineData) : List AbiVal :=
+  [.mk 64 d.regs.rdi.toBitVec, .mk 64 d.regs.rsi.toBitVec, .mk 64 d.regs.rdx.toBitVec,
+    .mk 64 d.regs.rcx.toBitVec, .mk 64 d.regs.r8.toBitVec, .mk 64 d.regs.r9.toBitVec,
+    .sse 64 (d.zmms.zmm0.setWidth 64), .sse 64 (d.zmms.zmm1.setWidth 64), .sse 64 (d.zmms.zmm2.setWidth 64),
+    .sse 64 (d.zmms.zmm3.setWidth 64), .sse 64 (d.zmms.zmm4.setWidth 64), .sse 64 (d.zmms.zmm5.setWidth 64),
+    .sse 64 (d.zmms.zmm6.setWidth 64), .sse 64 (d.zmms.zmm7.setWidth 64)]
+
+theorem argVals_full (d : MachineData) : argVals fullSig.args d = fullArgs d := by
+  simp [argVals, argValsIn, fullSig, fullArgs, argRegs, xmmArgs, abiOf, sseOf, List.replicate]
+
+theorem extCall_full_banks (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (g : Label)
+    (hg : I.ext g = some fullSig) (args : List AbiVal) (t : OState)
+    (hs : Open.Step I (.run s ctl h) (some (.extCall g args)) t) : args = fullArgs s.data := by
+  cases hs with
+  | extCall hg' => rw [hg] at hg'; cases hg'; exact argVals_full _
+
+/-- With six INTEGER and eight SSE arguments, the call out steps (a
+cap on the total in the rule would reject it). -/
+theorem extCall_full_banks_steps (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (g : Label) (ra : BitVec 64)
+    (hg : I.ext g = some fullSig) (hpc : I.base.addr g = some s.pc) (hal : (s.data.regs.rsp.toNat + 8) % 16 = 0)
+    (hdf : s.data.df = false) (hra : load64 s.data.dmem s.data.regs.rsp.toNat = some ra)
+    (hlo : I.base.stackLo ≤ s.data.regs.rsp.toNat) (hhi : s.data.regs.rsp.toNat + 8 ≤ I.base.top) :
+    Open.Step I (.run s ctl h) (some (.extCall g (fullArgs s.data)))
+      (.wait s (.ext g (Saved.of s.data.regs) ra none :: ctl) h) := by
+  rw [← argVals_full]
+  exact .extCall hg (by decide) hpc hal hdf hra hlo hhi
+
+/-- With six INTEGER and eight SSE arguments, the call in steps. -/
+theorem callIn_full_banks_steps (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (pc : Int64)
+    (ops : List EnvOp) (m' : DataMem) (h' : Heap) (d' : MachineData) (ra : BitVec 64)
+    (hI : I.entries = [⟨"cb", "cb", fullSig⟩]) (hpc : I.base.addr "cb" = some pc)
+    (henv : EnvMem I (bound I ctl) s.data.dmem h ops m' h') (hal : (d'.regs.rsp.toNat + 8) % 16 = 0)
+    (hlo : I.base.stackLo ≤ d'.regs.rsp.toNat) (hhi : d'.regs.rsp.toNat + 8 ≤ bound I ctl)
+    (hfr : ForeignRet I ra) (hra : load64 m' d'.regs.rsp.toNat = some ra) (hm : d'.dmem = m') (hdf : d'.df = false) :
+    Open.Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (fullArgs d') ops))
+      (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra none :: ctl) h') := by
+  rw [← argVals_full]
+  have he : (⟨"cb", "cb", fullSig⟩ : Entry) ∈ I.entries := by rw [hI]; exact List.mem_singleton_self _
+  exact .callIn he hpc (by decide) henv hal hlo hhi hfr hra hm hdf
+
+theorem callIn_full_banks (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (f : Nat)
+    (args : List AbiVal) (ops : List EnvOp) (t : OState) (hI : I.entries = [⟨"cb", "cb", fullSig⟩])
+    (hs : Open.Step I (.wait s ctl h) (some (.callIn f args ops)) t) :
+    ∃ d : MachineData, args = fullArgs d := by
+  cases hs with
+  | callIn he =>
+    rw [hI, List.mem_singleton] at he
+    subst he
+    exact ⟨_, argVals_full _⟩
+
 /-! ### The register bound -/
 
 theorem fitsRegs_counts :
@@ -173,6 +233,21 @@ theorem iface_double :
 theorem iface_fourteen :
     (ifaceOf (extUnits (.mk dblTy (List.replicate 6 longTy ++ List.replicate 8 dblTy) false true)) ["t0"]).ext =
       [("ext", ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), some (.sse 64)⟩)] := by
+  decide +kernel
+
+/-- A unit declares `double ext(double, ...)` and defines `int vf(int,
+int, ...)` and `static int cmp(int, int)`, which refers to `ext`. -/
+def varUnits : C.Linked :=
+  { target := Target.x86_64_linux,
+    units := [OpenTests.prog #[{ OpenTests.fd "ext" .external .none none with type := .mk dblTy [dblTy] true true },
+      { OpenTests.fd "vf" .external .external (some OpenTests.body2) with
+        type := .mk OpenTests.intTy [OpenTests.intTy, OpenTests.intTy] true true },
+      OpenTests.fd "cmp" .internal .internal (some { OpenTests.body2 with
+        body := .ret (some (.mk (.var (.global "ext")) OpenTests.intTy .lvalue default)) })]] }
+
+theorem iface_variadic :
+    (ifaceOf varUnits ["t0"]).ext = [] ∧
+      (ifaceOf varUnits ["t0"]).entries = [⟨"t0.cmp", "cmp", ⟨[.int 32, .int 32], some (.int 32)⟩⟩] := by
   decide +kernel
 
 theorem iface_nine_doubles :

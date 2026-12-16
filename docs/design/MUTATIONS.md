@@ -2770,6 +2770,11 @@ test; the compiler's proofs were not run against the mutants. Run once
 (`-j 8`, together with the five older Open mutations whose hunks this PR
 rewrote: `open-extcall-width`, `open-ret-width`, `open-callin-addr`,
 `extof-arity` and `open-boot-int`): all 19 killed in their named tests.
+Codex's first review of PR #151 added the last six, all killed in their
+named tests (with `open-ext-defined`, `open-ext-proto` and
+`typed1-decl-proto`, whose hunks the variadic filters rewrote; a first
+`fabi-callin-total` that added a premise shifted `callIn`'s arguments,
+which OpenTests' patterns name, and was rewritten as a conjunction).
 `retVal`'s choice of `%xmm0` and the caller-saved xmm registers have no
 separate mutation: `fabi-ret-rax` covers the first, and the second is the
 absence of any premise on `zmms` across `extRet`, which a mutation would
@@ -2791,3 +2796,9 @@ have to add.
 | `fabi-slot-float` | Target/X64/Open | abiSlot: a floating type is an INTEGER slot | Target/OpenFloatTests `abiSlot_types` | not measured |
 | `fabi-slot-width` | Target/X64/Open | abiSlot: a float is passed as 64 bits | Target/OpenFloatTests `abiSlot_types` | not measured |
 | `fabi-slot-ldouble` | Target/X64/Open | abiSlot: long double is an SSE slot | Target/OpenFloatTests `abiSlot_types` | not measured |
+| `fabi-xmm-alias` | Target/X64/Open | xmmArgs: the eighth SSE argument is read from %xmm6 | Target/OpenFloatTests `argVals_full` | not measured |
+| `fabi-extcall-total` | Target/X64/Open | Step.extCall: at most six arguments in all | Target/OpenFloatTests `extCall_full_banks_steps` | not measured |
+| `fabi-callin-total` | Target/X64/Open | Step.callIn: at most six arguments in all | Target/OpenFloatTests `callIn_full_banks_steps` | not measured |
+| `fabi-extof-variadic` | Target/X64/Open | extOf: a variadic declaration is intercepted | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
+| `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |

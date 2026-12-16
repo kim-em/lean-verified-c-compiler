@@ -127,9 +127,12 @@ list; a result is in `%rax` or in `%xmm0`. Arguments past the registers
 go on the stack, which is outside the slice (`AbiSig.fitsRegs`), as are
 the arguments and results of more than one eightbyte (`__int128`,
 aggregates, `_Complex`). This rule is the lifting's own, stated here
-without the classifier: the compiler uses `lean-verified-asm`'s shared
-classifier (`X86Asm.Call.classify`), and a proof outside the trusted
-base shows that the two agree on these signatures
+without the classifier. A proof outside the trusted base shows that it
+agrees with `lean-verified-asm`'s shared classifier
+(`X86Asm.Call.classify`) on these signatures
+(`VerifiedCC/Target/ClassifyAgree.lean`). The compiler's emitter still
+places arguments with its own register list; moving it onto the shared
+classifier comes with the compiler's floating calls
 (docs/design/FLOATS.md, section 8). -/
 
 /-- The register class and the width in bits of one argument or result:
@@ -868,8 +871,10 @@ def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFr
 with external linkage that no unit defines, in a unit that refers to it
 (`C.usedSyms`: as `C.unitSyms` and the lowering's declarations, an
 unused declaration from a header takes no part in the program), with the
-signature of its declarations that have a prototype (an old-style
-declaration `int f();` gives no parameter widths; linked declarations
+signature of its declarations that have a prototype and are not
+variadic (an old-style declaration `int f();` gives no parameter widths,
+and a variadic one's arguments past the fixed ones and its `%al` count
+of SSE registers are not modelled, psABI §3.5.7; linked declarations
 are compatible, so every prototype gives the same signature:
 `Open.extOf_lookup`), if its signature fits the argument registers
 (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE parameters). The
@@ -880,7 +885,7 @@ slice cannot call (a call has at most six arguments, `Bounds`; function
 pointers are outside the slice, so a used declaration is called). -/
 def extOf (S : C.Linked) : List (Label × AbiSig) :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).bind fun sig =>
         if sig.fitsRegs then some (f.symbol, sig) else none
@@ -890,10 +895,11 @@ def extOf (S : C.Linked) : List (Label × AbiSig) :=
 function a unit defines, at its label (its name for external linkage,
 `localLabel` of its unit's tag otherwise), with its C name and the
 signature of its parameters as passed (`Param.incoming`, as the C
-semantics' `callIn` reads them). `tags` are the units' tags, in order. -/
+semantics' `callIn` reads them), but for a variadic one, which the C
+semantics' `CallInTarget` excludes too. `tags` are the units' tags, in order. -/
 def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
   (S.units.zip tags).flatMap fun (P, tag) => P.functions.toList.filterMap fun f =>
-    f.body.bind fun b =>
+    if f.type.variadic then none else f.body.bind fun b =>
       (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).map fun sig =>
         { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
 

@@ -212,6 +212,8 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   intro e he
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.entriesOf, List.mem_flatMap, List.mem_filterMap] at he
   obtain ⟨⟨P, tag⟩, hPt, f, hf, hfe⟩ := he
+  split at hfe
+  · cases hfe
   obtain ⟨b, hb, hfe⟩ := Option.bind_eq_some_iff.1 hfe
   obtain ⟨sig, hsig, rfl⟩ := Option.map_eq_some_iff.1 hfe
   obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hPt
@@ -271,10 +273,20 @@ theorem typed_decl {P : Ast.Program} (ht : Frontend.Typed P) {f : FunctionDecl} 
     (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.prototyped = true := by
   have := ht.funcs f hf
   rw [hb] at this
-  simp only [Bool.or_eq_true, Bool.not_eq_true'] at this
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at this
   rcases this with h | h
   · rw [hu] at h; cases h
-  · exact h
+  · exact h.1
+
+/-- A declaration the unit uses is not variadic (`Typed.check`). -/
+theorem typed_decl_variadic {P : Ast.Program} (ht : Frontend.Typed P) {f : FunctionDecl} (hf : f ∈ P.functions.toList)
+    (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.variadic = false := by
+  have := ht.funcs f hf
+  rw [hb] at this
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at this
+  rcases this with h | h
+  · rw [hu] at h; cases h
+  · simpa using h.2
 
 theorem bne_external {l : Linkage} (h : l ≠ .external) : (l != .external) = true := by
   cases l with
@@ -346,7 +358,8 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     have := mem_syms hP (func_unitSyms (u := u) hf (by rw [hused, Bool.or_true]))
     simpa [C.symOf, hlk] using this
   have hfd' := VerifiedCC.Target.Open.mem_funDecls (S := srcL ps) hP hf hlk
-  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed_decl ht hf hb hused) hnd (abiSig_of_sigOf hsig)
+  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed_decl ht hf hb hused)
+    (typed_decl_variadic ht hf hb hused) hnd (abiSig_of_sigOf hsig)
     (fun P' hP' => by
       have : P' = P := Option.some.inj (hP'.symm.trans hP)
       subst this; exact hused)

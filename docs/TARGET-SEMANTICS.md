@@ -903,12 +903,14 @@ arguments, aggregates, `_Complex`, `__int128` and `long double` (class
 X87) are outside the slice, and so are variadic and unprototyped calls,
 which would need `%al`. Every `%xmm` register is caller-saved
 (§3.2.1): `Saved` has none, so after `extRet`, and at a call in, every
-`%xmm` register holds any value. The lifting states this rule itself.
-The compiler places arguments with `lean-verified-asm`'s shared
-classifier (`X86Asm.Call.classify`), and
-`VerifiedCC/Target/ClassifyAgree.lean` proves the two agree on the
-slice's signatures (`classify_scalar_agrees`), so the classifier is not
-trusted.
+`%xmm` register holds any value. The lifting states this rule itself, so the classifier is not trusted.
+`VerifiedCC/Target/ClassifyAgree.lean` proves that the rule agrees with
+`lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`) on the
+slice's signatures (`classify_scalar_agrees`, `argVals_agree`). The
+compiler's emitter does not use the shared classifier yet: it places
+arguments with its own register list (`Backend/X64/Frame.lean`), and
+moves to the classifier with the compiler's floating calls
+(docs/design/FLOATS.md, section 8).
 
 No rule of the C semantics produces an `AbiVal.sse` yet, so the C
 semantics has no call event with a floating argument or result yet
@@ -932,8 +934,10 @@ premise holds at process entry (psABI §3.4.1: MXCSR `0x1F80`, x87
 control word `0x037F`), and across calls, because the control bits are
 callee-saved (§3.2.1). Foreign code may change them while it has
 control, if it restores them before it returns or calls in. The status
-flags are not modelled, and no foreign component's observable behaviour
-may depend on them.
+flags are not modelled: no foreign component's observable behaviour may
+depend on the status flags as they were when compiled code last
+transferred control to it (it may clear them and test the exceptions of
+its own computation).
 
 **States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
 `unsupported`, `trap` (a `ud2` ended the process), and `halted` (the environment ended the process). `ctl`
