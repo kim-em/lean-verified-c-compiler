@@ -77,15 +77,19 @@ def exprRefs : Ast.Expr → List String
 
 def nodeRefs : ExprNode → List String
   | .var (.global s) => [s]
-  | .var (.local _) | .intConst _ | .floatConst _ | .stringLit _ => []
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprRefs e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+  | .var (.local _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprRefs e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
       exprRefs a ++ exprRefs b
-  | .cond c t e => exprRefs c ++ exprRefs t ++ exprRefs e
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprRefs a ++ exprRefs b ++ exprRefs c
   | .call f args _ => exprRefs f ++ exprArrRefs args
-  | .builtin _ args => exprArrRefs args
+  | .builtin _ args _ _ => exprArrRefs args
   | .compoundLit _ steps => stepArrRefs steps
   | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v
 
@@ -115,10 +119,13 @@ def stmtRefs : Stmt → List String
   | .ite c t e => exprRefs c ++ stmtRefs t ++ stmtRefs e
   | .while c b | .switch c b => exprRefs c ++ stmtRefs b
   | .doWhile b c => stmtRefs b ++ exprRefs c
-  | .for c st b => optRefs c ++ optRefs st ++ stmtRefs b
+  | .for c st b _ => optRefs c ++ optRefs st ++ stmtRefs b
   | .case _ _ b | .default b | .label _ b => stmtRefs b
   | .ret e => optRefs e
-  | .goto _ | .break | .continue | .null => []
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprRefs e
+  | .vlaExit _ j => stmtRefs j
+  | .asm _ outs ins => exprArrRefs outs ++ exprArrRefs ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
 
 def stmtArrRefs : Array Stmt → List String
   | ⟨ss⟩ => stmtListRefs ss

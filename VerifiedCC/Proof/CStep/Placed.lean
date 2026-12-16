@@ -677,7 +677,7 @@ theorem load_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId
 fixes in advance the addresses the load revealed, the load has the one
 result `m₁`, `x`, which has no completion, so the redex has no step. -/
 theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
-  compound {o k l r ct tc fc ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hnc hl ht := by
+  compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hnc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
@@ -699,7 +699,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
-  incDec {pre inc l k ct ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
+  incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk

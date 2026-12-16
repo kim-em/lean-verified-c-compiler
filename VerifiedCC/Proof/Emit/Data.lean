@@ -29,8 +29,10 @@ open VerifiedCC.Backend.X64 VerifiedCC.Target
 def itemBytes : CFrontend.Ast.DataItem → Option (List UInt8)
   | .zeros n => some (List.replicate n 0)
   | .int w v => some (VerifiedAsm.Item.leBytes w v).toList
-  | .float32 b => some (VerifiedAsm.Item.leBytes 4 b).toList
-  | .float64 b => some (VerifiedAsm.Item.leBytes 8 b).toList
+  | .float32 b => some (VerifiedAsm.Item.leBytes 4 b.toNat).toList
+  | .float64 b => some (VerifiedAsm.Item.leBytes 8 b.toNat).toList
+  | .float80 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
+  | .float128 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
   | .addr _ _ => none
 
 /-- The model directive of a non-address item has the item's bytes,
@@ -45,7 +47,7 @@ theorem dirBytes_dataItem (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : M
     by_cases hn : n = 0
     · subst hn; simp [Link.Linked.dirBytes, Link.blank]
     · simp [Link.Linked.dirBytes, Link.blank, ByteArray.size_empty, Ne.symm hn]
-  | int w v | float32 v | float64 v =>
+  | int w v | float32 v | float64 v | float80 v | float128 v =>
     simp only [itemBytes, Option.some.injEq] at h; subst h
     refine ⟨_, by simp only [EItem.lower, dataItem]; exact List.mem_singleton_self _, ?_⟩
     simp [Link.Linked.dirBytes, dirSize]

@@ -519,9 +519,11 @@ pointer to an object type gets its provenance as by an integer-to-pointer
 conversion: the environment passes addresses, and only exposed objects
 are found (`Mem.IntToPtr`); a pointer to a function type designates the
 function exposed at that address (`Mem.IntToFunPtr`), so a function
-pointer passed to the environment and given back is the same pointer. -/
+pointer passed to the environment and given back is the same pointer.
+A bit-field width type (`IntKind.bits`) is no parameter or result type,
+so none is read from the ABI. -/
 inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
-  | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → scalarSize T (.int k) = some n →
+  | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
       OfAbi T m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
   | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T m (.int .bool) (.mk 8 v) m (.int v.toNat)
   | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)

@@ -176,13 +176,13 @@ def ovfTarget : List Ast.Expr → Option (IntKind × QualType)
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
 def kidsOf : ExprNode → Option (List Ast.Expr)
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ => some [e]
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ => some [e]
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
-  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
+  | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => some [e]
+  | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => some [e]
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
+  | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
-  | .builtin b args => builtinKids b args
+  | .builtin b args _ _ => builtinKids b args
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
@@ -256,15 +256,22 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
       Red X (.src (.mk (.var (.global s)) ty cat loc)) m (.loc (.blk b 0) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
+  /-- `sizeof` of a type that is not a variable length array (C11
+  6.5.3.4p2): an integer constant, the size the frontend computed, of
+  type `size_t`. The operand is not evaluated. -/
+  | sizeofType {t v ty cat loc m} : Red X (.src (.mk (.sizeofType t v) ty cat loc)) m (.val (.int v) []) m
+  /-- `_Alignof` (C11 6.5.3.4p3): an integer constant, the alignment the
+  frontend computed, of type `size_t`. -/
+  | alignofType {t v ty cat loc m} : Red X (.src (.mk (.alignofType t v) ty cat loc)) m (.val (.int v) []) m
   /-- Start evaluating a node: its operands become runtime expressions. -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object. Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). -/
-  | load {e ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
+  | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
       m.Load c al p b off m' v →
-      Red X (.op (.conv .lvalue e) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m'
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
@@ -273,17 +280,17 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
   pointer one past the end is not the operand of an evaluated `*`).
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e ty p fp m n al b off} : arrayExtent X.L.target (X.L.comps X.act.unit) e.ty.ty = (n, al) →
+  | arrayDecay {e cst fe ty p fp m n al b off} : arrayExtent X.L.target (X.L.comps X.act.unit) e.ty.ty = (n, al) →
       m.Resolve (m.norm p) n al b off →
-      Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+      Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
-  | funDecay {e ty p fp m} : Red X (.op (.conv .functionDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  | funDecay {e cst fe ty p fp m} : Red X (.op (.conv .functionDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- A value conversion (`Conv`). Undefined if it has no result: an
   indeterminate operand, a pointer to a dead object converted to an
   integer or tested, a pointer whose address does not fit the integer
   type (C11 6.3.2.3p6). -/
-  | conv {k e ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
-      Red X (.op (.conv k e) ty [.val v fp]) m (.val v' fp) m'
+  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
+      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
@@ -292,8 +299,8 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   these as functions, so they are sequenced as calls are: the operand's
   accesses are settled when the value is returned (C17 6.5.2.2p10, as in
   `Step.retInternal`), and `x = __builtin_popcount(x++)` is defined. -/
-  | builtin {b args ty a fp m r} : bitBuiltin b a = some r →
-      Red X (.op (.builtin b args) ty [.val (.int a) fp]) m (.val (.int r) fp.settle) m
+  | builtin {b args nm fe ty a fp m r} : bitBuiltin b a = some r →
+      Red X (.op (.builtin b args nm fe) ty [.val (.int a) fp]) m (.val (.int r) fp.settle) m
   /-- `__builtin_add_overflow(a, b, p)`, `sub` and `mul` (GCC's manual,
   *Integer Overflow Builtins*): the infinitely precise result `ovfOp o x y`
   is wrapped into the type of `*p` (`convInt`) and stored there, and the
@@ -309,35 +316,35 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   unsequenced, so it is not in the value's footprint. `x = __builtin_add_overflow(a, b, &x)` is defined, and in
   `*p + __builtin_add_overflow(a, b, p)` the read of `*p` may come before
   or after the store (either plug order). -/
-  | overflow {o args ty x y p f₁ f₂ f₃ m k pq c al b off m'} : ovfTarget args.toList = some (k, pq) →
+  | overflow {o args nm fe ty x y p f₁ f₂ f₃ m k pq c al b off m'} : ovfTarget args.toList = some (k, pq) →
       pq.quals.volatile = false → accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂, f₃] →
       m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →
-      Red X (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
+      Red X (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
         (.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂ ++ f₃).settle) m'
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
   /-- Integer arithmetic (C11 6.5.5–6.5.7, 6.5.10–6.5.12), undefined in
   the cases of `intArith`. -/
-  | arith {o k a b ty x y f₁ f₂ m s w r} : arithIntOf k = some (s, w) → NoConflict [f₁, f₂] →
+  | arith {o k a b fe ty x y f₁ f₂ m s w r} : arithIntOf k = some (s, w) → NoConflict [f₁, f₂] →
       intArith o s w x y = some r →
-      Red X (.op (.arith o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m (.val (.int r) (f₁ ++ f₂)) m
+      Red X (.op (.arith o k a b fe) ty [.val (.int x) f₁, .val (.int y) f₂]) m (.val (.int r) (f₁ ++ f₂)) m
   /-- Integer comparison (C11 6.5.8p6, 6.5.9p3). -/
-  | cmpInt {o k a b ty x y f₁ f₂ m} : cmpIsInt k → NoConflict [f₁, f₂] →
-      Red X (.op (.cmp o k a b) ty [.val (.int x) f₁, .val (.int y) f₂]) m
+  | cmpInt {o k a b fe ty x y f₁ f₂ m} : cmpIsInt k → NoConflict [f₁, f₂] →
+      Red X (.op (.cmp o k a b fe) ty [.val (.int x) f₁, .val (.int y) f₂]) m
         (.val (.int (if cmpNum o x y then 1 else 0)) (f₁ ++ f₂)) m
   /-- Pointer equality (C11 6.5.9p6, `Mem.PtrEq`); an unspecified outcome
   is recorded as a placement constraint (`Mem.observe`). Undefined for a
   pointer to a dead object (6.2.4p2). -/
-  | ptrEq {o a b ty p q f₁ f₂ m} {r : Bool} : (o = .eq ∨ o = .ne) → NoConflict [f₁, f₂] →
+  | ptrEq {o a b fe ty p q f₁ f₂ m} {r : Bool} : (o = .eq ∨ o = .ne) → NoConflict [f₁, f₂] →
       m.PtrEq (m.norm p) (m.norm q) r →
-      Red X (.op (.cmp o .pointer a b) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
+      Red X (.op (.cmp o .pointer a b fe) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
         (.val (.int (if r = (o == .eq) then 1 else 0)) (f₁ ++ f₂)) (m.observe (m.norm p) (m.norm q) r)
   /-- Relational pointer comparison: defined within one object only
   (C11 6.5.8p5, `Mem.SameObj`). -/
-  | ptrRel {o a b ty p q f₁ f₂ m m' bk} {o₁ o₂ : Nat} : (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) →
+  | ptrRel {o a b fe ty p q f₁ f₂ m m' bk} {o₁ o₂ : Nat} : (o = .lt ∨ o = .gt ∨ o = .le ∨ o = .ge) →
       NoConflict [f₁, f₂] → m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ →
-      Red X (.op (.cmp o .pointer a b) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
+      Red X (.op (.cmp o .pointer a b fe) ty [.val (.ptr p) f₁, .val (.ptr q) f₂]) m
         (.val (.int (if cmpNum o (o₁ : Int) (o₂ : Int) then 1 else 0)) (f₁ ++ f₂)) m'
   /-- Pointer plus or minus an integer, scaled (C11 6.5.6p8, `Mem.PtrAdd`):
   undefined outside the object and one past its end. -/
@@ -380,7 +387,7 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- `*e` designates the object (or function) `e` points to (C11
   6.5.3.2p4). Whether it may be accessed is decided by the access, or for
   an array by its decay (`arrayDecay`). -/
-  | deref {e ty p fp m} : Red X (.op (.deref e) ty [.val (.ptr p) fp]) m (.loc p fp) m
+  | deref {e sb ty p fp m} : Red X (.op (.deref e sb) ty [.val (.ptr p) fp]) m (.loc p fp) m
   /-- `&e` (C11 6.5.3.2p3). -/
   | addrOf {e ty p fp m} : Red X (.op (.addrOf e) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- `e.f`, and `p->f`, which the frontend gives as `(*p).f` (C11
@@ -418,12 +425,12 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   unsequenced with the right operand's side effects (6.5p2, 6.5.16.2p3),
   so it takes part in the conflict check (`x += (x = 3, 4)` is
   undefined: the comma orders the write only within the right operand). -/
-  | compound {o k l r ct tc fc ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
+  | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
       NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
       m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
-      Red X (.op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]) m
+      Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
@@ -439,11 +446,11 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
   is unsequenced with the side effects of the lvalue operand
   (`WriteClash`: `a[a[0]++]++`, 6.5p2). -/
-  | incDec {pre inc l k ct ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
+  | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
       m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
-      Red X (.op (.incDec pre inc l k ct) ty [.loc p fp]) m
+      Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
   /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
   same check of the operand's side effects. -/
@@ -457,27 +464,27 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
-  | .conv .lvalue e, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
-  | .conv .functionDecay _, _ | .conv .arrayDecay _, _ => True
-  | .conv k e, ty => ConvInSlice k e.ty.ty ty.ty
-  | .unary _ k _, _ | .arith _ k _ _, _ => (arithIntOf k).isSome
-  | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
+  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
+  | .conv .functionDecay .., _ | .conv .arrayDecay .., _ => True
+  | .conv k e _ _, ty => ConvInSlice k e.ty.ty ty.ty
+  | .unary _ k _, _ | .arith _ k _ _ _, _ => (arithIntOf k).isSome
+  | .cmp _ k _ _ _, _ => cmpIsInt k ∨ k = .pointer
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
-  | .comma .., _ | .deref _, _ | .addrOf _, _ => True
+  | .comma .., _ | .deref .., _ | .addrOf _, _ => True
   -- The byte swap and bit counts at this slice's widths (`Red.builtin`,
   -- `bitWidthOk`; at another width the node is stuck, as `kidsOf` does not
   -- unfold it), and `__builtin_unreachable()`, which has no rule: reaching
   -- it is undefined.
-  | .builtin .unreachable _, _ => True
+  | .builtin .unreachable .., _ => True
   -- An overflow-checking builtin storing to a non-volatile integer object
   -- (`Red.overflow`).
-  | .builtin (.overflow _) args, _ =>
+  | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
-  | .builtin b _, _ => bitWidthOk b = true
+  | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
-  | .compoundAssign _ k l _ ct _ _, _ | .incDec _ _ l k ct, _ =>
+  | .compoundAssign _ k l _ ct _ _ _, _ | .incDec _ _ l k ct _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (arithIntOf k).isSome ∧
         (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
   | _, _ => False
@@ -498,8 +505,8 @@ unspecified, so the execution in which it is out of range is undefined,
 even though `Conv.ptrToInt` gives a result in the others (an unrevealed
 `x` in `(int)&x`). -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
-  | ptrToIntRange {e ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
-      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e) ty [.val (.ptr p) fp]) m
+  | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
   revealed are fixed (`Mem.RevealMore`) is undefined: the placement is
   the implementation's choice, not the program's, so a step that reveals

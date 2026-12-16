@@ -171,69 +171,69 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       MR (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   -- Nodes with one operand.
-  | load {e ty k n code a n₁ t al} : ML k n code a n₁ → styOf? X.T ty.ty = some t →
+  | load {e ty k n code a n₁ t al cf fe} : ML k n code a n₁ → styOf? X.T ty.ty = some t →
       C.alignOf X.T e.ty.ty = some al →
-      MR (.op (.conv .lvalue e) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al)])
+      MR (.op (.conv .lvalue e cf fe) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al)])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | arrayDecay {e ty k n code a n₁} : ML k n code a n₁ →
-      MR (.op (.conv .arrayDecay e) ty [k]) n code (some ⟨.ptr, a⟩) n₁
-  | funDecay {e ty k n code a n₁} : ML k n code a n₁ →
-      MR (.op (.conv .functionDecay e) ty [k]) n code (some ⟨.ptr, a⟩) n₁
-  | toVoid {e ty k n code r n₁} : MR k n code r n₁ → MR (.op (.conv .toVoid e) ty [k]) n code none n₁
-  | nullPtr {e ty k n code r n₁} : MR k n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
-      MR (.op (.conv .nullToPointer e) ty [k]) n code (some ⟨.ptr, .null⟩) n₁
-  | nullKeep {e ty k n code p n₁} : MR k n code (some ⟨.ptr, p⟩) n₁ →
-      MR (.op (.conv .nullToPointer e) ty [k]) n code (some ⟨.ptr, p⟩) n₁
-  | ptrPtr {e ty k n code p n₁} : MR k n code (some ⟨.ptr, p⟩) n₁ →
-      MR (.op (.conv .pointerToPointer e) ty [k]) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {e ty k n code p n₁ w s} : MR k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some (.int w s) →
-      MR (.op (.conv .pointerToInt e) ty [k]) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+  | arrayDecay {e ty k n code a n₁ cf fe} : ML k n code a n₁ →
+      MR (.op (.conv .arrayDecay e cf fe) ty [k]) n code (some ⟨.ptr, a⟩) n₁
+  | funDecay {e ty k n code a n₁ cf fe} : ML k n code a n₁ →
+      MR (.op (.conv .functionDecay e cf fe) ty [k]) n code (some ⟨.ptr, a⟩) n₁
+  | toVoid {e ty k n code r n₁ cf fe} : MR k n code r n₁ → MR (.op (.conv .toVoid e cf fe) ty [k]) n code none n₁
+  | nullPtr {e ty k n code r n₁ cf fe} : MR k n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
+      MR (.op (.conv .nullToPointer e cf fe) ty [k]) n code (some ⟨.ptr, .null⟩) n₁
+  | nullKeep {e ty k n code p n₁ cf fe} : MR k n code (some ⟨.ptr, p⟩) n₁ →
+      MR (.op (.conv .nullToPointer e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+  | ptrPtr {e ty k n code p n₁ cf fe} : MR k n code (some ⟨.ptr, p⟩) n₁ →
+      MR (.op (.conv .pointerToPointer e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+  | ptrToInt {e ty k n code p n₁ w s cf fe} : MR k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some (.int w s) →
+      MR (.op (.conv .pointerToInt e cf fe) ty [k]) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | intToPtr {e ty k n code w s v n₁} : MR k n code (some ⟨.int w s, v⟩) n₁ →
-      MR (.op (.conv .intToPointer e) ty [k]) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+  | intToPtr {e ty k n code w s v n₁ cf fe} : MR k n code (some ⟨.int w s, v⟩) n₁ →
+      MR (.op (.conv .intToPointer e cf fe) ty [k]) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | convInt {ck e ty k n code w s v n₁ w' s'} :
+  | convInt {ck e ty k n code w s v n₁ w' s' cf fe} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MR k n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty = some (.int w' s') →
-      MR (.op (.conv ck e) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      MR (.op (.conv ck e cf fe) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | convPtr {ck e ty k n code p n₁} :
+  | convPtr {ck e ty k n code p n₁ cf fe} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MR k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty = some .ptr →
-      MR (.op (.conv ck e) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+      MR (.op (.conv ck e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
   | unary {op ak e ty k n code w s v n₁} : MR k n code (some ⟨.int w s, v⟩) n₁ → KindR ak (.int w s) →
       MR (.op (.unary op ak e) ty [k]) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | builtin {b e ty k n code w s v n₁ r} : MR k n code (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
-      MR (.op (.builtin b ⟨[e]⟩) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
+  | builtin {b e ty k n code w s v n₁ r nm fe} : MR k n code (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
+      MR (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
-  | trap {ty n} : MR (.op (.builtin .trap ⟨[]⟩) ty []) n [.trap] none n
+  | trap {ty n nm fe} : MR (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) n [.trap] none n
   | logNot {e ty k n code v n₁ cc cv n₂} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       MR (.op (.logNot e) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | logNotReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
       MR (.op (.logNot e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | toBool {e ty k n code v n₁ cc cv n₂} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
-      MR (.op (.conv .toBool e) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+  | toBool {e ty k n code v n₁ cc cv n₂ cf fe} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
+      MR (.op (.conv .toBool e cf fe) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | toBoolReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
-      MR (.op (.conv .toBool e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
+  | toBoolReady {e ty w fp n cv n₂ cf fe} : Ready G ρ m w cv → n ≤ n₂ →
+      MR (.op (.conv .toBool e cf fe) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   -- Nodes with two operands, left to right.
-  | arith {op ak a b ty ka kb n ca va n₁ cb vb n₂ r} : MR ka n ca (some va) n₁ → MR kb n₁ cb (some vb) n₂ →
+  | arith {op ak a b ty ka kb n ca va n₁ cb vb n₂ r fe} : MR ka n ca (some va) n₁ → MR kb n₁ cb (some vb) n₂ →
       Seq2 ca kb → KindR ak va.1 → ArithR op va vb r →
-      MR (.op (.arith op ak a b) ty [ka, kb]) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
+      MR (.op (.arith op ak a b fe) ty [ka, kb]) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | cmpPtr {op a b ty ka kb n ca pa n₁ cb pb n₂} : MR ka n ca (some ⟨.ptr, pa⟩) n₁ →
+  | cmpPtr {op a b ty ka kb n ca pa n₁ cb pb n₂ fe} : MR ka n ca (some ⟨.ptr, pa⟩) n₁ →
       MR kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb →
-      MR (.op (.cmp op .pointer a b) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)])
+      MR (.op (.cmp op .pointer a b fe) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | cmpInt {op ck a b ty ka kb n ca w s ea n₁ cb eb n₂} : ck ≠ .pointer →
+  | cmpInt {op ck a b ty ka kb n ca w s ea n₁ cb eb n₂ fe} : ck ≠ .pointer →
       MR ka n ca (some ⟨.int w s, ea⟩) n₁ → MR kb n₁ cb (some ⟨.int w s, eb⟩) n₂ → Seq2 ca kb →
-      MR (.op (.cmp op ck a b) ty [ka, kb]) n
+      MR (.op (.cmp op ck a b fe) ty [ka, kb]) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MR kp n cp (some ⟨.ptr, vp⟩) n₁ →
       MR ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
@@ -311,11 +311,11 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | assign {lv rv ty kl kr n cl a n₁ t cr v n₂ al} : ML kl n cl a n₁ → styOf? X.T lv.ty.ty = some t →
       MR kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T lv.ty.ty = some al →
       MR (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
-  | compound {op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er} :
+  | compound {op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       ML kl n cl a n₁ → MR kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty = some (.int wl sl) →
       styOf? X.T ct.ty = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
-      MR (.op (.compoundAssign op ak lv rv ct tc fc) ty [kl, kr]) n
+      MR (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
         (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
@@ -328,10 +328,10 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       MR (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
-  | incDec {pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al} :
+  | incDec {pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al fe} :
       ML kl n cl a n₁ → styOf? X.T lv.ty.ty = some (.int wl sl) → styOf? X.T ct.ty = some (.int wc sc) →
       C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
-      MR (.op (.incDec pre inc lv ak ct) ty [kl]) n
+      MR (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
@@ -348,20 +348,20 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- An overflow-checking builtin: its operands, left to right, then its
   `set`s and the store. -/
-  | overflow {o a b p ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
+  | overflow {o a b p ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es nm fe} :
       C.ovfTarget [a, b, p] = some (k, pq) →
       MArgs ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
       styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
-      MR (.op (.builtin (.overflow o) ⟨[a, b, p]⟩) ty ks) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      MR (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) ty ks) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   /-- An overflow-checking builtin on values, its first `i` `set`s run
   (`OvfTail`); C steps at the store. -/
-  | ovfTail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
+  | ovfTail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i nm fe}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
       C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty = some (.int wk sk) →
       C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
-      MR (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
+      MR (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
@@ -381,7 +381,7 @@ address `a`. -/
 inductive ML : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   | src {e n code a n'} : LowL X e n code a n' → ML (.src e) n code a n'
   | loc {p fp n a n'} : a.eval G ρ = some (.ptr p) → ReadsBelow n' a → n ≤ n' → ML (.loc p fp) n [] a n'
-  | deref {e ty k n code p n₁} : MR k n code (some ⟨.ptr, p⟩) n₁ → ML (.op (.deref e) ty [k]) n code p n₁
+  | deref {e ty k n code p n₁ sb} : MR k n code (some ⟨.ptr, p⟩) n₁ → ML (.op (.deref e sb) ty [k]) n code p n₁
   /-- A member: its object's designator, then the `ptrAdd` of its offset
   (which runs with C's `Red.member`). -/
   | member {e c i ty k n code p n₁ mb} : ML k n code p n₁ → C.memberOf X.P.composites c i = some mb →

@@ -499,14 +499,13 @@ value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
 stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
 `assign_builtin_ok` in `SemTestsR1.lean`; `tests/intake/accept/builtins.c`).
 
-The main missing use is constant folding. GCC folds a byte swap or bit
-count of a constant to an integer constant expression, so it can use one
-where C requires a constant expression, such as a static initialiser or
-a case label. lean-c-frontend does not fold them, and it rejects both
-uses: a static
-initialiser with `init.not-constant`, and a case label with
-`const.not-constant` (`tests/intake/reject/builtin-static.c` and
-`builtin-case.c`). Folding them is a frontend change. Operands that are
+GCC folds a byte swap or bit count of a constant to an integer constant
+expression, so it can use one where C requires a constant expression,
+such as an enumeration constant or a case label. lean-c-frontend folds
+them the same way, and the intake sees only the folded constant
+(`tests/intake/accept/builtin-const.c`). In the static initialiser of an
+integer object one is still refused, before the intake, by lean-cc's scan
+of the initialiser's tokens, which allows no identifier there. Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -1033,9 +1032,9 @@ integers.
   without leaving the block, so the object keeps its instance
   (`goto_back_keeps`). With an initialiser, the frontend's `init`
   statement runs again and stores again. Without one, the frontend emits
-  no statement at the declaration (its elaborator returns none for an
-  automatic object without an initialiser), so the object keeps its
-  value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
+  an `init` with no steps at the declaration (lean-c-frontend
+  `docs/AST.md`, `Stmt.init`), which this semantics runs as no store
+  (`Step.initS`), so the object keeps its value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
   returns 7 here, where C makes the read of `x` undefined. That is not
   only more defined than C: keeping the old bytes can also make a
   program undefined that this semantics' own rules would define. Store
@@ -1052,11 +1051,11 @@ integers.
   the old bytes disagrees with the semantics' chosen rule for
   indeterminate objects, and a proof against it could miss behaviour
   that rule allows. The first slice (`Slice.checkGotos`) therefore
-  refuses such a jump until the frontend marks the declaration (*Known
-  imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
-  such a declaration was, so the rule is coarse. A `goto` whose label is
-  at or before it in source order is refused (`slice.goto-back`) if a
-  block enclosing both has an object without an `init` statement. Only
+  refuses such a jump until the semantics makes that `init` store an
+  indeterminate value (*Known imprecisions*). The rule is coarse: it does
+  not use where the declaration is. A `goto` whose label is at or before
+  it in source order is refused (`slice.goto-back`) if a block enclosing
+  both has an object without an `init` statement with steps. Only
   such a `goto` reaches a declaration again while its block stays live:
   a `switch` and a loop enter their blocks anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
@@ -2058,13 +2057,13 @@ checked for compatibility (*Type compatibility*).
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value
-  indeterminate (C17 6.8p3; *`switch`, labels and `goto`*): the frontend's
-  AST has no statement at that declaration. The fix needs the frontend to
-  emit one there, for example `Stmt.init x #[]` (an initialisation with
-  no steps) for every automatic object `x` declared without an
-  initialiser. The semantics would then make that marker, and only it,
-  store an indeterminate value over the whole object (keeping its block
-  and its lifetime). An `init` with an initialiser must not reset the
+  indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
+  now emits `Stmt.init x #[]` (an initialisation with no steps) at the
+  declaration of every automatic object `x` declared without an
+  initialiser, but the semantics runs it as no store (`Step.initS`). The
+  fix is for the semantics to make that marker, and only it, store an
+  indeterminate value over the whole object (keeping its block and its
+  lifetime), and then to drop the intake's `slice.goto-back`. An `init` with an initialiser must not reset the
   object first: `int x = again ? x + 1 : 10;`, reached again by a
   backward `goto`, reads `x`'s current value (C17 6.2.4p6 keeps the
   object, and 6.8p3 makes only an object without an initialiser

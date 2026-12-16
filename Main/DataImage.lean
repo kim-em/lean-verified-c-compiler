@@ -156,7 +156,7 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
       show x.toBitVec = y
       rw [hxe]
       exact (List.getElem?_eq_some_iff.1 hy).2
-  | float32 _ | float64 _ => simp [C.initItemBytes] at hcb
+  | float32 _ | float64 _ | float80 _ | float128 _ => simp [C.initItemBytes] at hcb
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
     split at hcb

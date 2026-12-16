@@ -81,7 +81,7 @@ theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
 
 def lx : Ast.Expr := ex (.var (.local "x"))
 
-def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0)) intTy .usualArith .assign
+def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0)) intTy .usualArith .assign false
 
 /-- The right operand's write of `x` is settled by its comma, but the
 read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
@@ -130,7 +130,7 @@ def arrTy : QualType := .mk (.array intTy (.fixed 2)) {} none
 
 def aVar : Ast.Expr := .mk (.var (.global "a")) arrTy .lvalue default
 
-def decayA : Ast.Expr := .mk (.conv .arrayDecay aVar) ptrTy .rvalue default
+def decayA : Ast.Expr := .mk (.conv .arrayDecay aVar false false) ptrTy .rvalue default
 
 def plus3 : ExprNode := .ptrAdd decayA (ex (.intConst 3)) 4 false
 
@@ -183,9 +183,9 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
 
 /-! ### Invalid indirection before array decay: `int (*p)[2] = 0; int *q = *p;` -/
 
-def derefNull : Ast.Expr := .mk (.deref (ex (.intConst 0))) arrTy .lvalue default
+def derefNull : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) arrTy .lvalue default
 
-def decayNode : ExprNode := .conv .arrayDecay derefNull
+def decayNode : ExprNode := .conv .arrayDecay derefNull false false
 
 /-- The decay of `*p` with `p` null has no step, and is in the slice, so
 it is undefined (C11 6.5.3.2p4), although no load follows. -/
@@ -206,7 +206,7 @@ theorem addr_deref_null_ok (m : Mem) :
 
 def boolTy : QualType := .mk (.int .bool) {} none
 
-def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy⟩
+def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy, false⟩
 
 /-- The promoted argument 2 is converted to `_Bool` on entry (C11
 6.9.1p10, 6.3.1.2): `b` holds 1, a value its type can be read with. -/
@@ -343,7 +343,7 @@ theorem callIn_knr_ok : CallInTarget LH hMem 64 0 hF hBody := ⟨0, _, "h", rfl,
 
 /-! ### Pointer-to-integer conversion of an unrevealed object -/
 
-def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default)
+def ptrToIntNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
 
 /-- `(int)&x` with `x` not yet placed: the placement at `2 ^ 32` is
 consistent, and gives an address `int` cannot represent (C11 6.3.2.3p6),
@@ -475,9 +475,16 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
     ∃ s', Step L2 putcharSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun s' h => ?_, ⟨_, .extRet (by simp [putcharSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
-    (by decide) rfl)) .here, fun h => by cases h⟩⟩
+    (by decide) rfl rfl)) .here, fun h => by cases h⟩⟩
   cases h with
   | extRet hal => simp [putcharSpec] at hal
   | envBad => rfl
+
+/-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
+no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/
+theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
+    ¬ OfAbi Target.x86_64_linux m (.int (.bits false 32)) a m' r := by
+  intro h
+  cases h <;> simp_all [IntKind.isBits]
 
 end VerifiedCC.C.SemTestsR2

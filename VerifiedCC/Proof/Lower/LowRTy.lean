@@ -74,6 +74,8 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     change ValOk ty r
     cases h with
     | intConst hs => exact valOk_styOf (hT ▸ hs) _
+    | sizeofType hs => exact valOk_styOf (hT ▸ hs) _
+    | alignofType hs => exact valOk_styOf (hT ▸ hs) _
     | load _ hs _ => exact valOk_styOf (hT ▸ hs) _
     | arrayDecay _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
@@ -94,7 +96,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | @unary op k e _ _ _ _ _ w s v _ he _ =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
-    | @builtin b e _ _ _ _ _ w s v _ r he hr =>
+    | @builtin b e _ _ _ _ _ w s v _ r _ _ he hr =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := lowR_valOk hT e he ht.1
@@ -121,13 +123,13 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | toBool _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
-    | @arith op k a b _ _ _ _ _ va _ _ _ _ _ ha _ _ har =>
+    | @arith op k a b _ _ _ _ _ va _ _ _ _ _ _ ha _ _ har =>
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       cases har <;>
       · exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT a ha ht.1.1.1.1.2))
     | cmpPtr _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
-    | @cmpInt _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
+    | @cmpInt _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
       cases k with
       | pointer => exact absurd rfl hk
       | _ => simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
@@ -158,7 +160,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       obtain ⟨τ, hτ⟩ := ptr_of ht.1.1.1.1.2
       exact valOk_sty (ht.1.2.trans hτ) _
     | incDec _ hs =>
-      rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       have hc := ht.2.1
       cases pre <;> exact valOk_congr hc (valOk_styOf (hT ▸ hs) _)

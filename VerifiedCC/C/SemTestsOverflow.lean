@@ -46,7 +46,7 @@ def pArg (pt : QualType) : Ast.Expr := .mk (.var (.local "p")) pt .rvalue defaul
 
 /-- `__builtin_<o>_overflow(_, _, p)` with `p` of type `pt`. -/
 def ovfN (o : OverflowOp) (pt : QualType := ptrTy) : ExprNode :=
-  .builtin (.overflow o) ⟨[ex (.intConst 0), ex (.intConst 0), pArg pt]⟩
+  .builtin (.overflow o) ⟨[ex (.intConst 0), ex (.intConst 0), pArg pt]⟩ "" false
 
 /-- The redex with evaluated operands `x`, `y` and `p`. -/
 def ovfR (o : OverflowOp) (x y : Int) (p : Ptr) (fp : Footprint := []) (pt : QualType := ptrTy) : RExpr :=
@@ -215,7 +215,7 @@ theorem ovf_assign_same_ok :
 def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 
 /-- The read of `i`. -/
-def ldR : RExpr := .op (.conv .lvalue iL) intTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
 
 def rdI : Footprint := [⟨false, 0, 0, 4, false⟩]
 

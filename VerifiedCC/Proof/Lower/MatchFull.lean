@@ -50,8 +50,8 @@ open VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 /-- **The conversions of a typed compound assignment** are `Typed`'s
 (`CompTy.conv`). -/
-theorem compoundConv_of_srcT {Y : Frontend.Typed.Ctx} {o k l r ct tc fc ty c lc}
-    (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
+theorem compoundConv_of_srcT {fe : Bool} {Y : Frontend.Typed.Ctx} {o k l r ct tc fc ty c lc}
+    (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc fe) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
   rcases h with h | h | h
   · simp only [Frontend.Typed.expr, Frontend.Typed.node', Bool.and_eq_true] at h
     exact h.2.1
@@ -85,15 +85,15 @@ inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont
       FullR G rt X.loopBody (.doCond body c) k (some v) n₁ (cc ++ [testIte cv])
         (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
   /-- `for (; c; step) body`, lowered to `loop (seq test (seq (block b) st))`. -/
-  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K} : LowR X.E c n₀ code (some v) n →
+  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K fi} : LowR X.E c n₀ code (some v) n →
       CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
       LowK X k (kflat K).1 (kflat K).2 →
-      FullR G rt X.loopBody (.forCond (some c) step body) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
+      FullR G rt X.loopBody (.forCond (some c) step body fi) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
   /-- The step of `for (; c; e) body`: the next iteration of the loop
   the `for` is lowered to follows. -/
-  | forStep {X cond e body k r n n₀ body' n' K} : LowS X (.for cond (some e) body) n₀ (.loop body') n' →
-      LowK X k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body) k r n [] (.loop body' K)
+  | forStep {X cond e body k r n n₀ body' n' K fi} : LowS X (.for cond (some e) body fi) n₀ (.loop body') n' →
+      LowK X k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body fi) k r n [] (.loop body' K)
   /-- `return e`, whose result has the function's result type. -/
   | ret {X k r n L B} : RetR r rt → LowK X k L B → FullR G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
@@ -153,7 +153,7 @@ def condNext (c : C.ExprCont) (b : Bool) (k : C.Cont) (a : C.Act) (stk : List C.
   | .ite t e => .stmt (if b then t else e) k a stk m
   | .whileCond c body => if b then .stmt body (.loopWhile c body k) a stk m else .stmt .null k a stk m
   | .doCond body c => if b then .stmt (.doWhile body c) k a stk m else .stmt .null k a stk m
-  | .forCond cond step body => if b then .stmt body (.loopFor cond step body k) a stk m else .stmt .null k a stk m
+  | .forCond cond step body i => if b then .stmt body (.loopFor cond step body i k) a stk m else .stmt .null k a stk m
   | _ => .wrong
 
 /-- A controlling expression. -/
@@ -201,10 +201,10 @@ theorem full_cond {e : C.RExpr} {r : AExpr} {cv : (w : Bits) × (s : Bool) × Ex
   cu_then hcu fun _ _ hw => .inl (cond_step hc (hta _ hw _ _ hv hb))
 
 /-- **The step of a `for`**: C runs the loop statement again. -/
-theorem full_forStep {e : C.RExpr} {r : Option AExpr} {cond st : Option Ast.Expr} {body : Stmt} {k : C.Cont}
+theorem full_forStep {fi : ForInit} {e : C.RExpr} {r : Option AExpr} {cond st : Option Ast.Expr} {body : Stmt} {k : C.Cont}
     (hcu : CU L a G ρ e m r) :
-    Plus (C.openLTS L E) (.expr e (.forStep cond st body) k a stk m, log) [] (.stmt (.for cond st body) k a stk m, log) ∨
-      SilentBad (C.openLTS L E) (.expr e (.forStep cond st body) k a stk m, log) :=
+    Plus (C.openLTS L E) (.expr e (.forStep cond st body fi) k a stk m, log) [] (.stmt (.for cond st body fi) k a stk m, log) ∨
+      SilentBad (C.openLTS L E) (.expr e (.forStep cond st body fi) k a stk m, log) :=
   cu_then hcu fun _ _ _ => .inl .forStepV
 
 /-- **`return e`** with a value: the lowered `ret` returns what C does,

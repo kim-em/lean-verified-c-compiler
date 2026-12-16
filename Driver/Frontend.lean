@@ -187,7 +187,12 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc" }
+  -- The profile without Annex F (no `__STDC_IEC_559__`, and
+  -- `__GCC_IEC_559` 0): the C semantics is not IEC 60559's (an
+  -- out-of-range floating-to-integer conversion is undefined, C17
+  -- 6.3.1.4p1, not unspecified with `FE_INVALID`, F.4), so the program is
+  -- not told that it is.
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := .ofList [.annexF] }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under
@@ -372,7 +377,7 @@ def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat 
         alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
       | .punct .lbracket =>
         match toks[i + 1]? with
-        | some ⟨.punct .lbracket, _, _, _⟩ =>
+        | some { kind := .punct .lbracket, .. } =>
           let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false
           alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
         | _ => alignedScan toks fuel (i + 1) stack 0

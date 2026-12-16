@@ -46,13 +46,13 @@ def JK : Cont → Prop
   | .stop => True
   | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
   | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => JK k
-  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body k => Typed.jumps true true body = true ∧ JK k
+  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => Typed.jumps true true body = true ∧ JK k
 
 /-- The statements an expression context will run have their jumps
 inside loops and `switch`es. -/
 def JC (brk lp : Bool) : ExprCont → Prop
   | .ite t e => Typed.jumps brk lp t = true ∧ Typed.jumps brk lp e = true
-  | .whileCond _ b | .doCond b _ | .forCond _ _ b | .forStep _ _ b => Typed.jumps true true b = true
+  | .whileCond _ b | .doCond b _ | .forCond _ _ b _ | .forStep _ _ b _ => Typed.jumps true true b = true
   | .switchCond b => Typed.jumps true lp b = true
   | _ => True
 
@@ -141,7 +141,7 @@ def JPath : Bool → Bool → List PathFrame → Stmt → Prop
   | brk, lp, [], t => Typed.jumps brk lp t = true
   | brk, lp, .seq rest :: fs, t => (∀ s ∈ rest, Typed.jumps brk lp s = true) ∧ JPath brk lp fs t
   | brk, lp, .block _ :: fs, t => JPath brk lp fs t
-  | _, _, .loopWhile _ b :: fs, t | _, _, .loopDo b _ :: fs, t | _, _, .loopFor _ _ b :: fs, t =>
+  | _, _, .loopWhile _ b :: fs, t | _, _, .loopDo b _ :: fs, t | _, _, .loopFor _ _ b _ :: fs, t =>
       Typed.jumps true true b = true ∧ JPath true true fs t
   | _, lp, .endSwitch :: fs, t => JPath true lp fs t
 
@@ -165,7 +165,7 @@ theorem seek_jpath : ∀ {J : JumpTo} {brk lp : Bool} (s : Stmt) {fs : List Path
     cases ht : seek J t with
     | some p => rw [ht] at h; cases h; exact seek_jpath t hj.1 ht
     | none => rw [ht] at h; exact seek_jpath e hj.2 h
-  | _, _, _, .while _ b, _, _, hj, h | _, _, _, .doWhile b _, _, _, hj, h | _, _, _, .for _ _ b, _, _, hj, h => by
+  | _, _, _, .while _ b, _, _, hj, h | _, _, _, .doWhile b _, _, _, hj, h | _, _, _, .for _ _ b _, _, _, hj, h => by
     simp only [seek, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     simp only [Prod.mk.injEq] at he
@@ -223,7 +223,7 @@ theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} 
   | .seq rest :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .seq rest k) hp.2 ⟨hp.1, hk⟩
   | .loopWhile c b :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopWhile c b k) hp.2 ⟨hp.1, hk⟩
   | .loopDo b c :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩
-  | .loopFor c st b :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩
+  | .loopFor c st b _ :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopFor c st b _ k) hp.2 ⟨hp.1, hk⟩
   | .endSwitch :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .endSwitch k) hp hk
   | .block xs :: fs, k, _, hp, hk => by
     simp only [keptPart]

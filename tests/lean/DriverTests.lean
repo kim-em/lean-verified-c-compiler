@@ -1068,11 +1068,13 @@ def foldedRemLines (src : String) : Option (List Nat) :=
   | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
   | .error _ => none
 
-/-- The issue's array bound, a static initialiser and the operand of
-`sizeof` are folded, and refused; remainders evaluated at run time (also
-`%=`, its own token) are kept, and accepted. -/
+/-- An array bound, a static initialiser and the operand of `sizeof` are
+folded, and refused; remainders evaluated at run time (also `%=`, its own
+token) are kept, and accepted. The issue's array bound, whose quotient is
+not representable, the frontend itself rejects (`decl.array-size-overflow`). -/
 theorem folded_rems : True := by
-  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") (some [1])
+  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") none
+  run_tac expectEq (foldedRemLines "long a[1 + (7L % 3L)];\nint f(int x, int y) { return x % y; }") (some [1])
   run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
   run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
   trivial
@@ -1083,8 +1085,8 @@ tokens as in a system header, `# 2 "m.c" 3`), one in a system header
 itself, and one in a user header marked `#pragma GCC system_header` after
 a return from a nested include (flags `2 3`) are all checked. -/
 theorem folded_rems_sys : True := by
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + ((-2147483647 - 1) % -1))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + ((-2147483647 - 1) % -1)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + (7 % 3))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + (7 % 3)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
   trivial
 
 /-- A `%=` is checked like a `%`: kept when evaluated at run time,
@@ -1144,14 +1146,17 @@ def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } 
 /-- `sizeof (void)` and an overflow in a header marked as a system header. -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
-/-- PR #53, review 4: under strict C17 the elaborator is lenient with
-system headers (`sizeof (void)` in a header marked `#pragma GCC
-system_header`); without that leniency the second pass stops at the
-bound before the overflowing initialiser, and the check fails closed. -/
+/-- PR #53, review 4: the second pass, without the leniency with system
+headers, stops at the bound before the overflowing initialiser, and the
+check fails closed. The frontend's first pass now refuses `sizeof (void)`
+under strict C17 even in a header marked `#pragma GCC system_header`, so
+the driver rejects the unit already there, and the second pass finds no
+error the first did not report (this input no longer reaches the
+fail-closed case). -/
 theorem overflow_fail_closed : True := by
-  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) false
-  run_tac expectEq (ovf strictC17 sysVoidSrc) 2
-  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 2
+  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
+  run_tac expectEq (ovf strictC17 sysVoidSrc) 0
+  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 0
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded

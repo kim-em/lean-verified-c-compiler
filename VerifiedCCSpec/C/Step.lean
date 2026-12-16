@@ -46,10 +46,13 @@ inductive ExprCont where
   | whileCond (c : Ast.Expr) (body : Stmt)
   /-- The controlling expression of `do body while (c)` (C11 6.8.5.2). -/
   | doCond (body : Stmt) (c : Ast.Expr)
-  /-- The controlling expression of `for (; cond; step) body` (C11 6.8.5.3). -/
-  | forCond (cond step : Option Ast.Expr) (body : Stmt)
+  /-- The controlling expression of `for (; cond; step) body` (C11
+  6.8.5.3), with the loop's record of its first clause (`ForInit`, which
+  does not change what the loop does), so that the loop resumes as the
+  statement it is. -/
+  | forCond (cond step : Option Ast.Expr) (body : Stmt) (init : ForInit)
   /-- The step expression of a `for`, evaluated as a void expression. -/
-  | forStep (cond step : Option Ast.Expr) (body : Stmt)
+  | forStep (cond step : Option Ast.Expr) (body : Stmt) (init : ForInit)
   /-- The value of `return e` (C11 6.8.6.4). -/
   | ret
   /-- An initialiser of the subobject at offset `off`, of type `ty`, of
@@ -71,8 +74,9 @@ inductive Cont where
   | loopWhile (c : Ast.Expr) (body : Stmt) (k : Cont)
   /-- After the body of `do body while (c)`. -/
   | loopDo (body : Stmt) (c : Ast.Expr) (k : Cont)
-  /-- After the body of `for (; cond; step) body`. -/
-  | loopFor (cond step : Option Ast.Expr) (body : Stmt) (k : Cont)
+  /-- After the body of `for (; cond; step) body` (with its `ForInit`, as
+  `ExprCont.forCond`). -/
+  | loopFor (cond step : Option Ast.Expr) (body : Stmt) (init : ForInit) (k : Cont)
   /-- The remaining initialisation steps of the automatic object `b` of
   type `ty` (the frontend's `InitStep`s, of disjoint subobjects, taken in
   any order). -/
@@ -84,7 +88,7 @@ inductive Cont where
 /-- The blocks whose lifetimes end when the activation returns. -/
 def Cont.scopes : Cont → List BlockId
   | .stop => []
-  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .initRest _ _ _ k | .endSwitch k => k.scopes
+  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k | .endSwitch k => k.scopes
   | .endBlock bs k => bs ++ k.scopes
 
 /-- `break` (C11 6.8.6.3): the blocks it leaves, and the continuation
@@ -93,7 +97,7 @@ def Cont.breakOut : Cont → Option (List BlockId × Cont)
   | .stop => none
   | .seq _ k | .initRest _ _ _ k => k.breakOut
   | .endBlock bs k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
-  | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .endSwitch k => some ([], k)
+  | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => some ([], k)
 
 /-- `continue` (C11 6.8.6.2): the blocks it leaves, and the innermost
 loop's continuation, as at the end of its body. A `switch` is no loop:
@@ -142,7 +146,7 @@ inductive PathFrame where
   | block (xs : List String)
   | loopWhile (c : Ast.Expr) (body : Stmt)
   | loopDo (body : Stmt) (c : Ast.Expr)
-  | loopFor (cond step : Option Ast.Expr) (body : Stmt)
+  | loopFor (cond step : Option Ast.Expr) (body : Stmt) (init : ForInit)
   | endSwitch
 
 mutual
@@ -160,7 +164,7 @@ def seek (J : JumpTo) : Stmt → Option (List PathFrame × Stmt)
   | .ite _ t e => (seek J t).orElse fun _ => seek J e
   | .while c b => (seek J b).map fun (fs, t) => (.loopWhile c b :: fs, t)
   | .doWhile b c => (seek J b).map fun (fs, t) => (.loopDo b c :: fs, t)
-  | .for c st b => (seek J b).map fun (fs, t) => (.loopFor c st b :: fs, t)
+  | .for c st b i => (seek J b).map fun (fs, t) => (.loopFor c st b i :: fs, t)
   | .switch _ b => match J with
     | .label _ => (seek J b).map fun (fs, t) => (.endSwitch :: fs, t)
     | _ => none
@@ -191,7 +195,7 @@ function body, whose blocks are those of the parameters. -/
 def Cont.base : Cont → Cont
   | .stop => .stop
   | .endBlock bs .stop => .endBlock bs .stop
-  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .initRest _ _ _ k
+  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
   | .endSwitch k => k.base
 
 /-- The blocks of the objects `xs` of a block, if they are among the
@@ -212,7 +216,7 @@ def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont 
   | .seq rest :: fs, k => keptPart a keep fs (.seq rest k)
   | .loopWhile c b :: fs, k => keptPart a keep fs (.loopWhile c b k)
   | .loopDo b c :: fs, k => keptPart a keep fs (.loopDo b c k)
-  | .loopFor c st b :: fs, k => keptPart a keep fs (.loopFor c st b k)
+  | .loopFor c st b i :: fs, k => keptPart a keep fs (.loopFor c st b i k)
   | .endSwitch :: fs, k => keptPart a keep fs (.endSwitch k)
   | .block xs :: fs, k => match keptOf a keep xs with
     | some bs => keptPart a keep fs (.endBlock bs k)
@@ -329,7 +333,7 @@ lvalue, or a simple assignment to one, at a type with an access
 (`accessOf`). Its steps are `VolStep`, which make an event; one with no
 step is undefined (`Step.volUB`). -/
 def VolRedex (T : Target) : RExpr → Prop
-  | .op (.conv .lvalue e) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
+  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
 
@@ -359,7 +363,7 @@ value its binding stored, read with no event. -/
 def paramRead (p : Param) : Ast.Expr :=
   let t := p.var.type
   .mk (.conv .lvalue (.mk (.var (.local p.var.name)) (.mk t.ty { t.quals with volatile := false } t.written)
-      .lvalue p.var.loc)) (.mk t.ty {} none) .rvalue p.var.loc
+      .lvalue p.var.loc) false false) (.mk t.ty {} none) .rvalue p.var.loc
 
 /-- The body a function with volatile parameters runs on entry: first, in
 order, the initialisation of each volatile parameter with the value its
@@ -422,8 +426,8 @@ inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Co
   | loopWhile {a m c b fs k a' m' k'} : Enter a m fs (.loopWhile c b k) a' m' k' →
       Enter a m (.loopWhile c b :: fs) k a' m' k'
   | loopDo {a m b c fs k a' m' k'} : Enter a m fs (.loopDo b c k) a' m' k' → Enter a m (.loopDo b c :: fs) k a' m' k'
-  | loopFor {a m c st b fs k a' m' k'} : Enter a m fs (.loopFor c st b k) a' m' k' →
-      Enter a m (.loopFor c st b :: fs) k a' m' k'
+  | loopFor {a m c st b i fs k a' m' k'} : Enter a m fs (.loopFor c st b i k) a' m' k' →
+      Enter a m (.loopFor c st b i :: fs) k a' m' k'
   | endSwitch {a m fs k a' m' k'} : Enter a m fs (.endSwitch k) a' m' k' → Enter a m (.endSwitch :: fs) k a' m' k'
   | block {a m xs fs k a₁ m₁ bs a' m' k'} : AllocLocals L a m xs a₁ m₁ bs → Enter a₁ m₁ fs (.endBlock bs k) a' m' k' →
       Enter a m (.block xs :: fs) k a' m' k'
@@ -664,10 +668,10 @@ trace; the object is not exposed by it), and the value as an ABI value.
 Compound assignment and `++`/`--` of a volatile lvalue are outside the
 semantics for now (they would make two events in one step). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
-  | load {e ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
+  | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
-      VolStep (.op (.conv .lvalue e) ty [.loc p fp]) m (.vol false (base + off) av)
+      VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
@@ -689,10 +693,10 @@ inductive Step : State → Option Event → State → Prop
       (.stmt (.while c body) k a stk m)
   | nullDo {body c k a stk m} : Step (.stmt .null (.loopDo body c k) a stk m) none
       (.expr (.src c) (.doCond body c) k a stk m)
-  | nullForStep {cond e body k a stk m} : Step (.stmt .null (.loopFor cond (some e) body k) a stk m) none
-      (.expr (.src e) (.forStep cond (some e) body) k a stk m)
-  | nullFor {cond body k a stk m} : Step (.stmt .null (.loopFor cond none body k) a stk m) none
-      (.stmt (.for cond none body) k a stk m)
+  | nullForStep {cond e body i k a stk m} : Step (.stmt .null (.loopFor cond (some e) body i k) a stk m) none
+      (.expr (.src e) (.forStep cond (some e) body i) k a stk m)
+  | nullFor {cond body i k a stk m} : Step (.stmt .null (.loopFor cond none body i k) a stk m) none
+      (.stmt (.for cond none body i) k a stk m)
   /-- Reaching the `}` that ends a function returns (C11 6.9.1p12) no
   value (`.void`), also from a non-`void` function: the call is defined,
   and only a use of its value by the caller is undefined, as any use of
@@ -712,7 +716,18 @@ inductive Step : State → Option Event → State → Prop
   6.8p3, 6.7.9): its steps, which initialise disjoint subobjects. The
   evaluations of an initialiser list are indeterminately sequenced
   (6.7.9p23), so the steps are taken in any order, each value stored into
-  its own subobject (`initStore`, `initZero`). -/
+  its own subobject (`initStore`, `initZero`).
+
+  A declaration without an initialiser is an `init` with no steps
+  (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
+  indeterminate each time it is reached. This rule leaves the object as it
+  is: within the slice it is already indeterminate whenever the
+  declaration is reached, since entering its block allocates it so
+  (`AllocLocals`), no statement before the declaration names it (its
+  scope begins there), and the intake refuses a jump back to before such
+  a declaration in its block (`Slice.gotoProblems`, `[slice.goto-back]`)
+  and a structure or union without an initialiser (`Slice.checkCompInit`;
+  `initAgg` would zero it). -/
   | initS {x steps k a stk m b lv} : a.locals x = some b → a.localVar x = some lv → holdsComp lv.type.ty = false →
       Step (.stmt (.init x steps) k a stk m) none (.stmt .null (.initRest b lv.type steps.toList k) a stk m)
   /-- The initialisation of a structure or union, or an array of them,
@@ -783,11 +798,11 @@ inductive Step : State → Option Event → State → Prop
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
   | doS {body c k a stk m} : Step (.stmt (.doWhile body c) k a stk m) none (.stmt body (.loopDo body c k) a stk m)
-  | forS {c step body k a stk m} : Step (.stmt (.for (some c) step body) k a stk m) none
-      (.expr (.src c) (.forCond (some c) step body) k a stk m)
+  | forS {c step body i k a stk m} : Step (.stmt (.for (some c) step body i) k a stk m) none
+      (.expr (.src c) (.forCond (some c) step body i) k a stk m)
   /-- An omitted condition of a `for` is a nonzero constant (C11 6.8.5.3p2). -/
-  | forNone {step body k a stk m} : Step (.stmt (.for none step body) k a stk m) none
-      (.stmt body (.loopFor none step body k) a stk m)
+  | forNone {step body i k a stk m} : Step (.stmt (.for none step body i) k a stk m) none
+      (.stmt body (.loopFor none step body i k) a stk m)
   | breakS {k a stk m bs k'} : k.breakOut = some (bs, k') →
       Step (.stmt .break k a stk m) none (.stmt .null k' a stk (m.freeAll bs))
   | continueS {k a stk m bs k'} : k.continueAt = some (bs, k') →
@@ -855,7 +870,7 @@ inductive Step : State → Option Event → State → Prop
   abnormal termination (GCC's documentation: the program aborts
   abnormally, by an instruction that traps), which `Beh.trap` observes.
   As for the other redexes, not once a conflict is there. -/
-  | trap {e ty r' e' c k a stk m} : ¬ ExprConflict e → Plug e (.op (.builtin .trap ⟨[]⟩) ty []) r' e' →
+  | trap {e nm fe ty r' e' c k a stk m} : ¬ ExprConflict e → Plug e (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) r' e' →
       Step (.expr e c k a stk m) none .trapped
   /-- A volatile access (`VolStep`), at any evaluable position: its event,
   recorded for the contract of a pending external call (the access is
@@ -891,11 +906,11 @@ inductive Step : State → Option Event → State → Prop
   | doV {v fp body c k a stk m b} : truth m v = some b →
       Step (.expr (.val v fp) (.doCond body c) k a stk m) none
         (if b then .stmt (.doWhile body c) k a stk m else .stmt .null k a stk m)
-  | forV {v fp cond step body k a stk m b} : truth m v = some b →
-      Step (.expr (.val v fp) (.forCond cond step body) k a stk m) none
-        (if b then .stmt body (.loopFor cond step body k) a stk m else .stmt .null k a stk m)
-  | forStepV {v fp cond step body k a stk m} :
-      Step (.expr (.val v fp) (.forStep cond step body) k a stk m) none (.stmt (.for cond step body) k a stk m)
+  | forV {v fp cond step body i k a stk m b} : truth m v = some b →
+      Step (.expr (.val v fp) (.forCond cond step body i) k a stk m) none
+        (if b then .stmt body (.loopFor cond step body i k) a stk m else .stmt .null k a stk m)
+  | forStepV {v fp cond step body i k a stk m} :
+      Step (.expr (.val v fp) (.forStep cond step body i) k a stk m) none (.stmt (.for cond step body i) k a stk m)
   /-- The value `n` of a `switch`'s controlling expression jumps to
   the `case` label that matches it, or else to the `default` label
   (`selectCase`, C11 6.8.4.2p4, p5), entering the blocks on the way
@@ -925,7 +940,7 @@ inductive Step : State → Option Event → State → Prop
   object (C11 6.2.4p2), is undefined. -/
   | condUB {v fp c k a stk m} :
       ((∃ t e, c = .ite t e) ∨ (∃ c' b, c = .whileCond c' b) ∨ (∃ b c', c = .doCond b c') ∨
-        ∃ x y z, c = .forCond x y z) → truth m v = none →
+        ∃ x y z i, c = .forCond x y z i) → truth m v = none →
       Step (.expr (.val v fp) c k a stk m) none .wrong
   /-- `return e` (C11 6.8.6.4). Returning the missing value of a call
   that reached the `}` of a non-`void` function uses it (6.9.1p12), so

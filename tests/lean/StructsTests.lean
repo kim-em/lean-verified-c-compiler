@@ -318,8 +318,8 @@ reach the bodies of `do` and `for` loops (PR #56's loops), as they do a
 theorem comp_stmt_loops :
     (Slice.compStmt #[volComp] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
       (Slice.compStmt #[volComp] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none volInit)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none .null)).rejections.isEmpty = true := by
+      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none volInit .none)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none .null .none)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- They reach a `switch`'s body and its labelled statements (PR #69's

@@ -2514,3 +2514,26 @@ order, and that `lean-cc` refuses those initialisers (issue #79).
 |---|---|---|---|---|
 | `i123-mixed-store-order` | C/Step | initStore: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_zero_first` | `vol_init_list_order` (`m4v-init-order`) |
 | `i123-mixed-zero-order` | C/Step | initZeroVol: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_first` | `vol_zero_all_in_order` (`m4v-zero-order`) |
+
+## The CFrontend repin (lean-c-frontend's current AST)
+
+The repin binds the frontend's new fields in every rule and refuses its
+new nodes at intake. The new premises of the semantics, and the intake's
+new refusals that a node or flag of the slice could otherwise pass, each
+have a mutation. The other new nodes (variable length arrays, complex and
+atomic operations, `asm`, `#pragma` in a body) are refused by their
+constructor alone; `tests/lean/IntakeTests.lean` checks each refusal on
+source text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfr-sizeof-value` | C/Expr | Red.sizeofType: the value is 0 | VerifiedCC/C/SemTests `sizeof_alignof_value` | not measured |
+| `cfr-alignof-value` | C/Expr | Red.alignofType: the value is 0 | VerifiedCC/C/SemTests `sizeof_alignof_value` | not measured |
+| `cfr-ofabi-bits` | C/Value | OfAbi.int: no premise that the kind is no bit-field width type | VerifiedCC/C/SemTestsR2 `ofAbi_bits_none` | not measured |
+| `cfr-bitop-bits` | Frontend/Typed | bitOperandOk: a bit-field width type is an operand | IR/Lc/LowerTests `typed_bit_operand_bits` | not measured |
+| `cfr-labels-vlaexit` | Frontend/Typed | labelNames: the labels inside a vlaExit are found | IR/Lc/LowerTests `typed_labels_vlaExit` | not measured |
+| `cfr-slice-common` | Frontend/Slice | checkGlobal: a common symbol is accepted | tests/lean/IntakeTests `common_rejected` | not measured |
+| `cfr-slice-freefloat` | Frontend/Slice | checkGlobal: an initialiser with a free floating result is accepted | tests/lean/IntakeTests `freeFloat_rejected` | not measured |
+| `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
+| `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
+| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: an identity pointer cast is accepted | tests/lean/IntakeTests `identity_cast_rejected` | not measured |

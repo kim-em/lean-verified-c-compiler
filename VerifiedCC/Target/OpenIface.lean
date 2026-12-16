@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Open
+import VerifiedCC.Frontend.IntKindFacts
 
 /-!
 # The interface of linked C units: what it says about the units
@@ -31,7 +32,8 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
   rename_i a b
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  obtain rfl := IntKind.eq_of_beq' h
+  rfl
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void ↔ t' = .void := by
@@ -81,7 +83,8 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   rename_i a b
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  obtain rfl := IntKind.eq_of_beq' h
+  rfl
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by

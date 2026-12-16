@@ -67,8 +67,8 @@ theorem lowK_base {X k L B} (h : LowK X k L B) {bs : List Nat} (hk : k.base = .e
       have h₁ : K.base = .scope bs .stop := by rw [base_kflat]; exact ih hk
       simp only [Lc.Cont.base, h₁]
   | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih | @loopDo _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih
-  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ hK₀ ih
-  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
+  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ _ hK₀ ih
+  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ hK₀ ih =>
     show K₀.base = _
     rw [base_kflat K₀, hK₀]; show K.base = _; rw [base_kflat]; exact ih hk
   | @endSwitch _ _ K _ ih =>
@@ -139,12 +139,12 @@ theorem keptR {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : 
     obtain ⟨K₁, rest', X₁, h₁, h₂, h₃, h₄, h₅⟩ :=
       ih (K := .block (.seq test (.loop (.seq (.block b) test) K))) hr (.loopDo hk hb ht (by simp [kflat])) h
     exact ⟨K₁, rest', X₁, h₁, h₂, h₃, h₄, h₅⟩
-  | @loopForTest _ _ _ _ _ test _ b _ st _ _ _ _ ht hb hs _ ih =>
+  | @loopForTest _ _ _ _ _ test _ b _ st _ _ _ _ _ ht hb hs _ ih =>
     intro a a' keep k K k₁ rest hr hk h
     obtain ⟨K₁, rest', X₁, h₁, h₂, h₃, h₄, h₅⟩ :=
       ih (K := .block (.seq st (.loop (.seq test (.seq (.block b) st)) K))) hr (.loopForTest hk ht hb hs (by simp [kflat])) h
     exact ⟨K₁, rest', X₁, h₁, h₂, h₃, h₄, h₅⟩
-  | @loopForNone _ _ _ _ b _ st _ _ _ _ hb hs _ ih =>
+  | @loopForNone _ _ _ _ b _ st _ _ _ _ _ hb hs _ ih =>
     intro a a' keep k K k₁ rest hr hk h
     obtain ⟨K₁, rest', X₁, h₁, h₂, h₃, h₄, h₅⟩ :=
       ih (K := .block (.seq st (.loop (.seq .skip (.seq (.block b) st)) K))) hr (.loopForNone hk hb hs (by simp [kflat])) h

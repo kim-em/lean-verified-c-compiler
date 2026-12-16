@@ -400,14 +400,13 @@ A byte swap or bit count returns like a call: its operand's accesses are
 settled when it returns (`Red.builtin`, C17 6.5.2.2p10), so
 `x = __builtin_popcount(x++)` is defined.
 
-What is missing is constant folding. lean-c-frontend does not fold a
-byte swap or bit count of a constant into a constant expression, as GCC
-does. So it rejects one where a constant expression is required: in a
-static initialiser
-(`static unsigned m = __builtin_bswap32(1u);`, `init.not-constant`) or a
-case label (`const.not-constant`), before the slice check
-(`tests/intake/reject/builtin-static.c`, `builtin-case.c`). Accepting
-them needs that folding in the frontend. An operand that is not
+lean-c-frontend folds a byte swap or bit count of a constant into a
+constant expression, as GCC does, so one is accepted where a constant
+expression is required: in an enumeration constant
+(`enum { M = __builtin_bswap32(1u) };`) or a case label
+(`tests/intake/accept/builtin-const.c`). In the static initialiser of an
+integer object it is refused by lean-cc's token scan of the initialiser
+(no identifier there), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node

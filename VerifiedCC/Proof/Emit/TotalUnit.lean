@@ -365,8 +365,8 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
 theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isEmpty = true) : g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
-  have h1 := h.1.1.1.1
-  have h2 := h.1.1.1.2
+  have h1 := h.1.1.1.1.1
+  have h2 := h.1.1.1.1.2
   unfold Slice.checkObjTy at h1
   unfold Slice.checkAlign at h2
   cases ho : Slice.QualType.object? g.type with
@@ -386,14 +386,17 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isE
       rcases hc with hc | ⟨-, hc⟩
       · rw [hc]
         cases t with
-        | int k => cases k <;> decide
+        | int k =>
+          cases k <;> first | decide |
+            (rename_i w; show (Target.x86_64_linux.intLayout (.bits _ w)).size ≤ 16
+             simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 
 theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
-  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .addr _ _ => rfl
+  | .zeros _ | .int _ _ | .float32 _ | .float64 _ | .float80 _ | .float128 _ | .addr _ _ => rfl
 
 /-- The objects of the selected unit that it defines: lowered from object
 definitions of the source, with their initialisers. -/

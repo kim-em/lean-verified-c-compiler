@@ -55,38 +55,44 @@ theorem bitsOf_n {x : Nat} {w : Bits} (h : bitsOf x = some w) : w.n = x := by
   unfold bitsOf at h
   split at h <;> cases h <;> rfl
 
-theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) : T.intWidth k = 8 * (T.intLayout k).size := by
-  have : (k == IntKind.bool) = false := by cases k <;> first | exact absurd rfl hk | rfl
-  unfold Target.intWidth; simp [this]
+theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) (hb : k.isBits = false) :
+    T.intWidth k = 8 * (T.intLayout k).size := by
+  cases k <;> first | exact absurd rfl hk | rfl | simp [IntKind.isBits] at hb
+
+/-- The lowering has no type for a bit-field width type. -/
+theorem styOf_notBits {T : Target} {k : IntKind} {t : Sty} (h : styOf? T (.int k) = some t) : k.isBits = false := by
+  cases k <;> first | rfl | simp [styOf?] at h
 
 theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
     C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
       s = T.isSigned k := by
+  have hnb := styOf_notBits h
   by_cases hk : k = .bool
   · subst hk; unfold styOf? at h
     split at h
     · rename_i h1; cases h; exact ⟨rfl, by rw [h1]; rfl, rfl⟩
     · cases h
   have he : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
-    cases k <;> first | exact absurd rfl hk | rfl
+    cases k <;> first | exact absurd rfl hk | rfl | simp [IntKind.isBits] at hnb
   rw [he, Option.map_eq_some_iff] at h
   obtain ⟨w', hw, he'⟩ := h
   cases he'
-  exact ⟨rfl, by rw [bitsOf_n hw, intWidth_of_ne hk], rfl⟩
+  exact ⟨rfl, by rw [bitsOf_n hw, intWidth_of_ne hk hnb], rfl⟩
 
 theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
   unfold styOf? at h
   split at h
   · split at h <;> cases h
+  · cases h
   · simp only [Option.map_eq_some_iff] at h
     obtain ⟨_, _, h⟩ := h; cases h
   · exact ⟨_, rfl⟩
   · cases h
 
 theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
-    (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
+    (hb : k.isBits = false) (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
     C.OfAbi T m (.int k) (.mk N v) m (.int (if T.isSigned k then v.toInt else v.toNat)) := by
-  subst hN; exact .int hk hs
+  subst hN; exact .int hk hb hs
 
 theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} (v : BitVec N) (hN : N = w.n) :
     Cfg.OfAbi m (.int w s) (.mk N v) m (.int (if s then v.toInt else v.toNat)) := by
@@ -126,7 +132,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
         · refine .inr fun T' m₀ m'' v' h' => ?_
           obtain ⟨bv', ha, hle'⟩ := ofAbi_bool_le h'
           cases ha; exact hle hle'
-      · exact .inl (c_ofAbi_int bv hk hsz hw)
+      · exact .inl (c_ofAbi_int bv hk (styOf_notBits hs) hsz hw)
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
   | ptr h1 =>
@@ -138,13 +144,13 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     (h : C.OfAbi T m c a m' v) : Cfg.OfAbi m t a m' v := by
   obtain ⟨hs, hf⟩ := ht
   cases h with
-  | @int k n bv hk hsz =>
+  | @int k n bv hk _ hsz =>
     cases t with
     | int w s =>
       obtain ⟨hsz', hw, rfl⟩ := styOf_int_size hs
       rw [hsz] at hsz'; cases hsz'
       exact lc_ofAbi_int bv hw.symm
-    | ptr => simp [styOf?] at hs
+    | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
   | @bool bv _ =>
     unfold styOf? at hs; split at hs
     · cases hs; exact lc_ofAbi_int bv rfl
@@ -223,10 +229,10 @@ whose declared type is the one the caller passes holds the argument. -/
 theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T m c a m' v) :
     C.entryVal T c c v = v := by
   cases h with
-  | @int k n bv hk hsz =>
+  | @int k n bv hk hnb hsz =>
     have hw : T.intWidth k = 8 * n := by
       simp only [C.scalarSize, Option.some.injEq] at hsz
-      rw [intWidth_of_ne hk, hsz]
+      rw [intWidth_of_ne hk hnb, hsz]
     simp only [C.entryVal, C.convInt, hk, ↓reduceIte]
     split
     · simp only [C.wrapS]; rw [hw, BitVec.ofInt_toInt]

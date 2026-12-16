@@ -52,7 +52,7 @@ partial def firstSwitch : Stmt → Option (Ast.Expr × Stmt)
   | .switch e b => some (e, b)
   | .block _ ss => ss.toList.findSome? firstSwitch
   | .ite _ t e => (firstSwitch t).orElse fun _ => firstSwitch e
-  | .while _ s | .doWhile s _ | .for _ _ s | .case _ _ s | .default s | .label _ s => firstSwitch s
+  | .while _ s | .doWhile s _ | .for _ _ s .none | .case _ _ s | .default s | .label _ s => firstSwitch s
   | _ => none
 
 /-- The `switch` of the function `f` of a C source. -/
@@ -126,15 +126,16 @@ def isInit : Stmt → Bool
   | .init .. => true
   | _ => false
 
-/-- The frontend emits no statement at a declaration without an
-initialiser, `int x;`, and an `init` at one with, `int x = 1;`; so the
-semantics cannot make `x` indeterminate when a backward `goto` reaches
-`int x;` again (C17 6.8p3, docs/C-SEMANTICS.md, *Known imprecisions*).
-If this test fails, the frontend now marks the declaration, and
-`Step.initS` should first store an indeterminate value over the object. -/
+/-- The frontend emits an `init` with no steps at a declaration without
+an initialiser, `int x;`, and one with steps at one with, `int x = 1;`.
+The semantics leaves the object as it is at the first (`Step.initS`),
+where C17 6.7.9p10 makes it indeterminate; the intake refuses the jumps
+back that would reach it again with a value (`[slice.goto-back]`, which
+does not count an `init` with no steps as an initialisation,
+`Slice.initNames`). -/
 theorem frontend_uninit_decl_unmarked : True := by
   run_tac do
-    expectOk ((bodyOf "int f(void) { int x; return 0; }").map fun ss => ss.toList.map isInit) [false]
+    expectOk ((bodyOf "int f(void) { int x; return 0; }").map fun ss => ss.toList.map isInit) [true, false]
     expectOk ((bodyOf "int f(void) { int x = 1; return 0; }").map fun ss => ss.toList.map isInit) [true, false]
   trivial
 

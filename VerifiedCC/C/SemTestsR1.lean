@@ -135,7 +135,7 @@ theorem call_return_settles (E : EnvSpec) :
 
 /-! ### Builtins with a side effect in the operand -/
 
-def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "i"))]⟩
+def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "i"))]⟩ "" false
 
 /-- `__builtin_popcount(i++)` with `i` at 7: the builtin returns 3 like a
 call (C17 6.5.2.2p10), settling the read and write of the increment. -/
@@ -158,7 +158,7 @@ theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.bl
 
 /-! ### `++` and `--` with a side effect in the operand -/
 
-def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 32) intTy
+def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 32) intTy false
 
 /-- `a[a[0]++]++` (C11 6.5p2, 6.5.2.4p2): the outer update of `a[0]` is
 unsequenced with the inner one, in its operand. -/
@@ -748,14 +748,14 @@ not final: a run reaching it behaves as `Beh.trap` after its trace. -/
 
 theorem trap_steps (L : Linked) (E : EnvSpec) (ty : QualType) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) :
-    Step L E log (.expr (.op (.builtin .trap ⟨[]⟩) ty []) c k a stk m) none .trapped :=
+    Step L E log (.expr (.op (.builtin .trap ⟨[]⟩ "" false) ty []) c k a stk m) none .trapped :=
   .trap (r' := .hole []) (noExprConflict_vals _ _ _ (by simp)) .here
 
 /-- `__builtin_trap()` as written unfolds, with no operands, to the redex
 `Step.trap` takes (`builtinKids`): it is not stuck like a builtin without
 a semantics. -/
 theorem trap_unfolds (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    Red X (.src (.mk (.builtin .trap ⟨[]⟩) ty cat loc)) m (.op (.builtin .trap ⟨[]⟩) ty []) m :=
+    Red X (.src (.mk (.builtin .trap ⟨[]⟩ "" false) ty cat loc)) m (.op (.builtin .trap ⟨[]⟩ "" false) ty []) m :=
   .unfold (es := []) rfl
 
 theorem trapped_traps (L : Linked) (E : EnvSpec) :

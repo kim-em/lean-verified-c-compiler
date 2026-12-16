@@ -59,20 +59,24 @@ mutual
 /-- The positions of the remainder nodes of an expression. -/
 def exprRems : Ast.Expr → List SrcPos
   | .mk n _ _ loc => match n with
-    | .arith .rem _ a b => loc :: (exprRems a ++ exprRems b)
-    | .compoundAssign .rem _ a b _ _ _ => loc :: (exprRems a ++ exprRems b)
+    | .arith .rem _ a b _ => loc :: (exprRems a ++ exprRems b)
+    | .compoundAssign .rem _ a b _ _ _ _ => loc :: (exprRems a ++ exprRems b)
     | n => nodeRems n
 
 def nodeRems : ExprNode → List SrcPos
-  | .var _ | .intConst _ | .floatConst _ | .stringLit _ => []
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprRems e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprRems e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
       exprRems a ++ exprRems b
-  | .cond c t e => exprRems c ++ exprRems t ++ exprRems e
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprRems a ++ exprRems b ++ exprRems c
   | .call f args _ => exprRems f ++ exprArrRems args
-  | .builtin _ args => exprArrRems args
+  | .builtin _ args _ _ => exprArrRems args
   | .compoundLit _ steps => stepArrRems steps
   | .stmtExpr _ body v => stmtArrRems body ++ optRems v
 
@@ -102,10 +106,13 @@ def stmtRems : Stmt → List SrcPos
   | .ite c t e => exprRems c ++ stmtRems t ++ stmtRems e
   | .while c b | .switch c b => exprRems c ++ stmtRems b
   | .doWhile b c => stmtRems b ++ exprRems c
-  | .for c st b => optRems c ++ optRems st ++ stmtRems b
+  | .for c st b _ => optRems c ++ optRems st ++ stmtRems b
   | .case _ _ b | .default b | .label _ b => stmtRems b
   | .ret e => optRems e
-  | .goto _ | .break | .continue | .null => []
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprRems e
+  | .vlaExit _ j => stmtRems j
+  | .asm _ outs ins => exprArrRems outs ++ exprArrRems ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
 
 def stmtArrRems : Array Stmt → List SrcPos
   | ⟨ss⟩ => stmtListRems ss

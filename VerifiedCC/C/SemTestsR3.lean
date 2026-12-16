@@ -85,7 +85,7 @@ theorem closed_step_logs (L : Linked) (E : EnvSpec) (s s' : State) (log' : List 
 
 def longTy : QualType := .mk (.int .long) {} none
 
-def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default)
+def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
 
 /-- No placement of an unrevealed `int x` puts its address out of the
 range of `long` (C11 6.3.2.3p6): every object lies below `2 ^ 47`, where
@@ -221,9 +221,9 @@ theorem empty_oldstyle_proto_unlinkable : funCompat protoF.type emptyF.type = tr
 
 def incArrTy : QualType := .mk (.array intTy .incomplete) {} none
 
-def derefInc : Ast.Expr := .mk (.deref (ex (.intConst 0))) incArrTy .lvalue default
+def derefInc : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) incArrTy .lvalue default
 
-def decayInc : ExprNode := .conv .arrayDecay derefInc
+def decayInc : ExprNode := .conv .arrayDecay derefInc false false
 
 /-- `*p` designates one past the end of `a` (block 0, 8 bytes): no array
 is there (C11 6.5.6p8), so the decay has no step, although the length
@@ -265,7 +265,7 @@ theorem const_local_readonly (m : Mem) (a' : Act) (m' : Mem) (bs : List BlockId)
         subst hb
         simp [localKind, constObj, constX, constInt, Block.isWritable] at hw
 
-def constParam : Param := ⟨constX, intTy⟩
+def constParam : Param := ⟨constX, intTy, false⟩
 
 /-- The same for a `const int x` parameter, after its argument is
 assigned on entry (C11 6.9.1p10). -/

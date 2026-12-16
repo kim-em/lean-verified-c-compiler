@@ -34,7 +34,7 @@ and signedness. -/
 theorem styOf_int {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
     (hb : k ≠ .bool) : k ≠ .bool ∧ w.n = T.intWidth k ∧ s = T.isSigned k := by
   · have : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
-      cases k <;> first | exact absurd rfl hb | rfl
+      cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at h
     rw [this] at h
     cases hw : bitsOf (T.intWidth k) with
     | none => rw [hw] at h; cases h
@@ -78,9 +78,11 @@ theorem styOf_int_inv {T : Target} {t : CType} {w : Bits} {s : Bool} (h : styOf?
 theorem styOf_bytes {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s))
     (hb : k ≠ .bool) : w.bytes = (T.intLayout k).size := by
   obtain ⟨hb, hw, -⟩ := styOf_int h hb
-  simp only [Bits.bytes, hw, Target.intWidth]
-  have : (k == .bool) = false := by cases k <;> first | exact absurd rfl hb | rfl
-  rw [this]; simp
+  cases k
+  case bits => simp [styOf?] at h
+  all_goals first | exact absurd rfl hb |
+    (simp only [Bits.bytes, hw, Target.intWidth]
+     split <;> rename_i hc <;> first | exact absurd hc (by decide) | simp)
 
 /-- The kind the lowering checks is the C semantics' arithmetic. -/
 theorem kindR_arith {k : ArithKind} {w : Bits} {s : Bool} (h : KindR k (.int w s)) :
@@ -167,7 +169,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
         | int w s => exact ⟨w, s, rfl⟩
         | ptr =>
           have : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
-            cases k <;> first | exact absurd rfl hb | rfl
+            cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
       have hc' : C.chunkOf T (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by

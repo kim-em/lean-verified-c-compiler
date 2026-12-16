@@ -107,11 +107,11 @@ theorem valR_set {t : Sty} {x : Nat} {v : C.Val} (ht : TyOK t v) :
 
 /-- **A load**: the lowered `load` of the address is C's lvalue
 conversion. -/
-theorem step_load {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .lvalue e) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @load _ _ _ _ _ q b off _ v hp hl =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
@@ -146,18 +146,18 @@ theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualT
 
 /-! ### Byte swaps and bit counts -/
 
-theorem nis_bitExpr {b : Builtin} {e : Ast.Expr} {ty : QualType} {w s} {v : Expr (.int w s)} {r : AExpr}
-    (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (.builtin b ⟨[e]⟩) ty := by
+theorem nis_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty : QualType} {w s} {v : Expr (.int w s)} {r : AExpr}
+    (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (.builtin b ⟨[e]⟩ nm fe) ty := by
   obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
   cases b <;> simp [BitOps.widthOf] at hw <;> simp [C.NodeInSlice, C.bitWidthOk] <;> omega
 
 /-- **A byte swap or bit count**: the lowered `set` is C's `Red.builtin`,
 or C's builtin is undefined (`clz` and `ctz` of zero). -/
-theorem step_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem step_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {v : Expr (.int w s)} {r : AExpr} {n₁ : Nat} (hb : BitOps.bitExpr? b v = some r)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp r.1) r.2) m ρ' m') :
-    m' = m ∧ CUm L a G ρ' (.op (.builtin b ⟨[e]⟩) ty [k]) m m (some ⟨r.1, .temp ⟨n₁⟩⟩) := by
+    m' = m ∧ CUm L a G ρ' (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) m m (some ⟨r.1, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @set _ _ _ val _ he =>
     refine ⟨rfl, ?_⟩
@@ -169,7 +169,7 @@ theorem step_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} 
     rw [h₁] at hxi; cases hxi
     obtain ⟨z, w', s', h1, hz, hfit, hspec⟩ := Proof.Lower.BitOps.eval_bitExpr hb h₁
     rw [hz] at he; cases he
-    have hn := nis_bitExpr (L := L) (e := e) (ty := ty) hb
+    have hn := nis_bitExpr (L := L) (e := e) (ty := ty) (nm := nm) (fe := fe) hb
     cases hbb : C.bitBuiltin b xi with
     | some z' =>
       obtain rfl := hspec z' hbb
@@ -182,11 +182,11 @@ theorem step_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} 
 
 /-- A byte swap or bit count whose lowered `set` has no step: C's
 operand is not an integer, so C's builtin has no step. -/
-theorem stuck_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {v : Expr (.int w s)} {r : AExpr} {n₁ : Nat} (hb : BitOps.bitExpr? b v = some r)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (hst : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp r.1) r.2) m ρ' m') :
-    Wrongs L a (.op (.builtin b ⟨[e]⟩) ty [k]) m := by
+    Wrongs L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl ⟨inSlice1 rfl (nis_bitExpr hb), ?_⟩⟩
     rintro ⟨r', m', hred⟩
@@ -200,12 +200,12 @@ theorem stuck_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
 
 /-- **An integer comparison**: the lowered `set` is C's `Red.cmpInt`,
 unless the operands' accesses conflict (undefined). -/
-theorem step_cmpInt {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
-    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y) ty)
+theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
     (hra : ReadsBelow n₂ ea) (hrb : ReadsBelow n₂ eb)
     (h : InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
-    m' = m ∧ CUm L a G ρ' (.op (.cmp op ck x y) ty [ka, kb]) m m (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+    m' = m ∧ CUm L a G ρ' (.op (.cmp op ck x y fe) ty [ka, kb]) m m (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
   cases h with
   | @set _ _ _ val _ he =>
     refine ⟨rfl, ?_⟩
@@ -236,12 +236,12 @@ theorem cmpOf_op (op : CmpOp) : (cmpOf op).op = op := by cases op <;> rfl
 
 /-- **Pointer equality**: the lowered `ptrCmp` is C's `Red.ptrEq` with
 the lowered outcome, unless the operands' accesses conflict. -/
-theorem step_ptrEq {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    (hop : op = .eq ∨ op = .ne) (hn : C.NodeInSlice L.target (.cmp op .pointer x y) ty)
+theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
+    (hop : op = .eq ∨ op = .ne) (hn : C.NodeInSlice L.target (.cmp op .pointer x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
     (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
-    CUm L a G ρ' (.op (.cmp op .pointer x y) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+    CUm L a G ρ' (.op (.cmp op .pointer x y fe) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
   cases h with
   | @ptrEq _ _ _ _ _ pv qv r _ hp hq he =>
     have hag : AgreeBelow n₂ ρ (ρ.set ⟨.cint, ⟨n₂⟩⟩ (.int (if r = (cmpOf op == .eq) then 1 else 0))) :=
@@ -265,12 +265,12 @@ theorem step_ptrEq {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExp
 
 /-- **A relational pointer comparison**: the lowered `ptrCmp` is C's
 `Red.ptrRel`, unless the operands' accesses conflict. -/
-theorem step_ptrRel {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    (hop : op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) (hn : C.NodeInSlice L.target (.cmp op .pointer x y) ty)
+theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
+    (hop : op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) (hn : C.NodeInSlice L.target (.cmp op .pointer x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
     (h : InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
-    CUm L a G ρ' (.op (.cmp op .pointer x y) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
+    CUm L a G ρ' (.op (.cmp op .pointer x y fe) ty [ka, kb]) m m' (some ⟨.cint, .temp ⟨n₂⟩⟩) := by
   cases h with
   | ptrEq hop' =>
     exfalso
@@ -295,11 +295,11 @@ theorem step_ptrRel {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.REx
 
 /-- **An integer to pointer conversion** to a pointer to an object type:
 the lowered `intToPtr` is C's `Conv.intToPtr`. -/
-theorem step_intToPtr {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
+theorem step_intToPtr {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
     {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .intToPointer e) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .intToPointer e cf fe) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @intToPtr _ _ _ _ _ z p he hp =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ (.ptr p)) := agree_set (Nat.le_refl _) _
@@ -451,7 +451,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
   | localVar | globalVar | deref | member => exact .loc
-  | intConst | load | arrayDecay | funDecay | conv | unary | builtin | overflow | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | intConst | sizeofType | alignofType | load | arrayDecay | funDecay | conv | unary | builtin | overflow | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back

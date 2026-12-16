@@ -39,7 +39,9 @@ theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ
   obtain ⟨t, qs, w⟩ := q
   simp only [Slice.QualType.slice?] at h
   split at h
-  · exact ⟨t, qs, w, rfl, by assumption, h⟩
+  · rename_i hq
+    simp only [Slice.plainQuals, Bool.and_eq_true] at hq
+    exact ⟨t, qs, w, rfl, hq.1, h⟩
   · cases h
 
 theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :

@@ -73,9 +73,6 @@ theorem decl_of_mem_syms {S : Linked} {s : Sym} (hs : s ∈ S.syms) : S.objDecls
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     exact .inr (List.ne_nil_of_mem (mem_funDecls hP (List.mem_filter.1 hf).1))
 
-theorem intKind_beq {a b : IntKind} (h : (a == b) = true) : a = b := by
-  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
-
 theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = true) : a = b := by
   simp only [BEq.beq] at h
   simp only [instBEqArrayLen.beq] at h
@@ -84,7 +81,7 @@ theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = t
 theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
-  · rw [← hn, ← hn', intKind_beq h]
+  · rw [← hn, ← hn', IntKind.eq_of_beq' h]
   · rw [← hn, ← hn']
 
 theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
@@ -126,7 +123,9 @@ theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array C
     obtain ⟨t', q', w'⟩ := e'
     cases k' <;> simp [C.objSize, tyCompatIn, qtCompatIn] at hn' h
     case incomplete => simp [C.elemSize, scalarSize] at hn'
-    obtain ⟨⟨-, hc⟩, -⟩ := h
+    case «variable» => simp [C.elemSize, scalarSize] at hn'
+    case unspecified => simp [C.elemSize, scalarSize] at hn'
+    have hc := h.2
     obtain ⟨y, hy, rfl⟩ := hn'
     rw [elemSize_compat hc hn] at hy
     rw [scalarSize_compat hc hn hy]; simp
@@ -141,7 +140,7 @@ theorem sizeOf_incomplete {T : Target} {R : Nat → Nat → Bool} {e : QualType}
   | array e' k' =>
     obtain ⟨t', q', w'⟩ := e'
     cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn' h
-    obtain ⟨⟨-, hc⟩, -⟩ := h
+    have hc := h.2
     obtain ⟨y, hy, rfl⟩ := hn'
     rw [scalarSize_compat hc hn hy]; simp
   | _ => simp [tyCompatIn] at h
