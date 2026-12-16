@@ -3137,7 +3137,11 @@ undefined or indeterminate, as GCC does on x86-64):
   `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
   removes `VaInexact`. Unions (members in any order), atomic and complex
   types and variable length arrays are compared as C17 6.2.7p1 asks
-  (*Type compatibility*), so `union U *` with its members declared in
+  (*Type compatibility*), except for the layout `CompMatch` asks of
+  structures and unions, a requirement of the model: compatible types
+  whose layouts the frontend gives differently are not compatible here,
+  and no case below covers a read between them (*Known imprecisions*,
+  the atomic structure of two alignments). So `union U *` with its members declared in
   another order, `_Atomic int *` and `double _Complex *` read as
   themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
   (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,

@@ -2015,6 +2015,12 @@ theorem link_compat_c17 : True := by
     compatKindAnon "union" "union" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
     compatDeepAnon 4 3 3 4 " { return 0; }"]) (some (true, true))
+  -- The outer anonymous unions swapped, and one inner union's members
+  -- reversed too: its key sorts them (`canonKey`), so the keyed fallback
+  -- still recognises it.
+  run_tac expectEq (wfLinks? [
+    "union u { int a; union { struct { unsigned : 3; }; union { unsigned : 4; }; }; union { struct { unsigned : 5; }; union { unsigned : 6; }; }; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; union { struct { unsigned : 5; }; union { unsigned : 6; }; }; union { union { unsigned : 4; }; struct { unsigned : 3; }; }; }; union u *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
     compatDeepAnon 4 4 3 3 " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "short", "int f(x) short x; { return x; }"]) (some (false, false))

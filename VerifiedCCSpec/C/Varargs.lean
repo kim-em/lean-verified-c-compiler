@@ -320,7 +320,11 @@ member (whose flag `CompMatch` compares, though `char data[]` and `char
 data[1]` as last members are compatible, 6.7.6.2p6). Unions, atomic,
 complex and variable length array types are compared as C17 6.2.7p1
 asks (docs/C-SEMANTICS.md, *Type compatibility*), so they need no case
-here. -/
+here, except that `CompMatch` also asks compatible structures and unions
+for one layout, which the model requires and 6.2.7p1 does not: a read
+between compatible types whose layouts the frontend gives differently
+(kim-em/lean-c-frontend#162) has no case here and is undefined
+(docs/C-SEMANTICS.md, *Known imprecisions*). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
   | aligned {t q} : (t = .pointer q ∨ ∃ n, t = .array q n) → q.quals.align ≠ 0 → VaInexact L u t
