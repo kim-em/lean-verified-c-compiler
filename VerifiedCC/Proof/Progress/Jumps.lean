@@ -59,6 +59,7 @@ def JC (brk lp : Bool) : ExprCont → Prop
 /-- A suspended activation's jumps are inside loops and `switch`es. -/
 def JF : Frame → Prop
   | .internal _ c k _ | .pending _ _ _ _ _ c k _ => JC k.inBrk k.inLoop c ∧ JK k
+  | .asm .. => False
 
 /-- **The jump invariant.** -/
 def JInv : State → Prop
@@ -260,6 +261,7 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
     rcases List.mem_cons.1 hf with rfl | hf
     · exact h _ (List.mem_cons_self ..)
     · exact JF.recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev f hf
+  | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 /-- A function of the units has its jumps inside loops. -/
 theorem fun_jumps (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
@@ -323,7 +325,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | call _ hc =>
     cases hc with
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
@@ -367,6 +369,12 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
   | retIndetUB => trivial
   | retOut => exact JF.recordEv hj _
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmS | asmS0 => simp [SInv, GoodS, Typed.stmt] at hs
+  | asmNext | asmEnter => simp [SInv, GoodC] at hs
+  | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
+  | asmIdle => exact hj
+  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
   | retOutUB => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)

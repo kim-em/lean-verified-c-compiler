@@ -103,6 +103,7 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (e
     rcases hg with rfl | hg
     · exact h (.pending f args hist rt e c k a) List.mem_cons_self
     · exact h g (List.mem_cons_of_mem _ hg)
+  | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : ∀ g ∈ stk, TypedF ps g) :
     ∀ g ∈ f :: stk, TypedF ps g := by
@@ -437,7 +438,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
@@ -487,6 +488,12 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmS | asmS0 => simp [Progress.SInv, Progress.GoodS, Typed.stmt] at hsi
+  | asmNext | asmEnter => simp [Progress.SInv, Progress.GoodC] at hsi
+  | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
+  | asmIdle => exact hs
+  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg
