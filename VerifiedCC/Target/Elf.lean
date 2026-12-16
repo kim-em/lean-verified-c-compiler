@@ -1161,6 +1161,9 @@ def dynRelocErrors : R Unit := do
   -- The executable's objects the relocations name, once (#169's seventh
   -- and eighth reviews).
   let selves := f.selfObjects
+  -- The nonempty allocated `@nobits` ranges, once (#169's seventeenth
+  -- review).
+  let nobits := (f.sections.filter fun s => s.alloc && s.nobits && s.size > 0).map fun s => (s.addr, s.addr + s.size)
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
@@ -1179,8 +1182,9 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
       -- link-time value in (`RawSection.withBias`): not `@nobits` (an
-      -- empty `@nobits` section holds none of them).
-      if f.sections.any (fun s => s.alloc && s.nobits && s.size > 0 && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn selves r then
+      -- empty `@nobits` section holds none of them). Only a bias
+      -- relocation's field is looked up, so a non-PIE's are not.
+      if f.isBiasRelocIn selves r && nobits.any (fun (a, b) => a < r.offset + n && r.offset < b) then
         throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then

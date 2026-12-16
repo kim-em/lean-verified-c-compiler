@@ -676,10 +676,12 @@ corrupt_from optpie optpie-miss gnuhashmiss optind \
     "the dynamic loader writes" "$cc" --check-image="$out/optpie-miss" --c-unit="$out/opt.c"
 LC_ALL=C readelf -rW "$out/mixpie" > "$out/mix.r" 2>&1
 if ! awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0; next }
-    d && / R_X86_64_RELATIVE / { if (!rel) rel = NR; ro = "x" $1 }
-    d && / R_X86_64_64 .* optind@/ { if (!sym) sym = NR; so = "x" $1 }
-    END { exit !(rel && sym && rel < sym && so < ro) }' "$out/mix.r"; then  # fixed-width hex, compared as strings
-  fail "mix.c's PIE must list its relative relocations first, with fields after optind's"
+    d && / R_X86_64_RELATIVE / { if (!rel) rel = NR; if ("x" $1 > ro) ro = "x" $1 }
+    d && / R_X86_64_64 .* optind@/ { if (!sym) sym = NR; if (ro != "" && "x" $1 < ro) inv = 1 }
+    END { exit !(rel && sym && rel < sym && inv) }' "$out/mix.r"; then  # fixed-width hex, compared as strings
+  # inv: a symbolic entry listed after a relative one whose field lies
+  # after its own (#169's seventeenth review).
+  fail "mix.c's PIE must list its relative relocations first, one of them after a later symbolic one's field"
 elif "$cc" --check-image="$out/mixpie" --c-unit="$out/mix.c" 2>"$out/err"; then
   pass "a PIE whose relative relocations come first but lie after its symbolic ones passes"
   pie_runs "mix.c's PIE (relative and copied-object relocations out of address order)" "$out/mixpie" opt_ok
