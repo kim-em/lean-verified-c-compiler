@@ -110,6 +110,7 @@ import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.WellTyped.Program
 import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.WellTyped.Func
+import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
