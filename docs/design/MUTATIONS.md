@@ -2808,7 +2808,8 @@ and `Cont.seekIn`); docs/C-SEMANTICS.md, *Compound literals and statement
 expressions*. One mutation per rule, each killed by a definitions-only
 test in `VerifiedCC/C/SemTestsCompLit.lean`. The frontend's
 representation is checked by `SemTestsCompLitFrontend.lean`; the intake
-still refuses both.
+still refuses both. The bit-field rules of literals (`Red.litPickBF` to
+`Red.litZeroBF`) are killed by tests in `SemTestsCompLitBF.lean`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2825,6 +2826,12 @@ still refuses both.
 | `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |
 | `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
 | `cl-done-footprint` | C/Expr | Red.litDone: the literal designates its object without the initialisation's footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `cl-bf-pick-order` | C/Expr | Red.litPickBF: only the first pending store may be a bit-field's, not any (6.7.9p23) | VerifiedCC/C/SemTestsCompLitBF `lit_bf_any_order` | not measured |
+| `cl-bf-store-write` | C/Expr | Red.litStoreBF: the bit-field initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLitBF `lit_bf_store_runs` | not measured |
+| `cl-bf-indet` | C/Expr | Red.litBFIndet: no indeterminate value is copied into a literal's bit-field | VerifiedCC/C/SemTestsCompLitBF `lit_bf_indet_copied` | not measured |
+| `cl-bf-zero` | C/Expr | Red.litZeroBF: the zero step of a literal's bit-field stores 1 | VerifiedCC/C/SemTestsCompLitBF `lit_bf_zero_runs` | not measured |
+| `cl-bf-cover-full` | C/Subobject | stepsCover: a byte a bit-field holds only some bits of is covered by its step, so the start does not zero it | VerifiedCC/C/SemTestsCompLitBF `lit_bf_cover` | not measured |
+| `cl-bf-full-bytes` | C/Expr | bfInitFoot: a literal's bit-field initialisation writes no byte, so a character read of a byte it fills does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_full_byte_conflict` | not measured |
 | `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
 | `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
 | `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
@@ -3463,7 +3470,7 @@ initialisation steps), each killed by a test of
 | `bf-fcompound-fit` | C/Expr | Red.bfFCompound: a floating result that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_no_step` | not measured |
 | `bf-fcompound-redex` | C/Expr | BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_fcompound_redex` | not measured |
 | `bf-fcompound-back` | C/Expr | RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_ub` | not measured |
-| `bf-sub-member-offset` | C/Step | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
+| `bf-sub-member-offset` | C/Subobject | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
 | `bf-fcompound-bool` | C/Expr | Red.bfFCompound: the result converts back by the node's kind, not fltBack | VerifiedCC/C/SemTestsBitfields `bf_fcompound_bool` | not measured |
 | `bf-assign-writable` | C/Expr | Red.bfAssign: a read-only object may be stored to | VerifiedCC/C/SemTestsBitfields `bf_readonly_ub` | not measured |
 | `bf-assign-value` | C/Expr | Red.bfAssign: the value is the one before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
@@ -3472,19 +3479,19 @@ initialisation steps), each killed by a test of
 | `bf-incdec-post` | C/Expr | Red.bfIncDec: a postfix operator yields the new value | VerifiedCC/C/SemTestsBitfields `bf_postinc` | not measured |
 | `bf-redex-ub` | C/Expr | RedUB.bitField: applies only to a redex every result is a step of, so a bit-field access of a null pointer is stuck | VerifiedCC/C/SemTestsBitfields `bf_null_ub` | not measured |
 | `bf-redex-enum` | C/Expr | BFRedex.load: a bit-field of an enumerated type is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_enum_not_redex` | not measured |
-| `bf-sub-offset` | C/Step | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
-| `bf-sub-volatile` | C/Step | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-offset` | C/Subobject | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile` | C/Subobject | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
 | `bf-init-store` | C/Step | Step.initStoreBF: the initialisation's other steps are dropped | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
 | `bf-init-zero` | C/Step | Step.initZeroBF: the zero step stores 1 | VerifiedCC/C/SemTestsBitfields `bf_init_zero` | not measured |
 | `bf-init-value` | C/Step | Step.initBFV: the value stored is not the initialiser's | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
 | `bf-init-ub` | C/Step | Step.initBFUB: undefined only if no integer could be stored, so the missing value of a call is stuck | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
 | `bf-assign-indet` | C/Expr | Red.bfAssignIndet: no indeterminate value is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_store_indet_copy` | not measured |
 | `bf-init-indet` | C/Step | Step.initBFIndet: no indeterminate initialiser is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
-| `bf-init-bounds` | C/Step | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
+| `bf-init-bounds` | C/BitField | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
 | `bf-float-source` | C/BitField | bfFromFloat: no conversion is from a floating value | VerifiedCC/C/SemTestsBitfields `frontend_float_sources` | not measured |
 | `bf-assign-float` | C/Expr | Red.bfAssign: a floating value that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_assign_float` | not measured |
 | `bf-init-float` | C/Step | Step.initBFV: a floating initialiser that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_init_float` | not measured |
-| `bf-sub-volatile-object` | C/Step | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile-object` | C/Subobject | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
 | `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
 | `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
 | `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
