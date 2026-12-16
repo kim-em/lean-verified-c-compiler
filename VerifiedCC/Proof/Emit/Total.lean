@@ -54,6 +54,8 @@ theorem emit_unitChecks {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment
 
 /-- The back end's emission is `emit` with `place` of the allocated,
 destructed unit. -/
-theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o (prepare m) place := rfl
+theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o (prepare m) place := by
+  show emit o (prepare m) (placeFrom (placeTable (prepare m))) = _
+  rw [placeFrom_table]
 
 end VerifiedCC.Proof.Emit

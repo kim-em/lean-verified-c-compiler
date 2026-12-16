@@ -192,4 +192,32 @@ theorem place_valid (f : Mx.Func) : (place f).Valid f where
     cases v; cases w; simp only at this; rw [this]
   regs _ _ _ h := Place.locOf_reg h
 
+
+/-- `place` for each function of `u`, computed once: emission asks for
+a function's assignment twice (for its code and for its frame,
+`emitUnit`), so the back end builds this table once per unit
+(`Backend.x64`) and passes its lookup, `placeFrom`, which is `place`
+(`placeFrom_table`). The two are separate definitions so that the
+table is a value the back end binds, not recomputed per lookup. -/
+def placeTable (u : Mx.Unit) : List (Mx.Func × Assignment) :=
+  u.funcs.map fun f => (f, place f)
+
+/-- A function's assignment from the table, `place` for a function not
+in it. -/
+def placeFrom (tbl : List (Mx.Func × Assignment)) (g : Mx.Func) : Assignment :=
+  match tbl.find? (·.1 == g) with
+  | some p => p.2
+  | none => place g
+
+theorem placeFrom_table (u : Mx.Unit) : placeFrom (placeTable u) = place := by
+  funext g
+  simp only [placeFrom]
+  split
+  · rename_i p h
+    have he := List.find?_some h
+    obtain ⟨f, _, rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some h)
+    have : f = g := by simpa using he
+    subst this; rfl
+  · rfl
+
 end VerifiedCC.Backend.X64
