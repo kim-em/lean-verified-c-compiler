@@ -607,14 +607,20 @@ its boundary assumes of the other code in the process:
   milestone 4: every volatile object of no C size has an object symbol
   whose size is a positive whole number of elements, and at an address
   lies inside one foreign non-`.text` piece, disjoint from the other
-  declared objects, those of no size included; it holds when the units
-  have no volatile object, as every unit the compiler accepts until
-  volatile part (c), and the linked-image check does not check it); an
-  image failing `objsFit` or `declsFit` is undefined C (C17 6.2.7p2,
-  6.7.5p7), so rejecting it is sound. An image failing `volsFit` need
-  not be undefined C (a foreign array whose ELF symbol has no size, say).
-  It is rejected because the loader cannot establish the volatile
-  object's extent from the symbol table, which is sound but incomplete. The
+  declared objects, those of no size included; a volatile object with a
+  C size is disjoint from those of no size; a declaration of no size
+  whose symbol has size zero fails it beside any volatile object; it
+  holds when the units have no volatile object, as every unit the
+  compiler accepts until volatile part (c), and the linked-image check
+  does not check it). An image failing `declsFit`, or failing
+  `objsFit` with a foreign symbol smaller than the declared size, is
+  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. Neither
+  `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
+  (an ELF symbol with no recorded size, as for a hand-written
+  definition) from one that is too small, so a failure of either is a
+  failure to establish an object's extent from the symbol table, not
+  evidence of undefined C: the loader rejects such an image, which is
+  sound but incomplete (Codex's sixth review of PR #142). The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to

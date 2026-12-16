@@ -322,6 +322,23 @@ theorem vols_fit_placed :
       volsFit (vfL 12 (some (true, .data))) { vfF with objAligns := [("z", 4), ("v", 4)] } = true := by
   decide +kernel
 
+/-- **Complete volatile objects and declarations of no size** (Codex's
+sixth review of PR #142): a volatile object with a C size (`w`, 4 bytes
+at offset 4 of `vfL`'s piece, or 12 bytes, to the piece's end) must be
+clear of `v`, an array of unknown length that no declaration completes
+and that is not volatile (`F.objAligns`, at its symbol's size, 4 bytes
+at offset 12), and a declaration of no size whose symbol has size zero
+(`z` in `vfL 0`) fails it, beside a volatile object of either kind: the
+symbol table does not give its extent. -/
+theorem vols_fit_complete :
+    volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("v", 4)] } = true ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 12)], objs := [("w", 12, 4)], objAligns := [("v", 4)] } = false ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4)] } = true ∧
+      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4)] } = false ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4)] } = true ∧
+      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4)] } = false := by
+  decide +kernel
+
 /-- The link's table is our components' (a foreign component's entries
 are ignored). -/
 theorem link_vols_ours (cs : List Link.Component) (envRet : Label) (L : Link.Linked)

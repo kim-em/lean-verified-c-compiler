@@ -759,7 +759,17 @@ trust the symbol table, the loader assumption asks of each such object
   at its declared size, and of `F.objAligns` that `F.objs` does not list
   (an array of unknown length that no declaration completes, volatile
   or not; Codex's fifth review) at its symbol's size, and of every other
-  such object.
+  such object. An object of `F.objAligns` with a symbol of size zero
+  fails this: the symbol table does not give its extent, which
+  `C.InitBlock.objEnv` makes positive (Codex's sixth review).
+
+An object of the interface with a C size (`VolExtent.size n`, ours or
+foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
+from every other such object (Codex's sixth review: a complete volatile
+object and an overlapping foreign definition of an array of unknown
+length that no declaration completes would otherwise pass `declsFit`,
+which compares the extents of `F.objs` only, and an ordinary access to
+the array would be stuck in the volatile range).
 
 An object only one of our units defines lies in our pieces and has a C
 size, so `elems` is the environment's (an object of no C size our units
@@ -772,17 +782,24 @@ def volsFit (L : Link.Linked) (F : Iface) : Bool :=
   let elemExts : List (Label × Nat) := F.vols.filterMap fun (l, x) => match x with
     | .elems _ => some (l, symSize L l)
     | .size _ => none
+  let apart (l : Label) (a n : Nat) : Bool :=
+    ((F.objs.map fun o => (o.1, o.2.1)) ++ elemExts).all (fun ((l', n') : Label × Nat) => l == l' ||
+      match addrNat L l' with
+      | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+      | none => true) &&
+    sizeless.all fun ((l', n') : Label × Nat) => l == l' ||
+      match addrNat L l' with
+      | some a' => decide (0 < n') && (decide (a + n ≤ a') || decide (a' + n' ≤ a))
+      | none => true
   F.vols.all fun (l, x) => match x with
-    | .size _ => true
+    | .size n => match addrNat L l with
+        | some a => apart l a n
+        | none => true
     | .elems k => decide (0 < k) && decide (0 < symSize L l) && decide (symSize L l % k = 0) &&
         L.symbols.any (fun d => d.name == l && !d.func) &&
         match addrNat L l with
         | some a => L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) &&
-              decide (a + symSize L l ≤ p.hi)) &&
-            ((F.objs.map fun o => (o.1, o.2.1)) ++ sizeless ++ elemExts).all fun ((l', n') : Label × Nat) => l == l' ||
-              match addrNat L l' with
-              | some a' => decide (a + symSize L l ≤ a') || decide (a' + n' ≤ a)
-              | none => true
+              decide (a + symSize L l ≤ p.hi)) && apart l a (symSize L l)
         | none => true
 
 /-- **The loader assumption of a linked program run as an open process**

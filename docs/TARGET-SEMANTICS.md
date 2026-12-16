@@ -1179,7 +1179,14 @@ inside one foreign piece that is not `.text` (so neither our units'
 storage nor the stack) disjoint from every other object our units declare
 and no unit defines (`Iface.objs` at its declared size; a declaration of
 no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
-not list, at its symbol's size) and every other `elems` object. A symbol
+not list, at its symbol's size, which must be positive: a symbol of size
+zero does not give that declaration's extent) and every other `elems`
+object. A `size n` object, ours or foreign, at an address `a` has
+`[a, a + n)` disjoint in the same way from those other objects, the
+declarations of no size included (`LinkLoaded.declsFit` compares only
+the extents of `Iface.objs`, so an overlapping foreign definition of an
+array of unknown length would otherwise leave ordinary accesses to it
+stuck in the volatile range; Codex's sixth review of PR #142). A symbol
 the loader rejects for this need not be undefined C (an ELF symbol
 without a size, say): the image is rejected because the loader cannot
 establish the object's extent from it. It holds when the units have no
