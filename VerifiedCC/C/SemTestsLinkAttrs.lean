@@ -67,7 +67,8 @@ reject their mutations. The frontend-parsed tests are in
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
-  `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`, `inline_unused_not_kept`,
+  `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
+  `asm_bound_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -995,7 +996,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -1005,6 +1006,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
@@ -1293,7 +1295,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
     fun u P hP f h => (hf (hu hP) h).elim,
-    fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
@@ -1304,6 +1306,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro u P hP g h t ht; obtain rfl := hg (hu hP) h; cases ht
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro u P hP
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
@@ -1402,7 +1405,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1417,6 +1420,7 @@ theorem noop_attrs_dropped :
   · intro u P hP f hf t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases ht
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; obtain rfl := noop_unit hP; decide
   · intro P hP; obtain rfl := noop_unit hP; decide
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
@@ -1668,6 +1672,24 @@ theorem bound_defined_not_ref :
       (LOf [boundDeclUnit]).boundRef (overEnv "__start_my_sec") boundDeclUnit "__start_my_sec" = false := by
   decide
 
+/-- `int c __attribute__((section("my_sec")));` and a `main` whose
+`asm volatile("movl __start_my_sec(%rip), %eax" ::: "eax")` names the
+section's bound in its template, as `t`. -/
+def asmBoundUnit (t : String) : Program :=
+  unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } }]
+    #[mainFd { mainRet0 with body := .asm { template := t, volatile := true, clobbers := #["eax"] } #[] #[] }]
+
+/-- **An `asm` template naming a bound of the units' sections is
+refused** (`asmBounds`), unless a unit defines the name; one that names
+another symbol is not affected. -/
+theorem asm_bound_refused :
+    (¬ ∃ ch, (LOf [asmBoundUnit "movl __start_my_sec(%rip), %eax"]).ResolveOK LinkEnv.plain ch) ∧
+      (mentions "movl other(%rip), %eax" "__start_my_sec") = false := by
+  refine ⟨?_, by decide⟩
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmBounds _ List.mem_cons_self "movl __start_my_sec(%rip), %eax" (by decide) _
+    List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
+
 /-- `int t(void) { return 4; }` and `_Noreturn int a(void)
 __attribute__((alias("t")));`. -/
 def UNoretAlias : Program :=
@@ -1728,7 +1750,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (intro P hP; obtain rfl := lp_unit hP; decide; done)

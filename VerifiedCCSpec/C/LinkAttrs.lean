@@ -151,9 +151,9 @@ def nullArr (r : RefMap) : Ast.Expr → Bool
   | _ => false
 
 /-- `p` is the address of an undefined weak array: `&e` for such an
-`e`, possibly converted to another pointer type (6.3.2.3p7: the
-conversion keeps the address; the frontend gives a cast to the same
-pointer type as `.cast`). -/
+`e`, possibly converted to another pointer type (6.3.2.3p4: a null
+pointer converts to a null pointer; the frontend gives a cast to the
+same pointer type as `.cast`). -/
 def nullAddr (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf e) _ _ _ => nullArr r e
   | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullAddr r p
@@ -559,6 +559,83 @@ the ordinary definition is the symbol, a unit's or the environment's,
 def Linked.boundRef (LE : LinkEnv) (L : Linked) (P : Program) (s : String) : Bool :=
   declLinkage P s == some .external && !L.anyDef s && !LE.overrides s && L.units.any fun Q => (boundSyms Q).contains s
 
+mutual
+/-- The templates of the `asm` statements in an expression (inside a
+statement expression). -/
+def exprAsms : Ast.Expr → List String
+  | .mk n _ _ _ => nodeAsms n
+
+def nodeAsms : ExprNode → List String
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprAsms e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      exprAsms a ++ exprAsms b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprAsms a ++ exprAsms b ++ exprAsms c
+  | .call f args _ => exprAsms f ++ exprArrAsms args
+  | .builtin _ args _ _ => exprArrAsms args
+  | .compoundLit _ steps => stepArrAsms steps
+  | .stmtExpr _ body v => stmtArrAsms body ++ optAsms v
+  | _ => []
+
+def exprArrAsms : Array Ast.Expr → List String
+  | ⟨es⟩ => exprListAsms es
+
+def exprListAsms : List Ast.Expr → List String
+  | [] => []
+  | e :: es => exprAsms e ++ exprListAsms es
+
+def optAsms : Option Ast.Expr → List String
+  | none => []
+  | some e => exprAsms e
+
+def stepArrAsms : Array InitStep → List String
+  | ⟨st⟩ => stepListAsms st
+
+def stepListAsms : List InitStep → List String
+  | [] => []
+  | .store _ e :: st => exprAsms e ++ stepListAsms st
+  | _ :: st => stepListAsms st
+
+/-- The templates of the `asm` statements in a statement. -/
+def stmtAsms : Stmt → List String
+  | .expr e => exprAsms e
+  | .init _ steps => stepArrAsms steps
+  | .block _ body => stmtArrAsms body
+  | .ite c t e => exprAsms c ++ stmtAsms t ++ stmtAsms e
+  | .while c b | .switch c b => exprAsms c ++ stmtAsms b
+  | .doWhile b c => stmtAsms b ++ exprAsms c
+  | .for c st b _ => optAsms c ++ optAsms st ++ stmtAsms b
+  | .case _ _ b | .default b | .label _ b => stmtAsms b
+  | .ret e => optAsms e
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprAsms e
+  | .vlaExit _ j => stmtAsms j
+  | .asm i outs ins => i.template :: (exprArrAsms outs ++ exprArrAsms ins)
+  | _ => []
+
+def stmtArrAsms : Array Stmt → List String
+  | ⟨ss⟩ => stmtListAsms ss
+
+def stmtListAsms : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtAsms st ++ stmtListAsms ss
+end
+
+/-- The assembler templates of unit `P`: of its file-scope `asm`s and of
+the `asm` statements of every function body, kept or not. -/
+def asmTemplates (P : Program) : List String :=
+  P.fileAsms.toList.map (·.template) ++
+    P.functions.toList.flatMap fun f => match f.body with
+      | some b => stmtAsms b.body
+      | none => []
+
+/-- The text `t` contains `s`. -/
+def mentions (t s : String) : Bool :=
+  (List.range (t.length + 1)).any fun i => s.toList.isPrefixOf (t.toList.drop i)
+
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2). -/
 def Linked.usedExt (L : Linked) (s : String) : Bool :=
@@ -699,6 +776,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
   noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef LE P s = false
+  /-- No assembler template of the units (`asmTemplates`) mentions a
+  bound the linker makes for a section of the units (one that neither a
+  unit nor the environment defines): an `asm` block is foreign code
+  (*Inline assembly*), and one that names `__start_S` reaches the
+  section's contents, whose placement the semantics does not model, as
+  `envBounds` excludes for the environment. The match is on the text,
+  so a template naming a longer symbol of that prefix is refused too
+  (**model restriction**). -/
+  asmBounds : ∀ P ∈ L.units, ∀ t ∈ asmTemplates P, ∀ Q ∈ L.units, ∀ s ∈ boundSyms Q,
+    L.anyDef s = false → LE.overrides s = false → mentions t s = false
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -993,6 +1080,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     have hb : L.units.any (fun Q => (boundSyms Q).contains s) = false := by
       rw [List.any_eq_false]; intro Q hQ; simp [boundSyms, sectionNames, hsu Q hQ]
     simp only [Linked.boundRef, hb, Bool.and_false]
+  · intro P _ t _ Q hQ s hs; simp [boundSyms, sectionNames, hsu Q hQ] at hs
   · intro u P hP
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)

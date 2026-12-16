@@ -294,4 +294,31 @@ theorem frontend_asm_inline_merge : True := by
     check "g() calls f" (refsIn (linked [a]) 0 "main" == ["f"])
   trivial
 
+/-- The same merge loses `_Noreturn`: after `int other(void)
+__asm__("f");`, a declaration `_Noreturn int f(void);` is merged into the
+entry for `other`, which keeps the symbol `f` and is not `_Noreturn`.
+`ResolveOK.inlineNoreturn` cannot see the lost specifier, so an
+inline-only `f` elsewhere would be accepted with a copy that returns.
+This is the same known imprecision (*Known imprecisions*;
+kim-em/lean-c-frontend#153), unreachable through the intake, which
+refuses inline-only definitions; this test records it. -/
+theorem frontend_asm_noreturn_merge : True := by
+  run_tac do
+    let a ← parseOk "int other(void) __asm__(\"f\");\n_Noreturn int f(void);\nint main(void) { return 0; }"
+    check "one entry of symbol f, not _Noreturn" ((a.functions.toList.filter (·.symbol == "f")).map
+      (fun f => (f.name, f.noreturn)) == [("other", false)])
+  trivial
+
+/-- An `asm` template that names a section's bound: the frontend keeps
+the template (`asmTemplates`), which mentions `__start_my_sec`, and no
+reference to it (`usedSyms`), so only `ResolveOK.asmBounds` refuses it. -/
+theorem frontend_asm_bound : True := by
+  run_tac do
+    let a ← parseOk ("int c __attribute__((section(\"my_sec\"))) = 42;\n" ++
+      "int main(void) { int r; __asm__ volatile(\"movl __start_my_sec(%%rip), %0\" : \"=r\"(r)); return r; }")
+    check "template mentions the bound" ((asmTemplates a).any (mentions · "__start_my_sec"))
+    check "bound is a bound of the unit" ((boundSyms a).contains "__start_my_sec")
+    check "no C reference to it" (!(usedSyms a).contains "__start_my_sec")
+  trivial
+
 end VerifiedCC.C.SemTestsLinkAttrsFrontend

@@ -4578,7 +4578,7 @@ meets.
   address, the value the ELF linker gives an undefined weak symbol.
   Resolution replaces every reference to it by `*(T *)0` (`nullDesig`,
   with `T` the reference's type), the decay of a weak array `xs` (or of `*&xs`, or of
-  `*(T (*)[])&xs`: a pointer conversion keeps the address, 6.3.2.3p7,
+  `*(T (*)[])&xs`: a null pointer converts to a null pointer, 6.3.2.3p4,
   whether the frontend gives it as `pointerToPointer` or, to the same
   pointer type, as `cast`;
   `nullArr`, `nullAddr`) by a null pointer constant (`weak_array_null`,
@@ -4784,7 +4784,12 @@ resolution drops them.
   `int __start_S = 7;`, or the environment's definition
   (`LinkEnv.overrides`, an object file of the link), for which GNU ld
   makes no bound, `bound_defined_not_ref`), in code or in a typed static initialiser
-  (`typed_bounds_refused`). One section of a unit holds one kind of
+  (`typed_bounds_refused`), or in the template of an `asm` block,
+  file-scope or in a body (`ResolveOK.asmBounds`, `asmTemplates`;
+  `asm_bound_refused`, `frontend_asm_bound`): the block is foreign code
+  (*Inline assembly*) that would reach the section's contents. The
+  template is matched as text, so one naming a longer symbol with the
+  bound as a prefix is refused too (**model restriction**). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
   `const volatile` object is modifiable data; `section_uses_defs`; an
@@ -5068,6 +5073,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
+| an `asm` template of the units naming such a bound | `asmBounds` (`asmTemplates`, `mentions`) | `asm_bound_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
@@ -6029,6 +6035,15 @@ checked for compatibility (*Type compatibility*).
   ordinary `main` in another unit `closedInitA` starts the program.
   TODO: as above, once the frontend keeps the declaration apart
   (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
+
+* **`_Noreturn` lost by an assembler-name merge** (6.7.4p8). After `int
+  other(void) __asm__("f");`, the frontend merges `_Noreturn int
+  f(void);` into the entry for `other`, of symbol `f`, without the
+  specifier (`frontend_asm_noreturn_merge`). With an inline-only `f`
+  called in another unit, `ResolveOK.inlineNoreturn` cannot see that `f`
+  is `_Noreturn`, so it accepts a copy whose return C makes undefined.
+  The compiler's intake refuses inline-only definitions, so no compiled
+  program reaches this. TODO: as above (kim-em/lean-c-frontend#153).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
