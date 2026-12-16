@@ -5085,10 +5085,11 @@ restriction**; a C program cannot otherwise declare these, 7.1.3p2
 makes it undefined). The environment may not leave undefined a symbol
 GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
 symbols such as `end`, `etext` and `__init_array_start`, and
-`__ehdr_start`) that a unit declares (`Linked.declaresExt`;
-`ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to `end` is not
-null with GNU ld. One that nothing refers to may be absent: GNU ld
-emits no `end` for a link that does not refer to it. Nor, link-wide again, may a unit
+`__ehdr_start`) that a unit refers to (`Linked.usedExt`;
+`ResolveOK.ldEnv`, `Linked.LdEnvOK`, `ld_env_refused`): a weak reference
+to `end` is not null with GNU ld. One that nothing refers to may be
+absent, declared or not: GNU ld emits no `end` for
+`extern int end __attribute__((weak)); int main(void) { return 0; }`. Nor, link-wide again, may a unit
 declare with external linkage a symbol GNU ld may make unless the
 semantics has its definition (`ResolveOK.ldRefs`, `Linked.ldRefOK`):
 never an `ldAssigned` one; an `ldProvided` one only when a unit defines
@@ -5329,7 +5330,11 @@ variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
 they stand for the variadic arguments of the call being inlined, which
 a call of the copy does not have. GCC's own fallback, when it does not
 inline, is the external definition. This restricts the compiler (it
-must not inline them when the definitions differ), never the program. A
+must not inline them when the definitions differ), and it can also omit
+an execution of the source with undefined behaviour: an `always_inline`
+wrapper returning `n / __builtin_va_arg_pack_len()`, called with no
+variadic arguments, divides by zero when GCC inlines it, where the
+semantics runs the external definition (**model restriction**). A
 variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
 `CallStep.internalVa`; `inline_variadic_never`).

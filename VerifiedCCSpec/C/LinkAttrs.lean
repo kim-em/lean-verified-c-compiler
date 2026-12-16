@@ -873,14 +873,11 @@ def ldProvided : List String :=
     "__init_array_end", "__init_array_start", "__preinit_array_end", "__preinit_array_start",
     "__rela_iplt_end", "__rela_iplt_start", "__tdata_start", "_etext", "edata", "end", "etext"]
 
-/-- A unit declares `s` with external linkage. -/
-def Linked.declaresExt (L : Linked) (s : String) : Bool :=
-  L.units.any fun P => declLinkage P s == some .external
-
 /-- The environment does not leave undefined a symbol GNU ld defines
-that a unit declares. -/
+that a unit refers to (`usedExt`; a declaration alone does not make ld
+`PROVIDE` it). -/
 def Linked.LdEnvOK (L : Linked) (LE : LinkEnv) : Prop :=
-  ∀ s ∈ ldAssigned ++ ldProvided, L.declaresExt s = true → LE.undefined s = false
+  ∀ s ∈ ldAssigned ++ ldProvided, L.usedExt s = true → LE.undefined s = false
 
 /-- An external reference to `s` is to a definition the semantics has,
 not to a boundary GNU ld makes: never for `ldAssigned` (ld's value
@@ -1137,9 +1134,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   ldAssign : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, ldAssigned.contains g.symbol = false) ∧
     ∀ f ∈ P.functions.toList, ldAssigned.contains f.symbol = false
   /-- The environment does not leave undefined a symbol GNU ld defines
-  (`ldAssigned`, `ldProvided`) that a unit declares (`declaresExt`): a
+  (`ldAssigned`, `ldProvided`) that a unit refers to (`usedExt`): a
   weak reference to `end` is not null. One nothing refers to may be
-  absent (GNU ld emits no `end` then). -/
+  absent, declared or not (GNU ld emits no `end` then). -/
   ldEnv : L.LdEnvOK LE
   /-- Every external declaration of a symbol GNU ld may define is of a
   definition the semantics has (`Linked.ldRefOK`): ld's own is a section
@@ -1153,8 +1150,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
-(C17 6.7.4p7 leaves it unspecified; every choice is a resolution, so the
-semantics has the behaviours of all of them). -/
+(C17 6.7.4p7 leaves it unspecified). Every choice `ResolveOK` admits is a
+resolution, and the semantics has the behaviours of all of them; those
+are not all the choices C17 allows: a `LinkChoice` fixes one choice per
+call position for the whole execution, where 6.7.4p7 allows each
+evaluation its own (docs/C-SEMANTICS.md, *Model choice*). -/
 def Linked.Resolves (LE : LinkEnv) (L L' : Linked) : Prop :=
   ∃ ch, L.ResolveOK LE ch ∧ L' = L.resolveWith LE ch
 

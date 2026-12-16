@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `open_env_bad`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -396,6 +396,12 @@ def pInitW : GlobalInit := { typed := .scalar addrW, flat := #[.addr "w" 0] }
 def pW : GlobalVar := { gv "p" .external .definition with type := ptrTy, align := 8, init := some pInitW }
 
 def LP : Linked := LOf [unitOf #[wDecl, pW] #[]]
+
+/-- A unit declaring `extern int s __attribute__((weak));` and, if
+`use`, a function reading it. -/
+def LWeakSym (s : String) (use : Bool) : Linked :=
+  LOf [unitOf #[{ wDecl with name := s, symbol := s }]
+    (if use then #[mainFd { mainRet0 with body := .expr (ex (.var (.global s))) }] else #[])]
 
 /-- `int *p = &w + 1;` for an undefined weak `w`: refused (the address
 would be null plus 4). -/
@@ -1749,6 +1755,15 @@ state carries, which they keep.** -/
 theorem closed_step_carries (E : EnvSpec) (L L' : Linked) (s s' : CState) (l : Option Event) :
     (closedLTSA E).step (L, s) l (L', s') ↔ L' = L ∧ CStep L E s l s' := Iff.rfl
 
+/-- The open semantics' environment violations, undefined behaviour,
+final states and traps are those of the resolution it carries: an
+`.envWrong` state is an environment violation. -/
+theorem open_env_bad (E : EnvSpec) (L : Linked) (log : List Event) (c : State × List Event) :
+    (openLTSA E).envBad (L, (.envWrong, log)) ∧
+      ((openLTSA E).ub (L, c) ↔ (openLTS L E).ub c) ∧ ((openLTSA E).final (L, c) ↔ (openLTS L E).final c) ∧
+      ((openLTSA E).trap (L, c) ↔ (openLTS L E).trap c) :=
+  ⟨trivial, Iff.rfl, Iff.rfl, Iff.rfl⟩
+
 /-- The same for the open semantics. -/
 theorem open_step_carries (E : EnvSpec) (L L' : Linked) (c c' : State × List Event) (l : Option Event) :
     (openLTSA E).step (L, c) l (L', c') ↔ L' = L ∧ (openLTS L E).step c l c' := Iff.rfl
@@ -1966,8 +1981,7 @@ theorem digit_sym_refused : ¬ ∃ ch, LDigitSym.ResolveOK LinkEnv.plain ch := b
 /-- An environment leaving `__GNU_EH_FRAME_HDR` undefined is refused
 (`ldEnv`): GNU ld makes it with `--eh-frame-hdr`. -/
 theorem ld_eh_frame_refused :
-    ¬ ∃ ch, (LOf [unitOf #[{ wDecl with name := "__GNU_EH_FRAME_HDR", symbol := "__GNU_EH_FRAME_HDR" }] #[]]).ResolveOK
-      (undefEnv "__GNU_EH_FRAME_HDR") ch := by
+    ¬ ∃ ch, (LWeakSym "__GNU_EH_FRAME_HDR" true).ResolveOK (undefEnv "__GNU_EH_FRAME_HDR") ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide) (by decide)) (by decide)
 
@@ -2062,13 +2076,14 @@ theorem ld_assign_refused : ¬ ∃ ch, LLdAssign.ResolveOK LinkEnv.plain ch := b
   exact absurd ((h.ldAssign (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- **An environment leaving `end` undefined is refused** (`ldEnv`) when
-a unit declares it: GNU ld defines it (`PROVIDE (end = .)`), so a weak
-reference to it is not null. With nothing referring to `end` (`LP`),
-GNU ld emits none, and the environment may leave it undefined. -/
+a unit refers to it: GNU ld defines it (`PROVIDE (end = .)`), so a weak
+reference to it is not null. With nothing referring to `end`, declared
+(`extern int end __attribute__((weak));` alone) or not (`LP`), GNU ld
+emits none, and the environment may leave it undefined. -/
 theorem ld_env_refused :
-    (¬ ∃ ch, (LOf [unitOf #[{ wDecl with name := "end", symbol := "end" }] #[]]).ResolveOK (undefEnv "end") ch) ∧
-      LP.LdEnvOK (undefEnv "end") := by
-  refine ⟨?_, by unfold Linked.LdEnvOK; decide⟩
+    (¬ ∃ ch, (LWeakSym "end" true).ResolveOK (undefEnv "end") ch) ∧
+      (LWeakSym "end" false).LdEnvOK (undefEnv "end") ∧ LP.LdEnvOK (undefEnv "end") := by
+  refine ⟨?_, by unfold Linked.LdEnvOK; decide, by unfold Linked.LdEnvOK; decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.ldEnv "end" (by decide) (by decide)) (by decide)
 

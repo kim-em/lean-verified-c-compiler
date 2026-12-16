@@ -2924,6 +2924,8 @@ not look at other declarations).
 | `la-ld-ref-bound` | C/LinkAttrs | Linked.ldRefOK: a section bound of no unit's section may be referred to | C/SemTestsLinkAttrs `bound_foreign_refused` | not measured |
 | `la-sym-link-dot` | C/LinkAttrs | symLinkOK: an entity with linkage may have a '.' in its symbol | C/SemTestsLinkAttrs `dot_link_refused` | not measured |
 | `la-ld-env-declared` | C/LinkAttrs | ResolveOK.ldEnv: the environment may not leave an unreferenced PROVIDE name undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-ld-env-used` | C/LinkAttrs | ResolveOK.ldEnv: a declaration alone makes GNU ld provide the symbol | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-open-envbad` | C/LinkAttrs | openLTSA: environment violations are not forwarded | C/SemTestsLinkAttrs `open_env_bad` | not measured |
 | `la-space-syms` | C/LinkAttrs | symChar: a space is kept in a symbol | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-sym-spell-glob` | C/LinkAttrs | ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
 
