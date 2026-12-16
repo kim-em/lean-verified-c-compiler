@@ -102,6 +102,10 @@ theorem mem_addrs {size : Nat} {contents : Nat → AByte} :
 
 theorem noClash_nil (t : Touch) : ¬ WriteClash [] t := by rintro ⟨x, hx, -⟩; simp at hx
 
+/-- Reads clash with no store. -/
+theorem noClash_reads (fp : Footprint) (h : ∀ t ∈ fp, t.write = false) (t : Touch) : ¬ WriteClash fp t := by
+  rintro ⟨x, hx, hw, -⟩; rw [h x hx] at hw; cases hw
+
 /-- **`v += 3` reads `v` once and writes it once, in that order** (C11
 6.5.16.2p3: `v` is evaluated once): the events are the read of 7 and the
 write of 10, both at 20; the value is the stored value, 10 (6.5.16p3),
@@ -328,5 +332,69 @@ theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
   · rintro ⟨evs, r', m', h⟩
     cases h with
     | compound _ hacc _ hl => exact hno hacc hl
+
+/-- **An indeterminate right operand is undefined, after the read:**
+`v += x` with `x` uninitialised (its value `.undef`) has no step, so
+`Step.volRMWUB` makes it undefined, after the read's event (the
+arithmetic on the indeterminate value is the undefined part). -/
+theorem vol_add_indet_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (.op addN intTy [.loc (.blk 0 4) [], .val .undef []]) .discard k a [] (mem 8 seven)) none
+      (.emit [rdEv] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl
+    (.inl ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
+      rintro ⟨evs, r', m', h⟩; cases h)
+
+/-! ### `v += w` for two volatile objects: `w` is read first
+
+`w` is the `volatile int` at offset 0 of the block (address 16, holding
+0). C17 leaves the read of `v` and the evaluation of `w` unsequenced
+(6.5p2, 6.5.16.2p3); the semantics evaluates the right operand first, as
+GCC does, so the trace is the read of `w`, then the read and the write
+of `v`. -/
+
+def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 0) []]
+
+def vaddW : RExpr := .op addN intTy [.loc (.blk 0 4) [], wload]
+
+def rdW : Touch := ⟨false, 0, 0, 4, false⟩
+
+def wEv : Event := .vol false 16 (.mk 32 0)
+
+theorem resolve0 : (mem 8 seven).Resolve (.blk 0 0) 4 4 0 0 :=
+  .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
+
+theorem decode0 : Mem.Decode ((mem 8 seven).commit (.blk 0 0) true) (.int 4 true) (Mem.getBytes (blk 8 seven) 0 4)
+    (mem 8 seven) (.int 0) := by
+  rw [show Mem.getBytes (blk 8 seven) 0 4 = ([0, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
+  exact .int (exposeInts _ [0, 0, 0, 0]) rfl
+
+/-- **`v += w` reads `w`, then reads and writes `v`.** -/
+theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ∃ m', Star (openLTS L E) (.expr vaddW .discard k a [] (mem 8 seven), log)
+      [wEv, rdEv, .vol true 20 (.mk 32 7)]
+      (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m', log ++ [wEv, rdEv, .vol true 20 (.mk 32 7)]) := by
+  have hw : VolStep L wload (mem 8 seven) wEv (.val (.int 0) [rdW]) (mem 8 seven) :=
+    .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl (.mk resolve0 rfl decode0)
+      (reveal16 (off := 0)) (.int rfl)
+  have h₁ : (openLTS L E).step (.expr vaddW .discard k a [] (mem 8 seven), log) (some wEv)
+      (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven),
+        log ++ [wEv]) :=
+    ⟨.vol (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl .here) hw, rfl⟩
+  have hv : ∃ m', VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) (mem 8 seven)
+      [rdEv, .vol true 20 (.mk 32 7)] (.val (.int 7) [rdW, rd, wr]) m' :=
+    ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
+      (noConflict_reads _ (by decide)) (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+      (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+      (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_reads _ (by decide) _) (.int rfl)⟩
+  obtain ⟨m', hv⟩ := hv
+  refine ⟨m', ?_⟩
+  have h₂ : (openLTS L E).step
+      (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven), log ++ [wEv])
+      none (.emit [rdEv, .vol true 20 (.mk 32 7)] (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m'),
+        log ++ [wEv]) :=
+    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv, by simp⟩
+  have := Star.step h₁ (Star.step h₂ (emit_drain L E _ _ (log ++ [wEv])))
+  simpa using this
 
 end VerifiedCC.C.SemTestsVolRMW

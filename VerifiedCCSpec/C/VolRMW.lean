@@ -24,15 +24,18 @@ open CFrontend CFrontend.Ast
 compound assignment, or the `++`/`--`, of a volatile-qualified lvalue
 with an access (`accessOf`), the integer forms at the types
 `Red.compound` and `Red.incDec` cover (an integer lvalue and computation
-type), and the pointer forms. One with no step is undefined
-(`Step.volRMWUB`). A floating compound assignment to a volatile lvalue
-is none: it is outside the semantics (no rule). -/
+type), and the pointer forms, whatever the value of the right operand.
+One with no step is undefined (`Step.volRMWUB`): so is one whose right
+operand is indeterminate, as for the ordinary forms (`Step.exprUB`). A
+compound assignment with a floating computation type, or a floating
+`++`/`--`, of a volatile lvalue is none: it is outside the semantics (no
+rule), as its ordinary form is. -/
 def VolRMWRedex (T : Target) : RExpr → Prop
-  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val (.int _) _]
+  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _]
   | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
       l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ (arithIntOf k).isSome ∧
         (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
-  | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val (.int _) _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _] =>
+  | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _] =>
       l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
 
@@ -67,7 +70,15 @@ and the write's, in that order, at the object's address (revealed by
 the read). The value is the stored value (6.5.16p3), not read again
 (GCC does not read it again either); for a postfix operator it is the
 value read (6.5.2.4p2). The read and the write join the footprint, as
-for the ordinary forms. -/
+for the ordinary forms.
+
+The right operand of a compound assignment is evaluated before the read
+of `l` (the rule asks its value): C17 leaves the order of the two
+unsequenced (6.5p2, 6.5.16.2p3: `l op= r` is `l = l op (r)` with `l`
+evaluated once, whose read of `l` and evaluation of `r` are unsequenced),
+and this is the order GCC makes, so a volatile `w` in `v += w` is read
+before `v` (a model choice, docs/C-SEMANTICS.md, *Volatile
+read-modify-write*). -/
 inductive VolRMW (T : Target) : RExpr → Mem → List Event → RExpr → Mem → Prop
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x base m₂ m₃ av₁ a m₄ s w z z' m₅ m₆ m₇ av₂} :
       l.ty.quals.volatile = true → accessOf T l.ty = some (c, al) →

@@ -2792,3 +2792,4 @@ slice does not accept volatile objects yet.
 | `me-rmw-incdec-post` | C/VolRMW | VolRMW.incDec: a postfix operator's value is the new value | C/SemTestsVolRMW `vol_postinc_events` | not measured |
 | `me-rmw-ptrincdec-post` | C/VolRMW | VolRMW.ptrIncDec: a postfix operator's value is the new pointer | C/SemTestsVolRMW `vol_ptr_postinc_events` | not measured |
 | `me-rmw-ptrcompound-value` | C/VolRMW | VolRMW.ptrCompound: the value is the pointer read, not the one stored | C/SemTestsVolRMW `vol_ptr_add_events` | not measured |
+| `me-redex-int-rhs` | C/VolRMW | VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined) | C/SemTestsVolRMW `vol_add_indet_ub` | not measured |

@@ -14,8 +14,9 @@ covers: an integer `v += 3`, `v++`, `--v` as `compoundAssign` or `incDec`
 with a volatile integer left operand and an integer computation type,
 `p++` and `p += 2` on `int *volatile p` as `ptrIncDec` and
 `ptrCompoundAssign`. A floating compound assignment to a volatile `double`
-has a floating kind, which `C.VolRMWRedex` excludes (outside the
-semantics). The checks run when the file is elaborated (`run_tac`).
+has a floating kind, and so has `v *= 1.5` on a volatile `int` (its
+computation type is `double`), which `C.VolRMWRedex` excludes (outside
+the semantics; `redexesOf` decides `C.VolRMWRedex`, `rmwB_iff`). The checks run when the file is elaborated (`run_tac`).
 -/
 
 namespace VerifiedCC.C.SemTestsVolRMWFrontend
@@ -35,6 +36,40 @@ def rmwForm (e : Ast.Expr) : String :=
         | .int _, .int _ => true | _, _ => false) then "int" else "none"
   | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => if l.ty.quals.volatile then "ptr" else "none"
   | _ => "none"
+
+/-- `C.VolRMWRedex` as a test (`rmwB_iff`). -/
+def rmwB (T : Target) : RExpr → Bool
+  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _] | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
+      l.ty.quals.volatile && (accessOf T l.ty).isSome && (arithIntOf k).isSome &&
+        (match l.ty.ty with | .int _ => true | _ => false) && (match ct.ty with | .int _ => true | _ => false)
+  | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _] =>
+      l.ty.quals.volatile && (accessOf T l.ty).isSome
+  | _ => false
+
+theorem int_test (t : CType) : (match t with | .int _ => true | _ => false) = true ↔ ∃ k, t = .int k := by
+  cases t <;> simp
+
+/-- `rmwB` decides `C.VolRMWRedex`. -/
+theorem rmwB_iff (T : Target) (r : RExpr) : VolRMWRedex T r ↔ rmwB T r = true := by
+  unfold VolRMWRedex rmwB
+  split <;> simp [int_test, Bool.and_eq_true, Option.isSome_iff_exists, and_assoc]
+
+/-- The redex of an expression statement once its operands are
+evaluated (an object at offset 0 of block 0, an `int` operand of 1). -/
+def evaluated (e : Ast.Expr) : RExpr :=
+  match e.node with
+  | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) []]
+  | n => .op n e.ty [.loc (.blk 0 0) []]
+
+/-- Whether `C.VolRMWRedex` holds of each expression statement of `f`,
+evaluated (`rmwB_iff`). -/
+def redexesOf (src : String) : Except String (List Bool) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun | .expr e => some (rmwB Target.x86_64_linux (evaluated e)) | _ => none)
+    | _ => .error "no function f with a block body"
 
 /-- The forms of the expression statements of `f`. -/
 def formsOf (src : String) : Except String (List String) :=
@@ -59,7 +94,10 @@ theorem frontend_rmw_forms : True := by
 its kind is floating, so it stays outside the semantics. -/
 theorem frontend_rmw_float_outside : True := by
   run_tac do
-    expectOk (formsOf "volatile double d; void f(void) { d += 1.0; d++; }") ["none", "none"]
+    expectOk (formsOf "volatile double d; volatile int v; void f(void) { d += 1.0; d++; v *= 1.5; }")
+      ["none", "none", "none"]
+    expectOk (redexesOf "volatile double d; volatile int v; void f(void) { d += 1.0; d++; v *= 1.5; v += 1; v++; }")
+      [false, false, false, true, true]
   trivial
 
 /-- **The left operand is not converted:** `v += 3` and `v++` have no

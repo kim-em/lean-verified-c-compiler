@@ -6258,6 +6258,12 @@ MUTATIONS += [
          hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₅",
                  "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₅")],
          test=(C_TESTS_RMW, "vol_ptr_add_events")),
+    dict(id="me-redex-int-rhs",
+         what="VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined)",
+         file=C_VOLRMW,
+         hunks=[("  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _]",
+                 "  | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val (.int _) _]")],
+         test=(C_TESTS_RMW, "vol_add_indet_ub")),
 ]
 
 if __name__ == "__main__":

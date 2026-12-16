@@ -1589,8 +1589,9 @@ proof accounts for (the target's memory catches up at its store). The
 proof invariants treat `.emit evs s` as `s` (`SInv`, `JInv`, `TInv`,
 `ActsOK`, `StateObjs`, `Lower.memOf`).
 
-**Concurrency.** With threads (milestone 10, the concurrency design of
-PR #149, docs/design/CONCURRENCY.md, *Steps with several events*), other threads may step between the events
+**Concurrency (future work).** With threads (milestone 10; the
+proposed concurrency design, PR #149, not yet merged, section *Steps
+with several events*), other threads may step between the events
 of a thread's drain: the memory effect, and what records it, are made at
 the silent step, so a conflicting access by another thread in between
 is a race either way, and an access to other memory commutes with the
@@ -1619,7 +1620,8 @@ reaches the pending events (*Multi-event steps*). No `Red` rule has a
 step for it (the ordinary rules ask a non-volatile lvalue), so it is
 never silent (`vol_add_not_silent`).
 
-* **The value** of a compound assignment is the stored value (6.5.16p3),
+* **The value** of a compound assignment, and of a prefix `++`/`--`, is
+  the stored value (6.5.16p3),
   not read again: the value of the left operand after the assignment is
   the value the write stored, and GCC does not read the object again
   (`int h(void) { return c += 200; }` returns the register it stored).
@@ -1629,6 +1631,18 @@ never silent (`vol_add_not_silent`).
 * **The footprint** has the read and the write, as for the ordinary
   forms, so the unsequenced-access checks are theirs (`NoConflict` with
   the read, `WriteClash`).
+* **The order of the read and the right operand** (a model choice). The
+  read of `l` and the evaluation of `r` in `l op= r` are unsequenced
+  (6.5p2; 6.5.16.2p3: it is `l = l op (r)` with `l` evaluated once), so
+  C17 allows a volatile `w` in `v += w` to be read before or after `v`
+  is. The semantics evaluates `r` first, as `VolRMW` asks its value, and
+  the read and write of `l` follow with nothing between them: the trace
+  of `v += w` is the read of `w`, then the read and the write of `v`
+  (`vol_add_volatile_rhs_trace`). This is the order GCC makes, at `-O0`
+  and `-O2` (`movl w, %edx; movl v, %eax; addl; movl %eax, v`), and one
+  of those C17 allows; a semantics allowing the other would need the
+  read's value kept in the expression until `r` is evaluated, which the
+  runtime expressions have no form for.
 * **The frontend** gives these expressions the nodes `VolRMW` covers,
   with the left operand not converted, so the rule's read is the only
   one (`SemTestsVolRMWFrontend.frontend_rmw_forms`,
@@ -1640,15 +1654,19 @@ never silent (`vol_add_not_silent`).
   undefined: an access that is dead, out of bounds or misaligned, a read
   of an indeterminate value or a dangling pointer (restriction 2), an
   overflow (6.5p5), pointer arithmetic outside the object (6.5.6p8), a
-  conflict. It is undefined after the read's event if the read can be
-  made (`VolRMWReadEvs`: `vol_add_overflow_step`), and with no event if
-  it cannot (`vol_add_misaligned_ub`). As for the other redexes, not once
+  conflict, an indeterminate right operand (`vol_add_indet_ub`, as
+  `Step.exprUB` makes the ordinary form). It is undefined after the
+  read's event if the read can be made (`VolRMWReadEvs`:
+  `vol_add_overflow_step`), and with no event if it cannot
+  (`vol_add_misaligned_ub`). As for the other redexes, not once
   a conflict is there (`exprConflictUB` takes it).
-* **Outside the semantics.** A floating compound assignment or `++`/`--`
-  of a volatile object (`volatile double d; d += 1.0;`) is no
-  `VolRMWRedex` and has no rule, as its non-volatile form has none
-  (`Red.compound` and `Red.incDec` are integer only;
-  `frontend_rmw_float_outside`);
+* **Outside the semantics.** A compound assignment with a floating
+  computation type, also to an integer object (`volatile int v;
+  v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a
+  volatile object (`volatile double d; d += 1.0;`) is no `VolRMWRedex`
+  and has no rule, as its non-volatile form has none (`Red.compound` and
+  `Red.incDec` are integer only; `frontend_rmw_float_outside` checks
+  `VolRMWRedex` on the frontend's nodes);
   the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
   or not. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
