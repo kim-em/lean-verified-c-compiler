@@ -339,7 +339,7 @@ theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : BitVec 64) (b : B
 operands of `+` are undefined (6.5p2), as for integers. -/
 theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .double a b false) dblTy
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | farith _ hnc _ =>
@@ -438,7 +438,7 @@ theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Me
 /-- So are those in the operands of `<`. -/
 theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b false) intQT
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | cmpFlt _ hnc _ =>
@@ -1145,7 +1145,7 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     {f args hist rt e c k a stk m ops m₁ fp e'} (x : BitVec 64)
     (hal : (E.contract f).allowed log args hist (.extRet (some (.sse 64 x)) ops))
     (hops : m.EnvOps E.imageArea ops m₁) (hr : rt.ty = .float .double)
-    (hp : Plug e (.hole fp) (.val (.f64 x) fp.settle) e') :
+    (hp : Plug e (.hole fp) (.val (.f64 x) fp.settleCall) e') :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
       (.expr e' c k a stk m₁) := by
   refine .extRet hal hops ?_ hp

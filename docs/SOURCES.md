@@ -34,6 +34,7 @@ semantics.
 | G. D. Plotkin, *A Structural Approach to Operational Semantics* (1981; J. Log. Algebr. Program. 2004) | all | style of the relational semantics |
 | R. Cytron, J. Ferrante, B. K. Rosen, M. N. Wegman, F. K. Zadeck, *Efficiently Computing Static Single Assignment Form and the Control Dependence Graph*, TOPLAS 13(4), 1991 | all | SSA construction |
 | L. George and A. W. Appel, *Iterated Register Coalescing*, TOPLAS 18(3), 1996 | all | coalescing in the register allocator |
+| M. Braun, S. Buchwald, S. Hack, R. Leißa, C. Mallon, A. Zwinkau, *Simple and Efficient Construction of Static Single Assignment Form*, Compiler Construction (CC 2013), LNCS 7791 | section 3.1 (trivial φ-functions and their removal) | SSA construction: the removal of trivial block parameters after a maximal placement (docs/design/SSA.md, section 3.1); recorded for milestone 7, whose brief allows it as the construction algorithm. Its subject is SSA construction in an unverified compiler; later papers that verify it are excluded and not used |
 
 ## Textbooks
 
@@ -45,6 +46,12 @@ semantics.
 | F. Rastello and F. Bouchez Tichadou (eds.), *SSA-based Compiler Design* | SSA middle end and SSA-based register allocation |
 
 Chapters are recorded here as they are used.
+
+| Work (edition) | Chapters used | Purpose |
+|---|---|---|
+| Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design* (Springer, 2022, first edition) | *Standard construction and destruction algorithms* (placement, renaming, parallel-copy sequentialisation); *Liveness*; *Register allocation* (chordal interference of strict SSA, colouring in a perfect elimination order, spilling and coalescing in SSA-based allocation) | milestone 7: docs/design/SSA.md, sections 3 to 5 and 7 |
+| Appel, *Modern Compiler Implementation in ML* (Cambridge University Press, 1998) | *Liveness analysis*, *Register allocation* (interference, the copy rule, colouring), *Static single-assignment form* (dominators) | milestone 7: docs/design/SSA.md, sections 2, 5 and 7 |
+| Cooper and Torczon, *Engineering a Compiler* (Morgan Kaufmann, 2012, second edition) | *Data-flow analysis* (iterative dominators and liveness), *Instruction selection* (tiling, maximal munch) | milestone 7: docs/design/SSA.md, sections 2, 6 and 7 |
 
 ## Additions
 

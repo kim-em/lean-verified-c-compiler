@@ -237,14 +237,14 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
 
 /-- The write of `int x` and a write of one of its bytes are to the same
 scalar object (C11 6.5p2). -/
-theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 1, 1, false⟩] :=
+theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false, false⟩] [⟨true, 0, 1, 1, false, false⟩] :=
   ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
     .inl rfl⟩
 
 /-- Distinct elements of an array, and a byte of another element, are
 not. -/
 theorem elements_independent :
-    ¬ Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 4, 4, false⟩, ⟨true, 0, 5, 1, false⟩] := by
+    ¬ Conflict [⟨true, 0, 0, 4, false, false⟩] [⟨true, 0, 4, 4, false, false⟩, ⟨true, 0, 5, 1, false, false⟩] := by
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
   subst hx
