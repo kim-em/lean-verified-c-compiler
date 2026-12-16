@@ -79,6 +79,9 @@ import VerifiedCC.Backend.X64.Mx.Rename
 import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.X64.Destruct
+import VerifiedCC.Backend.X64.Prepare
+import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
@@ -352,3 +355,13 @@ import VerifiedCC.Proof.Alloc.Back
 import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
 import VerifiedCC.Proof.Alloc.Keep
+import VerifiedCC.Proof.Destruct.Seq
+import VerifiedCC.Proof.Destruct.Shape
+import VerifiedCC.Proof.Destruct.Rel
+import VerifiedCC.Proof.Destruct.Edge
+import VerifiedCC.Proof.Destruct.Back
+import VerifiedCC.Proof.Destruct.Fwd
+import VerifiedCC.Proof.Destruct.Correct
+import VerifiedCC.Proof.Destruct.Keep
+import VerifiedCC.Proof.Destruct.Prepare
+import VerifiedCC.Proof.Destruct.Names
