@@ -15,3 +15,4 @@ int g(void) {
   return x;
 }
 int line(void) { return __LINE__; }
+int use(int x) { return g() + x * line(); }

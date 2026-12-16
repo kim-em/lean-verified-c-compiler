@@ -226,6 +226,7 @@ theorem argsFit_rename : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
   | (w, r) :: ps, .mk n x :: vs => by
     simp only [List.map_cons, argsFit]
     rw [argsFit_rename ps vs]
+  | _ :: _, .sse _ _ :: _ => rfl
 
 theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     ArgsIn (ps.map fun p => (p.1, σ p.2)) vs ρ' ↔ ArgsIn ps vs (fun v => ρ' (σ v))
@@ -235,6 +236,7 @@ theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C
   | (w, r) :: ps, .mk n x :: vs => by
     simp only [List.map_cons, ArgsIn]
     rw [argsIn_rename ps vs]
+  | _ :: _, .sse _ _ :: _ => Iff.rfl
 
 theorem argsIn_congr {ρ₁ ρ₂ : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     (∀ p ∈ ps, ρ₁ p.2 = ρ₂ p.2) → ArgsIn ps vs ρ₁ → ArgsIn ps vs ρ₂
@@ -245,6 +247,7 @@ theorem argsIn_congr {ρ₁ ρ₂ : Regs} : ∀ (ps : List (Bits × VReg)) (vs :
     obtain ⟨hn, hx, hr⟩ := h
     refine ⟨hn, ?_, argsIn_congr ps vs (fun p hp => he p (List.mem_cons_of_mem _ hp)) hr⟩
     rw [← he (w, r) List.mem_cons_self]; exact hx
+  | _ :: _, .sse _ _ :: _, _, h => h
 
 /-- Registers for the renamed parameters from registers for the original
 ones, when the renaming separates the parameters. -/

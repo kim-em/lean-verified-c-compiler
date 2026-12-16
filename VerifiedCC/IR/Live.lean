@@ -196,30 +196,55 @@ the block to revisit. -/
 def Local (pred : Label → List Label) (tr : (Label → List α) → Label → List α) : Prop :=
   ∀ l (L L' : Label → List α), (∀ s, l ∈ pred s → L s = L' s) → tr L l = tr L' l
 
-/-- The worklist loop. The first block of the worklist adds its extra,
-if any, and then its predecessors (those among `ls`, tested in the
-hash set `inLs`) go to the front of the worklist; a block with nothing
-to add is dropped. Each visit either grows a set, lowering `measure`,
-or shortens the worklist. -/
+/-- Block `l`'s set with `ex` added. -/
+def grow (L : Sol α) (l : Label) (ex : List α) : Sol α := L.insert l (L.get l ++ ex)
+
+theorem step_eq_grow {tr} {L : Sol α} {l : Label} (he : (extra tr L l).isEmpty = false) :
+    (step tr (L, false) l).1 = grow L l (extra tr L l) := by
+  unfold step grow; simp [he]
+
+/-- The worklist loop. The first block of the worklist adds its extra
+(computed once), if any, and then those of its predecessors that are
+among `ls` (tested in the hash set `inLs`) and not already pending go
+to the front of the worklist; a pending block keeps its place, so the
+initial order is kept as far as it can be. A block with nothing to add
+is dropped. `pend` holds the pending blocks (all of them, as a matter of
+efficiency; only that it holds no others matters for the proofs). Each
+visit either grows a set, lowering `measure`, or shortens the
+worklist. -/
 def solveGo (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
     (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
-    (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get) : Sol α :=
-  match wl, hw with
-  | [], _ => L
-  | l :: rest, hw =>
-    if he : (extra tr L l).isEmpty then
-      solveGo ls inLs hin U tr hc pred rest (fun k hk => hw k (List.mem_cons_of_mem _ hk)) L hL
+    (wl : List Label) (pend : Std.HashSet Label) (hw : ∀ k ∈ wl, k ∈ ls)
+    (hp : ∀ k, pend.contains k = true → k ∈ wl) (L : Sol α) (hL : Within U L.get) : Sol α :=
+  match wl, hw, hp with
+  | [], _, _ => L
+  | l :: rest, hw, hp =>
+    let ex := extra tr L l
+    let pend' := pend.erase l
+    have hp' : ∀ k, pend'.contains k = true → k ∈ rest := fun k hk => by
+      simp only [pend', Std.HashSet.contains_erase, Bool.and_eq_true, Bool.not_eq_true', beq_eq_false_iff_ne] at hk
+      exact (List.mem_cons.mp (hp k hk.2)).resolve_left (Ne.symm hk.1)
+    if he : ex.isEmpty then
+      solveGo ls inLs hin U tr hc pred rest pend' (fun k hk => hw k (List.mem_cons_of_mem _ hk)) hp' L hL
     else
-      solveGo ls inLs hin U tr hc pred ((pred l).filter inLs.contains ++ rest)
+      let new := (pred l).filter fun k => inLs.contains k && !pend'.contains k
+      solveGo ls inLs hin U tr hc pred (new ++ rest) (pend'.insertMany new)
         (fun k hk => by
           rcases List.mem_append.mp hk with hk | hk
-          · exact hin k (List.mem_filter.mp hk).2
+          · exact hin k (by simp only [new, List.mem_filter, Bool.and_eq_true] at hk; exact hk.2.1)
           · exact hw k (List.mem_cons_of_mem _ hk))
-        (step tr (L, false) l).1 (step_within hc hL)
+        (fun k hk => by
+          simp only [Std.HashSet.contains_insertMany_list, Bool.or_eq_true, List.contains_iff_mem] at hk
+          rcases hk with hk | hk
+          · exact List.mem_append_right _ (hp' k hk)
+          · exact List.mem_append_left _ hk)
+        (grow L l ex) (step_eq_grow (tr := tr) (by simpa using he) ▸ step_within hc hL)
 termination_by (measure ls U L, wl.length)
 decreasing_by
   · exact Prod.Lex.right _ (by simp)
-  · exact Prod.Lex.left _ _ (measure_step_lt hc hL (hw l List.mem_cons_self) (by simpa using he))
+  · refine Prod.Lex.left _ _ ?_
+    have := measure_step_lt hc hL (hw l List.mem_cons_self) (by simpa using he)
+    rwa [step_eq_grow (by simpa using he)] at this
 
 /-- **The solver**: a worklist over the blocks `ls`, initially all of
 them in the order of `ls` (for a backward problem, reverse order, so
@@ -228,47 +253,51 @@ revisit when a set grows (`Local`). `U`, `hc` and `hL` are only for
 termination; `Local` is only for the post-fixpoint. -/
 def solve (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr)
     (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) : Sol α :=
-  solveGo ls (Std.HashSet.ofList ls) (fun k h => by simpa [Std.HashSet.contains_ofList] using h) U tr hc pred
-    ls (fun _ h => h) L hL
+  let inLs := Std.HashSet.ofList ls
+  solveGo ls inLs (fun k h => by simpa [inLs, Std.HashSet.contains_ofList] using h) U tr hc pred
+    ls inLs (fun _ h => h) (fun k h => by simpa [inLs, Std.HashSet.contains_ofList] using h) L hL
 
 /-- The loop's invariant: every block of `ls` off the worklist is
 fixed. -/
 theorem solveGo_fix (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
     (hin' : ∀ k ∈ ls, inLs.contains k = true)
     (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
-    (hloc : Local pred tr) (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get)
+    (hloc : Local pred tr) (wl : List Label) (pend : Std.HashSet Label) (hw : ∀ k ∈ wl, k ∈ ls)
+    (hp : ∀ k, pend.contains k = true → k ∈ wl) (L : Sol α) (hL : Within U L.get)
     (hinv : ∀ k ∈ ls, k ∉ wl → ∀ x ∈ tr L.get k, x ∈ L.get k) :
-    ∀ k ∈ ls, ∀ x ∈ tr (solveGo ls inLs hin U tr hc pred wl hw L hL).get k,
-      x ∈ (solveGo ls inLs hin U tr hc pred wl hw L hL).get k := by
+    ∀ k ∈ ls, ∀ x ∈ tr (solveGo ls inLs hin U tr hc pred wl pend hw hp L hL).get k,
+      x ∈ (solveGo ls inLs hin U tr hc pred wl pend hw hp L hL).get k := by
   revert hinv
-  fun_induction solveGo ls inLs hin U tr hc pred wl hw L hL with
-  | case1 L hL _ => exact fun hinv k hk => hinv k hk (List.not_mem_nil)
-  | case2 L hL l rest _ he _ ih =>
+  fun_induction solveGo ls inLs hin U tr hc pred wl pend hw hp L hL with
+  | case1 => exact fun hinv k hk => hinv k hk (List.not_mem_nil)
+  | case2 pend L hL l rest _ _ ex pend' hp' he _ _ ih =>
     intro hinv
     refine ih fun k hk hkr x hx => ?_
     by_cases e : k = l
     · subst e
       refine Classical.byContradiction fun hn => ?_
       have : x ∈ extra tr L k := mem_extra.mpr ⟨hx, hn⟩
-      rw [List.isEmpty_iff.mp he] at this; cases this
+      rw [show extra tr L k = [] from List.isEmpty_iff.mp he] at this; cases this
     · exact hinv k hk (fun h => (List.mem_cons.mp h).elim e hkr) x hx
-  | case3 L hL l rest _ he _ ih =>
+  | case3 pend L hL l rest _ _ ex pend' hp' he new _ _ ih =>
     intro hinv
     refine ih fun k hk hkr x hx => ?_
-    have hkp : k ∉ pred l := fun h => hkr (List.mem_append_left _ (List.mem_filter.mpr ⟨h, hin' k hk⟩))
-    have hget : ∀ s, s ≠ l → (step tr (L, false) l).1.get s = L.get s := by
+    have hkp : k ∉ pred l := fun h => by
+      by_cases hq : pend'.contains k = true
+      · exact hkr (List.mem_append_right _ (hp' k hq))
+      · refine hkr (List.mem_append_left _ (show k ∈ new from List.mem_filter.mpr ⟨h, ?_⟩))
+        simp only [Bool.and_eq_true, Bool.not_eq_true']
+        exact ⟨hin' k hk, by simpa using hq⟩
+    have hget : ∀ s, s ≠ l → (grow L l ex).get s = L.get s := by
       intro s hs
-      unfold step
-      simp only [show (extra tr L l).isEmpty = false by simpa using he, Bool.false_eq_true, ↓reduceIte, get_insert]
-      simp [Ne.symm hs]
+      unfold grow; rw [get_insert]; simp [Ne.symm hs]
     rw [hloc k _ L.get (fun s hs => hget s (fun e => hkp (e ▸ hs)))] at hx
     by_cases e : k = l
     · subst e
+      unfold grow; rw [get_insert]; simp only [↓reduceIte]
       by_cases hm : x ∈ L.get k
-      · exact step_mono hm
-      · unfold step
-        simp only [show (extra tr L k).isEmpty = false by simpa using he, Bool.false_eq_true, ↓reduceIte, get_insert]
-        exact List.mem_append_right _ (mem_extra.mpr ⟨hx, hm⟩)
+      · exact List.mem_append_left _ hm
+      · exact List.mem_append_right _ (show x ∈ extra tr L k from mem_extra.mpr ⟨hx, hm⟩)
     · rw [hget k e]
       exact hinv k hk (fun h => (List.mem_cons.mp h).elim e (fun h' => hkr (List.mem_append_right _ h'))) x hx
 
@@ -278,15 +307,16 @@ theorem solve_fix (ls : List Label) (U : List α) (tr : (Label → List α) → 
     (hc : Closed U tr) (pred : Label → List Label) (hloc : Local pred tr) (L : Sol α) (hL : Within U L.get)
     {l : Label} (hl : l ∈ ls) :
     ∀ x ∈ tr (solve ls U tr hc pred L hL).get l, x ∈ (solve ls U tr hc pred L hL).get l :=
-  solveGo_fix ls _ _ (fun k hk => by simpa [Std.HashSet.contains_ofList] using hk) U tr hc pred hloc ls _ L hL
+  solveGo_fix ls _ _ (fun k hk => by simpa [Std.HashSet.contains_ofList] using hk) U tr hc pred hloc ls _ _ _ L hL
     (fun _ hk hn => absurd hk hn) l hl
 
 theorem solveGo_sub (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
     (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
-    (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get) :
-    Within U (solveGo ls inLs hin U tr hc pred wl hw L hL).get := by
-  fun_induction solveGo ls inLs hin U tr hc pred wl hw L hL with
-  | case1 L hL _ => exact hL
+    (wl : List Label) (pend : Std.HashSet Label) (hw : ∀ k ∈ wl, k ∈ ls)
+    (hp : ∀ k, pend.contains k = true → k ∈ wl) (L : Sol α) (hL : Within U L.get) :
+    Within U (solveGo ls inLs hin U tr hc pred wl pend hw hp L hL).get := by
+  fun_induction solveGo ls inLs hin U tr hc pred wl pend hw hp L hL with
+  | case1 => assumption
   | case2 => assumption
   | case3 => assumption
 
@@ -294,6 +324,6 @@ theorem solveGo_sub (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, i
 theorem solve_sub (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
     (hc : Closed U tr) (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) :
     Within U (solve ls U tr hc pred L hL).get :=
-  solveGo_sub _ _ _ _ _ _ _ _ _ _ _
+  solveGo_sub _ _ _ _ _ _ _ _ _ _ _ _ _
 
 end VerifiedCC.IR.Live

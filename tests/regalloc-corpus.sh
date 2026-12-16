@@ -61,7 +61,8 @@ timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the alloc
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"
 # The preprocessing cases, each in its mode, run against the expected
-# g() and __LINE__ (the presumed line number; the values follow from
+# g(), __LINE__ (the presumed line number) and use(5), which keeps its
+# argument live across calls to both (the values follow from
 # C17 and the frontend's documented choices, see each fixture), and
 # cross-checked against GCC in the same mode, named explicitly (the
 # driver's default is gnu17, and GCC's own default differs between
@@ -75,12 +76,12 @@ while IFS='|' read -r name std src want; do
   diff -u "$work/$name-ref.out" "$work/$name.out"
   [ "$(cat "$work/$name.out")" = "$want" ] || { echo "regalloc corpus: $name: expected '$want', got '$(cat "$work/$name.out")'" >&2; exit 1; }
 done <<'CASES'
-pp-gnu|-std=gnu17|tests/regalloc/pp-gnu.c|2 20
-pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20
-pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15
-pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15
-tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15
-tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17
-tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17
+pp-gnu|-std=gnu17|tests/regalloc/pp-gnu.c|2 20 102
+pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20 102
+pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15 77
+pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15 77
+tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 77
+tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17 87
+tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17 86
 CASES
 echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

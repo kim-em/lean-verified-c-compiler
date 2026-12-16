@@ -38,7 +38,8 @@ is.
   (`diamonds`); a chain of a thousand blocks is solved in one pass, and
   one of sixteen thousand in time linear in its length (`jumps`), as is
   a chain whose every block can also jump back, along which a register
-  travels against the pass's order (`ladder`);
+  travels against the pass's order (`ladder`), and an acyclic one whose
+  shared prefix collects the registers of many exits (`sharedPrefix`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
   program of `tests/intake/accept` and `tests/regalloc`, through the
   driver's preprocessing and intake, selects to
@@ -279,6 +280,27 @@ def ladder (n : Nat) : Mx.Func :=
 #guard
   let sol := liveSol (ladder 8000)
   (sol.get 8000).contains (r 2) && (sol.get 2).contains (r 2) && !(sol.get 8001).contains (r 2)
+
+/-- An acyclic function with a shared prefix: block 0 defines `r1` and
+`r10` to `r(10 + b - 1)`, blocks 1 to `p` jump along a chain, then `b`
+branches, the `j`-th exiting to a block that returns `r(10 + j)`, the
+last falling through to one that returns `r1`. One pass in postorder
+solves it; a worklist that pushed every grown block's predecessors to
+the front, pending or not, sent each exit's register up the prefix on
+its own (128 by 128: 10 s). -/
+def sharedPrefix (p b : Nat) : Mx.Func :=
+  { name := { name := "c" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := (0, { params := [], body := .mov .b64 (r 1) (.imm 1) ::
+        (List.range b).map (fun j => .mov .b64 (r (10 + j)) (.imm 2)), term := .jmp ⟨1, []⟩ }) ::
+      ((List.range p).map fun k => (k + 1, { params := [], body := [], term := .jmp ⟨k + 2, []⟩ })) ++
+      ((List.range b).map fun j => (p + 1 + j,
+        { params := [], body := [], term := .br .b64 .e (r 1) (.imm 0) ⟨p + b + 2 + j, []⟩ ⟨p + 2 + j, []⟩ })) ++
+      [(p + b + 1, { params := [], body := [], term := .ret (some (.b32, r 1)) })] ++
+      (List.range b).map fun j => (p + b + 2 + j, { params := [], body := [], term := .ret (some (.b32, r (10 + j))) }) }
+
+#guard
+  let sol := liveSol (sharedPrefix 300 300)
+  (sol.get 1).length == 301 && (sol.get 300).length == 301 && (sol.get 0).isEmpty
 
 /- The whole allocator, not only liveness, on the long chains: the
 interference and the copy preferences look blocks up in the index too. -/

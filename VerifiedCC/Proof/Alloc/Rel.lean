@@ -121,7 +121,7 @@ theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
 
 theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × VReg)) (v : Option C.AbiVal) :
     resultFits (ret.map fun p => (p.1, σ p.2)) v = resultFits ret v := by
-  rcases ret with _ | ⟨w, r⟩ <;> rcases v with _ | ⟨n, x⟩ <;> rfl
+  rcases ret with _ | ⟨w, r⟩ <;> rcases v with _ | ⟨n, x⟩ | ⟨_, _⟩ <;> rfl
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
     (ev : C.Event) : EnvWrong (P.map (renU S)) FL stk' m sp hp ev ↔ EnvWrong P FL stk m sp hp ev := by
