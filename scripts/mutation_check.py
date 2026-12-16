@@ -7685,5 +7685,30 @@ MUTATIONS += [
          test=(DTESTS, "enum_second_unit")),
 ]
 
+# --- Issue #116: checkFile runs the link model with a merge sort and the
+# boundary's, exports' and dynamic loader's checks with the labels' map.
+MUTATIONS += [
+    dict(id="i116-model-slow",
+         what="checkFile: the link model by model, whose foreign labels are sorted by insertion",
+         file=IMGCHECK,
+         hunks=[("    match modelFast f R units foreign envRet with", "    match model f R units foreign envRet with")],
+         test=(IMGTESTS, "image_fast_sort")),
+    dict(id="i116-image-slow",
+         what="checkFile: the boundary's, exports' and dynamic loader's checks by imageProblems, Linked.addr per symbol",
+         file=IMGCHECK,
+         hunks=[("        imageProblemsFast m f R L start ++", "        imageProblems f R L start ++")],
+         test=(IMGTESTS, "image_fast_sort")),
+    dict(id="i116-sort-insertion",
+         what="foreignPiecesFast: the labels of a foreign piece sorted by insertion (Link.sortBy)",
+         file=IMGCHECK,
+         hunks=[("      let ls := sortByFast (·.2) (labels.filter", "      let ls := sortBy (·.2) (labels.filter")],
+         test=(IMGTESTS, "image_fast_sort")),
+    dict(id="i116-boundary-addr",
+         what="imageProblemsFast: the boundary's check looks each foreign function up by Linked.addr",
+         file=IMGCHECK,
+         hunks=[("  boundaryProblemsWith (fun l => m[l]?) L R ++", "  boundaryProblemsWith L.addr L R ++")],
+         test=(IMGTESTS, "image_fast_sort")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

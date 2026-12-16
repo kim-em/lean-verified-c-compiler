@@ -3408,6 +3408,30 @@ below change only the cost.
 | `i109-sym-find` | Target/ImageFast | symErrorsFast: the image's symbols searched, not `symMap` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
 | `i109-readback-own-map` | Target/ImageCheck | checkFile: the read-back with its own `labelMap` | VerifiedCC/Target/ImageTests `check_fast` (one `labelMap` in `checkFile`) | not measured |
 
+## Issue 116 (the foreign pieces' sort and the labels' addresses)
+
+`checkFile` builds the model by `modelFast` and runs the boundary,
+export and dynamic checks by `imageProblemsFast`. `modelFast` is `model`
+(`modelWith`) with `foreignPiecesFast`, which orders each foreign
+definition's labels by `sortByFast`, a merge sort (`List.mergeSort`),
+not by `Link.sortBy`, an insertion sort; `sortByFast_eq`
+(`Target/ImageFast.lean`) proves them equal, so `foreignPiecesFast_eq`
+and `modelFast_eq` hold. `imageProblemsFast` runs
+`boundaryProblemsWith`, `exportProblemsWith` and `dynamicProblemsWith`,
+which the specifications are at `Linked.addr`, at the labels' map that
+`checkFile` already builds (`labelMap_get`), so `imageProblemsFast_eq`
+holds. Changes to what these compute break those proofs, so the
+mutations below change only the cost; `image_fast_sort` checks the
+constants `checkFile`, `modelFast`, `foreignPiecesFast` and
+`imageProblemsFast` use, and that `checkFile` builds one `labelMap`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i116-model-slow` | Target/ImageCheck | checkFile: `model`, not `modelFast` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-image-slow` | Target/ImageCheck | checkFile: `imageProblems`, not `imageProblemsFast` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-sort-insertion` | Target/ImageCheck | foreignPiecesFast: `Link.sortBy` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+| `i116-boundary-addr` | Target/ImageCheck | imageProblemsFast: the boundary check at `Linked.addr` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
+
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
 the changed texts (the scan's groups also report braces; system headers

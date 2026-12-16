@@ -33,11 +33,11 @@ specifications at `labelMap L`, so `ImageCheck.checkFile`, which builds
 that map once for the three, need not run the specifications.
 
 Only these checks, the relocation check (`relocProblemsFast`) and our
-branches' targets (`callTargetProblemsFast`) are in one pass. The rest of
-`checkFile` (the link model, `ImageCheck.model`, which sorts the foreign
-labels by insertion; the boundary's, the exports' and the dynamic
-loader's checks, which use `Linked.addr` for each foreign function,
-export or object symbol) is not.
+branches' targets (`callTargetProblemsFast`) are in one pass. The link
+model sorts the foreign labels (`Link.sortBy`, by insertion); `checkFile`
+runs it with a merge sort proved equal (`sortByFast_eq`; issue #116), and
+the boundary's, the exports' and the dynamic loader's checks with
+`labelMap` for `Linked.addr` (`ImageCheck.imageProblemsFast`).
 -/
 
 namespace VerifiedCC.Target.ImageCheck
@@ -306,5 +306,42 @@ def disasmErrorsFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) (
 theorem disasmErrorsFast_eq (L : Linked) (R : RawImage) (listing : String) :
     disasmErrorsFast (labelMap L) L R listing = disasmErrors L R listing := by
   simp only [disasmErrorsFast, modelOfMap_eq, addrsOf_withAddrs]; rfl
+
+/-! ## A merge sort for `Link.sortBy` (issue #116) -/
+
+/-- `Link.sortBy` by a merge sort (stable, as `sortBy` is). -/
+def sortByFast {α : Type} (key : α → Nat) (l : List α) : List α :=
+  l.mergeSort fun a b => decide (key a ≤ key b)
+
+theorem insertBy_append {α : Type} (key : α → Nat) (a : α) (l₂ : List α)
+    (h₂ : ∀ y ∈ l₂, key a ≤ key y) : ∀ l₁ : List α, (∀ b ∈ l₁, ¬ key a ≤ key b) →
+    insertBy key a (l₁ ++ l₂) = l₁ ++ a :: l₂
+  | [], _ => by
+    cases l₂ with
+    | nil => rfl
+    | cons y ys => simp [insertBy, h₂ y (by simp)]
+  | b :: bs, h₁ => by
+    simp only [List.cons_append, insertBy, h₁ b (by simp), ite_false]
+    rw [insertBy_append key a l₂ h₂ bs fun c hc => h₁ c (by simp [hc])]
+
+/-- **The merge sort is `Link.sortBy`**: inserting `a` into the merge
+sort of `l` puts it where the merge sort of `a :: l` has it, after the
+elements of smaller key and before the others (`List.mergeSort_cons`). -/
+theorem sortByFast_eq {α : Type} (key : α → Nat) : ∀ l : List α, sortByFast key l = sortBy key l
+  | [] => by simp [sortByFast, sortBy]
+  | a :: l => by
+    have trans : ∀ x y z : α, decide (key x ≤ key y) → decide (key y ≤ key z) → decide (key x ≤ key z) := by
+      intro x y z h1 h2; simp only [decide_eq_true_eq] at *; omega
+    have total : ∀ x y : α, (decide (key x ≤ key y) || decide (key y ≤ key x)) := by
+      intro x y; simp only [Bool.or_eq_true, decide_eq_true_eq]; omega
+    obtain ⟨l₁, l₂, h1, h2, h3⟩ := List.mergeSort_cons trans total a l
+    have hs := List.pairwise_mergeSort trans total (a :: l)
+    rw [h1, List.pairwise_append] at hs
+    have ha : ∀ y ∈ l₂, key a ≤ key y := by
+      intro y hy; have := (List.pairwise_cons.1 hs.2.1).1 y hy; simpa using this
+    show _ = insertBy key a (sortBy key l)
+    rw [← sortByFast_eq key l]
+    unfold sortByFast
+    rw [h1, h2, insertBy_append key a l₂ ha l₁ fun b hb => by simpa using h3 b hb]
 
 end VerifiedCC.Target.ImageCheck

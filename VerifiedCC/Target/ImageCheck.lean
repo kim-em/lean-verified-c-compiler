@@ -340,6 +340,20 @@ def foreignPieces (R : RawImage) (ours : List Piece) (labels : List (Label × Na
       let ls := sortBy (·.2) (labels.filter fun (_, v) => a ≤ v && v < b)
       opaquePiece k a (b - a) (ls.map fun (l, v) => (l, v - a))
 
+/-- `foreignPieces` with a merge sort (`sortByFast`) for the insertion
+sort (issue #116: quadratic in the order `ld` writes the symbol table). -/
+def foreignPiecesFast (R : RawImage) (ours : List Piece) (labels : List (Label × Nat)) : List Piece :=
+  let iv := sortByFast (·.1) (ours.map fun p => (p.base, p.hi))
+  R.sections.flatMap fun s =>
+    let k := s.kind.getD .text
+    (subtract s.addr (s.addr + s.size) iv).map fun (a, b) =>
+      let ls := sortByFast (·.2) (labels.filter fun (_, v) => a ≤ v && v < b)
+      opaquePiece k a (b - a) (ls.map fun (l, v) => (l, v - a))
+
+theorem foreignPiecesFast_eq : foreignPiecesFast = foreignPieces := by
+  funext R ours labels
+  simp only [foreignPiecesFast, foreignPieces, sortByFast_eq]
+
 /-- The foreign functions declared with two different arities. -/
 def foreignConflicts (foreign : List ForeignFn) : List Problem :=
   (foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g'.arity != g.arity).map (·.name)
@@ -414,10 +428,10 @@ statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
 def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
   (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
 
-/-- **The model of the linked file, from our units and the declared
-foreign functions** (see the module documentation), or the problems
-found building it. -/
-def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : List ForeignFn)
+/-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
+`foreignPiecesFast`, equal to it). -/
+def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
+    (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) : Except (List Problem) (List Problem × Linked) := do
   let syms := f.definedSymbols
   let ours ← (units.mapM (place f.sections syms)).mapError ([·])
@@ -439,7 +453,7 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
   let fc : Component :=
-    { foreign := true, pieces := foreignPieces R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
+    { foreign := true, pieces := fp R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
       defs := fdefs }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
@@ -456,6 +470,22 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   match link (ours ++ [fc]) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
+
+/-- **The model of the linked file, from our units and the declared
+foreign functions** (see the module documentation), or the problems
+found building it. -/
+def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (envRet : Label) : Except (List Problem) (List Problem × Linked) :=
+  modelWith foreignPieces f R units foreign envRet
+
+/-- `model` with the merge sort (issue #116), the one `checkFile` runs. -/
+def modelFast (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (envRet : Label) : Except (List Problem) (List Problem × Linked) :=
+  modelWith foreignPiecesFast f R units foreign envRet
+
+theorem modelFast_eq (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : List ForeignFn)
+    (envRet : Label) : modelFast f R units foreign envRet = model f R units foreign envRet := by
+  simp only [modelFast, model, foreignPiecesFast_eq]
 
 /-- **A relocation section of a section that is not loaded**, as `ld`
 writes one for a debug section: its `sh_info` names a section that is not
@@ -523,17 +553,20 @@ theorem readBackProblemsFast_eq (L : Linked) (R : RawImage) (listing : String) :
 and `extRet`, and executable): every foreign function our units may call
 (`Linked.externs`) has an address, in an executable section of the image,
 which is neither another one's nor the environment's return label's. -/
-def boundaryProblems (L : Linked) (R : RawImage) : List Problem :=
+def boundaryProblemsWith (addr : Label → Option Int64) (L : Linked) (R : RawImage) : List Problem :=
   let ext := L.externs.map (·.1)
   ext.filterMap fun g =>
-    match L.addr g with
+    match addr g with
     | none => some (.boundary g "it has no address")
     | some pc =>
       if (R.codeByte pc.toBitVec.toNat).isNone then some (.boundary g "its address is not in an executable section")
-      else if L.addr L.envRet == some pc then some (.boundary g "it is at the environment's return label")
-      else if ext.any (fun g' => g' != g && L.addr g' == some pc) then
+      else if addr L.envRet == some pc then some (.boundary g "it is at the environment's return label")
+      else if ext.any (fun g' => g' != g && addr g' == some pc) then
         some (.boundary g "another foreign function has its address")
       else none
+
+/-- `boundaryProblemsWith` at the model's addresses (`Linked.addr`). -/
+def boundaryProblems (L : Linked) (R : RawImage) : List Problem := boundaryProblemsWith L.addr L R
 
 /-- **The loader's mappings in our code range**: no loadable segment that
 is not executable meets the model's code range (`Linked.hull .text`), at
@@ -598,10 +631,13 @@ def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hull .text) (L.exe.
 each has an address where `fetchOk` holds. A label at the end of a piece
 of ours may be the first byte of the next, foreign, piece, where there is
 no instruction of ours (PR 18's second review). -/
-def exportProblems (L : Linked) : List Problem :=
-  L.exported.filterMap fun f => match L.addr f with
+def exportProblemsWith (addr : Label → Option Int64) (L : Linked) : List Problem :=
+  L.exported.filterMap fun f => match addr f with
     | some pc => if fetchOk L pc then none else some (.notFetchable f)
     | none => some (.notFetchable f)
+
+/-- `exportProblemsWith` at the model's addresses (`Linked.addr`). -/
+def exportProblems (L : Linked) : List Problem := exportProblemsWith L.addr L
 
 /-- The value of a constant of an instruction occupying `[lo, hi)`, as
 Kraken's `ConstExpr.interp!` computes it, with labels at their addresses
@@ -892,11 +928,11 @@ eighth review); and every page of that range is mapped by a loadable
 segment (`relroMapProblems`: glibc's `mprotect` of an unmapped page
 fails and the loader aborts; PR 21's sixth review). Empty for a static
 file. -/
-def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
+def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
   let objs := L.symbols.filterMap fun d => if d.func then none else
-    (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
   (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
   (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
@@ -914,6 +950,9 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f
 
+/-- `dynamicProblemsWith` at the model's addresses (`Linked.addr`). -/
+def dynamicProblems (f : Elf.File) (L : Linked) : List Problem := dynamicProblemsWith L.addr f L
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our
 branches' destinations and the dynamic loader's writes (our symbols' ELF
@@ -922,6 +961,19 @@ def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Lab
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblemsFast L ++
     zeroPieceProblems L ++ dynamicProblems f L
+
+/-- `imageProblems` with the labels' addresses looked up in `m`
+(`labelMap L`, issue #116) by the boundary's, the exports' and the
+dynamic loader's checks, not laid out again for each symbol. -/
+def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage) (L : Linked)
+    (start : Option Label) : List Problem :=
+  boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblemsWith (fun l => m[l]?) L ++
+    callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith (fun l => m[l]?) f L
+
+theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
+    imageProblemsFast (labelMap L) f R L start = imageProblems f R L start := by
+  simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get]
 
 /-- **The declared arities agree with the units' prototypes** (PR 21's
 third review): every foreign function of the interface (`Open.Iface.ext`,
@@ -982,20 +1034,23 @@ foreign definitions of their declarations fit (`ifaceProblems`). It runs
 the one-pass versions of the image check, the relocation check and the
 read-back (`checkFast`, `relocProblemsFast`, `readBackProblemsFast`;
 issue #94), the first and last with one map of the labels (`labelMap`,
-one layout of the program; issue #109), proved equal to
-`LinkCheck.check`, `relocProblems` and `readBackProblems`, in whose terms
-`checkFile_nil` states what a passing check establishes. -/
+one layout of the program; issue #109), and the link model and the
+boundary's, the exports' and the dynamic loader's checks with a merge
+sort and that map (`modelFast`, `imageProblemsFast`; issue #116), proved
+equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
+and `imageProblems`, in whose terms `checkFile_nil` states what a passing
+check establishes. -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
-    match model f R units foreign envRet with
+    match modelFast f R units foreign envRet with
     | .error ps => ps
     | .ok (ps, L) =>
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
-        imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
+        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -1047,7 +1102,7 @@ theorem link_error_ne_nil {cs : List Component} {envRet : Label} {es : List Link
 theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {ps : List Problem}
     (h : model f R units foreign envRet = .error ps) : ps ≠ [] := by
-  unfold model at h
+  unfold model modelWith at h
   cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h; simp [← h]
   | ok ours =>
@@ -1067,7 +1122,7 @@ theorem model_link {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {fo
     {envRet : Label} {ps : List Problem} {L : Linked} (h : model f R units foreign envRet = .ok (ps, L)) :
     ∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (ours ++ [fc]) envRet = .ok L := by
-  unfold model at h
+  unfold model modelWith at h
   cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h
   | ok ours =>
@@ -1279,6 +1334,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
         ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by
   unfold checkFile at h
+  simp only [modelFast_eq, imageProblemsFast_eq] at h
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
   | ok f =>

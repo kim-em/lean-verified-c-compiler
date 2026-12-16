@@ -1043,4 +1043,32 @@ theorem arity_checked : True := by
   run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 0⟩]) []
   trivial
 
+/-- Issue #116: `checkFile` runs the link model with a merge sort
+(`modelFast`, `foreignPiecesFast`, `sortByFast`) and the boundary's, the
+exports' and the dynamic loader's checks with the labels' map
+(`imageProblemsFast`), not the specifications (`model`, `Link.sortBy`,
+`imageProblems`, `Linked.addr`), which `modelFast_eq` and
+`imageProblemsFast_eq` prove them equal to; the map is still built once.
+The merge sort agrees with `sortBy`, stably, and sorts 20000 labels
+written in descending order. -/
+theorem image_fast_sort : True := by
+  run_tac do
+    let some v := (← Lean.getConstInfo ``checkFile).value? | Lean.throwError "no value"
+    let c := v.getUsedConstants
+    expectEq ([``modelFast, ``imageProblemsFast, ``model, ``imageProblems].map c.contains) [true, true, false, false]
+    expectEq (constCount ``labelMap v) 1
+    for n in [``modelFast, ``foreignPiecesFast] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, [``foreignPieces, ``Link.sortBy].map v.getUsedConstants.contains) (n, [false, false])
+    let some v := (← Lean.getConstInfo ``imageProblemsFast).value? | Lean.throwError "no value"
+    expectEq ([``Linked.addr, ``boundaryProblems, ``exportProblems, ``dynamicProblems].map v.getUsedConstants.contains)
+      [false, false, false, false]
+  run_tac do
+    let l : List (String × Nat) := [("a", 3), ("b", 1), ("c", 3), ("d", 0), ("e", 1)]
+    expectEq (sortByFast (·.2) l) (Link.sortBy (·.2) l)
+    expectEq ((sortByFast (·.2) l).map (·.1)) ["d", "b", "e", "a", "c"]
+    let big : List (String × Nat) := (List.range 20000).reverse.map fun i => (s!"f{i}", i)
+    expectEq ((sortByFast (·.2) big).map (·.2)) (List.range 20000)
+  trivial
+
 end VerifiedCC.Target.ImageTests
