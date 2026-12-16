@@ -886,7 +886,7 @@ unions*), so no compiled program meets it (*Known imprecisions*).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first three; the fourth is more defined than C:
+first three; the last two are more defined than C:
 
 * an initialiser reached again by a backward `goto` inside the object's
   block runs on the same object after `initAgg`'s pre-zeroing, so for a
@@ -909,6 +909,11 @@ first three; the fourth is more defined than C:
   do not record the storage class, so `register int a[2][3] = {{1}};
   return a[0][0];` is defined here, as `register int a[3]` indexed is,
   where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
+  It restricts only the compiler;
+* a parameter declared with `static` in its outermost bound (`int
+  a[static 2][3]`) is an `int (*)[3]`: the frontend drops the bound, so
+  a call passing an `int [1][3]` is defined here, as one passing an `int
+  [1]` to `int b[static 2]` is, where C17 6.7.6.3p7 makes it undefined.
   It restricts only the compiler.
 
 **Refused.** A string literal initialising a row of an automatic array

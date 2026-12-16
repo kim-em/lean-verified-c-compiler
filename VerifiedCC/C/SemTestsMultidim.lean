@@ -119,6 +119,35 @@ initialiser runs (`holdsComp`, `Step.initAgg`), as a one-dimensional one
 is; an array of arrays of `int` is not. -/
 theorem holdsComp_any_depth : holdsComp smat.ty = true ∧ holdsComp mat.ty = false := by decide
 
+/-- A unit whose composite table is `cs`, an activation with a local
+`struct S s[2][2]` in block 0, and its 32-byte block, every byte 7. -/
+def PS : Program :=
+  { target := "x86_64-linux", composites := cs, enums := #[], strings := #[], globals := #[], functions := #[] }
+def LS : Linked := { target := T, units := [PS] }
+def sLv : LocalVar := { name := "s", type := smat, align := 4, loc := default }
+def sAct : Act :=
+  { unit := 0, fn := default, body := { params := #[], locals := #[sLv], body := .null },
+    locals := fun x => if x = "s" then some 0 else none }
+def sMem : Mem := mem1 (blk0 32 16 (.object true) .unit none false (.int 7))
+
+/-- **`struct S s[2][2] = ...;` first zeroes all 32 bytes**, both rows
+(`Step.initAgg`, with the whole matrix's `objSize`), before any of its
+steps; it is the only step. -/
+theorem init_agg_whole_matrix (E : EnvSpec) (steps : Array InitStep) (k : Cont) (stk : List Frame)
+    (ev : Option Event) (s' : State) (h : Step LS E log (.stmt (.init "s" steps) k sAct stk sMem) ev s') :
+    ev = none ∧ s' = .stmt .null (.initRest 0 smat steps.toList k) sAct stk
+      (sMem.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit none false (.int 7)) 0 (List.replicate 32 (.int 0)))) := by
+  have hlv : sAct.localVar "s" = some sLv := rfl
+  cases h with
+  | initS _ hl hco => rw [hlv] at hl; cases hl; cases hco
+  | initAgg hb hl _ hn hblk _ _ =>
+    rw [hlv] at hl; cases hl
+    have e : objSize LS.target (LS.comps sAct.unit) sLv.type.ty = some 32 := rfl
+    rw [e] at hn; cases hn
+    simp only [sAct, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp only [sMem, mem1, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
+    exact ⟨rfl, rfl⟩
+
 /-! ### Entering the block of `int a[2][3]` -/
 
 def lvA : LocalVar := { name := "a", type := mat, align := 4, loc := default }
@@ -283,13 +312,15 @@ theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
 undefined at the conversion, whatever is done with it; `ptrAlign` through
 `arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
 has `(int (*)[][3])((char *)&a + 1)` (an array of unknown length is
-aligned as its element); the conversion of `&a` itself does. -/
+aligned as its element); the conversions of `&a` itself and of
+`(char *)&a + 4` (aligned for `int`, not for the block's 16) do. -/
 theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer incMat) (m' : Mem) (v : Val) :
     Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
+      Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
       ¬ Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
   rcases hd with rfl | rfl
   all_goals
-    refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), fun h => ?_⟩
+    refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), .ptrToPtr rfl (.inr (aligned_mat 4 (by decide))), fun h => ?_⟩
     cases h
     case ptrToPtr hd ha =>
       cases hd
