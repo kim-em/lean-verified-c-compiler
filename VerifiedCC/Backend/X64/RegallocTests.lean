@@ -302,6 +302,43 @@ def sharedPrefix (p b : Nat) : Mx.Func :=
   let sol := liveSol (sharedPrefix 300 300)
   (sol.get 1).length == 301 && (sol.get 300).length == 301 && (sol.get 0).isEmpty
 
+/-- A branch whose two edges go to the same block (so `Func.preds`
+lists it twice there), on a loop's back edge: block 1 branches to block
+2 either way, and block 2, which reads `r2`, loops back to 1 or
+returns. `r2` must be live around the loop; the branch block is queued
+once however often it is listed. -/
+def dupEdges : Mx.Func :=
+  { name := { name := "c" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, []⟩ }),
+      (1, { params := [], body := [], term := .br .b64 .e (r 1) (.imm 0) ⟨2, []⟩ ⟨2, []⟩ }),
+      (2, { params := [], body := [.alu .add .b64 (r 3) (r 2) (.imm 1)], term := .br .b64 .e (r 3) (.imm 0) ⟨1, []⟩ ⟨3, []⟩ }),
+      (3, { params := [], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard (Mx.Func.preds dupEdges).getD 2 [] == [1, 1] &&
+  (liveIn dupEdges 1).contains (r 2) && (liveIn dupEdges 2).contains (r 1) && (liveIn dupEdges 3) == [r 1]
+
+/-- `k` registers defined, then `n` stores of an immediate to a global,
+which define nothing, then the registers summed: all `k` are live
+through every store. An instruction that defines nothing leaves the live
+set as it is, unscanned (`dropDefs`), in liveness and in the
+interference scan (512 by 32 000: 3 s when each store filtered the
+set). -/
+def storesBody (k n : Nat) : List Mx.Instr :=
+  (List.range k).map (fun j => .mov .b64 (r (j + 1)) (.imm 1)) ++
+    List.replicate n (.store .b64 { base := .sym { name := "g" } } (.imm 1)) ++
+    .mov .b64 (r 100000) (.imm 0) ::
+    (List.range k).map (fun j => .alu .add .b64 (r (100001 + j)) (r (100000 + j)) (.reg (r (j + 1))))
+
+def storesBlock (k n : Nat) : Mx.Block :=
+  { params := [], body := storesBody k n, term := .ret (some (.b64, r (100000 + k))) }
+
+def stores (k n : Nat) : Mx.Func :=
+  { name := { name := "c" }, sig := { params := [], ret := some (.int .b64 true) }, slots := [], params := [],
+    entry := 0, blocks := [(0, storesBlock k n)] }
+
+#guard regCount (Regalloc.func (stores 512 32000)) ≤ 514
+
 /- The whole allocator, not only liveness, on the long chains: the
 interference and the copy preferences look blocks up in the index too. -/
 #guard regCount (Regalloc.func (jumps 16000)) == 1
@@ -594,6 +631,34 @@ def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
+
+/-- Whether some block of `f` defines a register that it then reads
+after two calls, with no definition of it in between: a value live
+across both calls. -/
+def liveAcrossTwoCalls (f : Mx.Func) : Bool :=
+  f.blocks.any fun lb =>
+    let xs := lb.2.body.zipIdx
+    let isCall : Mx.Instr → Bool := fun | .call .. | .callInd .. => true | _ => false
+    xs.any fun (i, n) => i.defs.any fun v =>
+      let later := xs.filter (·.2 > n)
+      match (later.filter (isCall ·.1)).map (·.2) with
+      | _ :: j2 :: _ =>
+        later.any fun (u, m) => m > j2 && u.uses.contains v &&
+          (later.filter (·.2 < m)).all fun (w, _) => !w.defs.contains v
+      | _ => false
+
+/- One call is not two. -/
+#guard !liveAcrossTwoCalls indy && !liveAcrossTwoCalls (Regalloc.func indy)
+
+/-- For tests/regalloc-corpus.sh: the allocated `use` of a preprocessing
+fixture keeps a register live across its two calls, so the run tests
+that the allocation preserves it. -/
+def useLiveAcross (p : CFrontend.Ast.Program) : Except String Bool := do
+  let lc ← (Compile.lower p).mapError reprStr
+  let m := Regalloc.unit (select (Compile.linearise lc))
+  match m.funcs.find? (·.name.name == "use") with
+  | some f => return liveAcrossTwoCalls f
+  | none => throw "no function use"
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do

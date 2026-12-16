@@ -18,4 +18,4 @@
 int g(void) { return 1; }
 int g(void) { return 2; }
 int line(void) { return __LINE__; }
-int use(int x) { return g() + x * line(); }
+int use(int x) { return x * 3 + (g() + line()); }

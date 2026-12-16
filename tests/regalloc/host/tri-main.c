@@ -3,7 +3,7 @@
 
    Driver for the preprocessing fixtures of tests/regalloc-corpus.sh
    (pp-gnu.c, iso/pp-iso.c, c17/trigraph.c, tri2.c): prints g(), line()
-   and use(5), which keeps its argument live across both calls. */
+   and use(5), which keeps 3 * 5 in a register across both calls. */
 #include <stdio.h>
 int g(void);
 int line(void);

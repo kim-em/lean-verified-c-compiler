@@ -61,11 +61,11 @@ instructions of `is`, in one backward pass. -/
 def bodyScan (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) :
     List VReg × List (VReg × VReg) :=
   -- A backward fold, as `liveBeforeIn`: no stack per instruction.
-  is.foldr (fun i r => (insAll i.uses (r.1.filter (· ∉ i.defs)), instrPairs i r.1 ++ r.2)) (liveOutIn bk L t, [])
+  is.foldr (fun i r => (insAll i.uses (Mx.dropDefs i.defs r.1), instrPairs i r.1 ++ r.2)) (liveOutIn bk L t, [])
 
 theorem bodyScan_cons {bk : Mx.Blocks} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {is : List Mx.Instr} :
     bodyScan bk L t (i :: is) =
-      (insAll i.uses ((bodyScan bk L t is).1.filter (· ∉ i.defs)),
+      (insAll i.uses (Mx.dropDefs i.defs (bodyScan bk L t is).1),
         instrPairs i (bodyScan bk L t is).1 ++ (bodyScan bk L t is).2) := rfl
 
 theorem bodyScan_fst (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
@@ -204,11 +204,11 @@ theorem IG.addAll_spec : ∀ (ps : List (VReg × VReg)) {g : IG}, g.Inv →
 /-- The backward scan of `is` (then `t`), folding each instruction's
 pairs into `g`: what is live before `is`, and the graph. -/
 def scanIG (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) (g : IG) : List VReg × IG :=
-  is.foldr (fun i r => (insAll i.uses (r.1.filter (· ∉ i.defs)), r.2.addAll (instrPairs i r.1))) (liveOutIn bk L t, g)
+  is.foldr (fun i r => (insAll i.uses (Mx.dropDefs i.defs r.1), r.2.addAll (instrPairs i r.1))) (liveOutIn bk L t, g)
 
 theorem scanIG_cons {bk : Mx.Blocks} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {is : List Mx.Instr}
     {g : IG} : scanIG bk L t (i :: is) g =
-      (insAll i.uses ((scanIG bk L t is g).1.filter (· ∉ i.defs)),
+      (insAll i.uses (Mx.dropDefs i.defs (scanIG bk L t is g).1),
         (scanIG bk L t is g).2.addAll (instrPairs i (scanIG bk L t is g).1)) := rfl
 
 theorem scanIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :

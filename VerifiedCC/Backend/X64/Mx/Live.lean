@@ -158,11 +158,22 @@ def liveOutIn (bk : Blocks) (L : IR.Label → List VReg) (t : Term) : List VReg 
     let ps := Std.HashSet.ofList (paramsIn bk e.target)
     (L e.target).filter fun v => !ps.contains v)
 
+/-- `acc` without the registers `ds` defines; `acc` itself, not a scan of
+it, when `ds` is empty (a store, say), so a run of instructions that
+define nothing costs nothing per live register. -/
+def dropDefs (ds acc : List VReg) : List VReg := if ds.isEmpty then acc else acc.filter (· ∉ ds)
+
+theorem dropDefs_eq {ds acc : List VReg} : dropDefs ds acc = acc.filter (· ∉ ds) := by
+  unfold dropDefs
+  split
+  · rename_i h; rw [List.isEmpty_iff.mp h]; exact (List.filter_eq_self.mpr (fun _ _ => by simp)).symm
+  · rfl
+
 /-- The registers live before `is` and then `t`: a backward fold (the
 compiled `List.foldr` runs over an array, so a block of any length
 needs no stack per instruction). -/
 def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) (is : List Instr) (t : Term) : List VReg :=
-  is.foldr (fun i acc => insAll i.uses (acc.filter (· ∉ i.defs))) (liveOutIn bk L t)
+  is.foldr (fun i acc => insAll i.uses (dropDefs i.defs acc)) (liveOutIn bk L t)
 
 /-- A block's transfer: what is live at the start of its body. -/
 def transferIn (bk : Blocks) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
@@ -192,7 +203,9 @@ theorem liveBefore_nil {f : Func} {L : IR.Label → List VReg} {t : Term} :
     liveBefore f L [] t = liveOut f L t := rfl
 
 theorem liveBefore_cons {f : Func} {L : IR.Label → List VReg} {i : Instr} {is : List Instr} {t : Term} :
-    liveBefore f L (i :: is) t = insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs)) := rfl
+    liveBefore f L (i :: is) t = insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs)) := by
+  show insAll i.uses (dropDefs i.defs (liveBefore f L is t)) = _
+  rw [dropDefs_eq]
 
 theorem transfer_def {f : Func} {L : IR.Label → List VReg} {l : IR.Label} :
     transfer f L l = match f.block l with

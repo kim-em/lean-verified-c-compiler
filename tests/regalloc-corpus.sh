@@ -45,9 +45,14 @@ def main (args : List String) : IO Unit := do
       ("pp-iso", load, "tests/regalloc/iso/pp-iso.c"), ("pp-iso-c17", c17, "tests/regalloc/iso/pp-iso.c"),
       ("tri", c17, "tests/regalloc/c17/trigraph.c"),
       ("tri2-gnu", load, "tests/regalloc/tri2.c"), ("tri2-c17", c17, "tests/regalloc/tri2.c")] do
-    match (← mode path).bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
+    let prog ← mode path
+    match prog.bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
     | .error e => throw (IO.userError s!"{path} ({name}): {e}")
     | .ok s => IO.FS.writeFile s!"{dir}/{name}.s" s
+    match prog.bind VerifiedCC.Backend.X64.RegallocTests.useLiveAcross with
+    | .ok true => pure ()
+    | .ok false => throw (IO.userError s!"{path} ({name}): no register of use is live across both calls")
+    | .error e => throw (IO.userError s!"{path} ({name}): {e}")
 EOF
 TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 # Allocated code from C, run: values live across external calls, the
@@ -61,8 +66,9 @@ timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the alloc
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"
 # The preprocessing cases, each in its mode, run against the expected
-# g(), __LINE__ (the presumed line number) and use(5), which keeps its
-# argument live across calls to both (the values follow from
+# g(), __LINE__ (the presumed line number) and use(5) = 15 + g() +
+# line(), which keeps 3x in a register across both calls (checked on
+# the allocated code, `useLiveAcross`) (the values follow from
 # C17 and the frontend's documented choices, see each fixture), and
 # cross-checked against GCC in the same mode, named explicitly (the
 # driver's default is gnu17, and GCC's own default differs between
@@ -76,12 +82,12 @@ while IFS='|' read -r name std src want; do
   diff -u "$work/$name-ref.out" "$work/$name.out"
   [ "$(cat "$work/$name.out")" = "$want" ] || { echo "regalloc corpus: $name: expected '$want', got '$(cat "$work/$name.out")'" >&2; exit 1; }
 done <<'CASES'
-pp-gnu|-std=gnu17|tests/regalloc/pp-gnu.c|2 20 102
-pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20 102
-pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15 77
-pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15 77
-tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 77
-tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17 87
-tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17 86
+pp-gnu|-std=gnu17|tests/regalloc/pp-gnu.c|2 20 37
+pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20 37
+pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15 32
+pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15 32
+tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 32
+tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17 34
+tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17 33
 CASES
 echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

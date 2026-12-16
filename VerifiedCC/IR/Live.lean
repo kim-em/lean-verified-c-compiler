@@ -203,10 +203,61 @@ theorem step_eq_grow {tr} {L : Sol α} {l : Label} (he : (extra tr L l).isEmpty 
     (step tr (L, false) l).1 = grow L l (extra tr L l) := by
   unfold step grow; simp [he]
 
+/-- Queue the blocks `ks` that are among `ls` (`inLs`) and not pending
+(`p`), each at most once (two edges to the same block list it twice
+among the predecessors): the queued blocks, and the pending set with
+them. -/
+def enqueue (inLs : Std.HashSet Label) : List Label → List Label × Std.HashSet Label → List Label × Std.HashSet Label
+  | [], acc => acc
+  | k :: ks, (q, p) =>
+    enqueue inLs ks (if inLs.contains k && !p.contains k then (k :: q, p.insert k) else (q, p))
+
+theorem enqueue_spec (inLs : Std.HashSet Label) : ∀ (ks q : List Label) (p : Std.HashSet Label),
+    (∀ k, (enqueue inLs ks (q, p)).2.contains k = true → k ∈ (enqueue inLs ks (q, p)).1 ∨ p.contains k = true) ∧
+    (∀ k ∈ ks, inLs.contains k = true → (enqueue inLs ks (q, p)).2.contains k = true) ∧
+    (∀ k ∈ (enqueue inLs ks (q, p)).1, k ∈ q ∨ inLs.contains k = true) ∧
+    (∀ k, p.contains k = true → (enqueue inLs ks (q, p)).2.contains k = true) ∧
+    (∀ k ∈ q, k ∈ (enqueue inLs ks (q, p)).1)
+  | [], q, p => by
+    simp only [enqueue]
+    exact ⟨fun _ h => Or.inr h, fun _ h => (by cases h), fun _ h => Or.inl h, fun _ h => h, fun _ h => h⟩
+  | k :: ks, q, p => by
+    simp only [enqueue]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+      obtain ⟨A, B, C, D, E⟩ := enqueue_spec inLs ks (k :: q) (p.insert k)
+      refine ⟨fun k' h => ?_, fun k' hk' hin => ?_, fun k' h => ?_, fun k' h => D k' (by simp [h]),
+        fun k' h => E k' (List.mem_cons_of_mem _ h)⟩
+      · rcases A k' h with h | h
+        · exact .inl h
+        · simp only [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq] at h
+          rcases h with rfl | h
+          · exact .inl (E _ List.mem_cons_self)
+          · exact .inr h
+      · rcases List.mem_cons.mp hk' with rfl | hk'
+        · exact D _ (by simp)
+        · exact B k' hk' hin
+      · rcases C k' h with h | h
+        · rcases List.mem_cons.mp h with rfl | h
+          · exact .inr hc.1
+          · exact .inl h
+        · exact .inr h
+    · rename_i hc
+      obtain ⟨A, B, C, D, E⟩ := enqueue_spec inLs ks q p
+      refine ⟨A, fun k' hk' hin => ?_, C, D, E⟩
+      rcases List.mem_cons.mp hk' with rfl | hk'
+      · have : p.contains k' = true := by
+          simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false] at hc
+          exact hc hin
+        exact D _ this
+      · exact B k' hk' hin
+
 /-- The worklist loop. The first block of the worklist adds its extra
 (computed once), if any, and then those of its predecessors that are
 among `ls` (tested in the hash set `inLs`) and not already pending go
-to the front of the worklist; a pending block keeps its place, so the
+to the front of the worklist, each once (`enqueue`); a pending block
+keeps its place, so the
 initial order is kept as far as it can be. A block with nothing to add
 is dropped. `pend` holds the pending blocks (all of them, as a matter of
 efficiency; only that it holds no others matters for the proofs). Each
@@ -227,17 +278,17 @@ def solveGo (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.cont
     if he : ex.isEmpty then
       solveGo ls inLs hin U tr hc pred rest pend' (fun k hk => hw k (List.mem_cons_of_mem _ hk)) hp' L hL
     else
-      let new := (pred l).filter fun k => inLs.contains k && !pend'.contains k
-      solveGo ls inLs hin U tr hc pred (new ++ rest) (pend'.insertMany new)
+      let q := enqueue inLs (pred l) ([], pend')
+      have hq := enqueue_spec inLs (pred l) [] pend'
+      solveGo ls inLs hin U tr hc pred (q.1 ++ rest) q.2
         (fun k hk => by
           rcases List.mem_append.mp hk with hk | hk
-          · exact hin k (by simp only [new, List.mem_filter, Bool.and_eq_true] at hk; exact hk.2.1)
+          · exact hin k ((hq.2.2.1 k hk).resolve_left (List.not_mem_nil))
           · exact hw k (List.mem_cons_of_mem _ hk))
         (fun k hk => by
-          simp only [Std.HashSet.contains_insertMany_list, Bool.or_eq_true, List.contains_iff_mem] at hk
-          rcases hk with hk | hk
-          · exact List.mem_append_right _ (hp' k hk)
-          · exact List.mem_append_left _ hk)
+          rcases hq.1 k hk with hk | hk
+          · exact List.mem_append_left _ hk
+          · exact List.mem_append_right _ (hp' k hk))
         (grow L l ex) (step_eq_grow (tr := tr) (by simpa using he) ▸ step_within hc hL)
 termination_by (measure ls U L, wl.length)
 decreasing_by
@@ -279,15 +330,13 @@ theorem solveGo_fix (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, i
       have : x ∈ extra tr L k := mem_extra.mpr ⟨hx, hn⟩
       rw [show extra tr L k = [] from List.isEmpty_iff.mp he] at this; cases this
     · exact hinv k hk (fun h => (List.mem_cons.mp h).elim e hkr) x hx
-  | case3 pend L hL l rest _ _ ex pend' hp' he new _ _ ih =>
+  | case3 pend L hL l rest _ _ ex pend' hp' he q hq _ _ ih =>
     intro hinv
     refine ih fun k hk hkr x hx => ?_
     have hkp : k ∉ pred l := fun h => by
-      by_cases hq : pend'.contains k = true
-      · exact hkr (List.mem_append_right _ (hp' k hq))
-      · refine hkr (List.mem_append_left _ (show k ∈ new from List.mem_filter.mpr ⟨h, ?_⟩))
-        simp only [Bool.and_eq_true, Bool.not_eq_true']
-        exact ⟨hin' k hk, by simpa using hq⟩
+      rcases hq.1 k (hq.2.1 k h (hin' k hk)) with h' | h'
+      · exact hkr (List.mem_append_left _ h')
+      · exact hkr (List.mem_append_right _ (hp' k h'))
     have hget : ∀ s, s ≠ l → (grow L l ex).get s = L.get s := by
       intro s hs
       unfold grow; rw [get_insert]; simp [Ne.symm hs]
