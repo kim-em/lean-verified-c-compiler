@@ -4018,15 +4018,16 @@ conflicting while accepting `int f(_Atomic int);`. For now this cannot
 be reached: the intake refuses atomic parameters (`profile.atomics`).
 `Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
 tagged types, whose table indices are per unit, can be compared through
-their entries: it is `tyCompatIn R` for relations `R` (`CompatRel`)
-between the two units' composite tables and between their enum tables
-(`Linked.CompatBy`) that relate only entries of compatible definitions
-(`Linked.CompRel`), and, within one unit, relate an entry only to
-itself (a unit's table has one entry per type, 6.7.2.3p5). Two
+their entries: it is `tyCompatIn R (Linked.enumRel L u₁ u₂)` for some
+relation `R` between the two units' composite tables (the witness of
+`Linked.CompatBy`) that relates only entries of compatible definitions
+(`Linked.CompRel`), and, within one unit, an entry only to itself (a
+unit's table has one entry per type, 6.7.2.3p5). The relation between
+enumerated types is no witness: it is fixed, `Linked.enumRel`, below. Two
 structures or unions match (`CompMatch`) with the same tag (or none for
 both) and kind and, if both are complete, a one-to-one correspondence
 of their members (`memberMatch`: the same names, offsets, bit-field data
-and alignments, and types compatible by `R`) and the same size,
+and alignments, and types compatible by `R` and `Linked.enumRel`) and the same size,
 alignment and packing; a structure's members correspond in order, a
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
@@ -4034,24 +4035,24 @@ A member's alignment stands for its alignment specifier, which 6.2.7p1
 compares and the frontend does not keep (`_Alignas(4) int x` and `int
 x` both have 4): the driver refuses alignment specifiers on members
 before elaboration (*Structures and unions*), so a caller with
-elaborated units of its own must refuse them too. Two enumerated types match (`enumMatch`)
-with the same tag and, if both are complete, the same constants with
-the same values, in any order, and the same compatible integer type and
-use of a fixed underlying type (`compat_enum_by_definition`; an
-incomplete one, a GNU forward declaration, matches any of its tag).
+elaborated units of its own must refuse them too.
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate of the composite pairs the types meet (for unions,
-the unnamed members paired in order among those of one key: the names
-they make accessible and their shapes), prunes it to the pairs that
+the unnamed members paired in order among those of one key, `unnamedKey`:
+the member's shape and, recursively, the keys of its members, in order
+for a structure and sorted for a union, down to the names and the
+unnamed bit-fields' layouts and types), prunes it to the pairs that
 match, and checks it (`Driver.CLinkCheck.compatB`, `compatB_sound`). It
 finds a union's correspondence in the order written or greedily (`corr`,
-of the members sorted by name, an unnamed one by the names it makes
-accessible, so that a member meets those it can correspond to at once:
-each member takes the first one left that it matches), which misses one
-only where an unnamed member matches several of the other's and the
-first is wrong: such units are refused, the check being sound, not
-complete. Enumerated types are
+of the members sorted by name, an unnamed one by its key, when the
+sorted keys agree: each member takes the first one left that it
+matches). Two unnamed members of one union with one key make no name
+accessible and are alike down to their bit-fields, so the greedy choice
+loses nothing; it can miss a correspondence only where the key cannot
+tell unnamed bit-fields of two enumerated types apart (the tables'
+indices are the units' own): such units are refused, the check being
+sound, not complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are
 complete, the same constants, names and values, in any order (a
@@ -4410,8 +4411,8 @@ undefined). Model choices are marked *(choice)*.
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
   `cast` conversion, not `pointerToPointer`) is the value itself
   (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
-  type, which the frontend gives the operand's type exactly
-  (`cast_ptr_identity_atomic`); so is GNU's cast of a structure or union to
+  type (`cast_ptr_identity_atomic`; `tyCompat` relates these types to
+  themselves since 6.2.7p1 is followed, *Type compatibility*); so is GNU's cast of a structure or union to
   its own type (`(struct S)s`; GCC's manual, *Cast to a Union Type*,
   `Conv.castComp`), of any value but `void` (`cast_ptr_identity`,
   `cast_comp_identity`, `cast_comp_void_none`). A cast to another
@@ -5344,9 +5345,11 @@ back to `int`, the accesses' checks, the format of the kind, and the
 nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
 checks the computation types and conversions the frontend gives them.
 `VerifiedCC/C/SemTestsCompat.lean` covers type compatibility across
-units (*Type compatibility*): enumerated types by definition, union
-members in any order, atomic, complex and variable length array types,
-each beside an incompatible case; tests/lean/DriverTests
+units (*Type compatibility*): union members in any order and one to
+one, atomic, complex and variable length array types, and the refusal
+of old-style definitions with atomic parameters, each beside an
+incompatible case (enumerated types: `SemTestsSmallGaps.lean`,
+`enum_match` and `enumRel_units`); tests/lean/DriverTests
 `link_compat_c17` links the same cases from C source, and
 `tests/fixtures/union-order` (`tests/run.sh`) compiles and runs two units
 that declare a union with its members, the unnamed one included, in

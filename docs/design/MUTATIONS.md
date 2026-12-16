@@ -3293,7 +3293,9 @@ each killed by a definitions-only test of
 `sg-slice-null-nullptr` after round 2, `sg-nullptr-placed` and
 `sg-noreturn-ext-abi` after round 3, `sg-pragma-word` and
 `sg-intptradd-read` after round 4, `sg-slice-intptradd-fun` after round
-5, `sg-enum-names`, `sg-intptradd-funptr` and `sg-cast-ptr-same` after
+5, `sg-enum-names`, `sg-intptradd-funptr` and `sg-cast-ptr-same` (retired
+by #183, which drops `Conv.castPtr`'s `CType.same` alternative: `tyCompat`
+now relates pointers to atomic and complex types to themselves) after
 round 6 (with `sg-cast-ptr` and `sg-intptradd-noconv` retargeted and run
 again, killed), `sg-nullptr-zero-vol` after round 7 (first written as
 `True`, which other tests' proofs of the premise reject; it now weakens
@@ -3355,7 +3357,6 @@ The compiler's proofs were not run against the mutants.
 | `sg-pragma-word` | C/SmallGaps | pragmaWords: only a space separates words (a tab hides `FENV_ACCESS`) | C/SemTestsSmallGaps `pragma_fenv_stuck` | not measured |
 | `sg-enum-names` | C/SmallGaps | enumMatch: the constants' names not compared | C/SemTestsSmallGaps `enum_match` | not measured |
 | `sg-intptradd-funptr` | C/Expr | Red.intPtrAdd: a function-pointer operand with an object's provenance steps | C/SemTestsSmallGaps `intPtrAdd_funPtr_no_step` | not measured |
-| `sg-cast-ptr-same` | C/Value | Conv.castPtr: only types `tyCompat` relates (not `CType.same`) | C/SemTestsSmallGaps `cast_ptr_identity_atomic` | not measured |
 | `sg-nullptr-zero-vol` | C/Step | Step.initZeroVol: a volatile `nullptr_t` subobject's zero a volatile write | C/SemTestsSmallGaps `nullptr_zero_vol_none` | not measured |
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |

@@ -190,58 +190,66 @@ theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp :
     obtain ⟨σ, hσ, hl', ha'⟩ := ih₁ hl₁ ha₁
     exact ⟨σ, hσ.trans hσ₁, hl', ha'⟩
 
+/-- The qualifiers of a member's type, which `C.memberMatch` compares. -/
+def qualKey : QualType → String
+  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
+
 /-- The layout key of an unnamed member that is not a structure or
 union (an unnamed bit-field): its layout, which `C.memberMatch`
-compares, and its integer kind (`unsigned long` and `unsigned long long`
-share a layout and are not compatible). It starts with `#`. -/
+compares, its qualifiers and its type (`unsigned long` and `unsigned
+long long` share a layout and are not compatible; of an enumerated type,
+only that it is one, the tables' indices being the units' own). It starts
+with `#`. -/
 def scalarKey (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
   let kind := match m.type.ty with
-    | .int k => reprStr k
-    | _ => ""
-  s!"#{m.offset}:{m.align}:{bf}:{kind}"
+    | .enum _ => "enum"
+    | t => reprStr t
+  s!"#{m.offset}:{m.align}:{bf}:{kind}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
-size, alignment and packing, and the member's offset (`%`-prefixed). -/
+size, alignment and packing, and the member's offset, alignment and
+qualifiers (`%`-prefixed). -/
 def shapeKey (c : Composite) (m : Member) : String :=
-  s!"%{c.isUnion}:{c.size}:{c.align}:{c.packed}:{m.offset}"
+  s!"%{c.isUnion}:{c.size}:{c.align}:{c.packed}:{m.offset}:{m.align}:{qualKey m.type}"
 
-/-- The signature of entry `i`: the member names it makes accessible
-(C17 6.7.2.1p13), those of its named members and, through its unnamed
-members of structure or union type, theirs, with the `shapeKey` of each
-such member and the `scalarKey` of each unnamed bit-field met on the
-way, `depth` levels down. Unnamed members are held by value, so no
-entry is its own unnamed member, and the table's size is depth enough. -/
-def promotedSig (cs : Array Composite) : Nat → Nat → List String
-  | 0, _ => []
+/-- The canonical key of entry `i`, `depth` levels down: the key of each
+member, in order for a structure and sorted for a union (whose members
+correspond in any order); a named member's key is its name, an unnamed
+bit-field's its `scalarKey`, and an unnamed structure or union's its
+`shapeKey` and, in braces, its own canonical key. Unnamed members are
+held by value, so no entry is its own unnamed member, and the table's
+size is depth enough. A name has no comma, brace, `#` nor `%`. -/
+def canonKey (cs : Array Composite) : Nat → Nat → String
+  | 0, _ => ""
   | depth + 1, i => match cs[i]? with
-    | none => []
-    | some c => c.members.toList.flatMap fun m => match m.name, m.type.ty with
-      | some n, _ => [n]
-      | none, .composite j =>
-        (match cs[j]? with | some d => [shapeKey d m] | none => []) ++ promotedSig cs depth j
-      | none, _ => [scalarKey m]
+    | none => ""
+    | some c =>
+      let ks := c.members.toList.map fun m => match m.name, m.type.ty with
+        | some n, _ => n
+        | none, .composite j =>
+          (match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ canonKey cs depth j ++ "}"
+        | none, _ => scalarKey m
+      ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
 
-/-- The key of an unnamed member: of one of structure or union type,
-its shape and signature (`shapeKey`, `promotedSig`), sorted and joined
-(a name has no comma, `#` nor `%`), equal for two whose types are
-compatible (their members correspond, by name or layout, and
-recursively); of another, its `scalarKey`. Two unnamed members of one
-union with one key make the same names accessible, so none (a union's
-member names are distinct), and have one shape throughout: they are
-alike. -/
+/-- The key of an unnamed member: of one of structure or union type, its
+shape and canonical key (`shapeKey`, `canonKey`); of another, its
+`scalarKey`. Two members whose types are compatible have one key (their
+members correspond, by name or layout, recursively, unions' in any
+order). Two unnamed members of one union with one key make the same
+names accessible, so none (a union's member names are distinct): their
+keys then record every member down to the bit-fields, and two with one
+key are alike. -/
 def unnamedKey (cs : Array Composite) (m : Member) : String :=
   match m.type.ty with
   | .composite j =>
-    let shape := match cs[j]? with | some d => shapeKey d m | none => ""
-    shape ++ "," ++ ",".intercalate ((promotedSig cs cs.size j).mergeSort fun a b => decide (a ≤ b))
+    (match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ canonKey cs cs.size j ++ "}"
   | _ => scalarKey m
 
 /-- The key a member of a union is sorted by: its name, or for an
-unnamed one, the names it makes accessible (`unnamedKey`), the unnamed
-first. Members that can correspond have equal keys. -/
+unnamed one, its `unnamedKey`, the unnamed first. Members that can correspond have equal keys. -/
 def memberKey (cs : Array Composite) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
@@ -261,20 +269,24 @@ theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sor
 
 /-- `C.MembersCorrespond`, decided (soundly): the members in the order
 written, or else a greedy correspondence (`corr`) of the members of each
-sorted by key (`k`, `k'`: `memberKey`), so that a member meets the
-members of its key at once. It finds one when the unnamed members of
-one key are told apart by their first match (otherwise a correspondence
-may be missed, and the units refused). -/
+sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
+(members that correspond have one key, so otherwise there is none). A
+member then meets the members of its key first in the pool, so the search
+costs no scan of other keys; and members of one union with one key are
+alike (`unnamedKey`), so taking the first loses no correspondence. -/
 def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
   (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
-    (corr (memberMatch R E) (sortByKey k ms) (sortByKey k' ms')).isSome
+    (let s := sortByKey k ms
+     let s' := sortByKey k' ms'
+     s.map k == s'.map k' && (corr (memberMatch R E) s s').isSome)
 
 theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
     (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
   simp only [membersCorrB, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   rcases h with ⟨hl, ha⟩ | h
   · exact ⟨ms', .refl _, hl, ha⟩
-  · cases hc : corr (memberMatch R E) (sortByKey k ms) (sortByKey k' ms') with
+  · obtain ⟨-, h⟩ := h
+    cases hc : corr (memberMatch R E) (sortByKey k ms) (sortByKey k' ms') with
     | none => simp [hc] at h
     | some σs =>
       obtain ⟨hσs, hl, ha⟩ := corr_sound hc
@@ -325,8 +337,8 @@ the members `C.CompMatch` can make correspond. For a structure, the
 members in order; for a union, the named members of one name (walked in
 order when the names are, so that a union declared alike costs no
 search, else looked up by name), and the unnamed ones in order, or
-(`full`) those of one key (`unnamedKey`: the names they make accessible
-and their shapes), in order within each key, and of one layout, of
+(`full`) those of one key (`unnamedKey`: their shapes and members,
+recursively), in order within each key, and of one layout, of
 entries that can be compatible (`shallowOK`). The members of one union
 with one key are alike, so pairing them in order loses nothing, and no
 pair is made of members that a key tells apart; `compatB` prunes the

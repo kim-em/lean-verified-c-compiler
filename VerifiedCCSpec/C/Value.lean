@@ -548,11 +548,10 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   is unchanged (C11 6.5.4p5; 6.3p2: a conversion to a compatible type does
   not change the value). The operand already has the type, so no
   alignment is asked. An indeterminate operand has no rule (undefined, as
-  for `pointerToPointer`). The type is the operand's own, as the frontend
-  writes it up to `typedef` names (`CType.same`, the frontend's own
-  comparison: also a pointer to an atomic or complex type, which
-  `tyCompat` does not compare), or a compatible one. -/
-  | castPtr {src dst q p} : src = .pointer q → (CType.same src dst = true ∨ tyCompat src dst = true) →
+  for `pointerToPointer`). The type is the operand's own or a compatible
+  one (`tyCompat`, which relates a type to itself, a pointer to an atomic
+  or complex type included). -/
+  | castPtr {src dst q p} : src = .pointer q → tyCompat src dst = true →
       Conv T m .cast src dst (.ptr p) m (.ptr p)
   /-- A cast of a structure or union to its own type (`(struct S)s`), which
   GCC accepts as an extension (6.5.4p2 makes it a constraint violation in
@@ -594,7 +593,7 @@ def IsWideInt (T : Target) : CType → Prop
 /-- A cast to the operand's own type that is no arithmetic conversion: of
 a pointer (`Conv.castPtr`), or of a structure or union (`Conv.castComp`). -/
 def CastSame (src dst : CType) : Prop :=
-  (∃ q, src = .pointer q ∧ (CType.same src dst = true ∨ tyCompat src dst = true)) ∨
+  (∃ q, src = .pointer q ∧ tyCompat src dst = true) ∨
     ∃ c, src = .composite c ∧ dst = .composite c
 
 /-- The conversions the slice covers: every conversion in this domain

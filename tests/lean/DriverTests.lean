@@ -1827,7 +1827,7 @@ def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return 
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Anonymous structures of one immediate layout, told apart one level
 deeper (`x`, `y`), reordered: the candidate pairs only those making the
-same names accessible (`unnamedKey`), so these need no pruning. -/
+same key (`unnamedKey`), so these need no pruning. -/
 def compatNest1 : String :=
   "union u { struct { struct { int x; }; }; struct { struct { int y; }; }; }; union u *get(void); int main(void) { return get() != 0; }"
 def compatNest2 (y : String) : String :=
@@ -1842,6 +1842,12 @@ in a structure (`k₁`) and the other in a union (`k₂`): told apart by
 their shapes (`unnamedKey`), so reordered they link. -/
 def compatKindAnon (k₁ k₂ : String) (rest : String) : String :=
   s!"union u \{ int a; struct \{ {k₁} \{ unsigned : 3; }; }; struct \{ {k₂} \{ unsigned : 3; }; }; }; union u *get(void)" ++ rest
+/-- Anonymous unions (GNU C) holding a structure and a union of one
+unnamed bit-field each, of widths `a, b` and `c, d`: the same members
+one level down, nested otherwise, so told apart only by their whole
+shape (`unnamedKey`, `canonKey`), not by the bit-fields they hold. -/
+def compatDeepAnon (a b c d : Nat) (rest : String) : String :=
+  s!"union u \{ int a; union \{ struct \{ unsigned : {a}; }; union \{ unsigned : {b}; }; }; union \{ struct \{ unsigned : {c}; }; union \{ unsigned : {d}; }; }; }; union u *get(void)" ++ rest
 def compatCx1 : String := "double _Complex *get(void); int main(void) { return get() != 0; }"
 def compatVla1 : String := "int f(int n, int (*a)[3]); int main(void) { int x[2][3] = {{0}}; return f(3, x); }"
 /-- A union whose members point to two structures and to itself. -/
@@ -1859,7 +1865,7 @@ while it compared union members in order, atomic types not at all, and
 array lengths as written (enumerated types: `link_enum_by_constants`;
 here, a constant's name, and GNU forward declarations): a `union u` with its members in another order (scalars; pointers to
 structures and to itself, which the closure must pair by name; anonymous
-structures), `_Atomic int` and `_Atomic struct S` (at another index), `double
+structures and unions, also told apart only by their whole shape), `_Atomic int` and `_Atomic struct S` (at another index), `double
 _Complex`, and a function declared with `int (*)[3]`
 and defined with `int (*)[n]` (SemTestsCompat). Each passes `wfCore`;
 the enumerated, atomic and array cases are outside the intake (an
@@ -1906,6 +1912,10 @@ theorem link_compat_c17 : True := by
     compatKindAnon "union" "struct" " { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatKindAnon "struct" "union" "; int main(void) { return get() != 0; }",
     compatKindAnon "union" "union" " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
+    compatDeepAnon 4 3 3 4 " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
+    compatDeepAnon 4 4 3 3 " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "short", "int f(x) short x; { return x; }"]) (some (false, false))
   -- The function types agree (`long` promotes to itself), the promoted
   -- parameter (`int`) does not.
