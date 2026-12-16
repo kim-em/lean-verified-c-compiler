@@ -404,7 +404,8 @@ follows it; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
 its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
-reading; repetitions that disagree). The compiler runs with an empty
+reading; timing medians that cannot be computed; repetitions that
+disagree). An object must also have the ELF64 header size, 64. The compiler runs with an empty
 standard input, so a compiler wrapper that reads it cannot consume the
 corpus list. A
 run with a failed file prints its diagnostics and exits 1, so a crash

@@ -245,16 +245,19 @@ measures.
    uses `x`, and a two-block unreachable cycle passing `x` round it. Substitute `v` for `p`
    everywhere and drop `p` from `c` and from its edges; repeat until no
    parameter is trivial. The measure is the number of new parameters.
-   For a reducible graph the result is the minimal pruned placement
-   for the whole graph, unreachable blocks included, which is what
-   Cytron et al.'s algorithm computes on it; for an irreducible one it
-   may keep redundant parameters, which are correct, only wasteful.
-   Edges from unreachable blocks count like any other: if `entry`
-   assigns `x := 1` and jumps to `live`, and an unreachable `dead`
-   assigns `x := 2` and also jumps to `live`, which returns `x`, then
-   `live` keeps a parameter for `x` that placement on the reachable
-   subgraph would not insert. That too is correct (the unreachable
-   edge is never taken) and only wasteful. Pruning unreachable blocks
+   The algorithm treats edges from unreachable blocks like any other,
+   so what it keeps is not, in general, minimal for SSA as `Cfg.Ssa`
+   defines it, which asks for dominance on the reachable subgraph only.
+   If `entry` assigns `x := 1` and jumps to `live`, and an unreachable
+   `dead` assigns `x := 2` and also jumps to `live`, which returns `x`,
+   then `entry`'s definition already dominates the return, so no
+   parameter is needed; the algorithm keeps one for `x` at `live`,
+   because the unreachable edge passes a different version. When every
+   block is reachable and the graph is reducible, the result is the
+   minimal pruned placement, the one Cytron et al.'s algorithm computes;
+   for an irreducible graph it may keep redundant parameters. Every
+   parameter kept is correct (an unreachable edge is never taken), and
+   the extra ones are only wasteful. Pruning unreachable blocks
    first is a later, separate cleanup, not part of this pass.
 5. **Output**: the renamed blocks, with the new parameters, and the
    unchanged function header (`name`, `sig`, `slots`, `params`).
@@ -483,9 +486,14 @@ has saved a value into `t` the relation fixes it, and in `t ← a;
 a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
 its after, which is why the relation names the prefix. The index is the
-number of moves left plus one if the output has still to take a split
-edge's `jmp`; every output step inside an edge lowers it, with no
-source step. When the moves are done, the source takes its edge, and
+number of moves left, plus one if the output has still to take a split
+edge's `jmp` out of the copy block, plus one more if it has still to
+enter the copy block, so the index at the source's branch, before the
+output's branch to a split edge's block, is `|ms| + 2`. Each output
+step inside an edge lowers it by one, with no source step: the branch
+into the copy block (`|ms| + 2` to `|ms| + 1`, no move run yet), each
+move, and the copy block's `jmp`. An edge that is not split (its
+moves at the end of the predecessor) has neither extra step. When the moves are done, the source takes its edge, and
 the sequentialisation lemma closes the case: the whole of `ms`, run on
 `ρ'`, gives `ρ'` updated by the parallel assignment except at `t` (by
 induction on the algorithm's steps, with the invariant "every pending
@@ -876,6 +884,20 @@ rule's proof uses `Mx.exec`'s lemmas only, never Kraken: `Mx`'s
 instructions are proved against Kraken once, in emission.
 
 ### 6.2 Baseline rules and coverage
+
+**Addresses** are a hole kind of their own, `?a : addr`: the pointer
+operand of `load`, `store` and `init` is not tiled as an ordinary
+expression, but by `Select.selAddr`'s three cases, kept as they are: a
+symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
+the base `.slot s`, both with no instruction, and any other pointer
+expression is tiled as an expression, put in a register (`toReg`) and
+becomes the base `.reg r`. A rule's binding for `?a` is an `Mx.Addr`,
+and `RuleSound`'s premise for it is that the address evaluates to the
+pointer's flat value. Tiling a direct symbol or slot as an expression
+would emit a `lea` into a register that today's code does not have, a
+change of code generation this design does not make. The selection
+tests include a load and a store at a symbol and at a slot, whose
+selected code must have no `lea`, as today's does not.
 
 Each of today's expression tiles (`Select.selExpr`) and straight-line
 instruction tiles (the cases of `selInstr` other than calls) becomes a

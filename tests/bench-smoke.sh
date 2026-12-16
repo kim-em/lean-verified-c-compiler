@@ -599,6 +599,7 @@ stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
 stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub rejword 'echo "lean-cc: /src/outside the verified subset.c: assembler did not produce an object" >&2; exit 1'
 stub rejword2 'echo "lean-cc: /src/a: rejected by lean-c-frontend.c: the assembler failed" >&2; exit 1'
+stub hostgcc 'echo "lean-cc: the host gcc failed to answer '"'"'-dumpmachine'"'"' (exit status 1)" >&2; exit 1'
 stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
@@ -643,6 +644,19 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a note (no identifier) in a file named like a panic is not a panic" \
     || fail "codegen-baseline took a note's file name for a panic (rc=$rc)"
+  stub warnhost "echo 'lean-cc: the host gcc failed to answer.c:3:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnhost --seeds 0 --reps 1 --out "$cb/warnh.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnh.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like a host gcc failure is not one" \
+    || fail "codegen-baseline took a diagnostic's file name for a host gcc failure (rc=$rc)"
+  # A failing `sort -n` (the medians) must fail the run, not give zero timings.
+  mkdir -p "$cb/badsort"
+  printf '#!/usr/bin/env bash\nif [ "${1-}" = -n ]; then exit 1; fi\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort/sort"
+  chmod +x "$cb/badsort/sort"
+  rc=0; PATH="$cb/badsort:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/badsort.tsv" 2> "$cb/badsort.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badsort.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'timing medians' < "$cb/badsort.err" \
+    && pass "codegen-baseline: a failed median computation fails the file and the run" \
+    || fail "codegen-baseline with a failing sort (rc=$rc)"
   # A compiler that reads its standard input must not consume the corpus list.
   stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?
@@ -709,6 +723,14 @@ for k in range(shnum):
         b[h + 32:h + 40] = (4096).to_bytes(8, "little")
 open(sys.argv[2], "wb").write(b)
 PY
+  # ehsize: tiny.o with e_ehsize 0 (ld -r accepts it).
+  python3 -I - "$cb/tiny.o" "$cb/ehsize.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[52:54] = (0).to_bytes(2, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  stub ehsize "cp '$cb/ehsize.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   # badsym: tiny.o with its symbol table's entry size 0 (ld refuses it).
   python3 -I - "$cb/tiny.o" "$cb/badsym.o" <<'PY'
 import sys
@@ -770,7 +792,7 @@ PY
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits badsym"
+  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits badsym ehsize"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
@@ -782,7 +804,7 @@ for k in reject refusal overflow forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

@@ -150,6 +150,8 @@ if b[6] != 1:
     sys.exit("the object's ELF identification version is not EV_CURRENT")
 o = "little" if b[5] == 1 else "big"
 u = lambda at, n: int.from_bytes(b[at:at + n], o)
+if u(52, 2) != 64:
+    sys.exit("the object's ELF header size (e_ehsize) is not 64")
 if u(16, 2) != 1:
     sys.exit("the object is not ELF relocatable (ET_REL)")
 if u(20, 4) != 1:
@@ -213,7 +215,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
@@ -288,8 +290,17 @@ while IFS= read -r f; do
     fi
     status=$this
   done
+  if [ "$status" = ok ]; then
+    # Each median is checked before the row is written: a failed `sort`
+    # or `awk` inside the command substitution would otherwise be masked
+    # by the `printf`.
+    if ! cu=$(median < "$work/cu") || ! wall=$(median < "$work/wall") \
+       || ! [[ $cu =~ ^[1-9][0-9]*$ ]] || ! [[ $wall =~ ^[1-9][0-9]*$ ]]; then
+      fail "the timing medians could not be computed (compileUnit '${cu-}', wall '${wall-}')"
+    fi
+  fi
   case "$status" in
-    ok) printf '%s\tok\t%s\t%s\t%s\n' "$f" "$text" "$(median < "$work/cu")" "$(median < "$work/wall")" >> "$rows" ;;
+    ok) printf '%s\tok\t%s\t%s\t%s\n' "$f" "$text" "$cu" "$wall" >> "$rows" ;;
     *) printf '%s\t%s\t-\t-\t-\n' "$f" "$status" >> "$rows" ;;
   esac
 done < "$list"
