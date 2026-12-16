@@ -2264,7 +2264,31 @@ not place code at a requested alignment); a compound assignment or
 conversion back as `toBool`), and a function definition with a `_Bool`
 parameter (`slice.type`; a declaration of one, its calls and `_Bool`
 results are in; TODO: the proof's parameter binding must know that an
-incoming `_Bool` is 0 or 1, or the entry must normalise it);
+incoming `_Bool` is 0 or 1, or the entry must normalise it); an
+expression whose value is discarded and whose category after
+elaboration is not rvalue: an expression statement, a `for` loop's
+first clause (an expression statement before the loop in the AST) or
+third clause, or a comma's left operand, without its conversion
+(`[slice.discarded-lvalue]`, issue #28). C17 6.3.2.1p2 converts such an
+lvalue, and p3 decays an array one (the frontend always emits the
+conversion, `.lvalue` or `.arrayDecay`, so `int a[1]; a;` is in), but
+the frontend's `WellTyped` admits an AST without it,
+which `Typed` and the lowering have no rule for; the totality theorem
+against `WellTyped` (`TotalWTStatement`) is stated over the slice, so
+the slice refuses it; and, for the same reason (the judgement admits
+them, `Typed` does not, and the frontend never emits them): a compound
+assignment whose conversion to the computation type is not tagged
+`usualArith` or `intPromotion`, or whose conversion back is not tagged
+`assign` (`compoundConvOk`, an allowlist of tags that does not look at
+the operator: the frontend picks the integer promotions for a shift and
+the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
+them, and the two lower alike),
+a byte swap whose result type is not its operand's (`checkBuiltinTy`;
+the judgement asks only an unsigned type of the width of each), and
+`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
+violation in a `void` function, C17 6.8.6.4p1, which the frontend
+refuses). TODO: lean-c-frontend#138 makes the judgement ask these,
+then a repin lifts them;
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but

@@ -33,7 +33,20 @@ specifications at `labelMap L`, so `ImageCheck.checkFile`, which builds
 that map once for the three, need not run the specifications.
 
 Only these checks, the relocation check (`relocProblemsFast`) and our
-branches' targets (`callTargetProblemsFast`) are in one pass. The link
+branches' targets (`callTargetProblemsFast`) are in one pass. What is
+shared is the labels' map: `checkFile` builds `labelMap` once, from one
+layout (`addressed`), for the content check, the read-back and the
+boundary's, the exports' and the loader's checks. The other work is per
+check (issue #117). `checkFast` and each of the two read-back checks
+number every piece's directives on their own (`addrsOf`).
+`callTargetProblemsFast`, when there are direct branches, lays the
+program out again and indexes its labels and instruction starts on its
+own. The exports' check (`exportProblemsWith`) lays it out again for
+each export it resolves (`fetchOk`). Neither scan is constant-time per
+item: `relocProblemsFast` computes our pieces' intervals once but scans
+them for each relocation, and `callTargetProblemsWith` searches the
+external functions' addresses (`extAddrs`, a list) for each branch
+target. The link
 model sorts the foreign labels (`Link.sortBy`, by insertion); `checkFile`
 runs it with a merge sort proved equal (`sortByFast_eq`; issue #116), and
 the boundary's, the exports' and the dynamic loader's checks with
@@ -136,9 +149,11 @@ theorem addrsOf_withAddrs : (fun p : Piece => addrsOf p.base p.dirs) = Piece.wit
 
 /-! ## The layout without stack growth
 
-`Linked.exe`'s program (`layoutFrom`) and Kraken's `withAddresses` recur
-once for each piece and each directive without a tail call: on a program
-of hundreds of thousands of labels they overflow the stack (issue #109).
+`Linked.exe`'s program (`layoutFrom`) recurs once for each piece, and
+Kraken's `withAddresses` once for each directive, neither by a tail
+call, so their stack grows with the number of pieces and of directives
+respectively (issue #117): on a program of hundreds of thousands of
+pieces or directives they overflow the stack (issue #109).
 `layoutRev` and `addressedRev` build the same lists in reverse by
 accumulation, and `addressed` reverses them. -/
 

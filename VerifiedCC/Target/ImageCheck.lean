@@ -396,11 +396,25 @@ first in link order, and the separate-compilation statement
 (`Link.SepCompCorrect`) links our units first, where ours would win: the
 image is then not the program the theorem describes. A strong foreign
 winner wins in every order, and a weak one of ours that won is the first
-weak one with ours first, so neither is refused. -/
+weak one with ours first, so neither is refused. A zero-sized weak label
+of ours at the end of a piece, at the address where foreign data starts,
+is classified as foreign and refused here (issue #20): a false refusal,
+kept. No C source lean-cc accepts makes one: the intake refuses the
+`weak` attribute and C has no zero-sized objects. The checker's other
+inputs can have weak definitions (the `aux` and `weakCall` units of
+`ImageUnits`), but none of them zero-sized. -/
 def weakTies (fsyms : List RawSym) (weakOurs : List Label) : List Problem :=
   ((fsyms.filter fun s => s.weak && weakOurs.contains s.name).map (·.name)).eraseDups.map .weakTie
 
-/-- The relocation types the static model supports in our code and data. -/
+/-- The checker's allowlist of relocation types in our code and data:
+`R_X86_64_64`, `PC32`, `PLT32`, `32` and `32S`. `relocProblemsWith`
+refuses a retained relocation of any other type at an address in one of
+our pieces, except one of a relocation section of a section that is not
+loaded (`unloadedRelocs`). The list is narrower than what the static
+model resolves: `R_X86_64_PC64` (24, `.quad sym - .`), which
+`Linked.wordBytes` handles, is refused too (issue #20). lean-cc never
+emits it, so only a foreign assembler or another tool's retained
+relocation could put one in our pieces. -/
 def staticRelocTypes : List Nat := [1, 2, 4, 10, 11]
 
 /-- **The ELF type of our winning definitions**: for every name one of
