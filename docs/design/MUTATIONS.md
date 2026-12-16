@@ -2783,10 +2783,9 @@ contract (`recordEv`, `ContractOK`), its memory permissions
 (`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
 receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
 (`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
-`Mem.AllPlaced` in `Step.asmUB` and `Step.asmEnter` has no mutation (that
-of `Step.asmS0UB` and `Step.asmS0` has one each: `asm-s0ub-placed`,
-`asm-s0-placed`): the operand of the tests that would need it, `"m"(z)`,
-is placed by its own exposure.
+`Mem.AllPlaced` has one mutation per rule (`asm-s0ub-placed`,
+`asm-s0-placed`, `asm-ub-placed`, `asm-enter-placed`), the last two
+with a block whose operand names no object (`asm ("" :: "i"(0))`).
 Each was run once with
 `scripts/mutation_check.py`.
 
@@ -2833,6 +2832,9 @@ Each was run once with
 | `asm-outmem-commit` | C/Asm | AsmArgs.outMem: an ambiguous memory output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_mem_out_commits` | not measured |
 | `asm-enter-reveal` | C/Step | Step.asmEnter: a block with operands starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_enter` | not measured |
 | `asm-ub-reveal` | C/Step | Step.asmUB: a precondition on an operand's placement is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_ub` | not measured |
+| `asm-items-zero` | C/Asm | AsmItemsOK: a memory operand of size 0 has a meaning | VerifiedCC/C/SemTestsAsm `asm_mem_zero_refused` | not measured |
+| `asm-ub-placed` | C/Step | Step.asmUB: a precondition is undefined where an unrelated address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_operand_not_ub` | not measured |
+| `asm-enter-placed` | C/Step | Step.asmEnter: a block with operands starts with unrelated addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_operand_entry_places` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |

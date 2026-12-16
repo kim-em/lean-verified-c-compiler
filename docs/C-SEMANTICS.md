@@ -2134,7 +2134,8 @@ pinned frontend commit. This format is the proposal to offer.
 
 ## Inline assembly (`Asm.lean`, `Step.lean`, `Env.lean`)
 
-GNU extended `asm` (GCC manual, *Basic Asm*, *Extended Asm*) is outside
+GNU extended `asm` (GCC manual, *Basic Asm*, *Extended Asm*; the edition
+is recorded in `docs/SOURCES.md`) is outside
 C17: J.5.10 lists `asm` as a common extension whose meaning the standard
 leaves to the implementation. The semantics follows GCC. GCC passes the
 template to the assembler without reading it, and knows only the block's
@@ -2230,7 +2231,7 @@ by template operand number.
     block starts, after every operand is evaluated, as GCC makes it: in
     `asm("" : "+r"(*pick()) : "r"(set()))` with `pick` returning `&x`
     and `set` storing to `x`, GCC calls `pick`, then `set`, and passes
-    the value `set` stored, at `-O0` and `-O2` (GCC 13, observed);
+    the value `set` stored, at `-O0` and `-O2` (GCC 11.5 and 14, observed);
 * for a register or immediate *input* (an rvalue), its value, as an ABI value
   (`ToAbi`: an integer's bits, or a pointer's address, which exposes
   its block as at an external call, TS 6010);
@@ -2296,7 +2297,7 @@ Undefined behaviour at the start, `Step.asmUB`:
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
 
-Four kinds of block are refused, that is, stuck rather than undefined
+These kinds of block are refused, that is, stuck rather than undefined
 (`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
 
 * a register output of a volatile type: its store after the block would
@@ -2312,7 +2313,11 @@ Four kinds of block are refused, that is, stuck rather than undefined
   block may access, and also complete types the layout functions do not
   cover yet, an array of arrays (`"m"(*p)` for `int (*p)[2][2]`) or
   `long double`, which the frontend accepts (`asm_mem_layout_refused`;
-  TODO with those types);
+  TODO with those types), and one of size 0 (a GNU zero-length array):
+  `Mem.Resolve` accepts no bytes at the end of a block, so such an
+  operand would be one past an object as readily as an object
+  (`"m"(*(char (*)[0])(&x + 1))`, `asm_mem_zero_refused`; TODO when
+  zero-size objects are modelled);
 * two register outputs whose objects share a byte, whatever their widths
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
@@ -2450,7 +2455,11 @@ and as long as the block's precondition is unchanged: `AsmContract.pre`
 sees the whole memory (`Mem.envView`, private blocks included), so
 moving even a store to a private object across a block without
 `"memory"` must keep the precondition's truth, as well as what the block
-may read and write.
+may read and write. And a `"memory"` block may call back into the units
+(`Step.callIn`), whose functions read and write under the ordinary C
+rules, not the block's permissions: a store to a private `static` that
+an exported function reads cannot move across such a block either. Code
+motion must keep everything a callback can observe.
 The cost is optimisations the verified compiler does not make.
 
 **Admissibility** belongs to the compiler, not to the semantics. GCC

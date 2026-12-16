@@ -6645,6 +6645,28 @@ MUTATIONS += [
                  "      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → m₀ = m → m₀.AllPlaced →\n"
                  "      AsmOutsDisjoint")],
          test=(ASM_TESTS, "asm_pre_placement_operand_ub")),
+    dict(id="asm-items-zero",
+         what="AsmItemsOK: a memory operand of size 0 has a meaning",
+         file=C_ASM,
+         hunks=[("      (∃ n, objSize T cs it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs it.ty.ty).isSome)",
+                 "      (objSize T cs it.ty.ty).isSome ∧ (objAlign T cs it.ty.ty).isSome)")],
+         test=(ASM_TESTS, "asm_mem_zero_refused")),
+    dict(id="asm-ub-placed",
+         what="Step.asmUB: a precondition is undefined where an unrelated address is not fixed yet",
+         file=C_STEP,
+         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →\n"
+                 "      AsmOutsDisjoint",
+                 "      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →\n"
+                 "      AsmOutsDisjoint")],
+         test=(ASM_TESTS, "asm_unplaced_operand_not_ub")),
+    dict(id="asm-enter-placed",
+         what="Step.asmEnter: a block with operands starts with unrelated addresses not fixed yet",
+         file=C_STEP,
+         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →\n"
+                 "      AsmArgs",
+                 "      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →\n"
+                 "      AsmArgs")],
+         test=(ASM_TESTS, "asm_operand_entry_places")),
     dict(id="asm-record",
          what="recordEv: an event during a block is not in its history",
          file=C_STEP,

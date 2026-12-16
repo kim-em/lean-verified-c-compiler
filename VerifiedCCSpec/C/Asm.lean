@@ -221,14 +221,17 @@ type with a size and alignment. A block with another operand is outside
 the semantics (it is stuck, a documented refusal): a register output of
 a volatile object would be a volatile store made by the block's end; a
 floating, complex, enumerated or atomic register operand has no ABI
-value in the semantics yet; and a memory operand of an incomplete type
-has no extent the block may access. -/
+value in the semantics yet; a memory operand of an incomplete type
+has no extent the block may access; and one of size 0 (a GNU
+zero-length array) would be one past an object as readily as an object
+(`Mem.Resolve` accepts an offset at the end of a block for no bytes),
+so it is refused until it is modelled. -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
     (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmAbiType it.ty.ty = true) ∧
     ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType it.ty.ty = true) ∧
     ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
-      (objSize T cs it.ty.ty).isSome ∧ (objAlign T cs it.ty.ty).isSome)
+      (∃ n, objSize T cs it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs it.ty.ty).isSome)
 
 /-- What an `asm` block receives, from its evaluated operands `items`, in
 the memory `m` (C11 6.3.2.1p1: an lvalue that designates no object when

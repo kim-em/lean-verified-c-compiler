@@ -485,7 +485,7 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   · intro it hit
     simp [asmItems, memOutInfo, mkInfo, oM] at hit
     subst hit
-    exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩
+    exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
     cases ha with
     | outW h => exact absurd h (by decide)
@@ -557,7 +557,7 @@ theorem asm_mem_in_enter (log : List Event) (k : Cont) (a : Act) :
   ⟨_, .asmEnter (rs := [.loc (.blk 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, mkInfo] at hit; subst hit
-      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨rfl, rfl⟩⟩) .refl (mem_placed _ _)
+      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩) .refl (mem_placed _ _)
     (.inMem (p := .blk 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl rfl rfl resolveY
       (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
@@ -885,7 +885,7 @@ theorem memOutInfo_ok : AsmItemsOK T #[] (asmItems memOutInfo #[lv intTy] #[] [.
   intro it hit
   simp [asmItems, memOutInfo, mkInfo, oM] at hit
   subst hit
-  exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩
+  exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
 
 /-- **A write-only memory output's previous value is dead**: `asm ("" :
 "=m"(x))` starts with `x`'s bytes indeterminate (GCC drops a store to
@@ -916,6 +916,19 @@ theorem asm_mem_layout_refused :
   have := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
   simp [arr22, arr2] at this
   exact absurd this.1 (by decide)
+
+/-- **A zero-size memory operand is refused**: `"m"(*(char (*)[0])(&x + 1))`
+is of a GNU zero-length array type, of size 0, so it would be one past
+`x` as readily as an object; the block has no meaning (stuck). -/
+theorem asm_mem_zero_refused :
+    let arr0 : QualType := .mk (.array (.mk (.int .char) {} none) (.fixed 0)) {} none
+    objSize T #[] arr0.ty = some 0 ∧
+    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr0] [.loc (.blk 0 4) []]) := by
+  intro arr0
+  refine ⟨rfl, fun h => ?_⟩
+  obtain ⟨⟨n, hn, hpos⟩, -⟩ := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
+  have h0 : objSize T #[] arr0.ty = some 0 := rfl
+  have := hn.symm.trans h0; cases this; omega
 
 /-- **An input that aliases a write-only memory output keeps its
 value**: with `"=m"(x)` and `"m"(x)`, `x`'s bytes are not made
@@ -1000,7 +1013,7 @@ def atSpec : EnvSpec :=
 theorem inMemOK (p : Ptr) : AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv intTy] [.loc p []]) := by
   intro it hit
   simp [asmItems, mkInfo] at hit; subst hit
-  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨rfl, rfl⟩⟩
+  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
 
 /-- **A precondition on an operand's placement, met**: `asm ("" ::
 "m"(z))` under a contract asking `z` to be at `0x1008` starts in the
@@ -1091,6 +1104,95 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb hal => hpl 0 blk hb hal⟩
+
+/-- Revealing more addresses keeps every block, and whether it is alive. -/
+theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
+    ∀ {b blk}, m.blocks b = some blk → ∃ blk', m₀.blocks b = some blk' ∧ blk'.alive = blk.alive := by
+  induction h with
+  | refl => exact fun hb => ⟨_, hb, rfl⟩
+  | @step _ _ _ b' _ hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | known => exact ih hb
+    | fresh hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact h1
+      · exact ih (by simp [Mem.update, hbb, hb])
+
+/-- Killing dead bytes keeps every block, and whether it is alive. -/
+theorem kill_blocks {m : Mem} {b : BlockId} {blk : Block} (rs : List AsmRegion) (h : m.blocks b = some blk) :
+    ∃ blk', (asmKill rs m).blocks b = some blk' ∧ blk'.alive = blk.alive := by
+  exact ⟨{ blk with contents := fun j => if asmCovers rs true b j && !asmCovers rs false b j then .undef
+      else blk.contents j }, by simp only [asmKill, h, Option.map_some], rfl⟩
+
+/-- Killing dead bytes keeps every address. -/
+theorem allPlaced_kill {m : Mem} (rs : List AsmRegion) (h : m.AllPlaced) : (asmKill rs m).AllPlaced := by
+  intro b blk hb hal
+  simp only [asmKill] at hb
+  cases hm : m.blocks b with
+  | none => simp [hm] at hb
+  | some blk' => simp only [hm, Option.map_some, Option.some.injEq] at hb; subst hb; exact h b blk' hm hal
+
+/-- `asm ("" :: "i"(0))`, whose operand names no object. -/
+def immInfo : AsmInfo := mkInfo #[] #[iR]
+
+theorem hrs1 : ∀ {rs : List RExpr}, [some (RExpr.val (.int 0) [])] = rs.map some → rs = [.val (.int 0) []] := by
+  intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
+
+/-- **Unrelated blocks are placed too, with operands**: with `z` not
+placed, `asm ("" :: "i"(0))` under a contract asking that `z` have an
+address is not undefined: `asmUB` checks it in a complete placement. -/
+theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
+    ¬ Step L placedSpec log (.expr (.val (.int 0) []) (.asmOp immInfo #[] #[rv intTy] [none] 0) k a [] pmem)
+      none .wrong := by
+  have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
+  intro h
+  cases h with
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprConflictUB hp => cases hp
+  | callUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | asmUB _ hrs _ _ hpl _ hn =>
+    obtain rfl := hrs1 hrs
+    exact hn ⟨_, _, _, _, _, _, _, _, _, .inVal rfl rfl (.int rfl) .nil,
+      nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched]), share_none h0,
+      fun blk hb hal => allPlaced_kill [] hpl 0 blk hb hal⟩
+
+/-- A block whose contract asks that `z` have no address. -/
+def unplacedSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr = none } }
+
+/-- **And entry places them**: the same block under a contract asking
+that `z` have no address cannot start at all (`asmEnter` fixes every
+live block's address first). -/
+theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : Event) (s' : State) :
+    ¬ Step L unplacedSpec log (.expr (.val (.int 0) []) (.asmOp immInfo #[] #[rv intTy] [none] 0) k a [] pmem)
+      (some ev) s' := by
+  have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
+  intro h
+  cases h with
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | vol _ hp hr => cases hp; cases hr
+  | asmEnter _ hrs _ hrm hpl ha _ _ hsh hpre =>
+    obtain rfl := hrs1 hrs
+    rw [h0] at hsh; cases hsh
+    cases ha with
+    | inVal _ _ hta hrest =>
+      cases hrest; cases hta
+      obtain ⟨blk, hb, hal⟩ := revealMore_alive hrm (b := 0) rfl
+      obtain ⟨blk', hk, hal'⟩ := kill_blocks [] hb
+      have := allPlaced_kill [] hpl 0 _ hk (by rw [hal', hal]; rfl)
+      rw [hpre _ hk] at this; cases this
+    | outW h => exact absurd h (by decide)
+    | outRW h => exact absurd h (by decide)
+    | outMem h => exact absurd h (by decide)
+    | inMem _ h => cases h
 
 /-- **A callback from a block runs above it**: its event goes to the
 block's history, and the block stays pending under the callee. -/
@@ -1194,7 +1296,7 @@ theorem asm_amb_in_commits (log : List Event) (k : Cont) (a : Act) :
   ⟨_, .asmEnter (rs := [.loc (.amb 0 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, mkInfo] at hit; subst hit
-      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨rfl, rfl⟩⟩)
+      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
     .refl amem_placed
     (.inMem (p := .amb 0 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 20) rfl rfl rfl rfl
       resolveAmb (.mk (.known rfl rfl rfl) rfl) .nil)
@@ -1227,7 +1329,7 @@ theorem asm_amb_mem_out_commits (log : List Event) (k : Cont) (a : Act) :
   ⟨_, .asmEnter (rs := [.loc (.amb 0 1 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, memOutInfo, mkInfo, oM] at hit; subst hit
-      exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩)
+      exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩)
     .refl amem_placed
     (.outMem (p := .amb 0 1 0) (fp := []) (n := 4) (al := 4) (b := 1) (off := 0) (base := 20) rfl rfl rfl rfl rfl
       resolveAmb rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
