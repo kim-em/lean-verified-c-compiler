@@ -442,7 +442,13 @@ interrupt robustness covers SIGINT and SIGTERM to the script's process
 group only; other ways of stopping the run are out of scope (a SIGTERM
 or SIGHUP to the script alone is forwarded as well). A run started in
 the background by a non-interactive shell inherits SIGINT ignored,
-which bash cannot trap: stop such a run with SIGTERM.
+which bash cannot trap: stop such a run with SIGTERM. Misuse of the
+script's own arguments is also out of scope: an `--out` or `--corpus`
+that aliases the script, a measured source or each other; an empty or
+odd corpus; an unwritable or special output path. The guards already
+present for some of these are kept, but no more are sought. A finding
+that could make a correct invocation report a wrong number or a wrong
+classification is in scope.
 
 The baseline, at the base of the milestone-7 series (origin/main
 `8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the
