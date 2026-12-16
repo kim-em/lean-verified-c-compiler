@@ -542,15 +542,20 @@ where no rule can yet, so they have no undefined behaviour rule
 argument or the result is floating (floating values have no ABI value
 yet), or it is a definition of the units with an old-style `float`
 parameter, whose promoted `double` argument `entryVal` does not convert
-yet (C11 6.9.1p10). A call to a definition of the units through an
-incompatible type is not one of them: `((int (*)(double))g)(1.0)`, for
-`int g(int)`, is undefined (6.5.2.2p9). -/
-def FltCallOut (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+yet (C11 6.9.1p10), called from unit `u₀` as `CallStep.internal` would
+call it (compatible types, the arguments agreeing). A call to a
+definition of the units through an incompatible type is not one of them:
+`((int (*)(double))g)(1.0)`, for `int g(int)`, is undefined (6.5.2.2p9),
+and so is `((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. -/
+def FltCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
     blk.alive = true ∧
     (((∃ sym, blk.kind = .function none sym) ∧
         ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ isFltTy fty.ret.ty = true)) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+        L.CompatTy u u₀ (.function d.type) (.function fty) ∧
+        ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+          (body.params.toList.map (·.incoming.ty)) vs ∧
         ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true ∧ q.incoming.ty ≠ q.var.type.ty)
 
 /-- A call node at an evaluable position of `e`, every operand
@@ -631,7 +636,9 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
-it, an ill-formed value, no such function to call). A response whose
+it, an ill-formed value, no such function to call). A call of a function
+with a floating parameter is outside the domain (floating values have
+no ABI value yet), so arguments it cannot read are no violation. A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
@@ -645,7 +652,7 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
           ¬ ∃ m₂ v, OfAbiRet L m₁ rt.ty r m₂ v)
   | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
-        ∃ u d body, CallInTarget L m f u d body ∧
+        ∃ u d body, CallInTarget L m f u d body ∧ (∀ q ∈ body.params.toList, isFltTy q.incoming.ty = false) ∧
           ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
@@ -898,7 +905,7 @@ inductive Step : State → Option Event → State → Prop
   or from the environment, or to an old-style `float` parameter, is
   outside the domain (`FltCallOut`: no rule), not undefined. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      ¬ FltCallOut L m args fty kids →
+      ¬ FltCallOut L a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.

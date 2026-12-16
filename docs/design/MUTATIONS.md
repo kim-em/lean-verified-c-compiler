@@ -2527,14 +2527,15 @@ run against the mutants, so whether they also reject them is not
 measured (some do use these rules: `Bridge/Access.lean` builds
 `Decode.flt` and so depends on its result, and the progress proofs build
 `Step.callUB`, `Step.retOutUB` and `CallStep.external`). Run once each
-(`-j 8`): all 34 killed in their named tests (`flt-decode-sign` survived
+(`-j 8`): all 37 killed in their named tests (`flt-decode-sign` survived
 the first run, when `nan_bytes` read back only a NaN with the sign bit
-clear; it now reads a negative NaN too). The fifteen after Codex rounds
-1 and 2 on PR #146 cover the restored width premise of `Conv.fltToInt`,
+clear; it now reads a negative NaN too). The eighteen after Codex rounds
+1 to 3 on PR #146 cover the restored width premise of `Conv.fltToInt`,
 the decoding rule itself, the volatile event value and the width of a
 volatile zero write, the calls and returns outside the domain
 (`isFltTy`, each part of `FltCallOut`, its use in `Step.callUB`, the
-result premise of `CallStep.external`, `Step.retOutUB`) and binary32
+result premise of `CallStep.external`, `Step.retOutUB`, the floating
+exception of `EnvViolation.callIn`) and binary32
 arithmetic and comparison through the expression rules. Two
 premises have no mutation: `Red.fneg`'s `arithFltOf` (without it,
 `fltNeg` of a mismatched format is `none`, so the mutant is equivalent)
@@ -2566,13 +2567,16 @@ mutations cover them).
 | `flt-decode-canon` | C/Mem | Decode.flt: a NaN read back canonical | C/SemTestsFloat `decode_nan` | not measured |
 | `flt-vol-bits` | C/Value | VolAbi.f64: the event value is not the bits | C/SemTestsFloat `vol_double_bits` | not measured |
 | `flt-isflt-double` | C/Float | isFltTy: `double` is not floating | C/SemTestsFloat `isFltTy_cases` | not measured |
-| `flt-f32-arith-ref` | C/Float | FltArith.f32: a fixed result | C/SemTestsFloat `farith_float_rounds` | not measured |
+| `flt-f32-arith-ref` | C/Float | FltArith.f32: the reference result only | C/SemTestsFloat `zero_div_zero_float` | not measured |
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
 | `flt-fltout-args` | C/Step | FltCallOut: a floating argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
 | `flt-fltout-ret` | C/Step | FltCallOut: a floating result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
 | `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
 | `flt-fltout-knr` | C/Step | FltCallOut: an old-style `float` parameter is undefined | C/SemTestsFloat `fltCallOut_knr` | not measured |
 | `flt-fltout-proto` | C/Step | FltCallOut: a prototyped `float` parameter is out | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
+| `flt-fltout-compat` | C/Step | FltCallOut: an incompatible K&R `float` call is out | C/SemTestsFloat `not_fltCallOut_knr_incompat` | not measured |
+| `flt-fltout-argsok` | C/Step | FltCallOut: a K&R `float` call with disagreeing arguments is out | C/SemTestsFloat `not_fltCallOut_knr_args` | not measured |
+| `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
 | `flt-callub-out` | C/Step | Step.callUB: a call outside the domain is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
 | `flt-ext-ret` | C/Step | CallStep.external: a floating result is called | C/SemTestsFloat `external_notFlt` | not measured |
 | `flt-initzero-width` | C/Step | Step.initZeroVol: `abiWidth`, none for a `double` | C/SemTestsFloat `initZeroVol_double` | not measured |

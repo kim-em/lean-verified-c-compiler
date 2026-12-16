@@ -308,4 +308,5 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
+import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.Target.ImageFast

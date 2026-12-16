@@ -29,7 +29,7 @@ summarised here, not re-argued.
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsFloat.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsFloatFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -878,8 +878,11 @@ Restrictions (later PRs of the slice): the intake refuses floating point
 types have no ABI value yet (`abiWidth` is `none` for them), so a call
 of a function of the environment with a floating argument or result, and
 a return of a floating value to the environment, are outside the domain,
-as is a call of a K&R definition with a `float` parameter, whose promoted
-`double` argument `entryVal` does not convert yet (6.9.1p10). They have
+as is a compatible call of a K&R definition with a `float` parameter,
+whose promoted `double` argument `entryVal` does not convert yet
+(6.9.1p10), and the environment's call of a function with a floating
+parameter (`EnvViolation.callIn` does not blame the environment for
+arguments such a function cannot read). They have
 no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
 `Step.retOutUB` a floating result; `CallStep.external` makes no call
 with a floating result), so they are stuck, not undefined. A call of a

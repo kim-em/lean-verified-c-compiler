@@ -1,0 +1,105 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Mixed floating arithmetic at the frontend boundary
+
+The usual arithmetic conversions of floating operands (C11 6.3.1.8) are
+the frontend's: it wraps each converted operand in a `.usualArith`
+conversion to the common type, and gives the operator the common kind.
+The semantics converts by `Conv` (`intToFlt`, `fltToFlt`) and computes in
+that kind (`Red.farith`, `Red.cmpFlt`). These tests run the pinned
+frontend on
+
+```c
+float x = 16777216.0f;   /* 2^24 */
+x + 1 == x               /* float: 2^24 + 1 rounds to 2^24, so 1 */
+x + 1.0 != x             /* double: 2^24 + 1 is exact, so 1 */
+```
+
+and check the shape of the two expressions: `1` converted from `int` to
+`float` and the `+` and `==` in `float`, and in the second, `x`
+converted from `float` to `double` on both sides and the `+` and `!=` in
+`double`. `SemTestsFloat` has the semantics' side of each step
+(`mixed_float_conv`, `farith_float_steps`, `cmpFlt_float_eq`,
+`mixed_double`). `f4607182418800017408` is `1.0`'s bit pattern. The
+checks run in the interpreter when the file is elaborated (`run_tac`),
+so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsFloatFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def tyName : CType → String
+  | .float .float => "float"
+  | .float .double => "double"
+  | .int .int => "int"
+  | _ => "?"
+
+/-- The last component of a qualified name. -/
+def short (s : String) : String := (s.splitOn ".").getLast!
+
+/-- The shape of an expression: its operators with their kinds, its
+conversions with their result types, its constants, and its variables'
+reads (`x`). -/
+partial def shape (e : Ast.Expr) : String :=
+  match e.node with
+  | .var _ => "x"
+  | .intConst v => s!"{v}"
+  | .floatConst b => s!"f{b}"
+  | .conv .lvalue x => s!"lv({shape x})"
+  | .conv .usualArith x => s!"ua({shape x}):{tyName e.ty.ty}"
+  | .conv k x => s!"{reprStr k}({shape x}):{tyName e.ty.ty}"
+  | .arith op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | .cmp op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | _ => "?"
+
+/-- The shape of the expression `f` returns. -/
+def retShape (src : String) : Except String String :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? fun | .ret (some e) => some e | _ => none with
+      | some e => .ok (shape e)
+      | none => .error "no return"
+    | _ => .error "no function f with a block body"
+
+def expectShape (src want : String) : TacticM Unit :=
+  match retShape src with
+  | .ok s => unless s == want do throwError m!"got {s}, want {want}"
+  | .error e => throwError m!"{e}"
+
+/-- `x + 1 == x` for a `float x`: `1` becomes a `float` and the sum and
+comparison are in `float`. -/
+theorem frontend_mixed_float : True := by
+  run_tac do
+    expectShape "int f(void) { float x = 16777216.0f; return x + 1 == x; }"
+      "eq.float(add.float(lv(x), ua(1):float), lv(x))"
+  trivial
+
+/-- `x + 1.0 != x`: `x` becomes a `double` on both sides, and the sum and
+comparison are in `double`. -/
+theorem frontend_mixed_double : True := by
+  run_tac do
+    expectShape "int f(void) { float x = 16777216.0f; return x + 1.0 != x; }"
+      "ne.double(add.double(ua(lv(x)):double, f4607182418800017408), ua(lv(x)):double)"
+  trivial
+
+end VerifiedCC.C.SemTestsFloatFrontend

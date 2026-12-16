@@ -174,6 +174,21 @@ structure DefOK (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
 
+/-- The types the lowering gives an ABI type are not floating. -/
+theorem abiTyR_notFlt {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
+    ∀ c ∈ cs, C.isFltTy c = false
+  | [], [], .nil, _, hc => by cases hc
+  | c :: cs, _ :: _, .cons h hs, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · obtain ⟨h, -⟩ := h
+      cases x <;> first | rfl | simp [styOf?] at h
+    · exact abiTyR_notFlt hs x hx
+
+/-- A definition the lowering accepts has no floating incoming type. -/
+theorem DefOK.incoming_notFlt {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (h : DefOK P d body fn) : ∀ q ∈ body.params.toList, C.isFltTy q.incoming.ty = false := fun q hq =>
+  abiTyR_notFlt h.abi _ (List.mem_map_of_mem hq)
+
 /-- Every definition of the units is `DefOK` with its lowering. -/
 def DefsOK (ps : List Program) : Prop :=
   ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
@@ -262,7 +277,7 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
     · obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
       have hok := hD u sym P d body fn hP hdef hf
       refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨u, d, body,
-        ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, ?_⟩)⟩
+        ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hok.incoming_notFlt, ?_⟩)⟩
       rintro ⟨m₂, vs, hv⟩
       exact hno ⟨_, vs, by simpa using (ofAbiList_c hok.abi hv).ext m₁.extDefs⟩
   | exit st ops =>
@@ -419,7 +434,8 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
-      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
+      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', hok.incoming_notFlt,
+        fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
         .inr (.inl rfl)⟩
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hnv : C.hasVolParam body = false := by
@@ -451,7 +467,8 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
       have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
-    · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
+    · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', hok.incoming_notFlt,
+        fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
         .inr (.inl rfl)⟩
     refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv' ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
