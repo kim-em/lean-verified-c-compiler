@@ -52,11 +52,14 @@ checks that each test rejects its mutation (docs/design/MUTATIONS.md,
   `x += (x = 3) + f()` stays undefined, `sibling_before_call_ub`, and so
   does `x += (x = 3, 1) + f()`, whose comma is off the path to the call,
   `offpath_seq_before_call_ub`;
-* pinned imprecision (*Known imprecisions*): a builtin after a sequence
-  point does not settle it, `x += (x = 3, __builtin_popcount(15u))` and the
-  overflow and `memcpy` forms are undefined,
-  `popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
-  `memcpy_after_seq_ub_pinned`;
+* a builtin after a sequence point settles it as a call's return does
+  (`PlugRed`, `Step.exprStep`): `x += (x = 3, __builtin_popcount(15u))`,
+  `popcount_after_seq_compound_ok`, and its `&&`, `||` and `?:` forms,
+  `popcount_and_compound_ok`, `popcount_or_compound_ok`,
+  `popcount_cond_compound_ok`; the overflow form,
+  `overflow_after_seq_settles` (`Red.overflow`), and the `memcpy` form,
+  `memcpy_after_seq_compound_ok` (`Red.memcpyZero`); any other redex's
+  value leaves them unmarked, `x += (x = 3, 4)`, `const_after_seq_ub`;
 * still undefined: `x += (x = 3, 4)` (`compound_read_conflict_ub`,
   `SemTestsR2.lean`), and `a[i] += f(i++)`, where the read of `i` in the
   left operand is unsequenced with the increment:
@@ -391,18 +394,15 @@ theorem offpath_seq_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
   ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
     compound_seq_write_ub 5 m' r'⟩
 
-/-! ### Pinned: a builtin after a sequence point
+/-! ### A builtin after a sequence point
 
-**Pinned imprecision** (docs/C-SEMANTICS.md, *Known imprecisions*): a
-builtin's value fills its position by `Plug` (`Step.exprStep`), which
-does not settle the sequenced operators' first operands on the path to
-it as a call's return does (`PlugRet`). So `x += (x = 3,
-__builtin_popcount(15u))` and its forms with the overflow-checking
-builtins and `__builtin_memcpy` are undefined in the semantics, although
-they are defined under the profile's reading of the builtins as calls.
-Each test takes the builtin's actual step, to the state with the comma's
-first operand unmarked, and carries that footprint to the compound
-assignment, which has no step. The fix will make the step conjunct fail. -/
+A builtin's value fills its position as a returning call's does
+(`PlugRed`, `Step.exprStep`): it settles the sequenced operators' first
+operands on the path to it as its own (`PlugRet`), under the profile's
+reading of the builtins as calls (C17 6.5.2.2p10). So `x += (x = 3,
+__builtin_popcount(15u))`, its `&&`, `||` and `?:` forms, and its forms
+with an overflow-checking builtin and `__builtin_memcpy`, are defined.
+Each test takes the builtin's actual step. -/
 
 theorem touched_get_le : ∀ (kids : List RExpr) (i : Nat) (k : RExpr), kids[i]? = some k →
     k.touched.length ≤ (touchedList kids).length
@@ -443,16 +443,58 @@ theorem noConflict_le1 (e : RExpr) (h : e.touched.length ≤ 1) : ¬ ExprConflic
   omega
 
 /-- `x += (x = 3, __builtin_popcount(15u))` (`Red.builtin`): the
-builtin's step leaves the comma's first operand unmarked, the comma's
-value carries it, and the compound assignment has no step. -/
-theorem popcount_after_seq_ub_pinned (E : EnvSpec) (m' : Mem) (r' : RExpr) :
+builtin's value settles the comma's first operand as its own, the
+comma's value keeps the marker, and the compound assignment reads 3 and
+stores 7. -/
+theorem popcount_after_seq_compound_ok (E : EnvSpec) (m : Mem) :
     Step L2 E log (.expr (compE (.seqd commaNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []])))
         .discard .stop actA [] (memI 3)) none
-      (.expr (compE (.seqd commaNode intTy wrFpSeq (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
-    Red ctxA (.seqd commaNode intTy wrFpSeq (.val (.int 4) [])) (memI 3) (.val (.int 4) wrFpSeq) (memI 3) ∧
-      ¬ Red ctxA (compR 4 wrFpSeq) (memI 3) r' m' :=
-  ⟨.exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd .here)) (.builtin (by decide)),
-    .valR (.inr ⟨_, _, rfl⟩), compound_seq_write_ub 4 m' r'⟩
+      (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
+    Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 4) wrFpCall) m ∧
+      ∃ fp m', Red ctxA (compR 4 wrFpCall) (memI 3) (.val (.int 7) fp) m' ∧ HoldsI m' 7 := by
+  refine ⟨.exprStep (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd .here); exact absurd rfl ‹_›)
+    (.builtin (by decide)), .valR (.inr ⟨_, _, rfl⟩), ?_⟩
+  compoundStep 3 7
+
+/-- `x += (x = 3) && __builtin_popcount(15u)`: the compound assignment
+reads 3 and adds the `&&`'s 1, storing 4 (C17 6.5.13p4). -/
+theorem popcount_and_compound_ok (E : EnvSpec) (m : Mem) :
+    Step L2 E log (.expr (compE (.seqd andNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []])))
+        .discard .stop actA [] (memI 3)) none
+      (.expr (compE (.seqd andNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
+    Red ctxA (.seqd andNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 1) wrFpCall) m ∧
+      ∃ fp m', Red ctxA (compR 1 wrFpCall) (memI 3) (.val (.int 4) fp) m' ∧ HoldsI m' 4 := by
+  refine ⟨.exprStep (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd .here); exact absurd rfl ‹_›)
+    (.builtin (by decide)), .logR (t := true) (.inl ⟨_, _, rfl⟩) rfl, ?_⟩
+  compoundStep 3 4
+
+/-- `x += (x = 0) || __builtin_popcount(15u)`: the compound assignment
+reads 0 and stores 1 (C17 6.5.14p4). -/
+theorem popcount_or_compound_ok (E : EnvSpec) (m : Mem) :
+    Step L2 E log (.expr (compE (.seqd orNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []])))
+        .discard .stop actA [] (memI 0)) none
+      (.expr (compE (.seqd orNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 0)) ∧
+    Red ctxA (.seqd orNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 1) wrFpCall) m ∧
+      ∃ fp m', Red ctxA (compR 1 wrFpCall) (memI 0) (.val (.int 1) fp) m' ∧ HoldsI m' 1 := by
+  refine ⟨.exprStep (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd .here); exact absurd rfl ‹_›)
+    (.builtin (by decide)), .logR (t := true) (.inr ⟨_, _, rfl⟩) rfl, ?_⟩
+  compoundStep 0 1
+
+/-- `x += (x = 3) ? __builtin_popcount(15u) : 0`: the compound
+assignment reads 3 and stores 7 (C17 6.5.15p4). -/
+theorem popcount_cond_compound_ok (E : EnvSpec) (m : Mem) :
+    Step L2 E log (.expr (compE (.seqd condNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []])))
+        .discard .stop actA [] (memI 3)) none
+      (.expr (compE (.seqd condNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
+    Red ctxA (.seqd condNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 4) wrFpCall) m ∧
+      ∃ fp m', Red ctxA (compR 4 wrFpCall) (memI 3) (.val (.int 7) fp) m' ∧ HoldsI m' 7 := by
+  refine ⟨.exprStep (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd .here); exact absurd rfl ‹_›)
+    (.builtin (by decide)), .valR (.inl ⟨_, _, _, rfl⟩), ?_⟩
+  compoundStep 3 7
 
 /-- `&y`, `y` the `int` after `x`. -/
 def yAddr : Ast.Expr := .mk (.addrOf (ex (.var (.local "y")))) (.mk (.pointer intTy) {} none) .rvalue default
@@ -461,33 +503,28 @@ def yAddr : Ast.Expr := .mk (.addrOf (ex (.var (.local "y")))) (.mk (.pointer in
 def addOvfNode : ExprNode := .builtin (.overflow .add) ⟨[ex (.intConst 1), ex (.intConst 2), yAddr]⟩ "" false
 
 /-- `x += (x = 3, __builtin_add_overflow(1, 2, &y))` (`Red.overflow`):
-the builtin stores 3 to `y` and returns 0, with the comma's first
-operand unmarked; the compound assignment has no step. -/
-theorem overflow_after_seq_ub_pinned (E : EnvSpec) (m' : Mem) (r' : RExpr) :
+the builtin stores 3 to `y` and returns 0, settling the comma's first
+operand as its own; the compound assignment's read of `x` and its store
+then have no conflict with it (`CompoundNoConflict`, `WriteClash`). -/
+theorem overflow_after_seq_settles (E : EnvSpec) :
     ∃ m₁, Step L2 E log (.expr (compE (.seqd commaNode intTy wrFpSeq
         (.op addOvfNode intTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []])))
         .discard .stop actA [] (memI 3)) none
-      (.expr (compE (.seqd commaNode intTy wrFpSeq (.val (.int 0) []))) .discard .stop actA [] m₁) ∧
-    Red ctxA (.seqd commaNode intTy wrFpSeq (.val (.int 0) [])) m₁ (.val (.int 0) wrFpSeq) m₁ ∧
-      ¬ Red ctxA (compR 0 wrFpSeq) m₁ r' m' := by
-  refine ⟨_, .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd .here))
+      (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 0) []))) .discard .stop actA [] m₁) ∧
+    Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 0) [])) m₁ (.val (.int 0) wrFpCall) m₁ ∧
+    CompoundNoConflict [] ⟨false, 0, 0, 4, false, false⟩ wrFpCall ∧
+      ¬ WriteClash ([] ++ wrFpCall) ⟨true, 0, 0, 4, false, false⟩ := by
+  refine ⟨_, .exprStep (r := .op addOvfNode intTy [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4)) []])
+    (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd .here); exact absurd rfl ‹_›)
     (.overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 4) rfl rfl rfl
       ?_
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl rfl rfl)),
-    .valR (.inr ⟨_, _, rfl⟩), ?_⟩
-  · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
-    match i, hf with
-    | 0, hf | 1, hf | 2, hf => cases hf; cases hx
-  · intro h
-    cases h with
-    | compound _ hacc hnc hl =>
-      have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
-      rw [this] at hacc; cases hacc
-      cases hl with
-      | mk hr _ _ =>
-        cases hr with
-        | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
-    | fcompound _ _ _ _ _ _ ha => cases ha
+    .valR (.inr ⟨_, _, rfl⟩), ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩,
+    by unfold WriteClash Touch.Same; decide⟩
+  rintro i j f f' hij hf hf' ⟨x, hx, -⟩
+  match i, hf with
+  | 0, hf | 1, hf | 2, hf => cases hf; cases hx
 
 /-- `void *`, `const void *`. -/
 def vPtrTy : QualType := .mk (.pointer (.mk .void {} none)) {} none
@@ -504,30 +541,46 @@ def mcCommaNode : ExprNode := .comma mc0Expr (ex (.intConst 1))
 
 /-- `x += (x = 3, (__builtin_memcpy(d, s, 0), 1))` with `d` and `s` both
 `&x` (`Red.memcpyZero`; the intake admits the copy only with its value
-discarded): the copy's step leaves the outer comma's first operand
-unmarked, the inner comma yields 1, and the compound assignment, on the
-outer comma's value, has no step. The copy of more bytes (`Red.memcpy`)
-fills its position by the same `Plug`. -/
-theorem memcpy_after_seq_ub_pinned (E : EnvSpec) (m' : Mem) (r' : RExpr) :
+discarded): the copy's step settles the outer comma's first operand as
+its own, the inner comma yields 1, and the compound assignment reads 3
+and stores 4. The copy of more bytes (`Red.memcpy`) fills its position
+by the same `PlugRet`. -/
+theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     Step L2 E log (.expr (compE (.seqd commaNode intTy wrFpSeq (.op mcCommaNode intTy
         [.op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []]])))
         .discard .stop actA [] (memI 3)) none
-      (.expr (compE (.seqd commaNode intTy wrFpSeq (.op mcCommaNode intTy [.val (.ptr (.blk 0 0)) []])))
+      (.expr (compE (.seqd commaNode intTy wrFpCall (.op mcCommaNode intTy [.val (.ptr (.blk 0 0)) []])))
         .discard .stop actA [] (memI 3)) ∧
     Red ctxA (.op mcCommaNode intTy [.val (.ptr (.blk 0 0)) []]) (memI 3)
       (.seqd mcCommaNode intTy [] (.src (ex (.intConst 1)))) (memI 3) ∧
     Red ctxA (.src (ex (.intConst 1))) (memI 3) (.val (.int 1) []) (memI 3) ∧
     Red ctxA (.seqd mcCommaNode intTy [] (.val (.int 1) [])) (memI 3) (.val (.int 1) []) (memI 3) ∧
-    Red ctxA (.seqd commaNode intTy wrFpSeq (.val (.int 1) [])) (memI 3) (.val (.int 1) wrFpSeq) (memI 3) ∧
-      ¬ Red ctxA (compR 1 wrFpSeq) (memI 3) r' m' := by
-  refine ⟨.exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)))
+    Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 1) [])) (memI 3) (.val (.int 1) wrFpCall) (memI 3) ∧
+      ∃ fp m', Red ctxA (compR 1 wrFpCall) (memI 3) (.val (.int 4) fp) m' ∧ HoldsI m' 4 := by
+  refine ⟨.exprStep
+    (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
+    (noConflict_le1 _ (by decide))
+    (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
     (.memcpyZero ?_ rfl (.blk rfl (by decide) (by decide) (by decide)) (.blk rfl (by decide) (by decide) (by decide))
       rfl (by decide)),
-    .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩), .valR (.inr ⟨_, _, rfl⟩),
-    compound_seq_write_ub 1 m' r'⟩
-  rintro i j f f' hij hf hf' ⟨x, hx, -⟩
-  match i, hf with
-  | 0, hf | 1, hf | 2, hf => cases hf; cases hx
+    .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩), .valR (.inr ⟨_, _, rfl⟩), ?_⟩
+  · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
+    match i, hf with
+    | 0, hf | 1, hf | 2, hf => cases hf; cases hx
+  · compoundStep 3 4
+
+/-- `x += (x = 3, 4)`: the constant's step, not a builtin's, fills its
+position by `Plug` (`PlugRed`), so it leaves the comma's first operand
+unmarked, and the compound assignment, on the comma's value, has no step
+(C17 6.5p2: the write is unsequenced with the read). -/
+theorem const_after_seq_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
+    Step L2 E log (.expr (compE (.seqd commaNode intTy wrFpSeq (.src (ex (.intConst 4))))) .discard .stop actA []
+        (memI 3)) none
+      (.expr (compE (.seqd commaNode intTy wrFpSeq (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
+    Red ctxA (.seqd commaNode intTy wrFpSeq (.val (.int 4) [])) (memI 3) (.val (.int 4) wrFpSeq) (memI 3) ∧
+      ¬ Red ctxA (compR 4 wrFpSeq) (memI 3) r' m' :=
+  ⟨.exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here))) .intConst,
+    .valR (.inr ⟨_, _, rfl⟩), compound_seq_write_ub 4 m' r'⟩
 
 /-- `x += __builtin_popcount(x = 7)`: the builtin returns 3 like a call
 (C17 6.5.2.2p10), settling the write as a call's (`Red.builtin`); the

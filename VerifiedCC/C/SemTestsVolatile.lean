@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTests
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -690,9 +691,9 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
   refine ⟨_, _, _, .vol (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.kid (i := 0) rfl .here))
     (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc1
       (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by rintro ⟨x, hx, -⟩; simp at hx) (.known rfl rfl rfl) (.int rfl)),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl .here) (.commaL rfl),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd .here)) .intConst,
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl .here) (.valR (.inr ⟨_, _, rfl⟩)),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.commaL rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here))) .intConst,
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩)),
     .vol (noConflict_le1 _ (by decide)) .here
       (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc2
         (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
@@ -1010,10 +1011,10 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by decide) ?al2) rfl rfl) .nil),
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl rfl,
     .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h) (fun _ h => by simp at h),
-    .exprStep (noConflict_le1 _ (by decide)) .here
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue readB false false) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) (.localVar rfl),
-    .exprStep (noConflict_le1 _ (by decide)) .here
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
         (.mk (.blk rfl rfl rfl (by decide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl))),
     .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl rfl (by decide) ?al4) rfl rfl)

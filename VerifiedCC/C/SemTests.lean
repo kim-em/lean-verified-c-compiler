@@ -31,6 +31,31 @@ semantics*):
   event).
 -/
 
+namespace VerifiedCC.C
+
+/-- A redex other than a builtin's fills its position by `Plug`. -/
+theorem PlugRed.of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
+  rw [PlugRed, if_neg (by simp [hb])]; exact h
+
+/-- A `PlugRet` position is a `Plug` one. -/
+theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plug e r r' e₁ := by
+  induction h with
+  | here => exact ⟨_, .here⟩
+  | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
+  | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
+
+/-- A `PlugRed` position is a `Plug` one. -/
+theorem PlugRed.plug {e r r' e' : RExpr} (h : PlugRed e r r' e') : ∃ e₁, Plug e r r' e₁ := by
+  unfold PlugRed at h
+  split at h <;> first | exact plugRet_plug h | exact ⟨_, h⟩
+
+/-- A value has no redex but itself. -/
+theorem PlugRed.val {v fp r r' e'} (h : PlugRed (.val v fp) r r' e') : r = .val v fp := by
+  unfold PlugRed at h
+  split at h <;> (cases h; rfl)
+
+end VerifiedCC.C
+
 namespace VerifiedCC.C.SemTests
 
 open CFrontend CFrontend.Ast

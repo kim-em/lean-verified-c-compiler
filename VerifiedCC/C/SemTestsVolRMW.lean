@@ -440,6 +440,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     l = none ∧ ∃ ev, s' = .emit [ev] .wrong := by
   cases h with
   | exprStep _ hp hr =>
+    obtain ⟨_, hp⟩ := hp.plug
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hr
     all_goals exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
   | exprUB hp hin =>
@@ -847,12 +848,12 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
           rename_i i _ _
           match i, hi with
           | 0, hi => cases hi; cases hp')))
-      (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrIncDec (pre := false) (inc := true) (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
         (.blk rfl rfl rfl (by decide) (by decide) (by decide))
         (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
     .exprStep (onceE_no_conflict _ (deref_no_conflict _ (fun _ _ _ _ _ h => nomatch h)))
-      (.kid (i := 0) rfl .here) .deref,
+      (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
       (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
         (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl

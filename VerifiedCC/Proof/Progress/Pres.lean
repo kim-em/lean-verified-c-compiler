@@ -330,12 +330,12 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exprStep _ hp hred =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
-    obtain ⟨hr, hr'⟩ := plug_GR hp he
+    obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₂ := red_holes hred; have h₃ := hp.holes_zero hh
     refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
-    · exact .inr (plug_notLv hp hl (red_notLv hred))
+    · exact .inr (plugRed_notLv hp hl (red_notLv hred))
   | vol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volStep hv).elim
