@@ -714,19 +714,25 @@ and the model allows it. The TSO tests include this case (8).
   (non-atomic writes, origin `prog`), `mtx_destroy` and `cnd_destroy`
   are non-atomic writes too, and `mtx_lock`, `mtx_trylock`,
   `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
-  are atomic accesses of the whole object for race detection (7.26.4p1:
+  are atomic accesses of the object, on the spans below, for race detection (7.26.4p1:
   "For purposes of determining the existence of a data race, lock and
   unlock operations behave as atomic operations"). **They change the
   object's bytes**, which the program can inspect through `unsigned
   char` (on the pinned glibc a read after `mtx_lock` sees the changed
   lock word). So each such access is a **synchronisation-object
-  access** of the whole object, `EnvOp.objAcc a n k`, atomic for race
-  detection, whose kind `k` follows the path the library takes: a
-  read (`call_once` on a completed flag, which only loads it), or an
-  update whose new bytes the contract leaves to the environment, as the
-  library's representation (a lock, an unlock, an effective
-  `call_once`'s completion); updates make a history like any atomic
-  object's. **It implies no barrier and no ordering**: the ordering is
+  access**, `EnvOp.objAcc a rs ws`, atomic for race detection, with
+  **the byte spans the runtime's path actually reads (`rs`) and writes
+  (`ws`)** inside the object, not the whole object: the contract
+  records them per path from the pinned glibc's code. A read-only
+  access (`call_once` on a completed flag, which only loads it) has no
+  write span. A write span's new bytes are left to the environment, as
+  the library's representation (a lock, an unlock, an effective
+  `call_once`'s updates), and make a history like any atomic object's.
+  For example, a contending `mtx_lock` reads the mutex kind at offset
+  `0x10` and writes the lock word at offset 0, so an owner reading a
+  kind byte through `unsigned char *` does not conflict with it
+  (5.1.2.4p4), while one reading the lock word does. Tests cover both
+  cases. **It implies no barrier and no ordering**: the ordering is
   the channels', and the barrier is the path's `drain` (2.2, 5.2), so
   `objAcc` is not an environment RMW in the TSO sense. On the target
   it is performed through the thread's buffer, and a path with a
@@ -752,7 +758,7 @@ and the model allows it. The TSO tests include this case (8).
   with a release/acquire hand-off. A test checks both. **Once flags
   likewise**: initialising a `once_flag` with `ONCE_FLAG_INIT` is an
   ordinary write, and `call_once`'s accesses to the flag are atomic
-  accesses of the whole flag for race detection (C17 does not say so
+  accesses of the flag, on the spans the path touches, for race detection (C17 does not say so
   in words, but concurrent `call_once` calls on one flag must not race,
   7.26.2.1p2), `objAcc` accesses as for the mutexes: a read on the
   completed path; on the effective path, **an update to "in progress"
@@ -819,11 +825,22 @@ The contracts use them like this:
   acquiring every release so far. Once-initialisation (`call_once`,
   7.26.2.1p2: "completion of an effective call … synchronizes with all
   subsequent calls" with the same flag) uses the flag's `obj` key. A
-  call that finds the flag set acquires the completion. A call that
+  call that finds the flag set acquires the completion. **Timed calls
+  read the caller's deadline**: `cnd_timedwait` and `mtx_timedlock` read
+  `*ts`, an ordinary read with origin `prog`, on the paths that use
+  it (7.26.3.5p2, 7.26.4.4p2), so another thread changing
+  `ts->tv_nsec` without synchronisation races with the call
+  (5.1.2.4p35); a test checks that for each. A call that
   arrives **while the effective call is still running** waits, and
   acquires the completion before it returns, as the pinned library
-  does: its contract is a wait followed by `syncAcq` on the flag's key,
-  including the completion's release. A scheduled test has the second
+  does: its contract is a **locked update of the flag first**
+  (`__pthread_once_slow`'s `cmpxchg` at `0x90419` succeeds for a waiter
+  too, writing the same in-progress value), an `objAcc` update with a
+  `drain` and no acquire, then a wait, then `syncAcq` on the flag's key,
+  including the completion's release. A scheduled test has an
+  effective initialiser read its flag's representation while a second
+  caller makes that update, and expects the race; it is separate from
+  the payload test below. A scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
 - **`cnd_broadcast` wakes every waiter registered before it**
@@ -852,7 +869,15 @@ The contracts use them like this:
   the `syncAcq` on the mutex (the lock) before the return. **Both steps
   access the mutex object**: the first is the unlock's atomic RMW of
   the `mtx_t` (above), the second the relock's, and the timed wait's
-  timeout branch has the relock too. A regression has a waiter lock the
+  timeout branch has the relock too. **A relock that finds the mutex
+  held takes the contended path** of `mtx_lock` (above): the pinned
+  `__pthread_mutex_cond_lock` exchanges 2 into the lock word (at
+  `0x8d801`) before acquiring, so the relock has the pre-acquire
+  `objAcc` update with a `drain` and no `syncAcq`, then the acquiring
+  update and the `syncAcq`, in `cnd_wait` and `cnd_timedwait` alike. A
+  test delivers a signal while the signaler still holds the mutex and
+  reads the lock word before unlocking, and expects the race with the
+  waiter's pre-acquire write. A regression has a waiter lock the
   mutex, publish a release flag, and enter `cnd_wait`; a second thread
   acquires the flag and reads the mutex's bytes, which races with the
   wait's unlock (it is ordered after the original lock only). A
@@ -1189,7 +1214,8 @@ its whole location:
 - `EnvOp.armw a n old new o`, for exchange, fetch-and-op and a
   successful compare-exchange;
 - `EnvOp.afence o`;
-- `EnvOp.objAcc a n k`, the synchronisation-object access of 2.2;
+- `EnvOp.objAcc a rs ws`, the synchronisation-object access of 2.2,
+  with its read and write spans;
 - **copy-register forms for the `libatomic` helpers**:
   `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
   `EnvOp.armwR a n rOld rNew o`, whose labels carry the address, the
@@ -1328,7 +1354,11 @@ partial-word path the snapshot comes before the `*pe` read**: the
 helper loads the containing word (at `0x2717`) before `memcmp` reads
 `*pe` (at `0x2737`), and on a retry the failed `cmpxchg` supplies the
 new snapshot before the next `*pe` read; the contract orders the two
-that way, unlike the exact-width path's `*pe` read first. If the object's
+that way. The exact-width path reads `*pe` first for 1, 2, 4 and 8
+bytes; **for a naturally aligned 16-byte object `*pd` comes first**:
+the generic helper loads both halves of `*pd` (at `0x2852` and
+`0x2855`) and then tail-calls `__atomic_compare_exchange_16`, which
+reads `*pe`. The access-order tests cover each of the three orders. If the object's
 bytes then differ, the call fails with that `*pe` read and no new
 `*pd` read; if they match, it reads `*pd` and attempts again. A
 fixed-schedule test changes only the neighbouring byte between the
@@ -2161,9 +2191,13 @@ One requirement is new:
   (sized as their non-atomic type, at least as aligned) are a
   prerequisite of the aggregate tests of 8 and of the `atomic_flag`
   tests through the public macros. Until R13 lands, the helper
-  contracts are tested on ordinary storage through the GNU builtins
-  (`__atomic_load(24, p, ...)` on a `char` buffer of the right size and
-  alignment), which reach the same entry points. This goes to the
+  contracts are tested on ordinary storage through the GNU builtins,
+  in their source form: `__atomic_load(&s, &out, order)` with `s` and
+  `out` of a non-atomic 24-byte structure type (the frontend's
+  `atomicBuiltin` takes three arguments and derives the width from the
+  pointee type), and a test asserts that the frontend emits the
+  four-argument helper call `__atomic_load(24, …)`; contract-level
+  tests construct that call directly. This goes to the
   coordinator for the `atomics` PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
@@ -2481,7 +2515,12 @@ Steps:
     16-byte atomic. Any larger object, or one that no aligned
     16-byte word contains, takes the **lock path** for every
     operation: the helper takes a lock with a locked instruction, so
-    the operation needs an empty buffer. **It also unlocks with one**,
+    the operation needs an empty buffer, **once the process has more
+    than one thread**; before the first thread creation the lock is
+    glibc's single-threaded plain-store path (2.2), and the entry has no
+    `drain` either. A test makes an unrelated store, calls a lock-path
+    helper before any thread creation, and checks that the store can
+    still be pending at the helper's return. **It also unlocks with one**,
     after the result copy: a failed 24-byte `__atomic_compare_exchange`
     copies the observed value into `*pe` and then calls
     `pthread_mutex_unlock`, which for the default mutex type is an
