@@ -300,7 +300,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   all_goals first | exact .inl rfl | skip
-  case exprStep hp hr => cases plug_val hp; cases hr
+  case exprStep hp hr => cases hp.val; cases hr
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
@@ -340,7 +340,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
   case switchEnterUB hsel _ hno => rw [sw2_select] at hsel; cases hsel; exact absurd ⟨_, _, _, hen⟩ hno
   case switchUB hv => exact absurd rfl (hv 2)
-  case exprStep hp hr => cases plug_val hp; cases hr
+  case exprStep hp hr => cases hp.val; cases hr
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
@@ -374,7 +374,7 @@ theorem switch_entry_skip (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) 
       Step LU E log (.expr (.src (ex (.intConst 7))) (.switchCond duffBody) k a stk m) none
         (.expr (.val (.int 7) []) (.switchCond duffBody) k a stk m) ∧
       Step LU E log (.expr (.val (.int 7) []) (.switchCond duffBody) k a stk m) none (.stmt .null k a stk m) :=
-  ⟨.switchS, .exprStep (src_no_conflict _) .here .intConst, .switchSkip rfl⟩
+  ⟨.switchS, .exprStep (src_no_conflict _) (.of_plug (by rfl) .here) .intConst, .switchSkip rfl⟩
 
 /-- `switch (2)` on Duff's body, from the statement: after the same
 evaluation, the jump enters the body, the loop and the loop body's block
@@ -387,6 +387,7 @@ theorem switch_entry_case (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) 
       Step LU E log (.expr (.val (.int 2) []) (.switchCond duffBody) k a stk m) none
         (.stmt (.case 2 2 sx)
           (.seq [.case 1 1 sx] (.endBlock [] (.loopDo duffLoop cn (.seq [] (.endBlock [] (.endSwitch k)))))) a stk m) :=
-  ⟨.switchS, .exprStep (src_no_conflict _) .here .intConst, .switchV duff_case_in_loop (duff_enter a m k)⟩
+  ⟨.switchS, .exprStep (src_no_conflict _) (.of_plug (by rfl) .here) .intConst,
+    .switchV duff_case_in_loop (duff_enter a m k)⟩
 
 end VerifiedCC.C.SemTestsJump

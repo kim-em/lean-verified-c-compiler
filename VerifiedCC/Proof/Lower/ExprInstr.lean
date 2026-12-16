@@ -40,14 +40,16 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 in memory `m'`, or goes wrong on the way. -/
 def CUm (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem) (r : Option AExpr) :
     Prop :=
-  (∃ v fp, RStar L a k m (.val v fp) m' ∧ ValR G ρ v r) ∨ Wrongs L a k m
+  (∃ v fp, RStarB L a k m (.val v fp) m' ∧ ValR G ρ v r) ∨ Wrongs L a k m
 
-theorem CUm.of_cu {k : C.RExpr} {r : Option AExpr} (h : CU L a G ρ k m r) : CUm L a G ρ k m m r := h
+theorem CUm.of_cu {k : C.RExpr} {r : Option AExpr} : CU L a G ρ k m r → CUm L a G ρ k m m r
+  | .inl ⟨v, fp, hs, hv⟩ => .inl ⟨v, fp, hs.toB, hv⟩
+  | .inr hw => .inr hw
 
 /-- A redex step to a value of the result. -/
 theorem CUm.red {x : C.RExpr} {v : C.Val} {fp : C.Footprint} {r : Option AExpr}
     (hs : C.Red ⟨L, a⟩ x m (.val v fp) m') (hv : ValR G ρ v r) : CUm L a G ρ x m m' r :=
-  .inl ⟨v, fp, .single (RStep.red hs), hv⟩
+  .inl ⟨v, fp, RStarB.red hs, hv⟩
 
 theorem CUm.wrong {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x)
     (hn : ¬ ∃ r' m'', C.Red ⟨L, a⟩ x m r' m'') : CUm L a G ρ x m m' r :=
@@ -55,7 +57,7 @@ theorem CUm.wrong {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x
 
 theorem CUm.pre {k k₁ : C.RExpr} {r : Option AExpr} (h : RStar L a k m k₁ m) :
     CUm L a G ρ k₁ m m' r → CUm L a G ρ k m m' r
-  | .inl ⟨v, fp, hs, hv⟩ => .inl ⟨v, fp, h.trans hs, hv⟩
+  | .inl ⟨v, fp, hs, hv⟩ => .inl ⟨v, fp, hs.pre h, hv⟩
   | .inr hw => .inr (hw.pre h)
 
 /-- A node with one operand, once the operand is a value. -/
@@ -513,18 +515,50 @@ theorem plug_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he
       obtain ⟨h₁, h₂⟩ := ih hr
       exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
 
+theorem plugRet_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : TR Y e) :
+    TR Y r ∧ (TR Y r' → TR Y e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hkids =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hn hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+
 /-- **C's redex steps keep `TR`.** -/
-theorem RStep.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
+theorem RStepA.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L a k m k' m') (hk : TR Y k) :
     TR Y k' := by
   obtain ⟨r, r', hp, hr⟩ := h
-  obtain ⟨h₁, h₂⟩ := plug_TR hp hk
-  exact h₂ (red_TR hr h₁)
+  unfold C.PlugRed at hp
+  split at hp
+  · obtain ⟨h₁, h₂⟩ := plugRet_TR hp hk
+    exact h₂ (red_TR hr h₁)
+  · obtain ⟨h₁, h₂⟩ := plug_TR hp hk
+    exact h₂ (red_TR hr h₁)
+
+theorem RStep.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
+    TR Y k' :=
+  RStepA.tr (RStep.toA h) hk
 
 theorem RStar.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
     TR Y k' := by
   induction h with
   | refl => exact hk
   | step hs _ ih => exact ih (RStep.tr hs hk)
+
+theorem RStarB.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStarB L a k m k' m') (hk : TR Y k) :
+    TR Y k' := by
+  obtain ⟨_, _, hs, ⟨rfl, rfl⟩ | ht⟩ := h
+  · exact RStar.tr hs hk
+  · exact RStepA.tr ht (RStar.tr hs hk)
 
 end
 
