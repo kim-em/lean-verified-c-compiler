@@ -2841,3 +2841,26 @@ add.
 | `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
 | `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
 | `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |
+
+## Multi-event steps and volatile read-modify-write: the semantics
+
+`State.emit`, `Step.emitCons`, `Step.emitNil`, `Step.volRMW` and
+`Step.volRMWUB` (`C/Step.lean`), and `VolRMW` and `VolRMWReadEvs`
+(`C/VolRMW.lean`), checked by `C/SemTestsVolRMW.lean`. The compiler's
+slice does not accept volatile objects yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `me-emitcons-silent` | C/Step | Step.emitCons: a pending event is dropped (the drain step is silent) | C/SemTestsVolRMW `emit_cons_only` | not measured |
+| `me-emitnil-resume` | C/Step | Step.emitNil: the drain does not resume the state the step reached | C/SemTestsVolRMW `emit_nil_only` | not measured |
+| `me-volrmw-order` | C/Step | Step.volRMW: the pending events are in reverse order (the write before the read) | C/SemTestsVolRMW `vol_add_step_trace` | not measured |
+| `me-volrmwub-noread` | C/Step | Step.volRMWUB: undefined before the read's event | C/SemTestsVolRMW `vol_add_overflow_step` | not measured |
+| `me-readevs-empty` | C/VolRMW | VolRMWReadEvs: an undefined read-modify-write may make no event although its read can be made | C/SemTestsVolRMW `vol_add_overflow_has_read` | not measured |
+| `me-rmw-compound-order` | C/VolRMW | VolRMW.compound: the write's event before the read's | C/SemTestsVolRMW `vol_add_events` | not measured |
+| `me-rmw-incdec-post` | C/VolRMW | VolRMW.incDec: a postfix operator's value is the new value | C/SemTestsVolRMW `vol_postinc_events` | not measured |
+| `me-rmw-ptrincdec-post` | C/VolRMW | VolRMW.ptrIncDec: a postfix operator's value is the new pointer | C/SemTestsVolRMW `vol_ptr_postinc_events` | not measured |
+| `me-rmw-ptrcompound-value` | C/VolRMW | VolRMW.ptrCompound: the value is the pointer read, not the one stored | C/SemTestsVolRMW `vol_ptr_add_events` | not measured |
+| `me-redex-int-rhs` | C/VolRMW | VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined) | C/SemTestsVolRMW `vol_add_indet_ub` | not measured |
+| `me-volrmw-readconflict` | C/Step | Step.volRMW: the write is made although the read conflicts | C/SemTestsVolRMW `vol_rmw_read_conflict_no_write` | not measured |
+| `me-readconflict-write` | C/Step | Step.volRMWReadConflictUB: the write's event is made too | C/SemTestsVolRMW `vol_rmw_read_conflict_ub` | not measured |
+| `me-plug2-position` | C/VolRMW | Plug2.kid: the second replacement is not made at the position of the first | C/SemTestsVolRMW `vol_rmw_conflict_at_position` | not measured |
