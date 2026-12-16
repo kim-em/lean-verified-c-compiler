@@ -14,8 +14,9 @@ integer is the flat bits read at the type's signedness, so it is
 representable in the type. Every source integer is: constants, the
 results of the C operators (`intArith_fits`, `intUnary_fits`), of
 conversions, comparisons and loads are. A pointer is held only by a
-temporary of pointer type, and no temporary holds a floating value (so
-the truth of a condition is the flat word's).
+temporary of pointer type, and a floating value only by a temporary of
+its format, whose flat bits are its bit pattern (so the truth of an
+integer condition is the flat word's).
 
 `MemInv.eval`: whenever the source evaluates an expression, the flat
 machine evaluates it too, to a related value (`Expr.eval` and
@@ -35,17 +36,18 @@ temporary never holds an integer). -/
 def IntOf : (t : Sty) → BitVec t.width → Int → Prop
   | .int _ s, x, i => ival s x = i
   | .ptr, _, _ => False
+  | .flt _, _, _ => False
 
-/-- Not a floating value: no temporary holds one (the IR has no floating
-temporaries). -/
-def NoFlt : Val → Prop
-  | .f32 _ | .f64 _ => False
+/-- A floating value is held only by a temporary of its format. -/
+def FltOk (t : Sty) : Val → Prop
+  | .f32 _ => t = .flt .f32
+  | .f64 _ => t = .flt .f64
   | _ => True
 
 /-- Source and flat values of a temporary of type `t` (only a pointer
 temporary holds a pointer). -/
 def TRel (ta : TA) (m : Mem) (t : Sty) (v : Val) (x : BitVec t.width) : Prop :=
-  ValRel ta m t.width v x ∧ (∀ i, v = .int i → IntOf t x i) ∧ (∀ p, v = .ptr p → t = .ptr) ∧ NoFlt v
+  ValRel ta m t.width v x ∧ (∀ i, v = .int i → IntOf t x i) ∧ (∀ p, v = .ptr p → t = .ptr) ∧ FltOk t v
 
 theorem TRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') {t : Sty} {v : Val} {x : BitVec t.width}
     (hr : TRel ta m t v x) : TRel ta' m' t v x := ⟨h.valRel hr.1, hr.2.1, hr.2.2⟩
@@ -84,6 +86,67 @@ theorem intOf_int {w : Bits} {s : Bool} {x : BitVec w.n} {i : Int} (h : IntOf (.
 theorem trel_int {ta : TA} {m : Mem} {w : Bits} {s : Bool} {i : Int} (h : Sty.IntFits w s i) :
     TRel ta m (.int w s) (.int i) (BitVec.ofInt w.n i) :=
   ⟨rfl, (fun i' e => by cases e; exact ival_ofInt h), fun _ e => (by cases e), trivial⟩
+
+
+/-! ### Floating values -/
+
+theorem trel_fltVal {ta : TA} {m : Mem} (f : FFmt) (x : BitVec f.bits) : TRel ta m (.flt f) (fltVal f x) x := by
+  cases f <;> refine ⟨?_, fun i e => ?_, fun p e => ?_, ?_⟩ <;> simp_all [fltVal, ValRel, FltOk]
+
+/-- A value of the format in a floating temporary is the flat bits'
+pattern. -/
+theorem trel_flt_eq {ta : TA} {m : Mem} {f : FFmt} {v : Val} {x : BitVec f.bits} (h : TRel ta m (.flt f) v x)
+    (hv : isFltOf f v = true) : v = fltVal f x := by
+  obtain ⟨h1, -, -, -⟩ := h
+  cases f <;> cases v <;> simp [isFltOf] at hv <;> simp [ValRel] at h1 <;> subst h1 <;> rfl
+
+theorem fltNeg_fmt {f : FFmt} {v r : Val} (h : fltNeg f v = some r) : isFltOf f v = true := by
+  cases f <;> cases v <;> first | rfl | cases h
+
+theorem fltNeg_bits {f : FFmt} {v r : Val} (h : fltNeg f v = some r) : ∃ x, fltBits f r = some x ∧ r = fltVal f x := by
+  cases f <;> cases v <;> (try cases h) <;> exact ⟨_, rfl, rfl⟩
+
+theorem fltCmp_fmt {f : FFmt} {o : CFrontend.Ast.CmpOp} {x y : Val} {t : Bool} (h : fltCmp f o x y = some t) :
+    isFltOf f x = true ∧ isFltOf f y = true := by
+  cases f <;> cases x <;> cases y <;> first | exact ⟨rfl, rfl⟩ | cases h
+
+theorem fltToIntS_fmt {w : Bits} {s : Bool} {f : FFmt} {v : Val} {r : Int} (h : fltToIntS w s f v = some r) :
+    isFltOf f v = true := by
+  cases f <;> cases v <;> first | rfl | cases h
+
+theorem toInt?_range' {fm : IEEEFloat.Format} {lo hi t : Int} {a : IEEEFloat.Bits fm}
+    (h : IEEEFloat.Spec.toInt? fm lo hi a = some t) : lo ≤ t ∧ t ≤ hi := by
+  unfold IEEEFloat.Spec.toInt? at h
+  split at h
+  · dsimp only at h; split at h
+    · rename_i hc; cases h; exact hc
+    · cases h
+  · cases h
+
+theorem fltToIntS_fits {w : Bits} {s : Bool} {f : FFmt} {v : Val} {r : Int} (h : fltToIntS w s f v = some r) :
+    Sty.IntFits w s r := by
+  have hr : w.min s ≤ r ∧ r ≤ w.max s := by
+    cases f <;> cases v <;> (try cases h) <;> exact toInt?_range' h
+  have hn := Bits.n_pos w
+  unfold Bits.min Bits.max at hr
+  unfold Sty.IntFits
+  cases s
+  · simp only [Bool.false_eq_true, ↓reduceIte] at hr ⊢
+    have h1 : (1 : Nat) ≤ 2 ^ w.n := Nat.one_le_two_pow
+    have e : ((2 ^ w.n - 1 : Nat) : Int) = ((2 ^ w.n : Nat) : Int) - 1 := by omega
+    rw [e] at hr
+    have e2 : ((2 ^ w.n : Nat) : Int) = (2 : Int) ^ w.n := by simp
+    omega
+  · simp only [↓reduceIte, FitsSigned] at hr ⊢
+    have h1 : (1 : Nat) ≤ 2 ^ (w.n - 1) := Nat.one_le_two_pow
+    have e : ((2 ^ (w.n - 1) - 1 : Nat) : Int) = ((2 ^ (w.n - 1) : Nat) : Int) - 1 := by omega
+    rw [e] at hr
+    have e2 : ((2 ^ (w.n - 1) : Nat) : Int) = (2 : Int) ^ (w.n - 1) := by simp
+    omega
+
+theorem fltBits_intToFltS (s : Bool) (f : FFmt) (v : Int) :
+    ∃ x, fltBits f (intToFltS s f v) = some x ∧ intToFltS s f v = fltVal f x := by
+  cases f <;> exact ⟨_, rfl, rfl⟩
 
 /-! ### The C operators give integers of their type -/
 
@@ -393,5 +456,61 @@ theorem eval_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {s
   | _, .null, v, h => by
     simp only [Expr.eval, Option.some.injEq] at h; subst h
     exact ⟨0, rfl, ⟨0, rfl, rfl⟩, (fun i e => by cases e), fun _ _ => rfl, trivial⟩
+
+  | _, .fconst (f := f) c, v, h => by
+    simp only [Expr.eval, Option.some.injEq] at h; subst h
+    exact ⟨c, rfl, trel_fltVal f c⟩
+  | _, .fneg (f := f) a, v, h => by
+    simp only [Expr.eval] at h
+    obtain ⟨va, hva, hn⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a hva
+    rw [trel_flt_eq hra (fltNeg_fmt hn)] at hn
+    obtain ⟨xr, hb, rfl⟩ := fltNeg_bits hn
+    exact ⟨xr, by simp [Expr.feval, hxa, hn, hb], trel_fltVal f xr⟩
+  | _, .fcmp (f := f) op a b, v, h => by
+    simp only [Expr.eval] at h
+    split at h
+    · rename_i x y hx hy
+      obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a hx
+      obtain ⟨xb, hxb, hrb⟩ := eval_rel hsym hslot hρ b hy
+      have hf := fltCmp_fmt ht
+      rw [trel_flt_eq hra hf.1, trel_flt_eq hrb hf.2] at ht
+      refine ⟨boolBits t, by simp [Expr.feval, hxa, hxb, ht], ?_⟩
+      rw [boolBits_eq]; exact trel_int (fits_bool _)
+    · cases h
+  | _, .ftruth (f := f) a, v, h => by
+    simp only [Expr.eval] at h
+    split at h
+    · rename_i x hx
+      split at h
+      · rename_i hf
+        obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a hx
+        rw [trel_flt_eq hra hf] at ht
+        refine ⟨boolBits t, by simp [Expr.feval, hxa, ht], ?_⟩
+        rw [boolBits_eq]; exact trel_int (fits_bool _)
+      · cases h
+    · cases h
+  | _, .itof (s := s) (f := f) a, v, h => by
+    simp only [Expr.eval] at h
+    split at h
+    · rename_i x hx
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a (asInt_eq hx)
+      have ea := intOf_of_trel hra rfl
+      obtain ⟨b, hb, e⟩ := fltBits_intToFltS s f x
+      refine ⟨b, by simp [Expr.feval, hxa, ea, hb], ?_⟩
+      rw [e]; exact trel_fltVal f b
+    · cases h
+  | _, .ftoi (f := f) (w := w) (s := s) a, v, h => by
+    simp only [Expr.eval] at h
+    split at h
+    · rename_i x hx
+      obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ a hx
+      rw [trel_flt_eq hra (fltToIntS_fmt hr)] at hr
+      exact ⟨BitVec.ofInt w.n r, by simp [Expr.feval, hxa, hr], trel_int (fltToIntS_fits hr)⟩
+    · cases h
 
 end VerifiedCC.Bridge

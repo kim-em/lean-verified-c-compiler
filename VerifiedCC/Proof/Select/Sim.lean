@@ -217,8 +217,9 @@ theorem selCopy_ne_nil (rd rs t : Mx.VReg) (n : Nat) : selCopy rd rs t n ≠ [] 
       | succ q => rw [hq] at h2; simp [selPieces] at h2
     omega
 
-theorem selInstr_ne_nil (i : IR.Instr) : selInstr i ≠ [] := by
+theorem selInstr_ne_nil (i : IR.Instr) (hf : instrFltFree i = true) : selInstr i ≠ [] := by
   cases i with
+  | farith | fconv => simp [instrFltFree] at hf
   | call dst f sig args => cases f <;> simp [selInstr]
   | intToPtr x e => simp only [selInstr]; split <;> simp
   | copy d s n => simp only [selInstr]; intro h; exact selCopy_ne_nil _ _ _ n (List.append_eq_nil_iff.1 h).2
@@ -241,8 +242,9 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   simp only [instExtra, Bool.and_eq_true] at hx
   have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (gs.map select) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_select, hB.act.heap]; exact hfi
-  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (scaleOk_of hx.1) hfi'
-  have hne := selInstr_ne_nil i
+  have hff := (fn_facts hgs hB.act.mem).2.inst_fltFree hlb hib
+  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (scaleOk_of hx.1) hff hfi'
+  have hne := selInstr_ne_nil i hff
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

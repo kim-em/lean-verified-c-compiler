@@ -105,7 +105,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ :=
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
       temps := fun t x => ⟨trivial, (fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h),
-        (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, NoFlt]⟩,
+        (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, FltOk]⟩,
       slots := haddr', live := fun b hb => (hL b hb).2, liveNodup := hnd
       slotLive := fun s b hsb => by
         rcases hσo s b hsb with h | hb

@@ -118,6 +118,7 @@ inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
   | pending {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String} {rest : List Cfg.Inst}
       {term : Cfg.Term} :
       ARel gs FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
+      (∀ d, dst = some d → d.1.isFlt = false) →
       FrRel (.pending a (selDst dst) (selRest rest term) (selTerm term).2) (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
@@ -161,7 +162,7 @@ theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {f
     (h : FrRel gs FL mf ff) : mf.act.reserved = ff.act.reserved := by
   cases h with
   | internal ha _ => exact ha.reserved
-  | pending ha _ _ => exact ha.reserved
+  | pending ha _ _ _ => exact ha.reserved
 
 theorem ARel.sp {gs : List Cfg.Unit} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs FL fa a) :
     a.sp = fa.sp := by
@@ -176,7 +177,7 @@ theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
   | cons hf _ _ ih =>
       cases hf with
       | internal ha _ => simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih]
-      | @pending a fa _ _ _ _ _ ha _ _ =>
+      | @pending a fa _ _ _ _ _ ha _ _ _ =>
           simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih, ha.sp]
           by_cases h1 : frameBase fa.sp ≤ x <;> by_cases h2 : x < fa.sp <;> simp [h1, h2] <;>
             cases Cfg.FAct.reserved fa x <;> simp

@@ -207,12 +207,14 @@ def condOf (v : AExpr) : LM ((w : Bits) × (s : Bool) × Expr (.int w s)) :=
     let t ← fresh .cint
     emitI (.ptrTruth t p)
     pure ⟨.b32, true, .temp t⟩
+  | ⟨.flt _, _⟩ => fail "a floating condition"
 
 /-- `x := (v != 0)`, 1 or 0 (`Red.logR`). -/
 def truthInto (x : Temp .cint) (v : AExpr) : LM Unit :=
   match v with
   | ⟨.int _ _, e⟩ => emitI (.set x (.cmp .ne e (constOf _ _ 0)))
   | ⟨.ptr, p⟩ => emitI (.ptrTruth x p)
+  | ⟨.flt _, _⟩ => fail "a floating truth value"
 
 /-- The binary operator of an `ArithOp` that is not a shift. -/
 def binOf : ArithOp → Option IntBin
@@ -260,6 +262,7 @@ def convFresh (t : Sty) (v : AExpr) : LM AExpr := do
   match t with
   | .int w' s' => setFresh ⟨.int w' s', .conv e⟩
   | .ptr => fail "an integer conversion to a pointer type"
+  | .flt _ => fail "an integer conversion to a floating type"
 
 /-- `o`, or `-o` in a fresh temporary for a subtraction. -/
 def negIf (o : Temp .offset) : Bool → LM (Temp .offset)
@@ -323,12 +326,14 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     match ← styOf X.T ty with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
+    | .flt _ => fail "a floating-typed integer constant"
   | .sizeofType _ v | .alignofType _ v => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
     match ← styOf X.T ty with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
+    | .flt _ => fail "a floating-typed integer constant"
   | .conv .lvalue e _ _ => do
     let a ← lvalue X e
     let t ← styOf X.T ty
@@ -358,6 +363,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
       emitI (.ptrToInt x p)
       pure (some ⟨.int w s, .temp x⟩)
     | .ptr => fail "a pointer-to-integer conversion to a pointer"
+    | .flt _ => fail "a pointer-to-integer conversion to a floating type"
   | .conv .intToPointer e _ _ => do
     let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
     let x ← fresh .ptr
@@ -714,6 +720,7 @@ def switchVal (X : SCtx) (e : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Boo
     match ← needVal (← rvalue X.E e) with
     | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
     | ⟨.ptr, _⟩ => fail "a switch on a pointer"
+    | ⟨.flt _, _⟩ => fail "a switch on a floating value"
 
 /-- Leave the loop unless the condition holds. -/
 def loopTest (X : SCtx) (c : Ast.Expr) : LM Lc.Stmt := do
