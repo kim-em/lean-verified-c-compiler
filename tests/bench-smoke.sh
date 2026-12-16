@@ -462,10 +462,16 @@ if [ -x "$cc" ]; then
   # A header found through a CPATH relative to where the script starts.
   mkdir -p "$rc_/inc"; echo 'int seven(void) { return 7; }' > "$rc_/inc/cpath-only.h"
   printf '#include "cpath-only.h"\nint main(void) { return seven(); }\n' > "$rc_/tests/hdr.c"
-  rc=0; CPATH="$rel/codegen-real/inc" LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # And one through `lnk/..`, which the filesystem resolves through the
+  # link (to far/), not lexically (to the corpus root).
+  mkdir -p "$rc_/far/deep"; ln -sfn far/deep "$rc_/lnk"
+  echo 'int eight(void) { return 8; }' > "$rc_/far/link-only.h"
+  printf '#include "link-only.h"\nint main(void) { return eight(); }\n' > "$rc_/tests/hdr2.c"
+  rc=0; CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH, LDEMULATION set, exit 1" \
+    && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
@@ -744,6 +750,22 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ -s "$cb/hang.pid" ] && ! running "$(cat "$cb/hang.pid")" \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
+  # pass; each row's wall time reflects the delay, the total sums them.
+  stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun slow --seeds 0 --reps 1 --out "$cb/slow.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && awk -F'\t' 'NR > 1 && $1 !~ /^TOTAL/ { if ($4 != 5 || $5 < 300000000) bad = 1; w += $5 } $1 ~ /^TOTAL/ { t = $5 } END { exit !(bad == 0 && t == w && w > 0) }' "$cb/slow.tsv" \
+    && pass "codegen-baseline: the wall column records the compiler's run and the total sums it" \
+    || fail "codegen-baseline's wall column (rc=$rc): $(tr '\n' ' ' < "$cb/slow.tsv")"
+  # A tool found through a relative PATH entry, from where the script
+  # starts, although the compiler runs in its source's directory.
+  mkdir -p "$cb/tools"
+  printf '#!/usr/bin/env bash\ncp %q "$1"\n' "$cb/tiny.o" > "$cb/tools/cb-mytool"; chmod +x "$cb/tools/cb-mytool"
+  stub reltool "cb-mytool \"\$o\" && echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; PATH="$rel/codegen/tools:$PATH" cbrun reltool --seeds 0 --reps 1 --out "$cb/reltool.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/reltool.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a relative PATH entry is taken from where the script starts" \
+    || fail "codegen-baseline lost a relative PATH entry (rc=$rc)"
   # A compiler that crashes while a child of its own still runs: the
   # child, in the compiler's group, is killed when the compiler exits.
   rm -f "$cb/orphan.pid"
@@ -774,29 +796,38 @@ while not (os.path.exists(pidf) and open(pidf).read().strip()):
         os.killpg(s.pid, signal.SIGKILL); sys.exit("the stub never started")
     time.sleep(0.05)
 pid = int(open(pidf).read())
-if mode == "group":
-    os.killpg(s.pid, signal.SIGINT)  # Ctrl-C
-else:
-    os.kill(s.pid, signal.SIGTERM)   # the script alone
-try:
-    rc = s.wait(timeout=20)
-except subprocess.TimeoutExpired:
-    os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
-want = 130 if mode == "group" else 143
-if rc != want:
-    sys.exit(f"the interrupted run exited {rc}, not {want}")
 def running(pid):  # a zombie (killed, not yet reaped) is not running
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except FileNotFoundError:
         return False
-for _ in range(100):
-    if not running(pid):
-        sys.exit(0)
-    time.sleep(0.05)
-os.kill(pid, signal.SIGKILL)
-sys.exit("the compiler outlived the interrupted run")
+def check():
+    if mode == "group":
+        os.killpg(s.pid, signal.SIGINT)  # Ctrl-C
+    else:
+        os.kill(s.pid, signal.SIGTERM)   # the script alone
+    try:
+        rc = s.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
+    want = 130 if mode == "group" else 143
+    if rc != want:
+        sys.exit(f"the interrupted run exited {rc}, not {want}")
+    for _ in range(100):
+        if not running(pid):
+            sys.exit(0)
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit("the compiler outlived the interrupted run")
+try:
+    check()
+finally:
+    # Whatever the outcome, the tracked compiler (in its own session,
+    # out of reach of a kill of the benchmark's group) does not outlive
+    # the test.
+    if running(pid):
+        os.kill(pid, signal.SIGKILL)
 PY
     [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
       || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"

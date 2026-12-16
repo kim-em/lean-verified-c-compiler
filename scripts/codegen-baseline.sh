@@ -145,12 +145,14 @@ trap 'cancel 143' TERM
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
 mkdir -p "$work/gen" "$work/tmp"
 export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
-# The include paths of the environment, made absolute from where the
-# script was started: each compilation runs in its source's directory.
-# An empty entry is the current directory, as for GCC.
-for v in CPATH C_INCLUDE_PATH; do
+# The search paths of the environment (tools, include files), relative
+# entries anchored at where the script was started: each compilation
+# runs in its source's directory. An empty entry is the current
+# directory. Prefixed, not normalised: `link/..` is resolved by the
+# filesystem, through the link, as it would be without the script.
+for v in PATH CPATH C_INCLUDE_PATH; do
   if [ -n "${!v-}" ]; then
-    export "$v=$(python3 -I -c 'import os, sys; print(":".join(os.path.abspath(e) if e else os.getcwd() for e in sys.argv[1].split(":")))' "${!v}")"
+    export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
   fi
 done
 
@@ -208,12 +210,17 @@ import os, signal, subprocess, sys, threading, time
 d, err, mark, secs, cmd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
 procs = []
 cancelled = []
+# The group is signalled only while its leader is unreaped (running or a
+# zombie), so its ID cannot have been reused by an unrelated group:
+# after the reap `procs` is emptied, and killgrp does nothing.
 def killgrp():
     for p in procs:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+def exited(p):  # without reaping it
+    return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
     signal.signal(n, signal.SIG_DFL)
     os.kill(os.getpid(), n)
@@ -226,8 +233,11 @@ for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(n, on_signal)
 timed = threading.Event()
 def expire():
-    timed.set()
-    killgrp()
+    # Only a compiler still running is timed out; one that has just
+    # exited keeps its own status.
+    if procs and not exited(procs[0]):
+        timed.set()
+        killgrp()
 with open(err, "w") as e:
     t = time.perf_counter_ns()
     procs.append(subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
@@ -244,13 +254,19 @@ with open(err, "w") as e:
         timer = threading.Timer(secs, expire)
         timer.daemon = True
         timer.start()
-        r = procs[0].wait()
+        # Its exit observed but not reaped: the group is killed while the
+        # leader's ID still holds it, then the leader is reaped.
+        os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
         ns = time.perf_counter_ns() - t
         timer.cancel()
     finally:
         killgrp()
+    p = procs.pop()
+    r = p.wait()
 print(ns)
-if timed.is_set():
+# A timeout is the watchdog's kill: a compiler that exited by itself just
+# before the deadline keeps its status.
+if timed.is_set() and r == -signal.SIGKILL:
     open(mark, "w").close()
     sys.exit(124)
 sys.exit(r if r >= 0 else 128 - r)
@@ -332,7 +348,9 @@ rows="$work/rows"
 # `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
 # frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
 # `decl.array-too-large`, `decl.type-too-large`,
-# `decl.array-size-overflow` (C17 5.2.4.1 bounds an object's size too): a translation limit, C17 5.2.4.1, is not the slice
+# `decl.array-size-overflow`, the frontend's and the target's own limits,
+# which C17 5.2.4.1 allows (it asks only for objects of 65 535 bytes): an
+# implementation limit is not the slice
 # refusing the program, so a source hitting one is a failure to look at,
 # not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
 # read a source the corpus lists: an unreadable file, not a rejection); a `lean-cc:` line ending in one of the driver's bug
