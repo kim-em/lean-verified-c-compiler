@@ -381,6 +381,10 @@ int main(int argc, char **argv) {
     }
   }
   int fail = fixed_bad != 0;
-  for (int m = 0; m < 6; m++) { printf("%s: %ld mismatches of %ld\n", name[m], bad[m], n); fail |= bad[m] != 0; }
+  /* The mixed groups check six operations on each quadruple. */
+  for (int m = 0; m < 6; m++) {
+    printf("%s: %ld mismatches of %ld\n", name[m], bad[m], m >= 4 ? 6 * n : n);
+    fail |= bad[m] != 0;
+  }
   return fail;
 }

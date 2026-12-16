@@ -1442,6 +1442,25 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     SemTestsFloat.not_fltCallOut_indet L E log u₀ m #[x] fty hk' ⟨_, List.mem_singleton_self _, by
       simp [Passable, Val.Indet]⟩⟩
 
+
+/-- A call into the unit from the environment (a callback) with a
+complex parameter is as one with a `long double` parameter
+(`SemTestsFloat.callIn_flt_readable`): the complex argument is not read
+(`noAbiTy`), so `[i, x]` is readable for parameters `(int, double
+_Complex)` with any `x`, and the call is outside the domain rather than
+the environment's violation; the empty list, of the wrong arity, is the
+environment's violation. -/
+theorem callIn_cplx_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
+    {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty) = [.int .int, .complex .double]) :
+    ArgsReadable L.target m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
+      EnvViolation L E log stk m (.callIn f [] ops) := by
+  refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
+  have hi : noAbiTy L.target (.int .int) = false := rfl
+  have hc : noAbiTy L.target (.complex .double) = true := rfl
+  simp only [ArgsReadable, hi, hc, Bool.false_eq_true, ↓reduceIte, and_true]
+  exact ⟨_, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)⟩
+
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
 indeterminate), and its bytes, stored by the parameter's initialisation

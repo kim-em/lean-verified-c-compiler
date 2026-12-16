@@ -2810,7 +2810,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-div32-den` | C/Complex | cdiv32: the denominator is c^2 - d^2 | C/SemTestsComplex `muldiv` | not measured |
 | `cx-div64-halve` | C/Complex | cdiv64: no halving of a divisor at the top of the range | C/SemTestsComplex `muldiv` | not measured |
 | `cx-div64-up` | C/Complex | cdiv64: no scaling up of small operands | C/SemTestsComplex `differential` | not measured |
-| `cx-div64-alt` | C/Complex | cdiv64: no alternative formula when the ratio is below DBL_MIN (|c| < |d|) | C/SemTestsComplex `differential` | not measured |
+| `cx-div64-alt` | C/Complex | cdiv64: no alternative formula when the ratio is below DBL_MIN (\|c\| < \|d\|) | C/SemTestsComplex `differential` | not measured |
 | `cx-cc-sub-re` | C/Complex | cplxArithComp: (a + bi) - (c + di) adds the real parts | C/SemTestsComplex `sub_copy_table` | not measured |
 | `cx-cc-sub-im` | C/Complex | cplxArithComp: (a + bi) - (c + di) adds the imaginary parts | C/SemTestsComplex `sub_copy_table` | not measured |
 | `cx-mixed-sub-im` | C/Complex | cplxArithComp: x - (a + bi) for a real x has imaginary part b | C/SemTestsComplex `mixed_table` | not measured |
@@ -2885,10 +2885,10 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
 | `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |
 | `cx-volub-valid` | C/Expr | RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too | C/SemTestsComplex `vol_cplx_valid_stuck` | not measured |
-| `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(|c|, |d|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(\|c\|, \|d\|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-tiny` | C/Complex | cdiv64: small operands are scaled up without a dividend part below DBL_MIN | C/SemTestsComplex `gcc_boundaries` | not measured |
-| `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (|c| < |d|) | C/SemTestsComplex `gcc_boundaries` | not measured |
-| `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (|c| >= |d|) | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
 ## The CFrontend repin (lean-c-frontend's current AST)
 
