@@ -369,8 +369,8 @@ symbol: `&w`, the decay of an undefined weak function or array
 (`(int *)&w`, the frontend's same-type `.cast`; `void *q = &w`,
 `pointerToPointer`), which keeps the null pointer (6.3.2.3p4), `&*` of one of those (`&*&w`, which is `&w`,
 6.5.3.2p3), or the decay of `*` of one of those (`*f`, which GCC folds
-to the null address, though 6.5.3.2p4 makes the indirection undefined:
-only the form is admitted here, and `InitExprsOK` still evaluates it). -/
+to the null address, as the semantics does, an extension: 6.5.3.2p4
+makes the indirection undefined). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
   | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
@@ -798,17 +798,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
   noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef LE P s = false
-  /-- When the linker makes a bound for a section of the units (one that
-  neither a unit nor the environment defines), the units have no
-  non-empty assembler template (`asmTemplates`): an `asm` block is
-  foreign code (*Inline assembly*), and one that names `__start_S`
-  reaches the section's contents, whose placement the semantics does not
-  model, as `envBounds` excludes for the environment. The template
-  cannot be searched for the name: an assembler macro forms it from
-  pieces (`__start_\s`), and `.include` from another file, so every
-  non-empty one is refused (**model restriction**). -/
-  asmBounds : ∀ P ∈ L.units, ∀ t ∈ asmTemplates P, ∀ Q ∈ L.units, ∀ s ∈ boundSyms Q,
-    L.anyDef s = false → LE.overrides s = false → t = ""
+  /-- Units with a non-empty assembler template (`asmTemplates`,
+  file-scope or in a body) have nothing to resolve (`Linked.plain`): an
+  `asm` block's text reaches the assembler, which may change a symbol's
+  binding (`.weak f` makes a unit's ordinary `f` weak, so GNU ld keeps
+  another unit's weak `f`), and may name a section's bounds
+  (`__start_S`), neither of which the AST shows. The text cannot be
+  searched (an assembler macro forms names from pieces, `.include` reads
+  another file), so every such link is refused (**model
+  restriction**). -/
+  asmPlain : (L.units.any fun P => (asmTemplates P).any (· != "")) = true → L.plain = true
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -1109,7 +1108,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     have hb : L.units.any (fun Q => (boundSyms Q).contains s) = false := by
       rw [List.any_eq_false]; intro Q hQ; simp [boundSyms, sectionNames, hsu Q hQ]
     simp only [Linked.boundRef, hb, Bool.and_false]
-  · intro P _ t _ Q hQ s hs; simp [boundSyms, sectionNames, hsu Q hQ] at hs
+  · first | (intro _; exact h0) | trivial
   · intro u P hP
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)

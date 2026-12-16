@@ -350,7 +350,7 @@ theorem frontend_generic_control_erased : True := by
 
 /-- An `asm` template that names a section's bound: the frontend keeps
 the template (`asmTemplates`), non-empty, and no
-reference to it (`usedSyms`), so only `ResolveOK.asmBounds` refuses it. -/
+reference to it (`usedSyms`), so only `ResolveOK.asmPlain` refuses it. -/
 theorem frontend_asm_bound : True := by
   run_tac do
     let a ← parseOk ("int c __attribute__((section(\"my_sec\"))) = 42;\n" ++

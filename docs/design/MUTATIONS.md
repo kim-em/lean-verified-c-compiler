@@ -2896,7 +2896,8 @@ not look at other declarations).
 | `la-inline-noreturn-static` | C/LinkAttrs | ResolveOK.inlineNoreturn: a static namesake of the resolved function counts | C/SemTestsLinkAttrs `inline_noreturn_static_namesake` | not measured |
 | `la-bound-env` | C/LinkAttrs | Linked.boundRef: a bound name that the environment defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |
 | `la-alias-noreturn` | C/LinkAttrs | ResolveOK.aliasNoreturn: a _Noreturn alias may have a target not declared _Noreturn | C/SemTestsLinkAttrs `alias_noreturn_refused` | not measured |
-| `la-asm-bounds` | C/LinkAttrs | ResolveOK.asmBounds: a non-empty asm template is allowed when the units' sections have bounds | C/SemTestsLinkAttrs `asm_bound_refused` | not measured |
+| `la-asm-plain` | C/LinkAttrs | ResolveOK.asmPlain: a non-empty asm template is allowed with something to resolve | C/SemTestsLinkAttrs `asm_bound_refused` | not measured |
+| `la-asm-file` | C/LinkAttrs | asmTemplates: file-scope asm templates are not collected | C/SemTestsLinkAttrs `asm_weak_refused` | not measured |
 | `la-asm-templates` | C/LinkAttrs | stmtAsms: an asm statement's template is not collected | C/SemTestsLinkAttrs `asm_bound_refused` | not measured |
 | `la-block-obj` | C/LinkAttrs | ResolveOK.blockAttrs: an object with a block-scope declaration may have a section | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
 | `la-block-fun` | C/LinkAttrs | ResolveOK.blockAttrs: a function with a block-scope declaration may be an alias | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |

@@ -68,7 +68,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
-  `asm_bound_refused`, `asm_macro_bound_refused`, `block_attrs_refused`,
+  `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
   `section_sym_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
@@ -631,8 +631,9 @@ theorem weak_fun_decay_typed_ok :
 /-- `int *p = (int *)&w;`, `void *q = &w;` and `int *r = &*&w;` for an
 undefined weak `w`, and `int (*p)(void) = *f;` for an undefined weak `f`:
 a conversion to a pointer type keeps the null pointer (6.3.2.3p4), `&*E`
-is `E` (6.5.3.2p3), and `*f` is the function designator again
-(6.5.3.2p4), so all are allowed (`nullInitOK`), as `&w` is. -/
+is `E` (6.5.3.2p3), and `*f` decays to the null address as GCC folds it
+(an extension: 6.5.3.2p4 makes the indirection undefined), so all are
+allowed (`nullInitOK`), as `&w` is. -/
 theorem weak_conv_typed_ok :
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
@@ -1012,7 +1013,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
-  · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
+  · first | (intro h; exact absurd h (by decide)) | trivial
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
@@ -1315,7 +1316,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro u P hP g h t ht; obtain rfl := hg (hu hP) h; cases ht
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := hidden_unit hP; decide
-  · intro P hP; obtain rfl := hidden_unit hP; decide
+  · first | (intro h; exact absurd h (by decide)) | trivial
   · intro u P hP
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
   · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
@@ -1433,7 +1434,7 @@ theorem noop_attrs_dropped :
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := noop_unit hP; decide
-  · intro P hP; obtain rfl := noop_unit hP; decide
+  · first | (intro h; exact absurd h (by decide)) | trivial
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
       fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
@@ -1691,18 +1692,28 @@ def asmBoundUnit (t : String) : Program :=
   unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } }]
     #[mainFd { mainRet0 with body := .asm { template := t, volatile := true, clobbers := #["eax"] } #[] #[] }]
 
-/-- **A non-empty `asm` template is refused when the units' sections
-have linker bounds** (`asmBounds`): one naming `__start_my_sec`, one
-forming it in a GNU assembler macro (`__start_\s`), and any other, since
-the template's text cannot show which symbols it reaches. -/
+/-- **A non-empty `asm` template is refused when the units have
+something to resolve** (`asmPlain`; here a section): one naming
+`__start_my_sec`, one forming it in a GNU assembler macro
+(`__start_\s`), and any other, since the template's text cannot show
+which symbols it reaches. -/
 theorem asm_bound_refused :
     (¬ ∃ ch, (LOf [asmBoundUnit "movl __start_my_sec(%rip), %eax"]).ResolveOK LinkEnv.plain ch) ∧
       ¬ ∃ ch, (LOf [asmBoundUnit "nop"]).ResolveOK LinkEnv.plain ch := by
-  refine ⟨?_, ?_⟩ <;> rintro ⟨ch, h⟩
-  · exact absurd (h.asmBounds _ List.mem_cons_self "movl __start_my_sec(%rip), %eax" (by decide) _
-      List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
-  · exact absurd (h.asmBounds _ List.mem_cons_self "nop" (by decide) _
-      List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
+  refine ⟨?_, ?_⟩ <;> rintro ⟨ch, h⟩ <;> exact absurd (h.asmPlain (by decide)) (by decide)
+
+/-- `int f(void) { return 1; }`, weak, and a unit with `__asm__(".weak f");`
+and an ordinary `int f(void) { return 2; }`: GNU ld keeps the first
+unit's `f` (both are weak), whereas the AST shows the second as strong. -/
+def LAsmWeak : Linked :=
+  LOf [unitOf #[] #[fDef 1 true],
+    { unitOf #[] #[fDef 2 false] with fileAsms := #[{ template := ".weak f", loc := default }] }]
+
+/-- **A file-scope `asm` is refused with attributes** (`asmPlain`): the
+directive changes a binding the AST does not show. -/
+theorem asm_weak_refused : ¬ ∃ ch, LAsmWeak.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmPlain (by decide)) (by decide)
 
 /-- The macro case of `asm_bound_refused`: GNU as expands `__start_\s`
 with the argument `my_sec` to `__start_my_sec`. -/
@@ -1711,8 +1722,7 @@ def macroTpl : String := ".macro sz s\n.quad __stop_\\s - __start_\\s\n.endm\nsz
 theorem asm_macro_bound_refused :
     ¬ ∃ ch, (LOf [asmBoundUnit macroTpl]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.asmBounds _ List.mem_cons_self macroTpl (by decide) _
-    List.mem_cons_self "__start_my_sec" (by decide) (by decide) rfl) (by decide)
+  exact absurd (h.asmPlain (by decide)) (by decide)
 
 /-- **An entity named like a section of its unit is refused**
 (`sectionSyms`): with `int x __attribute__((section("s"))) = 1;` GNU as

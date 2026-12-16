@@ -4617,10 +4617,11 @@ meets.
   `&w`, 6.5.3.2p3), or as the decay of `*` of one of those
   (`int (*p)(void) = *f;`). The last is not defined by C: 6.5.3.2p4
   makes indirection through the null pointer undefined, and the `&*`
-  cancellation of p3 does not apply. GCC folds it to the null address
-  (an extension). `nullTyped` only admits the form; the typed
-  initialiser is still evaluated (`InitExprsOK`), and the semantics does
-  not promise GCC's result (`ResolveOK.nullTyped`, `nullInitOK`;
+  cancellation of p3 does not apply. GCC folds it to the null address,
+  and so does the semantics: `Red.deref` and function decay of a null
+  function pointer do not go wrong, so `p` starts null (**extension**,
+  GCC's behaviour; a call through it is still undefined)
+  (`ResolveOK.nullTyped`, `nullInitOK`;
   `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
   `frontend_weak_null`). The startup memory comes from the flattened
   initialiser, the same `.addr "w" 0` for each of these, which boots
@@ -4806,14 +4807,16 @@ resolution drops them.
   `int __start_S = 7;`, or the environment's definition
   (`LinkEnv.overrides`, an object file of the link), for which GNU ld
   makes no bound, `bound_defined_not_ref`), in code or in a typed static initialiser
-  (`typed_bounds_refused`). An `asm` block is foreign code (*Inline
-  assembly*) whose template may name the bound too, and its text does not
-  show which symbols it reaches: a GNU assembler macro forms
-  `__start_\s` from its argument, and `.include` reads another file. So
-  while the units' sections have a bound that neither a unit nor the
-  environment defines, every non-empty template, file-scope or in a
-  body, is refused (**model restriction**; `ResolveOK.asmBounds`,
-  `asmTemplates`; `asm_bound_refused`, `asm_macro_bound_refused`,
+  (`typed_bounds_refused`). An `asm` block's template may name the
+  bound too, or change a symbol's binding (`.weak f` makes a unit's
+  ordinary `f` weak, so GNU ld keeps another unit's weak `f`), and its
+  text does not show which symbols it reaches: a GNU assembler macro
+  forms `__start_\s` from its argument, and `.include` reads another
+  file. So units with a non-empty template, file-scope or in a body,
+  may have nothing to resolve (`Linked.plain`): every such link with an
+  attribute or an inline-only definition is refused (**model
+  restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
+  `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`,
   `frontend_asm_bound`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
@@ -5111,7 +5114,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
-| a non-empty `asm` template of the units when their sections have such a bound | `asmBounds` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused` |
+| a non-empty `asm` template of units with something to resolve (an attribute, a common symbol, an inline-only definition) | `asmPlain` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
@@ -5148,7 +5151,8 @@ the frontend keeps as hints and the semantics ignores (`always_inline`,
 the `symver` attribute, which the frontend does not accept; a `.symver`
 directive in a file-scope `asm`, which the frontend accepts and keeps
 verbatim (`Program.fileAsms`), but which the semantics does not look at
-and the compiler's intake refuses with every file-scope `asm`
+(it refuses any non-empty template together with symbol resolution,
+`asmPlain`) and the compiler's intake refuses with every file-scope `asm`
 (`slice.asm`); and the
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
