@@ -3668,3 +3668,54 @@ a member*).
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
+
+## Floats PR 3b-1 (the floats slice's flag on the intake)
+
+The intake of the language the compiler accepts is pinned off the
+floats slice: `Slice.check := checkAt false`
+(`VerifiedCCSpec/Frontend/Slice.lean`; docs/TRUST.md, *The floats
+slice's flag*). Run once: killed in its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-slice-pin` | Frontend/Slice | check: the intake admits the floats slice (`checkAt true`), so a `double` local is accepted | tests/lean/IntakeTests `float_unit_rejected` | the `floatsOnly` `#guard`s |
+| `fl3b-fenv-pragma` | Frontend/Slice | fenvPragmas: with floats, a file-scope `#pragma STDC FENV_ACCESS` is not refused | tests/lean/IntakeTests `fenv_pragma_floats_rejected` | the `slice.fenv` `#guard`s |
+| `fl3b-fltnode-comma` | Frontend/Typed | fltNode: a floating comma is taken for `node'`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+| `fl3b-fltnode-tovoid` | Frontend/Typed | fltNode: a cast of a floating value to `void` is taken for `nodeF`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+
+The last three come from Codex's first review of PR #200: the file-scope
+`FENV_ACCESS` pragmas with floats (an implicit truth test in their scope
+has no `fenvAccess` flag), and `Typed.expr`'s choice between `nodeF` and
+`node'` by the node (`fltNode`), which checks each operand once instead
+of twice. Run once: all killed in their named tests. Codex's second
+review added `fl3b-fenv-words` (the pragma is recognised by the
+frontend's words, whatever white space separates them;
+`fl3b-fenv-pragma` got its new hunk) and `fl3b-typed-pin` (the typing
+facts' pin, beside the intake's), run once with `fl3b-fenv-pragma`: all
+killed. Its third added `fl3b-fenv-whole` (the second word whole) and
+gave `fl3b-fenv-words` a new hunk; both run once and killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the separators between the words are not skipped, so runs of spaces pass | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-whole` | Frontend/Slice | isFenvAccess: a second word that only begins with `FENV_ACCESS` is taken for it | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-vt-ff` | Frontend/Slice | pragmaSep: a vertical tab or form feed between the words is no separator (C17 6.4p3) | tests/lean/IntakeTests `fenv_pragma_words` | |
+
+Codex's fourth review added `fl3b-fenv-vt-ff`, and found that the flag
+had left 30 older mutations of `Slice.lean` and `Typed.lean` without a
+unique hunk. Their hunks now name the flag-aware text, and the `false`
+arm where the arms are split, so each still mutates the language the
+compiler accepts: `typed1-void-cond`, `typed1-null-void`,
+`typed1-funtype-proto`, `typed1-used-decl-slice`, `m4a-data-16`,
+`m4a-const-range`, `m4-func-jumps`, `m4-dowhile-scalar`,
+`m4-dowhile-body`, `m4-slice1-dowhile-cond`, `m4-slice1-for-step`,
+`m4s-r2-init-dest`, `m4b-compound-bool`, `m4b-incdec-bool`,
+`m4b-typed-tobool`, `m4-slice1-switch-body`, `m4-typed1-switch-int`,
+`m4-typed1-switch-body`, `m4-typed1-label-body`, `m4-bi-slice1-args`,
+`wt-slice1-discarded-stmt`, `wt-slice1-discarded-for`,
+`wt-slice1-discarded-comma`, `m4-ovf-typed-mul-untyped`,
+`m4s-rb-comp-do`, `m4s-rb-comp-for`, `m4s-rb69-comp-switch`,
+`m4s-rb69-comp-case`, `m4s-rb69-comp-switch-ctl` and
+`m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
+(`-j 8`): all 33 killed in their named tests.
+| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |

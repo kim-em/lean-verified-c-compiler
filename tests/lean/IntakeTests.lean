@@ -918,3 +918,86 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- both dialects, so it never reaches the slice check.
 #guard ids23? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
 #guard ids? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+`check` is the intake of the language the compiler accepts, pinned off
+the floats slice (`checkAt false`); `checkAt true` admits floating
+scalars: `float` and `double` objects, parameters and results, their
+arithmetic, comparisons, conversions, truth values, compound assignments
+and increments. Arrays of them, pointers to them, qualified ones and the
+floating builtins stay outside it even with the flag. -/
+
+/-- The rejection identifiers of `checkAt floats`. -/
+private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
+
+/-- Refused by `check`, accepted by `checkAt true`. -/
+private def floatsOnly (src : String) : Bool :=
+  (ids? src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
+    idsAt? true src == some []
+
+#guard floatsOnly "double f(double x, double y) { return x * y + 1.0; }"
+#guard floatsOnly "int f(float x) { return x > 0.5f; }"
+#guard floatsOnly
+  "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }"
+#guard floatsOnly
+  "float f(double x) { if (x) return (float)x; while (x < 3.0) x = x + 1.0; return x != 0.0 && !x ? 1 : -x; }"
+#guard floatsOnly "double g(double); double f(float x) { return g(x); }"
+#guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
+#guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- A `double` global's initialiser of a unique value is in the floats
+-- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
+-- whose NaN's sign and payload are unspecified) is not.
+#guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
+#guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
+-- Outside the floats slice too: an array of `double`, a pointer to one,
+-- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+#guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
+-- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
+-- any state (`fenvPragmas`): the frontend does not flag an implicit truth
+-- test (`!x`) in its scope. Without floats the flags suffice.
+#guard (idsAt? true "#pragma STDC FENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? true "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }" == some ["slice.fenv"]
+#guard (idsAt? true "#pragma STDC\tFENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
+-- An array member of a structure may be of a floating type, and its
+-- elements initialised (stores at their offsets); an expression on
+-- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
+#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
+  (· != []) == some true
+
+/-- **The pin** (`check` is `checkAt false`): a function with a `double`
+local is refused by the intake of the language the compiler accepts,
+and accepted by the floats slice's. -/
+theorem float_unit_rejected :
+    (idsOf (check (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
+      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
+is refused (`fenvPragmas`); without them it is not. -/
+theorem fenv_pragma_floats_rejected :
+    (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
+      idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
+      (["slice.fenv"], []) := by
+  decide +kernel
+
+/-- The pragma is recognised by its words, as the frontend reads them
+(`Pragma.words`, and the vertical tab and form feed of C17 6.4p3): any white
+space between them, and the second word whole. -/
+theorem fenv_pragma_words :
+    ["STDC\tFENV_ACCESS ON", "  STDC   FENV_ACCESS ON", "STDC FENV_ACCESS", "STDC FP_CONTRACT ON",
+      "STDCFENV_ACCESS ON", "STDC FENV_ACCESSORY ON", "STDC\x0BFENV_ACCESS ON",
+      "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
+      [true, true, true, false, false, false, true, true] := by
+  decide +kernel
