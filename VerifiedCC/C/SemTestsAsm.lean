@@ -55,7 +55,7 @@ def mem (xAlive : Bool := true) (xKind : BlockKind := .object true) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7) false xAlive xKind)
       else if b = 1 then some (blkAt 32 (intBytes 5))
       else if b = 2 then some (blkAt 48 (intBytes 0) true) else none,
-    next := 3, clock := 1 }
+    next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Constraints and operands. -/
 def cR : AsmConstraint := { places := [.reg .r] }
@@ -445,9 +445,9 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.2.2 (by decide)
   cases h with
-  | exprStep _ hp hr => cases hp; cases hr
+  | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -846,9 +846,9 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
-  | exprStep _ hp hr => cases hp; cases hr
+  | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -905,7 +905,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1073,21 +1073,22 @@ theorem asm_mem_rw_keeps (log : List Event) (k : Cont) (a : Act) :
     (nc_reads (by simp [asmFootprints, asmItems, memRWInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memRWInfo, mkInfo])) trivial, by decide⟩
 
-/-- **A bit-field operand is stuck**: an operand whose lvalue is a
-bit-field (`"=r"(p->a)`, or `"r"(p->a)`, whose lvalue conversion
-evaluates the bit-field first) has no evaluation step, as bit-field
-accesses are out of this step (`SemTestsAsmFrontend.frontend_bitfield_operand`
-gives both forms): `kidsOf` does not unfold a `.bitField`, no rule of
-`Red` takes it, and it is not a redex of the slice, so neither is it
-undefined (`Step.exprUB`). -/
-theorem asm_bitfield_operand_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
-    (cat : ValueCat) (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.bitField e c i) = none ∧ ¬ RedInSlice T (.src (.mk (.bitField e c i) ty cat loc)) ∧
-      ¬ Red X (.src (.mk (.bitField e c i) ty cat loc)) m r m' := by
-  refine ⟨rfl, fun h => h, ?_⟩
+/-- **A bit-field output operand is stuck**: an output whose lvalue is a
+bit-field (`"=r"(p->a)`; `SemTestsAsmFrontend.frontend_bitfield_operand`)
+evaluates its structure operand (`kidsOf`), to the designator `.op
+(.bitField e c i) ty [.loc p fp]`, which only the bit-field rules of its
+parent consume (docs/C-SEMANTICS.md, *Bit-fields*). An operand is no
+such parent: the designator has no step of its own, and it is not a
+redex of the slice, so neither is it undefined (`Step.exprUB`). An input
+`"r"(p->a)` is the lvalue conversion of the field, which reads it
+(`Red.bfLoad`). -/
+theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
+    (p : Ptr) (fp : Footprint) (m m' : Mem) (r : RExpr) :
+    kidsOf (.bitField e c i) = some [e] ∧ ¬ RedInSlice T (.op (.bitField e c i) ty [.loc p fp]) ∧
+      ¬ Red X (.op (.bitField e c i) ty [.loc p fp]) m r m' := by
+  refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
-  cases h with
-  | unfold hk => cases hk
+  cases h
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
@@ -1140,7 +1141,7 @@ theorem asm_kill_spares_inputs :
 
 /-- A memory of one private 4-byte object, `z` (block 0), not placed yet. -/
 def pmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) with addr := none } else none, next := 1, clock := 1 }
+  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) with addr := none } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem pmem_valid : pmem.ValidAddr 0 { blkAt 0 (intBytes 0) with addr := none } 0x1008 := by
   refine ⟨by decide, by decide, by simp [blkAt, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_, fun _ => 0x1008, ?_, rfl⟩
@@ -1273,7 +1274,7 @@ not exposed). -/
 def fmem : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 fun i => if i = 0 then .frag (.blk 1 0) 0 else .undef)
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **Reading a pointer's byte exposes without sharing**: a block
 without `"memory"` that reads, through the memory input `x`, a byte of
@@ -1369,7 +1370,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1466,7 +1467,7 @@ theorem asm_trap_forbidden (log : List Event) (ins : List (Option AbiVal)) (hist
 /-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
 def hmem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap } else none,
-    next := 1, clock := 1 }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **An output freed during the block**: a `"memory"` block whose
 register output is the live heap object `h` frees it (`Mem.AsmOps.free`)
@@ -1492,7 +1493,7 @@ theorem asm_free_output_ub (log : List Event) (ins : List (Option AbiVal)) (k : 
 def amem : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7)) else if b = 1 then some (blkAt 20 (intBytes 5))
       else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem amem_placed : amem.AllPlaced := by
   intro b blk hb _
@@ -1565,7 +1566,7 @@ def kmem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) with
         size := 8, align := 8 }
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem kmem_placed : kmem.AllPlaced := by
   intro b blk hb _
@@ -1665,9 +1666,9 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
-  | exprStep _ hp hr => cases hp; cases hr
+  | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -1704,7 +1705,7 @@ def pTy : QualType := .mk (.composite 0) {} none
 def smem : Mem :=
   { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8 }
       else none,
-    next := 1, clock := 1 }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem smem_placed : smem.AllPlaced := by
   intro b blk hb _
@@ -1717,9 +1718,9 @@ gives (`Linked.comps`). -/
 theorem asm_struct_mem_in (log : List Event) (k : Cont) (fn : FunctionDecl) (body : FunctionBody)
     (locals : String → Option BlockId) :
     ∃ m', Step LP .any log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv pTy] [none] 0) k
-        ⟨0, fn, body, locals⟩ [] smem)
+        ⟨0, fn, body, locals, none⟩ [] smem)
       (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 16)]))
-      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals⟩] m') :=
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals, none⟩] m') :=
   ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
     (fun it hit => by
       simp [asmItems, mkInfo] at hit; subst hit

@@ -165,12 +165,14 @@ theorem run_condOf {v : AExpr} {s a s'} (h : (condOf v).run s = .ok (a, s')) :
     obtain ⟨rfl, rfl⟩ := run_pure h
     refine ⟨_, Em.push (by rw [ho₂, ho₁]), ?_⟩
     rw [hn₂, hn₁]; exact .ptr
+  · exact (run_fail h).elim
 
 theorem run_truthInto {x : Temp .cint} {v : AExpr} {s u s'} (h : (truthInto x v).run s = .ok (u, s')) :
     ∃ st, Em s s' [st] ∧ TruthR x v st ∧ s'.next = s.next := by
   unfold truthInto at h; split at h
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .int, hn⟩
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .ptr, hn⟩
+  · exact (run_fail h).elim
 
 theorem run_setFresh {e : AExpr} {s a s'} (h : (setFresh e).run s = .ok (a, s')) :
     a = ⟨e.1, .temp ⟨s.next⟩⟩ ∧ s'.next = s.next + 1 ∧ Em s s' [.instr (.set (⟨s.next⟩ : Temp e.1) e.2)] := by
@@ -189,6 +191,7 @@ theorem run_convFresh {t : Sty} {v : AExpr} {s a s'} (h : (convFresh t v).run s 
   obtain ⟨tv, e⟩ := v
   cases tv with
   | ptr => simp only [convFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [convFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [convFresh, Lower.asInt, pure_bind] at h
   cases t with
@@ -196,12 +199,14 @@ theorem run_convFresh {t : Sty} {v : AExpr} {s a s'} (h : (convFresh t v).run s 
     obtain ⟨rfl, hn, hem⟩ := run_setFresh h
     exact ⟨_, _, _, _, _, rfl, rfl, rfl, hn, hem⟩
   | ptr => exact (run_fail h).elim
+  | flt _ => exact (run_fail h).elim
 
 theorem run_arithExpr {op : ArithOp} {a b : AExpr} {s r s'} (h : (arithExpr op a b).run s = .ok (r, s')) :
     ArithR op a b r ∧ s' = s := by
   obtain ⟨ta, ea⟩ := a
   cases ta with
   | ptr => simp only [arithExpr, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [arithExpr, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [arithExpr, Lower.asInt, pure_bind] at h
   cases hs : shiftOf op with
@@ -210,6 +215,7 @@ theorem run_arithExpr {op : ArithOp} {a b : AExpr} {s r s'} (h : (arithExpr op a
     obtain ⟨tb, eb⟩ := b
     cases tb with
     | ptr => simp only at h; exact (run_fail_bind h).elim
+    | flt _ => simp only at h; exact (run_fail_bind h).elim
     | int w' sg' =>
     simp only [pure_bind] at h
     obtain ⟨rfl, rfl⟩ := run_pure h
@@ -231,6 +237,7 @@ theorem run_ptrAddFresh {p : Expr .ptr} {k : AExpr} {scale : Nat} {sb : Bool} {s
   obtain ⟨tk, ek⟩ := k
   cases tk with
   | ptr => simp only [ptrAddFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [ptrAddFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [ptrAddFresh, Lower.asInt, pure_bind] at h
   obtain ⟨o, s₂, h₂, h⟩ := run_bind h

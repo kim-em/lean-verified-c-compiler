@@ -118,30 +118,6 @@ theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
   h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc.notSrc (plug_notSrc hp hn), hk⟩
 
-theorem plugRet_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : TR Y e) :
-    TR Y r ∧ (TR Y r' → TR Y e') := by
-  induction h with
-  | here => exact ⟨he, id⟩
-  | kid hk _ ih =>
-    cases he with
-    | op hn hkids =>
-      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
-      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-      · exact hkids x hx
-      · exact h₂ h'
-  | seqd _ ih =>
-    cases he with
-    | seqd hn hr =>
-      obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
-
-theorem plugRet_notSrc {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (hr : NotSrc r') : NotSrc e' := by
-  cases h with
-  | here => exact hr
-  | kid => intro _ h; cases h
-  | seqd => intro _ h; cases h
-
 /-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
 theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.PlugRet e r r' e')
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
@@ -359,6 +335,20 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
+  | @initStoreBF b ty steps i path e k a stk m off bf hi hbf =>
+    -- No store step of the slice is to a bit-field (`Typed.initStep`).
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_of_getElem? hi)
+    simp only [Typed.initStep] at this
+    have hT' : (actY P a).T = Target.x86_64_linux := rfl
+    have hP' : (actY P a).P = P := rfl
+    rw [hT', hP'] at this
+    rw [comps_of_unit hP] at hbf
+    simp only [srcL] at hbf
+    rw [Progress.bfSubobject_subobject hbf] at this
+    cases this
+  | initZeroBF hi _ _ _ =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZero hi _ _ _ _ _ _ =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZeroVol =>
@@ -442,8 +432,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hb =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [tinv_noVariadic hT hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
@@ -469,6 +460,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initNullptr => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFIndet => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFUB => trivial
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),

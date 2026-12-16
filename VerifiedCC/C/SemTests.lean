@@ -31,6 +31,31 @@ semantics*):
   event).
 -/
 
+namespace VerifiedCC.C
+
+/-- A redex other than a builtin's fills its position by `Plug`. -/
+theorem PlugRed.of_plug {e r r' e' : RExpr} (hb : r.isBuiltin = false) (h : Plug e r r' e') : PlugRed e r r' e' := by
+  rw [PlugRed, if_neg (by simp [hb])]; exact h
+
+/-- A `PlugRet` position is a `Plug` one. -/
+theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plug e r r' e₁ := by
+  induction h with
+  | here => exact ⟨_, .here⟩
+  | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
+  | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
+
+/-- A `PlugRed` position is a `Plug` one. -/
+theorem PlugRed.plug {e r r' e' : RExpr} (h : PlugRed e r r' e') : ∃ e₁, Plug e r r' e₁ := by
+  unfold PlugRed at h
+  split at h <;> first | exact plugRet_plug h | exact ⟨_, h⟩
+
+/-- A value has no redex but itself. -/
+theorem PlugRed.val {v fp r r' e'} (h : PlugRed (.val v fp) r r' e') : r = .val v fp := by
+  unfold PlugRed at h
+  split at h <;> (cases h; rfl)
+
+end VerifiedCC.C
+
 namespace VerifiedCC.C.SemTests
 
 open CFrontend CFrontend.Ast
@@ -289,6 +314,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
     cases hc with
     | internal => rfl
     | internalVol => rfl
+    | internalVa => rfl
     | external hp hv _ hn hb' _ hk' =>
       cases hp with
       | here =>
@@ -320,7 +346,7 @@ def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Na
   { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
     shared, kind, owner }
 
-def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1 }
+def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A placement of a one-block memory at `a`. -/
 theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
@@ -400,7 +426,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
-  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2 }
+  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
@@ -518,7 +544,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
   { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 5, clock := 1 }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The environment can call only functions shared with it. -/
 theorem callIn_unshared_rejected (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) :

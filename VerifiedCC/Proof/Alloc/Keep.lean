@@ -126,6 +126,6 @@ theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
   have hf : ∀ f : Func, (Regalloc.func f).blocks = f.blocks.map fun lb => (lb.1, lb.2.rename (Regalloc.colour f)) :=
     fun _ => rfl
   simp only [unit_funcs, unit_decls, unit_globals, List.all_map, Function.comp_def, hf, func_params_length,
-    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename]
+    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig]
 
 end VerifiedCC.Proof.Alloc

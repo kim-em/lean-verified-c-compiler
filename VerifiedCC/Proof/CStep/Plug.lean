@@ -115,6 +115,13 @@ theorem _root_.VerifiedCC.C.Plug.plugRet {e r r' e' : RExpr} (h : Plug e r r' e'
   | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
   | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
 
+/-- A position found by `Plug` is one for `PlugRed` too. -/
+theorem _root_.VerifiedCC.C.Plug.plugRed {e r r' e' : RExpr} (h : Plug e r r' e') : ∃ e'', PlugRed e r r' e'' := by
+  unfold PlugRed
+  split
+  · exact h.plugRet
+  · exact ⟨_, h⟩
+
 /-- `PlugRet` takes out `r` and puts in `r'`, as `Plug` does. -/
 theorem _root_.VerifiedCC.C.PlugRet.holes {e r r' e' : RExpr} (h : PlugRet e r r' e') :
     e'.holes + r.holes = e.holes + r'.holes := by
@@ -171,5 +178,38 @@ theorem _root_.VerifiedCC.C.PlugRet.plug {e r r' e' : RExpr} (h : PlugRet e r r'
   | here => exact ⟨_, .here, SeqEq.refl _⟩
   | kid hk _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .kid hk hp, .op (SeqEqL.set hk hs)⟩
   | seqd _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .seqd hp, .seqd hs⟩
+
+/-- **A `Plug` is a `PlugRet` up to `SeqEq`.** -/
+theorem _root_.VerifiedCC.C.Plug.plugRetEq {e r r' e' : RExpr} (h : Plug e r r' e') :
+    ∃ e₁, PlugRet e r r' e₁ ∧ SeqEq e' e₁ := by
+  induction h with
+  | here => exact ⟨_, .here, SeqEq.refl _⟩
+  | kid hk _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .kid hk hp, .op (SeqEqL.set hk hs)⟩
+  | seqd _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .seqd hp, .seqd hs⟩
+
+/-- `PlugRet` is transitive: a position inside the subexpression at a
+position. -/
+theorem _root_.VerifiedCC.C.PlugRet.trans {e x y e' r r' : RExpr} (h₁ : PlugRet e x y e') (h₂ : PlugRet x r r' y) :
+    PlugRet e r r' e' := by
+  induction h₁ with
+  | here => exact h₂
+  | kid hk _ ih => exact .kid hk (ih h₂)
+  | seqd _ ih => exact .seqd (ih h₂)
+
+/-- `PlugRed` takes out `r` and puts in `r'`, as `Plug` does. -/
+theorem _root_.VerifiedCC.C.PlugRed.holes {e r r' e' : RExpr} (h : PlugRed e r r' e') :
+    e'.holes + r.holes = e.holes + r'.holes := by
+  unfold PlugRed at h
+  split at h
+  · exact h.holes
+  · exact h.holes
+
+/-- A `PlugRed` into an expression with no hole takes out no hole. -/
+theorem _root_.VerifiedCC.C.PlugRed.holes_zero {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : e.holes = 0) :
+    r.holes = 0 := by
+  unfold PlugRed at h
+  split at h
+  · obtain ⟨_, hp, -⟩ := h.plug; exact hp.holes_zero he
+  · exact h.holes_zero he
 
 end VerifiedCC.Proof.CStep

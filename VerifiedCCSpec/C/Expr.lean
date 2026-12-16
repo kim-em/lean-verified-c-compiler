@@ -4,7 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.FltCompound
+import VerifiedCCSpec.C.BitField
 
 /-!
 # Expressions
@@ -107,7 +109,11 @@ sequenced after their value computations only, not after their side
 effects (C11 6.5.16p3, 6.5.2.4p2), so this is undefined (6.5p2). A
 settled side effect precedes a sequence point that precedes the
 operand's value computation, hence the store (`i = (i++, i)`,
-`i = f(i++)` are defined). -/
+`i = f(i++)` are defined). The same holds when `t` is the read of an
+lvalue conversion and `fp` its designator's footprint (`Red.load`,
+`Red.loadNullptr`, `VolStep.load`): the read is a value computation
+using the object's value, unsequenced with those side effects
+(`a[a[0]++]`). -/
 def WriteClash (fp : Footprint) (t : Touch) : Prop := ∃ x ∈ fp, x.write ∧ x.settled = false ∧ x.Same t
 
 /-- The conflict check of a compound assignment `l op= r` whose read of
@@ -193,6 +199,8 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  -- Varargs: `va_start`, `va_end`, `va_copy` (`Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`).
+  | .vaStart, args | .vaEnd, args | .vaCopy, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -218,6 +226,11 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
+  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
+  | .vaArg ap => some [ap]
+  -- A bit-field member: its operand, the structure or union designator
+  -- (`Red.bfLoad` and the other bit-field rules consume the node).
+  | .bitField e _ _ => some [e]
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
@@ -231,8 +244,8 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
-/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call, which
-also settles, as that call's (`Footprint.settleCall`), the evaluated
+/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
+of a builtin, `PlugRed`), which also settles, as that call's (`Footprint.settleCall`), the evaluated
 first operand of each sequenced operator on the path from the root of
 `e` to `r` whose remaining operand is running (a `.seqd`). The call is
 evaluated within that remaining operand, after the sequence point that
@@ -252,6 +265,19 @@ inductive PlugRet : RExpr → RExpr → RExpr → RExpr → Prop
       PlugRet (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : PlugRet e r r' e' → PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')
 
+/-- A builtin's redex: a builtin is sequenced as a call is (GCC documents
+the builtins as functions; *Builtins*), so its value fills its position
+as a returning call's does (`PlugRed`). -/
+def RExpr.isBuiltin : RExpr → Bool
+  | .op (.builtin _ _ _ _) _ _ => true
+  | _ => false
+
+/-- `PlugRed e r r' e'`: the result `r'` of the redex `r` fills its
+position in `e`: a builtin's value as a returning call's does
+(`PlugRet`: `x += (x = 3, __builtin_popcount(15u))` is defined), any
+other result by `Plug`. -/
+def PlugRed (e r r' e' : RExpr) : Prop := if r.isBuiltin then PlugRet e r r' e' else Plug e r r' e'
+
 /-- An integer comparison kind. -/
 def cmpIsInt : CmpKind → Bool
   | .signed _ | .unsigned _ => true
@@ -267,6 +293,12 @@ structure Act where
   fn : FunctionDecl
   body : FunctionBody
   locals : String → Option BlockId
+  -- Varargs.
+  /-- For an activation of a variadic definition, its register save area
+  and overflow area, which hold its variadic arguments, and the initial
+  offsets `va_start` writes (`CallStep.internalVa`); `none` for any other
+  activation (docs/C-SEMANTICS.md, *Variadic functions*). -/
+  va : Option VaFrame
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -302,6 +334,65 @@ def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
   | .array (.mk t _ _) _ => ((objSize T cs t).getD 1, (objAlign T cs t).getD 1)
   | _ => (0, 1)
 
+/-- The bit-field member `i` of the structure or union of entry `c` of
+`cs`, at the object `p` designates (C17 6.5.2.3p3, p4): its layout `bf`,
+and the block `b` and offset `o` of the whole structure or union, which
+must lie within a live object (`Mem.Resolve` of its size, at alignment
+1: no alignment is checked, docs/C-SEMANTICS.md, *Bit-fields*); a null,
+dangling or too short `p` designates no such object, and the access is
+undefined, as for `Red.member`. The member's declared type is an integer
+type (an enumerated one is outside the semantics). -/
+def BFAt (cs : Array Composite) (m : Mem) (c : CompositeId) (i : Nat) (p : Ptr) (bf : BitFieldLayout)
+    (b : BlockId) (o : Nat) : Prop :=
+  ∃ mb sz k, memberOf cs c i = some mb ∧ mb.bitField = some bf ∧ mb.type.ty = .int k ∧
+    compSize cs c = some sz ∧ m.Resolve (m.norm p) sz 1 b o
+
+/-- Where the footprints of bit-field accesses lie (`bfTouch`): above
+every byte offset of every object (objects are below `2 ^ 47` bytes,
+`Mem.addrBound`), so that a bit-field's footprint entry never overlaps
+an ordinary access's. -/
+def bfTouchBase : Nat := 2 ^ 64
+
+/-- A bit-field access (`write` or a read) to the field `bf` of the
+structure or union at offset `o` of block `b`, as a footprint entry
+(C17 6.5p2): the field's own bits, numbered from `bfTouchBase` (bit `n`
+of the object at `bfTouchBase + n`), as `width` positions. The bit-field
+is its own scalar object, so only an access to the same bit-field (or to
+an overlapping one, of a union) conflicts with it (`Touch.Same`: the same
+range, or a range of one bit inside the other); accesses to two
+bit-fields of one memory location (3.14) do not, and each store is one
+read-modify-write step of its bits, so two of them compose in either
+order (docs/C-SEMANTICS.md, *Bit-fields*). -/
+def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
+  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false⟩
+
+/-- The footprint of a bit-field access: its own bits (`bfTouch`), and a
+read of each byte that holds them. The reads make a write to one of
+those bytes by another access (a character store, or an overlapping
+member of a union) conflict with the bit-field access (C17 6.5p2: it
+modifies the field's representation), while two bit-fields sharing a
+byte do not conflict, their byte entries being reads. An unsequenced
+character read of the bytes does not conflict with a store to the
+field: it reads them before or after the field's read-modify-write, one
+of the orders (docs/C-SEMANTICS.md, *Bit-fields*). -/
+def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
+  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false⟩
+
+/-- A store to the field `bf` clashes with an unsettled side effect among
+its operands' (`WriteClash`): on the same bit-field, or on a byte
+holding it (C17 6.5.16p3, 6.5p2). -/
+def BFClash (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Prop :=
+  ∃ t ∈ bfFoot bf true b o, WriteClash fp t
+
+/-- The conflict check of a compound assignment to the field `bf`, as
+`CompoundNoConflict` for an ordinary one: the operands do not conflict,
+and the field's read (`bfFoot bf false b o`) does not conflict with the
+right operand's accesses, except those settled by a call, which precede
+the compound's operation (C17 6.5.16.2p3, 6.5.2.2p10): `s.a += f(s.a = 3)`
+is defined, `s.a += (s.a = 3, 4)` is not. -/
+def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (f₂ : Footprint) : Prop :=
+  NoConflict [f₁, f₂] ∧ ¬ Conflict (bfFoot bf false b o) (f₂.filter (·.byCall = false))
+
 /-! ### Redexes -/
 
 /-- One step of a redex. Silent; it may change memory. -/
@@ -331,9 +422,14 @@ format has no rule). -/
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object. Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
-  empty provenance, a `_Bool` holding neither 0 nor 1). -/
+  empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
+  the designator's evaluation has a side effect on the object read that
+  is not settled (`WriteClash`, C17 6.5p2): the read is a value
+  computation of the conversion, and an operand's side effects are not
+  sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
+  is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.Load c al p b off m' v →
+      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
@@ -693,9 +789,12 @@ format has no rule). -/
   of a non-null pointer read as integers do (exposing the pointer, as an
   integer read does), while another representation, as an uninitialised
   object's or a nonzero byte written through a character type, makes the
-  conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). -/
+  conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). An unsettled
+  side effect on the object in the designator's evaluation is undefined,
+  as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
         (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
@@ -720,6 +819,254 @@ format has no rule). -/
       NullVal x → NullVal y → (x = .int 0 ∨ y = .int 0) → NoConflict [f₁, f₂] →
       Red X (.op (.cmp o .pointer a b fe) ty [.val x f₁, .val y f₂]) m
         (.val (.int (if o == .eq then 1 else 0)) (f₁ ++ f₂)) m
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*). A bit-field
+  -- designator is the node `.op (.bitField x c i) bty [.loc p fp]`, `p`
+  -- designating the structure or union; it has no rule of its own, and the
+  -- rules below consume it. With no step they are undefined
+  -- (`RedUB.bitField`).
+  /-- The lvalue conversion of a non-volatile bit-field (C17 6.3.2.1p2,
+  6.7.2.1p10): the field's value (`Mem.BFRead`), of its declared type;
+  indeterminate if one of its bytes is. Undefined if the composite is no
+  live object (`BFAt`), or if the designator's evaluation left an
+  unsettled write to the field or to a byte holding it (`BFClash`:
+  `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
+  6.5p2, 6.5.2.4p2). -/
+  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → ¬ BFClash fp bf b o → (m.commit p true).BFRead bf b o m₁ v →
+      Red X (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+        (.val v (fp ++ bfFoot bf false b o)) m₁
+  /-- Simple assignment to a non-volatile bit-field (C17 6.5.16.1p2): the
+  right operand, already converted to the field's declared type, is
+  stored in the field's width (`Mem.BFWrite`, `bfWrap`: modulo
+  `2 ^ width`, GCC's choice for a signed field, 6.3.1.3p3); the value is
+  the field's value after the store (6.5.16p3: the value of the left
+  operand after the assignment). An indeterminate right operand that
+  needed a conversion never gets here (the conversion has no rule for it,
+  *Bytes and the uninitialised-read rule*); one copied without a
+  conversion is `bfAssignIndet`. Undefined if the object is not writable
+  (6.7.3p6), a floating value converted to the field does not fit its
+  width (`bfFromFloat`, 6.3.1.4p1), or an operand has an unsettled write
+  to the field or to a byte holding it (6.5p2, 6.5.16p3; `BFClash`: a
+  pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
+  is not). -/
+  | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      (bfFromFloat r = true → bfWrap bf v = v) →
+      NoConflict [f₁, f₂] → (m.commit p true).BFWrite bf b o v m₁ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int v) f₂]) m
+        (.val (.int (bfWrap bf v)) (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
+  /-- Simple assignment of an indeterminate value to a non-volatile
+  bit-field (`bfIndetVal`). The frontend gives the right operand without a
+  conversion when it already has the field's declared type (`s.b = s.a`,
+  both `unsigned` fields, `s.a` indeterminate; `unsigned u; s.b = u;`), and
+  a copy of an indeterminate value is not undefined (*Bytes and the
+  uninitialised-read rule*). *Model choice:* the field's bits take an
+  arbitrary value of its width (`x`; as `fillIndet` does for the bits
+  around a store), and the value of the assignment is indeterminate. C
+  leaves the field's value indeterminate, so this is more defined than C,
+  and holds of the compiler, which stores some bits. Conflicts are as for
+  `bfAssign`. -/
+  | bfAssignIndet {l r ty x c i bty p v f₁ f₂ m bf b o blk x' m₁} : bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      bfIndetVal v = true → NoConflict [f₁, f₂] → bfWrap bf x' = x' → (m.commit p true).BFWrite bf b o x' m₁ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂]) m
+        (.val .undef (f₁ ++ f₂ ++ bfFoot bf true b o)) m₁
+  /-- Compound assignment to a non-volatile bit-field (C17 6.5.16.2p3):
+  as `compound`, with the field read once and the result stored in the
+  field's width; the value is the field's value after the store. -/
+  | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
+      arithIntOf k = some (s, w) → intArith op s w a y = some z →
+      Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
+      ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int y) f₂]) m
+        (.val (.int (bfWrap bf z')) (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
+  /-- Compound assignment to a non-volatile bit-field with a floating
+  computation type (C17 6.5.16.2p3, 6.3.1.8), as `fcompound`: the field is
+  read once (`Mem.BFRead`) and converted to `ct`, combined with `r` by
+  `FltArith`, and the result is converted back to the field's declared
+  type (`fltBack`) and stored. The field has a type of its `width` bits
+  (6.7.2.1p10), so the conversion back is undefined if the truncated
+  result does not fit those bits (6.3.1.4p1, as `bfFromFloat` is for `=`):
+  `s.b += 1.5` with `unsigned b:5` holding 0 stores 1, and holding 31 it
+  is undefined (32 does not fit). To `_Bool` it is a comparison with 0.
+  The value is the stored value. Where `FltArith` permits several results
+  and some of them do not fit, the step is undefined although others take
+  it (`RedUB.bfFcompoundBack`). -/
+  | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      arithFltOf X.L.target k = some f → FltArith f op a y z →
+      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
+      m₃.BFWrite bf b o z' m₄ → ¬ BFClash (f₁ ++ f₂) bf b o →
+      Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
+        (.val (.int z') (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
+  /-- `++`/`--` of a non-volatile bit-field (C17 6.5.2.4, 6.5.3.1): as
+  `incDec`, the result stored in the field's width; a prefix operator's
+  value is the field's value after the store, a postfix one's the old
+  value. -/
+  | bfIncDec {pre inc l k ct fe ty x c i bty p fp m bf b o blk m₁ v kl kc s w r m₂} :
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      blk.isWritable → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      (m.commit p true).BFRead bf b o m₁ (.int v) →
+      intArith (if inc then .add else .sub) s w (convInt X.L.target kc v) 1 = some r →
+      m₁.BFWrite bf b o (convInt X.L.target kl r) m₂ →
+      ¬ BFClash fp bf b o →
+      Red X (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+        (.val (.int (if pre then bfWrap bf (convInt X.L.target kl r) else v))
+          (fp ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₂
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- `va_start(ap, parmN)` (C11 7.16.1.4), with `ap` pointing to the
+  `va_list` structure: in an activation of a variadic definition, the
+  structure is set as psABI §3.5.7 sets it (`vaListBytes`), to read the
+  activation's variadic arguments from the first. The structure must be
+  a live, writable object, in bounds and aligned (`Mem.Resolve`, as for a
+  store); otherwise the behaviour is undefined. A `va_start` outside a
+  variadic function has no step, so it is undefined (7.16.1.4p4: there is
+  no rightmost parameter before the `, ...`); lean-c-frontend rejects it,
+  so no program reaches it. The frontend drops `parmN`, so `va_start`
+  does not depend on it, as GCC's does not: a `parmN` that is not the
+  last named parameter, or one declared `register`, with an array or
+  function type, or with a type not compatible with its promoted type
+  (`short`; undefined, 7.16.1.4p4),
+  is defined here, as with GCC: a refinement. A second `va_start` on the same `ap` without a `va_end`
+  in between (undefined, 7.16.1.4p3) sets it again, as GCC does: a
+  refinement. The macros' accesses to the structure are not in the
+  footprint: C does not say how they are sequenced, and leaving them out
+  makes no unsequenced use of them undefined. The layout written is System
+  V's, so the target must use it (`Target.vaList`; `CallStep.internalVa`
+  makes no frame on another target either). -/
+  | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
+      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
+        (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
+  /-- `va_end(ap)` (C11 7.16.1.3): the structure, a live writable object,
+  must be one that `va_start` or `va_copy` initialised and no `va_end`
+  ended since (`Mem.vaLive`), whatever its bytes now hold (after `ap` is
+  passed to a function that applies `va_arg` to it, it is to be passed to
+  `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
+  and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
+  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
+  indeterminate, so a later `va_arg` or `va_end`
+  on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
+  `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
+  changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
+  allows. A function that returns without its `va_end` (undefined,
+  7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
+  `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
+  same one), as `Mem.vaLive` is by location, not by activation. -/
+  | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
+      m.blocks b = some blk → blk.isWritable →
+      (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
+        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
+  /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
+  read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
+  pointer member a pointer or never written); otherwise, as for an
+  indeterminate one, there is no step. Its pointers are not asked
+  provenance: an external variadic function with no variadic argument
+  may leave both unwritten, or leave the null pointers of a `static
+  va_list` it started, in storage of either side, and the semantics has
+  no record of the environment's `va_start` (`Mem.vaLive` is the units').
+  So a zero `va_list` never started is copied too, though C makes that
+  undefined (`src` not initialised): a refinement, as GCC's `va_copy`
+  copies the bytes. Its bytes are copied into the structure `dest` points
+  to, a live writable object, so that `dest` reads the same arguments
+  from the same one on (the psABI's `va_list` holds no pointer to
+  itself, so a copy of its bytes is a copy of its state). Reinitialising
+  a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
+  GCC. -/
+  | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
+      VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
+      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
+        (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
+  /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
+  register save area, as GCC's expansion reads it (psABI §3.5.7, *The
+  va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
+  eightbytes, the value is read at `reg_save_area + gp_offset`, and
+  `gp_offset` goes up by `8 w`. The slot read must hold the next
+  argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
+  the `va_list`'s `gp_offset` and `overflow_arg_area`, `VaCursor`): reading past the
+  last argument is undefined (7.16.1.1p2: "if there is no actual next
+  argument"), and so is reading a later one, as a one-eightbyte `T` can
+  in a register while the next argument, a 16-byte one, is on the stack
+  (it would be read as if of type `T`). A slot in an area of the
+  environment's (`VaEnvArea`: a `va_list` that an external variadic
+  function started and passed to a function of the units, C11 7.16p3)
+  has no record, and is read without these checks: a refinement. Its
+  `overflow_arg_area` need then not name a block (`VaCursor` is the
+  record's check; a list whose arguments are all in registers may hold
+  any address there, or none, `VaPtrField`), though `VaListGet` decodes
+  it, as any read of the structure does. Its type must
+  agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
+  structure must hold a `va_list` (`VaListGet`): one never set by
+  `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
+  `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
+  `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
+  `reg_save_area` has no provenance (null, as in a `static va_list` never
+  started; `va_start` and `va_copy` leave it pointing at a register save
+  area): `Mem.PtrAdd` has no step from an address. -/
+  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
+  /-- `va_arg(ap, T)` from the overflow area, once the registers are used
+  up for `T` (`gp_offset` above `48 - 8 w`): the value is read at
+  `overflow_arg_area`, rounded up to 16 for a 16-byte `T` (its
+  alignment), and `overflow_arg_area` goes past it by `8 w` (psABI
+  §3.5.7). The rounding is of the address (`vaOvfOff`): of the block's
+  address when it has one, as one the environment allocated does, and
+  otherwise of the offset, which is the address's in a block aligned to
+  16, as the units' overflow areas are; a pointer into a block with
+  neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
+  (`VaCursor`), and the read commits it there, as an access does
+  (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t blk} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo →
+      m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo →
+      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
+      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+
+
+/-- A bit-field access with its operands evaluated, of a non-volatile
+bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
+ordinary counterparts, so `FltCompoundInSlice` for a floating
+computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
+inductive BFRedex (T : Target) : RExpr → Prop
+  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+  | incDec {pre inc l k ct fe ty x c i bty p fp kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
+      BFRedex T (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
+      FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
+      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
@@ -742,6 +1089,11 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- (`Red.overflow`).
   | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
+  -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
+  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
+  -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
+  | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -828,6 +1180,32 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   in one placement and not in another, and the placement is not
   angelic). -/
   | nullptrAccess {r m m₁} : NullptrRedex r → Mem.RevealMore m m₁ → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  /-- As `fcompoundBack`, for a bit-field (`Red.bfFCompound`): where
+  `FltArith` permits several results and one of them does not convert
+  back to the field's declared type or does not fit its width, the step
+  is undefined although others take it. -/
+  | bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z} :
+      FltCompoundInSlice X.L.target op k l.ty.ty ct.ty tc fc →
+      bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      arithFltOf X.L.target k = some f → FltArith f op a y z →
+      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
+      RedUB X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
+  /-- A bit-field access (`BFRedex`) with no step, in this memory or once
+  some addresses are revealed (as `placed`), is undefined: the cases of
+  `Red.bfLoad`, `bfAssign`, `bfCompound`, `bfFCompound` and `bfIncDec`. -/
+  | bitField {r m m₁} : Mem.RevealMore m m₁ → BFRedex X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  /-- A designator of a non-volatile bit-field of an integer type whose
+  structure or union is no object large enough for it (a null, dangling
+  or too short pointer: `BFAt`), in this memory or once some addresses
+  are revealed, is undefined as soon as its operand is evaluated (C17
+  6.3.2.1p1, 6.5.2.3p4), as `Red.member` is, whatever the state of the
+  access's other operands (`p->a = f()` with `p` null may be undefined
+  before `f` is called, in an execution evaluating `p` first). -/
+  | bitFieldAt {x c i bty p fp m m₁ mb bf k} : Mem.RevealMore m m₁ → bty.quals.volatile = false →
+      memberOf (X.L.comps X.act.unit) c i = some mb → mb.bitField = some bf → mb.type.ty = .int k →
+      (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →
+      RedUB X (.op (.bitField x c i) bty [.loc p fp]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
@@ -860,7 +1238,8 @@ end
 
 /-- The context in which unit `u`'s static initialisers are evaluated:
 no activation (no automatic objects). -/
-def staticCtx (L : Linked) (u : Nat) : Ctx := ⟨L, { unit := u, fn := default, body := default, locals := fun _ => none }⟩
+def staticCtx (L : Linked) (u : Nat) : Ctx :=
+  ⟨L, { unit := u, fn := default, body := default, locals := fun _ => none, va := none }⟩
 
 /-- Some evaluation of the constant expression `e` of unit `u`, from the
 startup memory `m`, reaches undefined behaviour. -/

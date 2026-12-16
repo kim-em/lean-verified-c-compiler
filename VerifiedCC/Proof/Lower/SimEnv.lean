@@ -216,6 +216,7 @@ theorem retVal_ofAbiRet {m m' : C.Mem} {t r v} (h : Cfg.OfAbiRet m t r m' v) : R
     cases h with
     | int => exact TyOK.int (intFits_bitvec _ _ _)
     | ptr => exact fun _ h => by cases h
+    | f32 | f64 => simp [RetVal, TyOK]
 
 /-- What the overall relation needs of the expression match at the
 return of an external call: a suspended expression, its hole filled

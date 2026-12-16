@@ -70,6 +70,10 @@ inductive ExprCont where
   (`Step.asmS`, `Step.asmNext`), without a sequence point between them:
   their accesses must not conflict (`Step.asmConflictUB`). -/
   | asmOp (info : AsmInfo) (outs ins : Array Ast.Expr) (res : List (Option RExpr)) (i : Nat)
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- An initialiser of the bit-field `bf` of the structure or union at
+  offset `off` of the automatic object `b` (C17 6.7.9p11, 6.8p3). -/
+  | initBF (b : BlockId) (off : Nat) (bf : BitFieldLayout) (fromFloat : Bool)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -240,7 +244,7 @@ start), itself an array for an array of arrays (6.5.2.1p3: the path
 elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
-is a bit-field write, outside the slice. -/
+is a bit-field write (`bfSubobject`, `Step.initStoreBF`). -/
 def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
@@ -273,6 +277,40 @@ def Act.rangeTemp (a : Act) (t : String) : Bool :=
   match a.localVar t with
   | some v => isRangeTempVar v
   | none => false
+/-- The bit-field at the end of `path` in an object of type `ty`, as
+`subobject` finds subobjects (an element, a member, then a subobject of
+that), ending in a bit-field member: the offset of its structure or union
+in the object and its layout, for a non-volatile member of an integer type
+in a non-volatile object: none if the member, or any structure, union or
+array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
+*Bit-fields*; a volatile bit-field has no rule). -/
+def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
+  | .mk (.composite c) qc _, [.member c' i] =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some { bitField := some bf, type := .mk (.int _) q _, .. } => if q.volatile then none else some (0, bf)
+        | _ => none
+      else none
+  | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
+      if i < n ∧ qa.volatile = false then
+        match objSize T cs q.ty, bfSubobject T cs q rest with
+        | some sz, some (o, bf) => some (i * sz + o, bf)
+        | _, _ => none
+      else none
+  | .mk (.composite c) qc _, .member c' i :: rest =>
+      if c' = c ∧ qc.volatile = false then
+        match memberOf cs c i with
+        | some mb => if mb.bitField = none then
+            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
+        | none => none
+      else none
+  | _, _ => none
+
+/-- The storage unit of the bit-field `bf` of the structure or union at
+offset `off` of block `b` lies within a live object (the initialisation
+of an automatic object's bit-field, `Step.initBFV`). -/
+def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
 
 /-- Call-stack frames. -/
 inductive Frame where
@@ -544,7 +582,7 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
 
 /-- The activation of a definition, before its parameters are bound. -/
 def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
-  { unit := u, fn := d, body, locals := fun _ => none }
+  { unit := u, fn := d, body, locals := fun _ => none, va := none }
 
 /-- A value returned to the environment, as an ABI value (`none` for a
 `void` function). A non-`void` function that reached its closing `}`
@@ -643,6 +681,43 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
       ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
       ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)
 
+-- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+/-- A call to a variadic definition of the units that is outside the
+domain, not undefined: one that `CallStep.internalVa` would make (from
+unit `u₀`: no conflicting operands, every argument passable, compatible
+types and agreeing arguments, none of them the missing value of a
+function that ran off its end, 6.9.1p12, and the named parameters bound
+and placed, `BindParams`, so that a placement failure stays undefined)
+but that returns a structure or union (which the psABI may return
+through a hidden pointer in the first register, `%rdi`, moving every
+argument along: not modelled, `CallStep.internalVa` asks another result
+type), or passes a floating argument, named or variadic, which has no
+layout yet (`vaLayout`, `vaFixed`), or any other argument with no layout
+(a C23 `nullptr_t` one, `f(1, nullptr)`: `vaWords` has no case for it),
+or is made on a target whose
+`va_list` is not System V's (`Target.vaList`: AAPCS64's, which
+`CallStep.internalVa` does not lay out). A `float` or `double` is of
+the SSE class (the vector registers' half of the register save area);
+a `long double` is of the X87 class on the default target (passed in
+memory, psABI §3.2.3) and has `double`'s format, so the SSE class, on
+`x86_64_linux_ldbl64`, but the slice's policy excludes it on every
+target (`FltCallOut`), so an SSE layout alone would not bring it in. A variadic definition is prototyped, so its
+parameters receive their declared types. -/
+def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
+    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ d.type.variadic = true ∧
+    L.CompatTy u u₀ (.function d.type) (.function fty) ∧
+    ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs ∧
+    (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
+    ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ (∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true) ∨
+      (∃ c, d.type.ret.ty = .composite c) ∨
+      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+        vaLayout L.target gp o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)
+          (vs.drop body.params.size)) = none) ∨
+      L.target.vaList ≠ .sysvX86_64)
+
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
@@ -660,7 +735,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = false →
@@ -674,12 +750,56 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = true →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- A call as `internal` to a variadic definition (C11 6.5.2.2p7, p8):
+  the named parameters are bound to the first arguments; the variadic
+  arguments, the rest (already promoted, 6.5.2.2p7), are the abstract
+  list of the activation (`vaArgsOf`), laid out as the System V psABI
+  passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers and the
+  stack bytes the named parameters take, `vaFixed`) in a register save area `R` of 176 bytes
+  and an overflow area `O` (of at least one byte: an empty block's start
+  would also be its end, a third candidate for an address where one object
+  ends and another begins, `Mem.IntToPtr`), both aligned to 16, new automatic blocks of
+  the activation that end when it returns, and the slots' units and
+  types recorded (`Mem.vaInstall`). The activation records `R`, `O` and
+  the initial offsets for `va_start` (`Act.va`). A variadic argument must
+  be passable, as a named one (`Passable`, restriction), and the areas
+  must have a placement (restriction, as for the parameters). A function
+  with volatile parameters first writes them (`volEntry`, as
+  `internalVol`). The layout is System V's, so the target must use it
+  (`Target.vaList`; a call on another target is outside the domain,
+  `VaCallOut`). -/
+  | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz} :
+      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = true → (∀ c, d.type.ret.ty ≠ .composite c) →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty)) vs →
+      (∀ v ∈ vs, Passable m v) →
+      BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
+      vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+      vaLayout L.target gp o
+        (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
+        some (lay, osz) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
+      L.target.vaList = .sysvX86_64 →
+      CallStep log e c k a stk m none
+        (.stmt (if hasVolParam body then volEntry body else body.body)
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2, gp,
+              vaGpEnd, o⟩ }
+          (.internal e' c k a :: stk)
+          (((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
+            ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
@@ -795,7 +915,9 @@ trace; the object is not exposed by it), and the value as an ABI value.
 * `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
   does (`Mem.Load`: the value stored, with its provenance; the bytes do
   not change; dead, out of bounds, misaligned or empty provenance is
-  undefined, `Step.volUB`), and the event has the value as an ABI value
+  undefined, `Step.volUB`; so is an unsettled side effect on the object
+  in the designator's evaluation, `WriteClash`, C17 6.5p2), and the event
+  has the value as an ABI value
   (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
@@ -815,7 +937,8 @@ Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
-      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
+      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m₃
@@ -985,6 +1108,43 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
           (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
+  -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- The store step of a bit-field member (`bfSubobject`): evaluate its
+  initialiser, then write it to the field (`initBFV`). The object may be
+  `const`: initialisation is no modification (6.7.3p6). -/
+  | initStoreBF {b ty steps i path e k a stk m off bf} : steps[i]? = some (.store path e) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+  /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
+  not explicitly initialised): the field becomes zero. -/
+  | initZeroBF {b ty steps i path k a stk m off bf m'} : steps[i]? = some (.zero path) →
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      m.BFWrite bf b off 0 m' →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk m')
+  /-- A bit-field's initialiser, already converted to the field's declared
+  type, is written in the field's width (`Mem.BFWrite`, as by
+  assignment, `Red.bfAssign`); a floating initialiser (`fl`,
+  `bfFromFloat`) must fit the field's width (6.3.1.4p1). -/
+  | initBFV {x fp b off bf fl k a stk m m'} : BFInit m b off bf → (fl = true → bfWrap bf x = x) →
+      m.BFWrite bf b off x m' →
+      Step (.expr (.val (.int x) fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- An indeterminate initialiser of a bit-field (`bfIndetVal`), which
+  the frontend gives without a conversion when it has the field's
+  declared type: copied, as `Red.bfAssignIndet` does, the field's bits
+  taking an arbitrary value of its width (a model choice, more defined
+  than C). -/
+  | initBFIndet {v fp b off bf fl k a stk m x m'} : bfIndetVal v = true → BFInit m b off bf →
+      bfWrap bf x = x → m.BFWrite bf b off x m' →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none (.stmt .null k a stk m')
+  /-- A bit-field initialiser that cannot be written is undefined: the
+  missing value of a call (6.9.1p12), a floating value that does not fit
+  the field's width (6.3.1.4p1), or a value with no store (`BFInit`). -/
+  | initBFUB {v fp b off bf fl k a stk m} :
+      (¬ ∃ x m', v = .int x ∧ BFInit m b off bf ∧ (fl = true → bfWrap bf x = x) ∧ m.BFWrite bf b off x m') →
+      (bfIndetVal v = true → ¬ ∃ x m', BFInit m b off bf ∧ bfWrap bf x = x ∧ m.BFWrite bf b off x m') →
+      Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none .wrong
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
@@ -1035,8 +1195,9 @@ inductive Step : State → Option Event → State → Prop
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
       (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
   -- Expressions.
-  /-- One redex step, at any evaluable position. -/
-  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
+  /-- One redex step, at any evaluable position; a builtin's value fills
+  its position as a returning call's does (`PlugRed`). -/
+  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → PlugRed e r r' e' → Red ⟨L, a⟩ r m r' m' →
       Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
   | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →
@@ -1084,9 +1245,11 @@ inductive Step : State → Option Event → State → Prop
   precondition fails (the library's clause), or the parameters cannot be
   placed (explicit restriction). A call that passes a `long double` to
   or from the environment is outside the domain (`FltCallOut`: no rule),
-  not undefined. -/
+  not undefined, and so is a call to a variadic definition of the units
+  with a floating argument or parameter, or a structure or union result
+  (`VaCallOut`). -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      ¬ FltCallOut L E log a.unit m args fty kids →
+      ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.

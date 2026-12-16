@@ -295,6 +295,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initZeroVol => exact ⟨jumps_null, hj.2.1, JF.recordEv hj.2.2 _⟩
   | initZeroSplit => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initString => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initStoreBF => exact ⟨trivial, hj.2.1, hj.2.2⟩
+  | initZeroBF => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | iteS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | whileS | forS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | doS | forNone =>
@@ -328,7 +330,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | call _ hc =>
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [def_noVariadic hU hdef] at hv; cases hv
     | internal _ _ _ _ _ _ _ hdef =>
       exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, fun f hf => by
         rcases List.mem_cons.1 hf with rfl | hf
@@ -363,6 +366,9 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initIndet | initNullptr | pragmaS => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | initUB => trivial
+  | initBFV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initBFIndet => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initBFUB => trivial
   | retInternal =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

@@ -80,6 +80,9 @@ import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.X64.Destruct
+import VerifiedCC.Backend.X64.Prepare
+import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
@@ -143,6 +146,7 @@ import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Proof.Select.Exec
 import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Proof.Select.OkTests
 import VerifiedCC.Proof.Select.Expr
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main
@@ -331,6 +335,8 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.SemTestsVarargsFrontend
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsFltCompound
@@ -338,6 +344,8 @@ import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsLoadClash
+import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
@@ -348,3 +356,13 @@ import VerifiedCC.Proof.Alloc.Back
 import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
 import VerifiedCC.Proof.Alloc.Keep
+import VerifiedCC.Proof.Destruct.Seq
+import VerifiedCC.Proof.Destruct.Shape
+import VerifiedCC.Proof.Destruct.Rel
+import VerifiedCC.Proof.Destruct.Edge
+import VerifiedCC.Proof.Destruct.Back
+import VerifiedCC.Proof.Destruct.Fwd
+import VerifiedCC.Proof.Destruct.Correct
+import VerifiedCC.Proof.Destruct.Keep
+import VerifiedCC.Proof.Destruct.Prepare
+import VerifiedCC.Proof.Destruct.Names

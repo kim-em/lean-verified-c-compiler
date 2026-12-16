@@ -191,11 +191,44 @@ theorem funBack_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al 
   | mk _ hb _ =>
     exact (funBack_commit _ _ _).trans (funBack_update_of (by rw [commit_blocks]; exact hb) (by rfl))
 
+theorem funBack_bfRead {m m' : Mem} {bf b o v} (h : m.BFRead bf b o m' v) : FunBack m m' := by
+  cases h with
+  | mk _ he => exact funBack_exposeFrags he
+
+theorem funBack_bfWrite {m m' : Mem} {bf b o x} (h : m.BFWrite bf b o x m') : FunBack m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (funBack_exposeFrags he).trans (funBack_update_of hb₁ (by rfl))
+
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
   cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
 
 theorem funBack_conv {T : Target} {m m' : Mem} {k s d v v'} (h : Conv T m k s d v m' v') : FunBack m m' := by
   cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl
+
+-- Varargs.
+theorem funBack_setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : FunBack m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · next blk hb => exact funBack_update_of hb (by rfl)
+  · exact .refl _
+
+theorem funBack_vaPtrField {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField m bs m' q) : FunBack m m' := by
+  cases h with
+  | dec h => exact funBack_decode h
+  | none _ => exact .refl _
+
+theorem funBack_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) : FunBack m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (funBack_commit _ _ _).trans ((funBack_decode h₁).trans ((funBack_vaPtrField h₂).trans (funBack_vaPtrField h₃)))
+
+theorem funBack_vaInstall (R O : BlockId) :
+    ∀ (lay : List VaSlot) (m : Mem), FunBack m (m.vaInstall R O lay)
+  | [], m => .refl m
+  | x :: r, m => by
+    simp only [Mem.vaInstall]
+    exact (funBack_setAt _ _ _ _).trans ((FunBack.of_blocks rfl).trans (funBack_vaInstall R O r _))
 
 /-- **The redex steps** make no new non-object block. -/
 theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : FunBack m m' := by
@@ -216,6 +249,14 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
+  | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
+  | vaCopy _ hg =>
+    exact (funBack_vaListGet hg).trans (((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl))
+  | vaArgReg _ _ hg _ _ hl =>
+    exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ _ hl =>
+    exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
@@ -223,6 +264,16 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
   | loadNullptr _ _ hl => exact funBack_load hl
   | assignNullptr _ _ _ _ hs _ => exact funBack_store hs
+  | bfLoad _ _ _ hr => exact (funBack_commit _ _ _).trans (funBack_bfRead hr)
+  | bfAssign _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans (funBack_bfWrite hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -253,7 +304,7 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
   cases h with
-  | load _ _ hl hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | load _ _ hl _ hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T r m evs r' m') :
@@ -439,6 +490,29 @@ theorem ScopeObjs.leave {m : Mem} {bs rest : List BlockId} (h : ScopeObjs m (bs 
 
 variable {L : Linked} {E : EnvSpec} {log : List Event}
 
+/-- Entering a variadic function (`CallStep.internalVa`): the parameters'
+blocks and the two areas are objects. -/
+theorem stateObjs_vaEntry {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs ks osz lay}
+    (hs : ScopeObjs m ks) (hb : BindParams L a m ps vs a' m' bs) :
+    ScopeObjs (((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
+        ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2 lay)
+      ((bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2]) ++ ks) := by
+  obtain ⟨hk, hn⟩ := bindParams_objs hb
+  have hk₁ : FunBack m' ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1 :=
+    (funBack_alloc _ _ _ _ _).trans (funBack_alloc _ _ _ _ _)
+  have hk₂ := funBack_vaInstall ((m'.alloc vaRegSaveSize 16).2) (((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2)
+    lay ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1
+  have hRO : ScopeObjs ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).1
+      [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2] := by
+    intro b hb blk hblk
+    simp only [List.mem_cons, List.not_mem_nil, or_false, alloc_snd] at hb
+    rw [alloc_blocks, alloc_blocks] at hblk
+    rcases hb with rfl | rfl
+    · have hne : m'.next ≠ (m'.alloc vaRegSaveSize 16).1.next := by simp [Mem.alloc]
+      rw [if_neg hne, if_pos rfl] at hblk; cases hblk; rfl
+    · rw [if_pos rfl] at hblk; cases hblk; rfl
+  exact (((hn.back hk₁).append hRO).back hk₂).append (hs.back ((hk.trans hk₁).trans hk₂))
+
 /-- **Every step keeps the scopes' blocks objects.** -/
 theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : StateObjs s) : StateObjs s' := by
   cases h with
@@ -453,6 +527,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
+  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>
     simp only [StateObjs] at hs ⊢
     rw [breakOut_scopes hb, List.append_assoc] at hs
@@ -470,9 +547,12 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs (funBack_volRMW hv)
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
+    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+      simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
+        stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
     | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]

@@ -839,6 +839,48 @@ commute operands, which a deterministic x86 `Expr` semantics would
 forbid. `lower` already flattens calls into instructions, and it
 flattens these the same way.
 
+**Status (floats PR 3a, the IR).** Landed, under the names below:
+- `Sty.flt (f : C.FFmt)`, the C semantics' format, with `FFmt.bits`;
+- `Expr.fconst`, `fneg`, `fcmp`, `ftruth` (the `ftrue` above), `itof` and
+  `ftoi`, evaluated by the C semantics' functions (`fltNeg`, `fltCmp`,
+  `fltTruth`; `intToFltS` and `fltToIntS` at a width and a signedness,
+  where `C.intToFlt` and `C.fltToInt` take an integer kind). An operand
+  of another format has no value;
+- `Instr.farith` (the `fbin` above) and `Instr.fconv`, one instruction
+  for both directions and the same-format case, stepping as `C.FltArith`
+  and `C.FltConv`;
+- in `Cfg`: the chunk `.flt f`, `ToAbi`/`OfAbi` at `AbiVal.sse`, and
+  `ToAbiRet.missingFlt`;
+- the flat semantics computes the x86 results (`farithBits`, through
+  `X86Float.C.BinOp.eval`, and `fconvBits`), and the memory bridge
+  shows that the C view permits them (`Bridge.instr_sim`).
+
+Not yet:
+- `fabs` and `fsqrt`, which the C semantics has no rule for (they come
+  with the builtins);
+- `lower` of floating expressions (floats PR 3b). It produces no floating
+  type, since `styOf?` has none;
+- selection (step 6). `Select.funcFltFree` is part of `FuncExtra`, which
+  the pipeline decides after linearisation. It requires no floating
+  operation, and no floating type in a signature, parameter, block
+  parameter, edge argument or returned value. A temporary of a floating
+  type that only moves between memory and temporaries is allowed, since
+  it selects at its width. Lowered code passes the check
+  (`LinChecks.lin_fltFree`).
+  Floating temporaries get the register numbers 5 modulo 6
+  (`Select.tempId`). The other temporaries and the scratch registers
+  keep their numbers. The argument registers' numbers double, which
+  grows `spillAll`'s area only when an argument register has the
+  highest number. The pipeline runs the register allocator
+  (`Regalloc.unit`) before emission, and it renames the registers.
+  Emission refuses a floating signature, because it passes everything
+  in the INTEGER registers. `unitChecks` checks defined functions and
+  declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
+  states the same;
+- conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
+  (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
+  `.int .b8 false`. Lowering must choose this from the C type.
+
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
 `computeType`, not on the lvalue's type: `int i = 1; i *= 1.75;` has an

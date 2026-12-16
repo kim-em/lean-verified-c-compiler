@@ -54,9 +54,9 @@ theorem ActRel.regs_set {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (ρ : Regs) 
   ⟨h.unit, h.base, h.frame, hρ⟩
 
 theorem eval_flatVal {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {e : Expr t}
-    {v : BitVec t.width} (he : fa.eval FL e = some v) :
+    {v : BitVec t.width} (he : fa.eval FL e = some v) (hef : exprFltFree e = true) :
     flatVal (ofFTemps fa.temps) (actAddrs FL a) e = some (toW v) := by
-  rw [h.addrs]; exact Expr.flat_eq_flatVal _ _ _ e v he
+  rw [h.addrs]; exact Expr.flat_eq_flatVal _ _ _ e v hef he
 
 theorem RegsHold.congr {θ θ' : TempVals} {ρ : Regs} (h : RegsHold θ ρ) (he : ∀ t x, θ t x = θ' t x) :
     RegsHold θ' ρ := fun t x => (h t x).trans (he t x)
@@ -85,23 +85,23 @@ variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
 
 /-- An expression's tile computes its flat value. -/
 theorem exprTile {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {e : Expr t} {v : BitVec t.width}
-    (he : fa.eval FL e = some v) (k : Nat) : TileOK P FL R a m (selExpr e k) k (width t) (toW v) :=
-  selExpr_correct e a k _ h.regs (eval_flatVal h he)
+    (he : fa.eval FL e = some v) (hef : exprFltFree e = true) (k : Nat) : TileOK P FL R a m (selExpr e k) k (width t) (toW v) :=
+  selExpr_correct e a k _ h.regs (eval_flatVal h he hef)
 
 /-- A pointer expression's tile leaves its value in a register, or an
 immediate operand. -/
 theorem ptrTile {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {e : Expr .ptr} {v : BitVec 64}
-    (he : fa.eval FL e = some v) (k : Nat) :
+    (he : fa.eval FL e = some v) (hef : exprFltFree e = true) (k : Nat) :
     ∃ ρ', execs P FL R a m (selExpr e k).1 = .ok (ρ', m) ∧ opVal ρ' (selExpr e k).2.1 = v ∧
       Frame k (selExpr e k).2.2 a.regs ρ' ∧ ResOK (selExpr e k).2.2 (selExpr e k).2.1 ∧ k ≤ (selExpr e k).2.2 := by
-  obtain ⟨ρ', h1, h2, h3, h4, h5⟩ := exprTile (P := P) (R := R) (m := m) h he k
+  obtain ⟨ρ', h1, h2, h3, h4, h5⟩ := exprTile (P := P) (R := R) (m := m) h he hef k
   exact ⟨ρ', h1, (low_b64 _).symm.trans h2, h3, h4, h5⟩
 
 theorem selPtrToInt {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {w : Bits} {s : Bool} (x : Temp (.int w s))
-    (p : Expr .ptr) {v : BitVec 64} (hv : fa.eval FL p = some v) :
+    (p : Expr .ptr) {v : BitVec 64} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrToInt x p)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (v.setWidth w.n))) ρ' := by
-  obtain ⟨ρ₁, he, hval, hf, hr, -⟩ := ptrTile (P := P) (R := R) (m := m) h hv 0
+  obtain ⟨ρ₁, he, hval, hf, hr, -⟩ := ptrTile (P := P) (R := R) (m := m) h hv hvf 0
   obtain ⟨⟨is, o, k⟩, ht⟩ : ∃ y, selExpr p 0 = y := ⟨_, rfl⟩
   rw [ht] at he hval hf hr
   simp only [selInstr, ht]
@@ -128,10 +128,10 @@ theorem cmpVal_ptr (op : Cmp) (v w : BitVec 64) : cmpVal false op v w = Cfg.ptrC
   cases op <;> rfl
 
 theorem selPtrTruth {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .cint) (p : Expr .ptr) {v : BitVec 64}
-    (hv : fa.eval FL p = some v) :
+    (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrTruth x p)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (boolBits (v != 0)))) ρ' := by
-  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv hvf 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
   obtain ⟨ρ₁, he, hval, hf, -, -⟩ := ha
@@ -142,15 +142,15 @@ theorem selPtrTruth {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .cint)
   rfl
 
 theorem selPtrCmp {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .cint) (op : Cmp) (p q : Expr .ptr)
-    {v w : BitVec 64} (hv : fa.eval FL p = some v) (hw : fa.eval FL q = some w) :
+    {v w : BitVec 64} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) (hw : fa.eval FL q = some w) (hwf : exprFltFree q = true) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrCmp x op p q)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (boolBits (Cfg.ptrCmpB op v w)))) ρ' := by
-  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv hvf 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
   obtain ⟨⟨ib, ob, k₂⟩, hb⟩ : ∃ x, selExpr q k₁ = x := ⟨_, rfl⟩
   obtain ⟨ρ₂, he, hva, hvb, hf, -, hrb, -⟩ :=
-    tile_seq ha (fun ρ hf => hb ▸ exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw k₁)
+    tile_seq ha (fun ρ hf => hb ▸ exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw hwf k₁)
   simp only [selInstr, ht, hb]
   refine tile_finish h he hf x _ ?_
   have hra : low .b64 (ρ₂ ra) = v := hva
@@ -161,10 +161,10 @@ theorem selPtrCmp {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .cint) (
   simp only [hc]; rfl
 
 theorem selIntToPtr {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {w : Bits} {s : Bool} (x : Temp .ptr)
-    (e : Expr (.int w s)) {v : BitVec w.n} (hv : fa.eval FL e = some v) :
+    (e : Expr (.int w s)) {v : BitVec w.n} (hv : fa.eval FL e = some v) (hvf : exprFltFree e = true) :
     ∃ ρ', execs P FL R a m (selInstr (.intToPtr x e)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (BitVec.ofInt 64 (ival s v)))) ρ' := by
-  obtain ⟨ρ₁, he, hval, hf, hr, -⟩ := exprTile (P := P) (R := R) (m := m) h hv 0
+  obtain ⟨ρ₁, he, hval, hf, hr, -⟩ := exprTile (P := P) (R := R) (m := m) h hv hvf 0
   obtain ⟨⟨is, o, k⟩, ht⟩ : ∃ y, selExpr e 0 = y := ⟨_, rfl⟩
   rw [ht] at he hval hf hr
   simp only [selInstr, ht]
@@ -184,16 +184,16 @@ theorem selIntToPtr {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {w : Bits} {s : 
       simp [BitVec.signExtend]
 
 theorem selPtrAdd {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .ptr) (p : Expr .ptr) (n : Expr .offset)
-    (scale : Nat) (w : Option Nat) {v : BitVec 64} {c : BitVec 64} (hv : fa.eval FL p = some v) (hc : fa.eval FL n = some c) :
+    (scale : Nat) (w : Option Nat) {v : BitVec 64} {c : BitVec 64} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) (hc : fa.eval FL n = some c) (hcf : exprFltFree n = true) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrAdd x p n scale w)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (v + c * BitVec.ofNat 64 scale))) ρ' := by
-  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv hvf 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
   obtain ⟨⟨ib, rb, k₂⟩, hb⟩ : ∃ x, toReg (selExpr n k₁) = x := ⟨_, rfl⟩
   obtain ⟨ρ₂, he, hva, hvb, hf, hra, -, hk⟩ :=
     tile_seq ha (fun ρ hf => by
-      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hc k₁)
+      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hc hcf k₁)
       simp only [toRegT, hb] at this
       exact this)
   simp only [selInstr, ht, hb]
@@ -224,17 +224,17 @@ theorem addrOf_plain (FL : FlatLayout) (a : Act) (b : Base) {x : BitVec 64} (hb 
 the pointer's value in every later register file that keeps the tile's
 registers. -/
 theorem addrTile {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {p : Expr .ptr} {v : BitVec 64}
-    (hv : fa.eval FL p = some v) (k : Nat) :
+    (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) (k : Nat) :
     ∃ ρ', execs P FL R a m (selAddr p k).1 = .ok (ρ', m) ∧ Frame k (selAddr p k).2.2 a.regs ρ' ∧
       k ≤ (selAddr p k).2.2 ∧ ∀ k'' ρ'', Frame (selAddr p k).2.2 k'' ρ' ρ'' →
         addrOf FL { a with regs := ρ'' } (selAddr p k).2.1 = some v.toNat := by
-  have hreg : ∀ (e : Expr .ptr), fa.eval FL e = some v →
+  have hreg : ∀ (e : Expr .ptr), fa.eval FL e = some v → exprFltFree e = true →
       (selAddr e k = let x := toReg (selExpr e k); (x.1, { base := .reg x.2.1 }, x.2.2)) →
       ∃ ρ', execs P FL R a m (selAddr e k).1 = .ok (ρ', m) ∧ Frame k (selAddr e k).2.2 a.regs ρ' ∧
         k ≤ (selAddr e k).2.2 ∧ ∀ k'' ρ'', Frame (selAddr e k).2.2 k'' ρ' ρ'' →
           addrOf FL { a with regs := ρ'' } (selAddr e k).2.1 = some v.toNat := by
-    intro e he hs
-    have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h he k)
+    intro e he hef hs
+    have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h he hef k)
     obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr e k) = x := ⟨_, rfl⟩
     simp only [toRegT, ht] at ha
     obtain ⟨ρ₁, he₁, hval, hf, hr, hk⟩ := ha
@@ -243,8 +243,8 @@ theorem addrTile {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {p : Expr .ptr} {v 
     have : ρ'' ra = v := (hr.stable hf').trans ((low_b64 _).symm.trans hval)
     simp [baseVal, this]
   cases p with
-  | temp x => exact hreg _ hv rfl
-  | null => exact hreg _ hv rfl
+  | temp x => exact hreg _ hv hvf rfl
+  | null => exact hreg _ hv hvf rfl
   | sym g =>
     refine ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, fun _ _ _ => addrOf_plain _ _ _ ?_⟩
     simp only [Cfg.FAct.eval, Expr.feval, Cfg.FAct.symAddr] at hv
@@ -259,6 +259,7 @@ theorem width_bytes (t : Sty) : (width t).bytes = t.width / 8 := by
   cases t with
   | int w s => rfl
   | ptr => rfl
+  | flt f => cases f <;> rfl
 
 theorem loadBytes_ok {R : Nat → Bool} {m : FMem} {x n : Nat} {bs : List (BitVec 8)}
     (h : Cfg.loadBytes R m x n = some bs) : Mx.loadBytes R m x n = .ok bs := by
@@ -277,13 +278,16 @@ theorem low_ofBytes (t : Sty) (bs : List (BitVec 8)) :
   cases t with
   | int w s => exact key w
   | ptr => exact key .b64
+  | flt f => cases f
+             · exact key .b32
+             · exact key .b64
 
 theorem selLoad {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} (x : Temp t) (p : Expr .ptr) (al : Nat)
-    {v : BitVec 64} {bs : List (BitVec 8)} (hv : fa.eval FL p = some v)
+    {v : BitVec 64} {bs : List (BitVec 8)} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true)
     (hb : Cfg.loadBytes R m v.toNat (t.width / 8) = some bs) :
     ∃ ρ', execs P FL R a m (selInstr (.load x p al)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (Flat.ofBytes t.width bs))) ρ' := by
-  obtain ⟨ρ₁, he, hf, -, hA⟩ := addrTile (P := P) (R := R) (m := m) h hv 0
+  obtain ⟨ρ₁, he, hf, -, hA⟩ := addrTile (P := P) (R := R) (m := m) h hv hvf 0
   obtain ⟨⟨is, A, k⟩, ht⟩ : ∃ y, selAddr p 0 = y := ⟨_, rfl⟩
   rw [ht] at he hf hA
   simp only [selInstr, ht]
@@ -318,18 +322,20 @@ theorem bytesOf_low (t : Sty) (val : BitVec 64) (xv : BitVec t.width) (h : low (
   intro i hi
   rw [List.mem_range, ← width_bytes] at hi
   rw [extract_low (width t) val hi, h]
-  cases t <;> rfl
+  cases t with
+  | flt f => cases f <;> rfl
+  | _ => rfl
 
 theorem selStore {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} (p : Expr .ptr) (e : Expr t) (al : Nat)
-    {v : BitVec 64} {xv : BitVec t.width} {m' : FMem} (hv : fa.eval FL p = some v) (hx : fa.eval FL e = some xv)
+    {v : BitVec 64} {xv : BitVec t.width} {m' : FMem} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) (hx : fa.eval FL e = some xv) (hxf : exprFltFree e = true)
     (hs : Cfg.storeBytes R (fun x => !writable P FL a.heap x) m v.toNat (Flat.bytesOf xv (t.width / 8)) = some m') :
     ∃ ρ', execs P FL R a m (selInstr (.store p e al)) = .ok (ρ', m') ∧ RegsHold (ofFTemps fa.temps) ρ' := by
-  obtain ⟨ρ₁, he₁, hf₁, hk₁, hA⟩ := addrTile (P := P) (R := R) (m := m) h hv 0
+  obtain ⟨ρ₁, he₁, hf₁, hk₁, hA⟩ := addrTile (P := P) (R := R) (m := m) h hv hvf 0
   obtain ⟨⟨ip, A, k⟩, ht⟩ : ∃ y, selAddr p 0 = y := ⟨_, rfl⟩
   rw [ht] at he₁ hf₁ hA hk₁
   obtain ⟨⟨iv, o, k₂⟩, hb⟩ : ∃ y, selExpr e k = y := ⟨_, rfl⟩
   obtain ⟨ρ₂, he₂, hval, hf₂, hr, hk₂⟩ :=
-    exprTile (P := P) (R := R) (m := m) (h.withRegs (hf₁.regsHold h.regs)) hx k
+    exprTile (P := P) (R := R) (m := m) (h.withRegs (hf₁.regsHold h.regs)) hx hxf k
   rw [hb] at he₂ hval hf₂ hr hk₂
   simp only at he₁ hf₁ hA hk₁ he₂ hval hf₂ hr hk₂
   simp only [selInstr, ht, hb]
@@ -395,16 +401,16 @@ theorem setcc_mask (b : Bool) :
   cases b <;> rfl
 
 theorem selPtrDiff {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .offset) (p q : Expr .ptr) (scale : Nat)
-    (hs : 0 < scale ∧ scale < 2 ^ 63) {v w : BitVec 64} (hv : fa.eval FL p = some v) (hw : fa.eval FL q = some w) :
+    (hs : 0 < scale ∧ scale < 2 ^ 63) {v w : BitVec 64} (hv : fa.eval FL p = some v) (hvf : exprFltFree p = true) (hw : fa.eval FL q = some w) (hwf : exprFltFree q = true) :
     ∃ ρ', execs P FL R a m (selInstr (.ptrDiff x p q scale)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / scale)))) ρ' := by
-  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv hvf 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
   obtain ⟨⟨ib, rb, k₂⟩, hb⟩ : ∃ x, toReg (selExpr q k₁) = x := ⟨_, rfl⟩
   obtain ⟨ρ₂, he, hva, hvb, hf, hra, hrb, hk⟩ :=
     tile_seq ha (fun ρ hf => by
-      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw k₁)
+      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw hwf k₁)
       simp only [toRegT, hb] at this
       exact this)
   simp only [selInstr, ht, hb]
@@ -587,16 +593,16 @@ theorem selCopy_ok {a : Act} {rd rs t : VReg} {dv sv : BitVec 64} (htd : t ≠ r
     exact ⟨ρ', by rw [execs_append he₁]; exact he₂, fun r hr => (hk₂ r hr).trans (hk₁ r hr)⟩
 
 theorem selCopyInstr {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (d s : Expr .ptr) (n : Nat)
-    {v w : BitVec 64} {m' : FMem} (hv : fa.eval FL d = some v) (hw : fa.eval FL s = some w)
+    {v w : BitVec 64} {m' : FMem} (hv : fa.eval FL d = some v) (hvf : exprFltFree d = true) (hw : fa.eval FL s = some w) (hwf : exprFltFree s = true)
     (hc : Cfg.copyBytes R (fun x => !writable P FL a.heap x) v w n m = some m') :
     ∃ ρ', execs P FL R a m (selInstr (.copy d s n)) = .ok (ρ', m') ∧ RegsHold (ofFTemps fa.temps) ρ' := by
-  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv hvf 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr d 0) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ha
   obtain ⟨⟨ib, rb, k₂⟩, hb⟩ : ∃ x, toReg (selExpr s k₁) = x := ⟨_, rfl⟩
   obtain ⟨ρ₂, he, hva, hvb, hf, hra, hrb, -⟩ :=
     tile_seq ha (fun ρ hf => by
-      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw k₁)
+      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw hwf k₁)
       simp only [toRegT, hb] at this
       exact this)
   simp only [selInstr, ht, hb]
@@ -617,68 +623,81 @@ def ScaleOk : IR.Instr → Prop
 
 /-- Every instruction other than a call: the flat result is the tile's. -/
 theorem selInstr_flat {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr) (hs : ScaleOk i)
+    (hff : instrFltFree i = true)
     {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
     ∃ ρ', execs P FL R a m (selInstr i) = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | set x e =>
+    simp only [instrFltFree] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, rfl, rfl⟩ := hi
-    obtain ⟨ρ', he, hh⟩ := selSet_correct (P := P) (R := R) (m := m) x e h.regs (eval_flatVal h hv)
+    obtain ⟨ρ', he, hh⟩ := selSet_correct (P := P) (R := R) (m := m) x e h.regs (eval_flatVal h hv hff)
     exact ⟨ρ', he, hh.congr fun t' y => (ofFTemps_set _ x v t' y).symm⟩
   | load x p al =>
+    simp only [instrFltFree] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, bs, hb, rfl, rfl⟩ := hi
-    exact selLoad h x p al hv hb
+    exact selLoad h x p al hv hff hb
   | store p e al =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl⟩ := hi
-    exact selStore h p e al hv hx hm
+    exact selStore h p e al hv hff.1 hx hff.2 hm
   | init p e al =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl⟩ := hi
-    exact selStore h p e al hv hx hm
+    exact selStore h p e al hv hff.1 hx hff.2 hm
   | ptrAdd x p n scale w =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, c, hc, rfl, rfl⟩ := hi
-    exact selPtrAdd h x p n scale w hv hc
+    exact selPtrAdd h x p n scale w hv hff.1 hc hff.2
   | ptrCmp x op p q =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, w, hw, rfl, rfl⟩ := hi
-    exact selPtrCmp h x op p q hv hw
+    exact selPtrCmp h x op p q hv hff.1 hw hff.2
   | ptrDiff x p q scale =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hi
     obtain ⟨v, hv, w, hw, hi⟩ := hi
     have h0 : scale ≠ 0 := by have := hs.1; omega
     simp only [h0, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, rfl⟩ := hi
-    exact selPtrDiff h x p q scale hs hv hw
+    exact selPtrDiff h x p q scale hs hv hff.1 hw hff.2
   | ptrToInt x p =>
+    simp only [instrFltFree] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, rfl, rfl⟩ := hi
-    exact selPtrToInt h x p hv
+    exact selPtrToInt h x p hv hff
   | intToPtr x e =>
+    simp only [instrFltFree] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, rfl, rfl⟩ := hi
-    exact selIntToPtr h x e hv
+    exact selIntToPtr h x e hv hff
   | ptrTruth x p =>
+    simp only [instrFltFree] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, rfl, rfl⟩ := hi
-    exact selPtrTruth h x p hv
+    exact selPtrTruth h x p hv hff
   | copy d s n =>
+    simp only [instrFltFree, Bool.and_eq_true] at hff
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := hi
-    exact selCopyInstr h d s n hv hw hm
+    exact selCopyInstr h d s n hv hff.1 hw hff.2 hm
   | call => simp [Cfg.FAct.instr] at hi
+  | farith | fconv => simp [instrFltFree] at hff
 
 end Instrs
 

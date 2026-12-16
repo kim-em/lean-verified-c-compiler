@@ -71,7 +71,7 @@ theorem head_valSet {v fp n t x n'} {e : Expr t} (he : e.eval G ρ = some v) (ht
     (hx' : x < n') : HeadOK L a X G ρ m (.val v fp) n (.instr (.set (⟨x⟩ : Temp t) e)) [] (some ⟨t, .temp ⟨x⟩⟩) n' :=
   HeadOK.instr rfl (fun ρ' m' h => by
       cases h with
-      | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, .refl, valR_set hty⟩)
+      | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
 
 section
@@ -111,7 +111,7 @@ theorem head_arith {fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR
   have ba := MR.bounds ha; have bb := MR.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact HeadOK.instr rfl (fun ρ' m' hi => by
-      obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact h')
+      obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
 
 theorem head_convInt {cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
@@ -136,7 +136,7 @@ theorem head_convInt {cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
       exact intTy_ty hty.1.2
   exact HeadOK.instr rfl (fun ρ' m' hi => by
-      obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact h')
+      obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
 
 theorem head_ptrToInt {cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.target) (hg : GR L a (.op (.conv .pointerToInt e cf fe) ty [k]))
@@ -262,6 +262,8 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false⟩
+    · exact CUm.loadClash hv hacc hl hc
     have hok := valR_set (G := G) (ρ := ρ) (x := n₁) (load_tyOK hl)
     have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe) ty [.loc q fp]) :=
       inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩
@@ -274,12 +276,12 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
         by_cases hle : y.toNat ≤ 1
         · have hd' := C.Mem.Decode.bool he hi hle
           rw [← intOfBytes_byte] at hd'
-          exact CUm.red (.load hv hacc (.mk hres hb hd')) hok
+          exact CUm.red (.load hv hacc (.mk hres hb hd') hc) hok
         · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hL
           refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inr (.placed hmore hin ?_)⟩
           rintro ⟨r', m₂, hred⟩
           cases hred with
-          | load _ hacc' hl₂ =>
+          | load _ hacc' hl₂ _ =>
             rw [hacc] at hacc'; cases hacc'
             obtain ⟨-, -, -, rfl⟩ := hdet _ _ _ _ (load_bool_int hl₂)
             rcases load_bool_val hl₂ with h₀ | ⟨z, hz, hz'⟩
@@ -289,7 +291,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
               omega
           | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
       | indet h₁ h₂ he hi =>
-        exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi))) hok
+        exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi)) hc) hok
 
 section
 variable (hA : AtomR X G L a)

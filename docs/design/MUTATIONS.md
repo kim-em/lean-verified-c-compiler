@@ -2799,6 +2799,81 @@ selection and one inside an inner list, which are.
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
 
+## Varargs in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
+(and for the `variadic = false` premise the rule adds to
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
+that every `va_arg` step reads a slot holding an argument of an agreeing
+type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+`va_arg_int_as_long_no_step`, ...) are built on it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-words-int128` | C/Varargs | vaWords: a 16-byte integer takes one eightbyte | C/SemTestsVarargs `layout_int128_regs` | not measured |
+| `va-next-regs-left` | C/Varargs | vaNext: an argument passed in memory uses up the registers | C/SemTestsVarargs `layout_int128_then_long` | not measured |
+| `va-next-round` | C/Varargs | vaNext: a 16-byte argument in the overflow area is not aligned to 16 | C/SemTestsVarargs `layout_int128_rounded` | not measured |
+| `va-install-slots` | C/Varargs | Mem.vaInstall: the slots are not recorded | C/SemTestsVarargs `install_slots` | not measured |
+| `va-start-gp` | C/Varargs | vaListBytes: `gp_offset` starts at 0 | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-exc-range` | C/Varargs | VaArgOK: the signed/unsigned exception does not ask the value representable in the signed type | C/SemTestsVarargs `not_ok_neg_as_uint` | not measured |
+| `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
+| `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
+| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
+| `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-advance` | C/Expr | Red.vaArgReg: `gp_offset` does not advance | C/SemTestsVarargs `va_arg_first` | not measured |
+| `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
+| `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-order` | C/Expr | Red.vaArgReg: the slot read need not be the next argument | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-start-ovfoff` | C/Varargs | vaListBytes: `overflow_arg_area` ignores the named stack parameters | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-callub-out` | C/Step | Step.callUB: a variadic call with a floating argument is undefined | C/SemTestsVarargs `callUB_notVa` | not measured |
+| `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
+| `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
+| `va-arg-enum` | C/Varargs | VaArgOK: the `VaInexact` fallback removed (pointers naming an enumerated type compared by `Linked.CompatTy` alone) | C/SemTestsVarargs `ok_enum_ptr` | not measured |
+| `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
+| `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
+| `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
+| `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
+| `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
+| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
+| `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
+| `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
+| `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
+| `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
+| `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
+| `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
+| `va-inexact-vla` | C/Varargs | VaInexact: `[*]` arrays not covered | C/SemTestsVarargs `ok_vla_fn_ptr` | not measured |
+| `va-inexact-aligned` | C/Varargs | VaInexact: aligned typedefs not covered | C/SemTestsVarargs `ok_aligned_ptr` | not measured |
+| `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
+| `va-init-slots` | C/Program | InitMem: variadic slots may exist at startup | C/SemTestsVarargs `init_no_va` | not measured |
+| `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
+| `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
+| `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
+| `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
+| `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
+| `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
+| `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
+| `va-target-start` | C/Expr | Red.vaStart: writes the System V layout on any target | C/SemTestsVarargs `va_start_sysv` | not measured |
+| `va-target-end` | C/Expr | Red.vaEnd: steps on any target's va_list | C/SemTestsVarargs `va_end_sysv` | not measured |
+| `va-target-copy` | C/Expr | Red.vaCopy: steps on any target's va_list | C/SemTestsVarargs `va_copy_sysv` | not measured |
+| `va-target-arg-reg` | C/Expr | Red.vaArgReg: the System V register save area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+
 ## GNU extended inline assembly (the C semantics)
 
 One mutation per new trusted rule of *Inline assembly* in
@@ -3152,9 +3227,9 @@ undefined behaviour, `knr_float_callIn_linked_no_ub`.
 by `Step.retInternal`, `Step.extRet` (`C/Step.lean`), and to a builtin's
 own operands by `Red.builtin`, `Red.overflow`, `Red.memcpy` and
 `Red.memcpyZero`; `PlugRet` (`C/Expr.lean`), which also settles the
-sequenced operators' first operands on the path to the hole, is used
-only by `Step.retInternal` and `Step.extRet` (a builtin's value is
-still plugged by `Plug`, in `Step.exprStep`). The markers are
+sequenced operators' first operands on the path to the hole, is used by
+`Step.retInternal` and `Step.extRet`, and by `Step.exprStep` for a
+builtin's value (`PlugRed`, `RExpr.isBuiltin`). The markers are
 used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `VolRMW.compound` and `VolRMW.ptrCompound`; checked by
 `C/SemTestsCompoundCall.lean`, `C/SemTestsVolRMW.lean`,
@@ -3181,6 +3256,9 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 | `cc-plugret-seqd` | C/Expr | PlugRet: a call's return does not settle the first operand of a sequenced operator on the path to it (x += (x = 3, f()) is undefined) | C/SemTestsCompoundCall `comma_before_call_compound_ok` | not measured |
 | `cc-retinternal-plugret` | C/Step | Step.retInternal: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `and_before_call_compound_ok` | not measured |
 | `cc-extret-plugret` | C/Step | Step.extRet: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `ext_comma_before_call_ok` | not measured |
+| `cc-isbuiltin` | C/Expr | RExpr.isBuiltin: no redex is a builtin's, so a builtin's value fills its position by Plug (x += (x = 3, __builtin_popcount(15u)) is undefined) | C/SemTestsCompoundCall `popcount_after_seq_compound_ok` | not measured |
+| `cc-plugred-ret` | C/Expr | PlugRed: a builtin's value fills its position by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `memcpy_after_seq_compound_ok` | not measured |
+| `cc-exprstep-plugred` | C/Step | Step.exprStep: every redex's result fills its position by PlugRet, settling the sequenced operators' first operands on the path to it (x += (x = 3, 4) is defined) | C/SemTestsCompoundCall `const_after_seq_ub` | not measured |
 | `cc-builtin-bycall` | C/Expr | Red.builtin: the return settles the operand as a sequence point, not as a call's | C/SemTestsCompoundCall `builtin_call_compound_ok` | not measured |
 | `cc-ovf-bycall` | C/Expr | Red.overflow: the return settles the operands as a sequence point, not as a call's | C/SemTestsOverflow `ovf_add_step` | not measured |
 | `cc-mc-bycall` | C/Expr | Red.memcpy: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
@@ -3282,3 +3360,76 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+
+## Loads against pending writes, C semantics
+
+One mutation per load rule given the check of its read against the
+unsettled writes in its designator's footprint (docs/C-SEMANTICS.md,
+*Unsequenced accesses*; `WriteClash`, C17 6.5p2), each killed by a
+definitions-only test of `VerifiedCC/C/SemTestsLoadClash.lean`. Each was
+run once and is killed in its named test. Splitting `VerifiedCCSpec/C/Step.lean`'s
+`VolStep.load` premises re-anchored `m4v-read-stored` (Codex round 1
+on PR #197); it was run again and is killed by `vol_read_only_stored`.
+The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-load-clash` | C/Expr | Red.load: the read not checked against the designator's side effects (`a[a[0]++]` defined) | C/SemTestsLoadClash `load_clash_ub` | not measured |
+| `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
+| `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |
+
+## Bit-fields in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Bit-fields*
+(`VerifiedCCSpec/C/BitField.lean`, the bit-field rules of `Red`,
+`BFRedex`, `RedUB.bitField`, `bfSubobject`, `BFInit` and the bit-field
+initialisation steps), each killed by a test of
+`VerifiedCC/C/SemTestsBitfields.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bf-value-sign` | C/BitField | bfValue: a signed bit-field reads as unsigned | VerifiedCC/C/SemTestsBitfields `bf_values` | not measured |
+| `bf-cover-off` | C/BitField | bfCoverOff: the bytes read start at the unit, not at the byte of the field's first bit | VerifiedCC/C/SemTestsBitfields `bf_load_straddle` | not measured |
+| `bf-cover-len` | C/BitField | bfCoverLen: rounded down, losing the field's last byte | VerifiedCC/C/SemTestsBitfields `bf_load_value` | not measured |
+| `bf-merge-keep` | C/BitField | bfMerge: a store clears the other bits of the bytes it writes | VerifiedCC/C/SemTestsBitfields `bf_merge_keeps` | not measured |
+| `bf-wrap-signed` | C/BitField | bfWrap: a signed field's value is reduced into the unsigned range | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-read-indet` | C/BitField | bfVal: a field with an indeterminate byte reads as 0 | VerifiedCC/C/SemTestsBitfields `bf_indet_read` | not measured |
+| `bf-fill` | C/BitField | fillIndet: an indeterminate byte's other bits become 0 whatever the fill | VerifiedCC/C/SemTestsBitfields `bf_store_indet_fill` | not measured |
+| `bf-at-size` | C/Expr | BFAt: the object need hold one byte, not the whole structure | VerifiedCC/C/SemTestsBitfields `bf_too_short_ub` | not measured |
+| `bf-touch-unit` | C/Expr | bfTouch: the footprint is the field's first byte, so neighbouring bit-fields conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-load-volatile` | C/Expr | Red.bfLoad: a volatile bit-field is read silently | VerifiedCC/C/SemTestsBitfields `bf_volatile_stuck` | not measured |
+| `bf-load-clash` | C/Expr | Red.bfLoad: a load ignores unsettled writes in its designator's footprint | VerifiedCC/C/SemTestsBitfields `bf_load_clash` | not measured |
+| `bf-incdec-dec` | C/Expr | Red.bfIncDec: -- adds one | VerifiedCC/C/SemTestsBitfields `bf_postdec` | not measured |
+| `bf-fcompound-fit` | C/Expr | Red.bfFCompound: a floating result that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_no_step` | not measured |
+| `bf-fcompound-redex` | C/Expr | BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_fcompound_redex` | not measured |
+| `bf-fcompound-back` | C/Expr | RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_ub` | not measured |
+| `bf-sub-member-offset` | C/Step | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
+| `bf-fcompound-bool` | C/Expr | Red.bfFCompound: the result converts back by the node's kind, not fltBack | VerifiedCC/C/SemTestsBitfields `bf_fcompound_bool` | not measured |
+| `bf-assign-writable` | C/Expr | Red.bfAssign: a read-only object may be stored to | VerifiedCC/C/SemTestsBitfields `bf_readonly_ub` | not measured |
+| `bf-assign-value` | C/Expr | Red.bfAssign: the value is the one before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-assign-clash` | C/Expr | Red.bfAssign: no `BFClash` check, so `s.a = s.a++` is defined | VerifiedCC/C/SemTestsBitfields `bf_assign_clash_ub` | not measured |
+| `bf-compound-value` | C/Expr | Red.bfCompound: the value is the result before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_compound_wraps` | not measured |
+| `bf-incdec-post` | C/Expr | Red.bfIncDec: a postfix operator yields the new value | VerifiedCC/C/SemTestsBitfields `bf_postinc` | not measured |
+| `bf-redex-ub` | C/Expr | RedUB.bitField: applies only to a redex every result is a step of, so a bit-field access of a null pointer is stuck | VerifiedCC/C/SemTestsBitfields `bf_null_ub` | not measured |
+| `bf-redex-enum` | C/Expr | BFRedex.load: a bit-field of an enumerated type is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_enum_not_redex` | not measured |
+| `bf-sub-offset` | C/Step | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile` | C/Step | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-init-store` | C/Step | Step.initStoreBF: the initialisation's other steps are dropped | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-zero` | C/Step | Step.initZeroBF: the zero step stores 1 | VerifiedCC/C/SemTestsBitfields `bf_init_zero` | not measured |
+| `bf-init-value` | C/Step | Step.initBFV: the value stored is not the initialiser's | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-ub` | C/Step | Step.initBFUB: undefined only if no integer could be stored, so the missing value of a call is stuck | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-assign-indet` | C/Expr | Red.bfAssignIndet: no indeterminate value is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_store_indet_copy` | not measured |
+| `bf-init-indet` | C/Step | Step.initBFIndet: no indeterminate initialiser is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-init-bounds` | C/Step | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
+| `bf-float-source` | C/BitField | bfFromFloat: no conversion is from a floating value | VerifiedCC/C/SemTestsBitfields `frontend_float_sources` | not measured |
+| `bf-assign-float` | C/Expr | Red.bfAssign: a floating value that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_assign_float` | not measured |
+| `bf-init-float` | C/Step | Step.initBFV: a floating initialiser that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_init_float` | not measured |
+| `bf-sub-volatile-object` | C/Step | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
+| `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
+| `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
+| `bf-foot-bytes` | C/Expr | bfFoot: no read of the bytes holding the field, so a character store does not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-foot-write` | C/Expr | bfFoot: the byte entries are writes, so two bit-fields of one byte conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
+| `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
+| `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |

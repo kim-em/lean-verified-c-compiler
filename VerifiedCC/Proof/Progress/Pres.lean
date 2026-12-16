@@ -72,6 +72,14 @@ theorem act_retNotFlt (hU : Units L) {a : Act} {m : Mem} (h : ActOK L a m) : isF
   have ⟨_, hdef⟩ := h.defn
   def_retNotFlt hU hdef
 
+/-- A function of the units is not variadic. -/
+theorem def_noVariadic (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  exact Typed.func_noVariadic (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+
 /-- **Entering a function** of the units, by a call or a callback. -/
 theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOK L m [] stk)
@@ -128,6 +136,38 @@ theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualT
   rw [hT, hP, hs] at h₁
   simp only [Bool.and_eq_true] at h₁
   exact ⟨h₁.1.1.1, h₁.1.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
+
+/-- A path ending in a bit-field (`bfSubobject`) names no subobject. -/
+theorem bfSubobject_subobject {T : Target} {cs : Array Composite} :
+    ∀ {ty : QualType} {path : List SubobjectStep} {x}, bfSubobject T cs ty path = some x → subobject T cs ty path = none := by
+  intro ty path
+  induction path generalizing ty with
+  | nil => intro x h; cases ty with | mk t q w => cases t <;> simp [bfSubobject] at h
+  | cons s rest ih =>
+    intro x h
+    rcases ty with ⟨t, q, w⟩
+    cases t <;> cases s <;> try simp [bfSubobject] at h
+    case array.element e len i =>
+      cases len <;> simp [bfSubobject] at h
+      obtain ⟨hi, h⟩ := h
+      simp only [subobject, hi, ite_true]
+      split at h
+      · rename_i heq; simp [ih heq]
+      · simp at h
+    case composite.member c c' i =>
+      cases rest with
+      | nil =>
+        simp only [bfSubobject] at h
+        simp only [subobject]
+        split at h <;> simp_all
+        split at h <;> simp_all
+      | cons s' rest' =>
+        simp only [bfSubobject] at h
+        simp only [subobject]
+        split at h <;> simp_all
+        split at h <;> simp_all
+        obtain ⟨-, a, b, hb, -⟩ := h
+        simp [ih _ _ hb]
 
 /-- **Preservation.** -/
 theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInv L s) :
@@ -237,6 +277,26 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_of_getElem? hi)
     simp [Typed.initStep] at h₁
+  | @initStoreBF _ _ _ _ _ _ _ a _ _ _ _ hi hbf =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hbf
+    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    simp only [Typed.initStep] at h₁
+    rw [hT, hPc, bfSubobject_subobject hbf] at h₁
+    cases h₁
+  | @initZeroBF _ _ _ _ _ _ a _ _ _ _ _ hi hbf _ _ =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hbf
+    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    simp only [Typed.initStep] at h₁
+    rw [hT, hPc, bfSubobject_subobject hbf] at h₁
+    cases h₁
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -330,12 +390,12 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exprStep _ hp hred =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
-    obtain ⟨hr, hr'⟩ := plug_GR hp he
+    obtain ⟨hr, hr'⟩ := plugRed_GR hp he
     have h₁ := hp.holes; have h₂ := red_holes hred; have h₃ := hp.holes_zero hh
     refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
-    · exact .inr (plug_notLv hp hl (red_notLv hred))
+    · exact .inr (plugRed_notLv hp hl (red_notLv hred))
   | vol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volStep hv).elim
@@ -351,8 +411,9 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hbind =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [def_noVariadic hU hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
       have hm₁ : MemOK L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
@@ -409,6 +470,13 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
     rw [hc.2] at hv; cases hv
   | initUB => trivial
+  | initBFV =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
+    exact hc.elim
+  | initBFIndet =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
+    exact hc.elim
+  | initBFUB => trivial
   | initVolUB => trivial
   | initNullptr _ _ _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs

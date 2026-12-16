@@ -21,7 +21,7 @@ conversions; `SimVoid.lean`: a `void` operand has no result).
 * `tinv_entry`: entering a definition of the units (whose `Typed` check
   holds, `Progress.Units.typed`), the body and the continuation
   `endBlock bs stop` are typed.
-* `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStep.tr`).
+* `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 
 The statements' half of its preservation is with the statement steps;
 a `switch`'s jump to its `case` or `default` label is typed along the
@@ -59,7 +59,7 @@ typing facts of `Typed`. For `return e`, `Typed`'s check of the
 still unevaluated (`.src`): what ties the lowered result to the
 function's lowered result type when the expression starts (`RetR`). -/
 def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
-  | .discard | .init .. => True
+  | .discard | .init .. | .initBF .. => True
   | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) = true
   | .ite t e => Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true
   | .whileCond c body => Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret body = true
@@ -152,6 +152,21 @@ theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Na
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
       exact Typed.func_noVolParam (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
+/-- A definition of typed units is not variadic. -/
+theorem tinv_noVariadic {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
+    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact Typed.func_noVariadic (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
+
 /-! ### C's redex steps -/
 
 /-- An expression no longer unevaluated at its root. -/
@@ -167,10 +182,19 @@ theorem plug_notSrc {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (hr : NotSrc r'
   | kid => intro _ h; cases h
   | seqd => intro _ h; cases h
 
-theorem RStep.notSrc {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem} (h : RStep L a e m e' m') :
+theorem plugRet_notSrc {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (hr : NotSrc r') : NotSrc e' := by
+  cases h with
+  | here => exact hr
+  | kid => intro _ h; cases h
+  | seqd => intro _ h; cases h
+
+theorem RStepA.notSrc {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem} (h : RStepA L a e m e' m') :
     NotSrc e' := by
   obtain ⟨_, _, hp, hr⟩ := h
-  exact plug_notSrc hp (red_notSrc hr)
+  unfold C.PlugRed at hp
+  split at hp
+  · exact plugRet_notSrc hp (red_notSrc hr)
+  · exact plug_notSrc hp (red_notSrc hr)
 
 /-- What is done with an expression's value stays typed once the
 expression is no longer unevaluated. -/
@@ -179,14 +203,14 @@ theorem TypedC.notSrc {Y : Typed.Ctx} {ret : QualType} {e e' : C.RExpr} {c : C.E
   cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀)
 
 theorem TInv.rstep {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
-    (h : TInv ps (.expr e c k a stk m)) (hs : RStep L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
+    (h : TInv ps (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
   obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := h
-  exact ⟨⟨P, hP, RStep.tr hs hr, hc.notSrc (RStep.notSrc hs), hk⟩, hf⟩
+  exact ⟨⟨P, hP, RStepA.tr hs hr, hc.notSrc (RStepA.notSrc hs), hk⟩, hf⟩
 
 theorem TInv.rstar {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInv ps (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInv ps (.expr e' c k a stk m') := by
   induction hs with
   | refl => exact h
-  | step h₁ _ ih => exact ih (h.rstep h₁)
+  | step h₁ _ ih => exact ih (h.rstep (RStep.toA h₁))
 
 end VerifiedCC.Proof.Lower

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTests
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -41,7 +42,7 @@ def blk (size : Nat) (contents : Nat → AByte := zeros) : Block :=
     died := none, shared := false, kind := .object true, owner := .unit }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
-  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1 }
+  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A block revealed at `a` is placed at `a`. -/
 theorem placed {m : Mem} {b : BlockId} {bk : Block} {a : Nat} {pl : BlockId → Nat} (hb : m.blocks b = some bk)
@@ -100,7 +101,7 @@ reads 7, the event has the address 20 (the block's 16 plus the offset
 theorem vol_read_stored_value :
     VolStep L vload (mem 8 seven) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false⟩]) (mem 8 seven) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
 
 /-- **A volatile read has no other value:** every read of `v` holding 7
 yields 7 (the environment does not choose it). -/
@@ -154,7 +155,7 @@ def blkX : Block :=
     died := none }
 
 def memP : Mem :=
-  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def pload : RExpr := .op (.conv .lvalue (lv vptrTy) false false) ptrTy [.loc (.blk 0 0) []]
 
@@ -166,7 +167,7 @@ theorem vol_read_ptr_provenance :
     ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide)))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp [WriteClash])
     (.known rfl rfl rfl) (.ptr (show memP.LivePtr (.blk 1 0) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl), ?_⟩
   refine ⟨_, _, .mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
   simp only [Mem.locOf, placed (b := 1) rfl rfl hc]
@@ -193,7 +194,7 @@ theorem vol_read_double :
       (mem 8 nanD) (.f64 nanPat) := by
     rw [hb, ← hv]; exact .flt (exposeInts _ nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (reveal16 (off := 0)) (.f64 rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
 
 /-! #### Volatile pointer accesses do not expose
 
@@ -309,7 +310,7 @@ theorem memP_private : Private memP := by
 leaves nothing exposed or shared. -/
 theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L pload memP ev r' m') : Private m' := by
   cases h with
-  | load _ hacc hl hr hv =>
+  | load _ hacc hl _ hr hv =>
     cases hacc
     exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
 
@@ -395,7 +396,7 @@ def bBlk1 : Block :=
   { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none }
 
 def bmem : Mem :=
-  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def vbload : RExpr := .op (.conv .lvalue (lv vboolTy) false false) boolTy [.loc (.blk 0 0) []]
 
@@ -450,7 +451,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
     simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (.known rfl rfl rfl) (.int rfl)⟩
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
 
 /-- **Another has none:** block 1 at `0x1002`, whose low byte is 2, a
 non-value representation of `_Bool`. -/
@@ -690,9 +691,9 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
   refine ⟨_, _, _, .vol (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.kid (i := 0) rfl .here))
     (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc1
       (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by rintro ⟨x, hx, -⟩; simp at hx) (.known rfl rfl rfl) (.int rfl)),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl .here) (.commaL rfl),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.seqd .here)) .intConst,
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl .here) (.valR (.inr ⟨_, _, rfl⟩)),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.commaL rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here))) .intConst,
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩)),
     .vol (noConflict_le1 _ (by decide)) .here
       (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc2
         (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
@@ -743,6 +744,10 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   intro h
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | i <;> simp at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | i
@@ -795,6 +800,10 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     ∃ m', s = .stmt .null (.initRest 0 arrTy [z1] k) a [] m' := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z0, z1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | i <;> simp [z0, z1] at hs
   | @initZero _ _ _ i _ _ _ _ _ _ sty _ _ hs hsub hv =>
     rcases i with _ | _ | i
@@ -840,6 +849,10 @@ theorem vol_init_list_order (E : EnvSpec) (log : List Event) (b : BlockId) (a : 
     s = .expr (.src one) (.init b 0 vintTy) (.initRest b arrTy [s1] k) a [] m := by
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, s1] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arrTy] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -873,6 +886,10 @@ theorem vol_mixed_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act)
   have h0 : volStep L.target (L.comps a.unit) arr3Ty s0 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [s0, z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | _ | i
     · simp [s0] at hs; obtain ⟨rfl, rfl⟩ := hs
@@ -920,6 +937,10 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
   have h1 : volStep L.target (L.comps a.unit) arr3Ty z1 = true := rfl
   cases h with
   | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hs => rcases i with _ | _ | _ | i <;> simp [z1, t2] at hs
+  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
+  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hs hsub => rcases i with _ | _ | _ | i <;> simp at hs <;>
+      first | (cases hs <;> simp [bfSubobject, arr3Ty] at hsub) | (obtain ⟨rfl, -⟩ := hs; simp [bfSubobject, arrTy] at hsub)
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hs hsub hord =>
     rcases i with _ | _ | i
     · simp [z1] at hs
@@ -1010,12 +1031,12 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by decide) ?al2) rfl rfl) .nil),
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl rfl,
     .initStore (i := 0) rfl rfl (fun _ _ h => by simp at h) (fun _ h => by simp at h),
-    .exprStep (noConflict_le1 _ (by decide)) .here
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue readB false false) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
-    .exprStep (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) (.localVar rfl),
-    .exprStep (noConflict_le1 _ (by decide)) .here
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
+    .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl))),
+        (.mk (.blk rfl rfl rfl (by decide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp [WriteClash])),
     .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl rfl (by decide) ?al4) rfl rfl)
       (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, ?disj, pl2, ?c3, rfl⟩) (.int rfl),
     .initNil, .nullSeq⟩
@@ -1131,7 +1152,7 @@ def LK : Linked := { target := T, units := [unitK] }
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
     died := none, shared := true, kind := .function (some 0) "g", owner := .unit }
-def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1 }
+def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 def plK : BlockId → Nat := fun b => if b = 1 then 128 else 64
 
 /-- **Entering `g` with the `double` `16777217.0` binds `x` to
@@ -1204,7 +1225,7 @@ theorem knr_float_internal_linked (E : EnvSpec) (log : List Event) {e c k a stk 
   have hc : LK.CompatTy 0 0 (.function knrTy) (.function fty) := by
     rcases hfty with rfl | rfl <;> exact Linked.compatBy_none (by decide)
   have hd : LK.CompatTy 0 0 (.float .double) (.float .double) := Linked.compatBy_none (by decide)
-  refine ⟨a₁, m₁, .internal (u := 0) (sym := "g") (d := knrDecl) (body := knrBody) hp hv hnc rfl rfl rfl rfl rfl
+  refine ⟨a₁, m₁, .internal (u := 0) (sym := "g") (d := knrDecl) (body := knrBody) hp hv hnc rfl rfl rfl rfl rfl rfl
     (by rw [hu]; exact hc) ?_ ?_ rfl hb, hm⟩
   · rw [hargs, hu]
     exact .cons (.inl hd) .nil
@@ -1229,6 +1250,12 @@ theorem call_vol_param_entry {L' : Linked} {E : EnvSpec} {log e c k a stk m s k'
   cases h
   case internal => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case internalVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
+  case internalVa =>
+    have hb := ‹BindParams _ _ _ _ _ _ _ _›
+    dsimp only
+    rw [bindParams_body hb]
+    dsimp only [Act.start]
+    cases hasVolParam _ <;> simp
 
 /-- **So does a callback** (`Step.callInVol`). -/
 theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops s k' a' stk' m'}
