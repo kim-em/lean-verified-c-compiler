@@ -2791,7 +2791,7 @@ not look at other declarations).
 | `la-weak-strong` | C/LinkAttrs | Linked.overridden: a strong definition in another unit does not override a weak one | C/SemTestsLinkAttrs `weak_overridden` | not measured |
 | `la-weak-env` | C/LinkAttrs | Linked.overridden: the environment's definition does not override a weak one | C/SemTestsLinkAttrs `weak_env_overrides` | not measured |
 | `la-weak-first` | C/LinkAttrs | Linked.overridden: every weak definition is kept, not only the first | C/SemTestsLinkAttrs `weak_first_kept` | not measured |
-| `la-weak-dropped` | C/LinkAttrs | Linked.dropped: a strong definition may be dropped too | C/SemTestsLinkAttrs `weak_overridden` | not measured |
+| `la-weak-dropped` | C/LinkAttrs | Linked.resolveFun: a strong definition may be dropped too | C/SemTestsLinkAttrs `weak_overridden` | not measured |
 | `la-null-unitdef` | C/LinkAttrs | Linked.nullSym: a weak reference is null even when a unit defines the symbol | C/SemTestsLinkAttrs `weak_unit_defines` | not measured |
 | `la-null-ref` | C/LinkAttrs | mapExpr: a reference to an undefined weak symbol is kept | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
 | `la-null-desig` | C/LinkAttrs | nullDesig: the replacement is *(T *)1, not a null pointer | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
@@ -2867,6 +2867,9 @@ not look at other declarations).
 | `la-main-asm` | C/LinkAttrs | Linked.noInlineMain: main may have another C name (an assembler name) | C/SemTestsLinkAttrs `main_asm_refused` | not measured |
 | `la-section-chars` | C/LinkAttrs | sectionOK: a section name may hold any character | C/SemTestsLinkAttrs `section_names` | not measured |
 | `la-null-arr-type` | C/LinkAttrs | nullArr: a weak scalar's cast address decays to a null pointer | C/SemTestsLinkAttrs `weak_scalar_cast_not_null` | not measured |
+| `la-null-tls-any` | C/LinkAttrs | ResolveOK.nullTls: only a unit's own used thread-local declaration counts | C/SemTestsLinkAttrs `null_tls_other_refused` | not measured |
+| `la-main-cname` | C/LinkAttrs | Linked.noInlineMain: only the external symbol main counts for the specifiers | C/SemTestsLinkAttrs `static_inline_main_refused` | not measured |
+| `la-null-fun-decay` | C/LinkAttrs | nullInitOK: a weak function's decay is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_fun_decay_typed_ok` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

@@ -189,6 +189,11 @@ theorem frontend_weak_null : True := by
     let r := (linked [a]).refMap ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl 0 a
     check "&w: nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
       (staticScalars i.typed).all fun e => nullInitOK r e)
+    -- A weak function's decay is allowed, as `&f` is.
+    let a ← parseOk (kE ++ " int f(void) __attribute__((weak)); int (*p)(void) = f;")
+    let r := (linked [a]).refMap ⟨fun s => s == "f", fun _ => false, fun _ => false⟩ noInl 0 a
+    check "f decay: nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
+      !(staticScalars i.typed).isEmpty && (staticScalars i.typed).all fun e => nullInitOK r e)
     -- A cast to the same pointer type is `.cast` (`nullAddr`).
     let a ← parseOk (kE ++ " int xs[2] __attribute__((weak)); int h(void) { return (*(int (*)[2])&xs) != 0; }")
     let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl

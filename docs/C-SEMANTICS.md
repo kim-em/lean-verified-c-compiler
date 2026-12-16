@@ -4474,7 +4474,9 @@ link environment that overrides nothing and leaves nothing undefined
 (`resolves_plain`). The open semantics then coincides with the existing
 one (`openInitA_plain`; the steps are `openLTS L`'s). So does the closed
 semantics, provided no unit declares `main` `inline` or `_Noreturn`
-(`closedInitA_plain`, `Linked.noInlineMain`). The existing closed
+and the external `main` has the C name `main` (no assembler name such
+as `int entry(void) __asm__("main")`; `closedInitA_plain`,
+`Linked.noInlineMain`). The existing closed
 semantics does not check that constraint (C17 6.7.4p4), and `closedInitA`
 does; the steps are `closedLTS L`'s. The intake (`Slice.check`)
 refuses attributes on definitions and on declarations that something
@@ -4580,8 +4582,9 @@ meets.
   with offset 0, a unit's own `static` of that name being another
   entity; `weak_null_offset_refused`). For the same reason a typed
   initialiser's scalar may refer to a null symbol only as `&w` itself
-  or as the decay of the weak array (`ResolveOK.nullTyped`,
-  `nullInitOK`; `null_typed_refused`). `int *p = ((int *)&w) + 0;`,
+  or as the decay of the weak array or function (`int (*p)(void) = f;`)
+  (`ResolveOK.nullTyped`, `nullInitOK`; `null_typed_refused`,
+  `weak_fun_decay_typed_ok`). `int *p = ((int *)&w) + 0;`,
   whose same-type cast the frontend gives as `.cast`, outside the
   slice's conversions, is refused, and so is `_Bool b = &w;`
   (**model restriction**: GCC folds both). Resolution removes a null
@@ -4594,8 +4597,12 @@ meets.
   removes, and of a function defined by an alias, which has no body and
   so is a symbol of the units only if one refers to it
   (`Linked.funAliasDef`, `alias_gone_decls_refused`). The symbol is then no symbol of the
-  program, and has no block. An undefined weak *thread-local* reference (one in
-  `usedSyms` or `typedRefs`; an unused declaration is not)
+  program, and has no block. An undefined weak *thread-local* reference is
+  refused: an external thread-local declaration of a symbol that the link
+  refers to, in any unit, since resolution removes the symbol with all
+  its declarations (6.7.1p3: they must agree on `_Thread_local`;
+  `null_tls_other_refused`); a declaration of a symbol nothing refers to
+  is not
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
 
@@ -4741,12 +4748,17 @@ the function uses the inline definition or the external definition".
 * An inline-only function whose external definition is the
   environment's (no unit's definition survives resolution,
   `Linked.survives`: none is strong, and the environment overrides any
-  weak one) must not be declared externally in another unit
+  weak one; and the environment does not leave it undefined) must not
+  be declared externally in another unit
   (`ResolveOK.inlineEnvDecl`, `inline_env_decl_refused`,
   `inline_env_weak_refused`; **model restriction**). If every call
   chose the copy, the function would be no symbol of the link, and
   `Linked.WF` would not compare the other units' declarations with its
   type (6.2.7p2). The link's validity would then depend on the choice.
+  When nothing defines the function (`LinkEnv.undefined`), no call may
+  use it (6.9p5, `weakRefs`), and the rule does not apply: an unused
+  inline-only definition in several units, from one header, links
+  (`inline_unused_shared_ok`).
 * Every choice that meets `ResolveOK` is a resolution, so the semantics
   has the behaviours of all of them, and a compiler may choose any of
   them for each call. Almost always that is every choice. The exception
@@ -4850,11 +4862,12 @@ references, a change to a shared definition that is left open (the
 semantics without attributes has the same gap: `extern int a[2];
 _Bool b = a;` alone gives `a` no block).
 
-A unit declaring the external `main` `inline` or `_Noreturn` has no closed start
+A unit declaring a function with the C name `main` `inline` or `_Noreturn`, whatever its linkage, has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
 of `main`"; `Linked.noInlineMain` in `closedInitA`;
-`inline_main_refused`, `noreturn_main_refused`; a `static inline`
-helper whose assembler name is `main` is another symbol,
+`inline_main_refused`, `noreturn_main_refused`,
+`static_inline_main_refused`; a `static inline` helper with another C
+name and the assembler name `main` is another function,
 `static_main_helper_allowed`). So does an external `main` whose C name
 is not `main` (`int entry(void) __asm__("main")`, `main_asm_refused`):
 the frontend merges a `_Noreturn int main(void);` declaration into that

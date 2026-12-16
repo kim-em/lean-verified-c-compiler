@@ -366,6 +366,7 @@ def inlineUsable (P : Program) (f : String) : Bool :=
 symbol: `&w`, or the decay of an undefined weak array (`nullArr`). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
+  | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
   | .mk (.conv .arrayDecay e _ _) _ _ _ => nullArr r e
   | _ => false
 
@@ -612,18 +613,19 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
       L.anyDef g.symbol = true) ∧
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → nonDefaultVis f.attrs = true → f.linkage = .external →
       L.anyDef f.symbol = true)
-  /-- A thread-local symbol is not null (`Linked.nullSym`): the
-  semantics has no thread-local storage (`Linked.WF.noTls`), and an
-  undefined weak one is not null with GCC. -/
-  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true →
-    (g.symbol ∈ usedSyms P ∨ g.symbol ∈ typedRefs P) → L.nullSym LE g.symbol = false
+  /-- An external thread-local symbol that the link refers to (in any
+  unit: its other declarations, used or not, are removed with it) is
+  not null (`Linked.nullSym`): the semantics has no thread-local storage
+  (`Linked.WF.noTls`), and an undefined weak one is not null with GCC. -/
+  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
+    (⟨none, g.symbol⟩ ∈ L.syms ∨ ∃ Q ∈ L.units, g.symbol ∈ typedRefs Q) → L.nullSym LE g.symbol = false
   /-- An inline-only function whose external definition is the
   environment's is declared by no other unit. If every call chose the
   copy, the function would be no symbol of the link, and `Linked.WF`
   would not compare the other units' declarations of it with its type
   (6.2.7p2), so whether the link is valid would depend on the choice. -/
   inlineEnvDecl : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    L.survives LE f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
+    L.survives LE f.symbol = false → LE.undefined f.symbol = false → ∀ (v : Nat) Q, L.units[v]? = some Q → v ≠ u →
       declLinkage Q f.symbol ≠ some .external
   /-- An alias's target is not the symbol of a string literal of any
   unit (`.str.0` as an assembler name): resolution renames the alias's
@@ -757,7 +759,8 @@ specifier on `main` in a hosted environment. An inline-only `main` would
 also leave startup to another unit's `main`. -/
 def Linked.noInlineMain (L : Linked) : Bool :=
   L.units.all fun P => P.functions.toList.all fun f =>
-    !(f.symbol == "main" && f.linkage == .external && (f.isInline || f.noreturn || f.name != "main"))
+    !((f.name == "main" && (f.isInline || f.noreturn)) ||
+      (f.symbol == "main" && f.linkage == .external && f.name != "main"))
 
 /-- The initial states of the whole program: those of a resolution,
 when the environment does not override `main` (a foreign `main`
@@ -867,7 +870,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
     · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
-  · intro P _ g _ _ _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro P _ g _ _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro P hP
     refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩

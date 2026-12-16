@@ -63,7 +63,8 @@ reject their mutations. The frontend-parsed tests are in
   `null_kind_refused`, `weak_static_refused`, `alias_string_refused`,
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
-  `weak_scalar_cast_not_null`,
+  `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
+  `weak_fun_decay_typed_ok`, `inline_unused_shared_ok`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
 -/
@@ -575,13 +576,32 @@ theorem weak_knr_dropped_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.weakProto 0 _ rfl _ List.mem_cons_self (by decide) (by decide)).1 (by decide)
 
+/-- An undefined weak `w` used in unit 0, and declared `_Thread_local`
+(unused) in unit 1: refused, since resolution removes `w` with that
+declaration (6.7.1p3: the declarations must agree on `_Thread_local`). -/
+theorem null_tls_other_refused :
+    ¬ ∃ ch, (LOf [unitOf #[wDecl] #[useW], unitOf #[{ wDecl with threadLocal := true }] #[]]).ResolveOK
+      (undefEnv "w") ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.nullTls _ (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self rfl rfl
+    (.inl (by decide))) (by decide)
+
+/-- `int (*p)(void) = f;` for an undefined weak function `f`: the decay
+is allowed in a typed initialiser (`nullInitOK`), as `&f` is. -/
+theorem weak_fun_decay_typed_ok :
+    nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
+      (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
+      (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+        (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
+  decide
+
 /-- An undefined weak thread-local reference is refused (GCC does not
 make it null). -/
 theorem weak_tls_refused :
     ¬ ∃ ch, (LOf [unitOf #[{ xsDecl with type := intTy, symbol := "w", name := "w", threadLocal := true }]
       #[useW]]).ResolveOK (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.nullTls _ List.mem_cons_self _ List.mem_cons_self rfl (.inl (by decide))) (by decide)
+  exact absurd (h.nullTls _ List.mem_cons_self _ List.mem_cons_self rfl rfl (.inl (by decide))) (by decide)
 
 /-- An alias of a target with internal linkage is refused. -/
 theorem alias_internal_refused :
@@ -857,6 +877,16 @@ theorem main_asm_refused (c : Linked × CState) :
     ¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ mainFd mainRet0 with name := "entry" }]]) c :=
   fun h => absurd h.2.1 (by decide)
 
+/-- `static inline int main(void)` in one unit, beside another unit's
+external `main`: 6.7.4p4 is about the identifier `main`, whatever its
+linkage, so the closed start refuses it. -/
+def staticInlineMain : FunctionDecl :=
+  { sqInl with name := "main", symbol := "main", linkage := .internal, definition := .internal }
+
+theorem static_inline_main_refused (c : Linked × CState) :
+    ¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[staticInlineMain], unitOf #[] #[mainFd mainRet0]]) c :=
+  fun h => absurd h.2.1 (by decide)
+
 /-- So does a `_Noreturn` `main` (C17 6.7.4p4). -/
 theorem noreturn_main_refused (c : Linked × CState) :
     ¬ closedInitA LinkEnv.plain (LOf [unitOf #[] #[{ mainFd mainRet0 with noreturn := true }]]) c :=
@@ -908,7 +938,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
-  · intro P hP g hg _ _; exact (mix_glob (mix_unit hP) hg).elim
+  · intro P hP g hg _ _ _; exact (mix_glob (mix_unit hP) hg).elim
   · intro u P hP f hf hi hd; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl
     · exact absurd hd (by decide)
     all_goals cases hi
@@ -969,14 +999,14 @@ theorem inline_env_decl_refused :
     ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ fd "sq" .external .none none with type := mainTy }]]).ResolveOK
       LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) 1 _ rfl (by decide)) (by decide)
+  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) (by decide) 1 _ rfl (by decide)) (by decide)
 
 /-- The same when the units' only definition is a weak one that the
 environment overrides: it does not survive resolution. -/
 theorem inline_env_weak_refused :
     ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with attrs := weakA }]]).ResolveOK (overEnv "sq") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) 1 _ rfl (by decide)) (by decide)
+  exact absurd (h.inlineEnvDecl 0 _ rfl sqInl List.mem_cons_self rfl (by decide) (by decide) 1 _ rfl (by decide)) (by decide)
 
 /-- An inline-only definition with an assembler name
 (`inline int sq(void) __asm__("sq2")`) is refused. -/
@@ -984,6 +1014,18 @@ theorem inline_asm_refused :
     ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with symbol := "sq2" }, mainSq]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.inlineAsm _ List.mem_cons_self _ List.mem_cons_self rfl) (by decide)
+
+/-- Two units with the same inline-only `sq`, unused, and no external
+definition anywhere (`LinkEnv.undefined "sq"`; 6.9p5 asks for none):
+`inlineEnvDecl` does not apply, since the environment does not define
+`sq`. -/
+def LShared : Linked := LOf [unitOf #[] #[sqInl], unitOf #[] #[sqInl]]
+
+theorem inline_unused_shared_ok :
+    ∀ (u : Nat) P, LShared.units[u]? = some P → ∀ f ∈ P.functions.toList, (undefEnv "sq").undefined f.symbol = true := by
+  intro u P hP f hf
+  have : ∀ P ∈ LShared.units, ∀ f ∈ P.functions.toList, f.symbol = "sq" := by decide
+  rw [this P (List.mem_of_getElem? hP) f hf]; rfl
 
 /-- Both resolutions of `LMix` link (`Linked.WF`). -/
 theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.resolveWith LinkEnv.plain ch).WF := by
@@ -1165,7 +1207,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro P hP; obtain rfl := hidden_unit hP; intro s hs; revert s; decide
   · intro u P hP
     exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
-  · intro P hP g h _ _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f h; exact (hf (hu hP) h).elim
   · intro P hP
     exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
@@ -1276,7 +1318,7 @@ theorem noop_attrs_dropped :
   · intro u P hP; obtain rfl := noop_unit' hP
     exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
       fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
-  · intro P hP g hg _ _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro P hP g hg _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro P hP; obtain rfl := noop_unit hP
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
