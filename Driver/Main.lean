@@ -32,10 +32,10 @@ linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
 mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
 own startup code (`Driver.freestandingLink`), and a link with the host C
-library, which it makes a PIE or not as the host gcc's default is
-(`Options.hostPieLink`), with eager binding (`Driver.hostLink`,
-`CheckImage.dynLinkFlags`; a user's `-pie` or `-no-pie` gives the
-other, also checked). Only a link the user asks to
+library, which gcc makes a PIE or not as its own default is (the
+driver adds no `-pie` or `-no-pie`), with eager binding
+(`Driver.hostLink`, `CheckImage.dynLinkFlags`; a user's `-pie` or
+`-no-pie` selects the kind, also checked). Only a link the user asks to
 be outside the check's scope (`uncheckedReason`: their `-static` or
 `-z lazy`)
 is not checked: the driver says so on standard error (`uncheckedNote`),
@@ -329,14 +329,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
           timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
         pure (freestandingLink o start)
-      -- The host gcc's link default, read only for the link that takes
-      -- it: a hosted link of C compiled here or recorded, given neither
-      -- `-pie` nor `-no-pie` (`Options.needsPieLink`), not a
-      -- freestanding one, a linker query or a link of foreign objects
-      -- only (#187's fifth review).
-      else if exe then do
-        let o ← if o.needsPieLink then pure { o with hostPieLink := ← hostPieLink o.tools.flatten } else pure o
-        pure (hostLink o)
+      else if exe then pure (hostLink o)
       else pure o
     let o := match mapDir with
       | some d => { o with items := o.items ++ #[.arg "-Xlinker", .arg ("-Map=" ++ d ++ "/link.map")] }
@@ -543,7 +536,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir (hostPieLevel) args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir (fun o => hostPieLevel (pieLevelArgs o)) args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
@@ -552,7 +545,8 @@ def main (args : List String) : IO UInt32 := do
       -- frontend compiles or checks without a code-model flag (#187's
       -- third and fourth reviews), not for the informational queries,
       -- which lean-cc answers itself (#187's first review). The link
-      -- default is read where the link takes it (`hostLink`).
+      -- default is gcc's own: the driver adds no `-pie` or `-no-pie`
+      -- (`hostLink`; #187's sixth review).
       let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← hostPieLevel (pieLevelArgs o) } else pure o
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)

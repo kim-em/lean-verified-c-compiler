@@ -21,8 +21,9 @@ whose listing `listing` gets). The driver links freestanding C
 startup code (`Driver.startupAsm`, whose return site is
 `defaultEnvRet`), and C with the host C library against the shared
 library with eager binding (`dynLinkFlags`: `-Wl,-z,now`), a PIE or not
-as the host gcc's default is (`Driver.hostLinkArgs`; a user's `-pie` or
-`-no-pie` gives the other, also checked),
+as gcc's own default gives it (`Driver.hostLinkArgs` adds neither
+`-pie` nor `-no-pie`; a user's `-pie` or `-no-pie` selects the kind,
+also checked),
 both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
 if the image defines it, else the startup symbol (`envRetFor`). A link
@@ -110,8 +111,8 @@ here, apart from the link itself (`Driver/Build.lean`): -/
 
 /-- The link flags the check needs of a link against the shared C
 library: eager binding (the reader covers only `-z now`) and the
-relocations kept. The code model is the host gcc's default
-(`Driver.hostLinkArgs`): the check reads a PIE at its link addresses,
+relocations kept. The kind is gcc's own default with the link's
+options (`Driver.hostLinkArgs`): the check reads a PIE at its link addresses,
 and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
 and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
 def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
@@ -272,9 +273,11 @@ def valueOf (pre a : String) : Option String :=
 
 /-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.hostPieLevel`; #187's first review), unless a
-code-model flag (`pieArgs`) gives the level (#187's third review). -/
-def emitC (hostPieLevel : IO Nat) (path : String) (args : List String) : IO UInt32 := do
+(`hostPieLevel`, `Driver.hostPieLevel`, given the unit's options as
+the driver gives them, `Driver.pieLevelArgs`; #187's first and sixth
+reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
+third review). -/
+def emitC (hostPieLevel : Options → IO Nat) (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   let mut out : Option String := none
   let mut flags : Array String := #[]
@@ -289,7 +292,7 @@ def emitC (hostPieLevel : IO Nat) (path : String) (args : List String) : IO UInt
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
     | .error e => return ← fail e
-  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel }
+  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel o }
   match ← CUnit.compileC path o with
   | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
   | .error e => fail e
@@ -313,11 +316,13 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
-host gcc's compile default (`Driver.hostPieLevel`), which a C unit
+host gcc's compile default for the frontend options given
+(`Driver.hostPieLevel` of `Driver.pieLevelArgs`, as the driver reads it
+for a compile; #187's sixth review), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/
-def main (scratch : IO String) (hostPieLevel : IO Nat) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
     if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
@@ -367,7 +372,7 @@ def main (scratch : IO String) (hostPieLevel : IO Nat) (args : List String) : IO
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel }
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel o }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).

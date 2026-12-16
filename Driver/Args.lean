@@ -134,14 +134,10 @@ structure Options where
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
   needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
   follow it (`Frontend.pieMacros`); its host steps get gcc's own
-  default (`Driver.hostBaseline`). It is read apart from the link default, which
-  a `specs` file may set differently (#187's third review). -/
+  default (`Driver.hostBaseline`). The link's kind is gcc's own link
+  default, not read (`Driver.hostLinkArgs`), so a `specs` file may set
+  the two apart (#187's third and sixth reviews). -/
   hostPieLevel : Nat := 2
-  /-- The host gcc's link default: whether it links a
-  position-independent executable given neither `-pie` nor `-no-pie`
-  (`Driver.hostPieLink`, read by `main` when a link needs it). lean-cc's
-  link follows it (`Driver.hostLinkArgs`). -/
-  hostPieLink : Bool := true
   deriving Repr, Inhabited
 
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
@@ -310,19 +306,6 @@ def ldPartialLink (items : Array LinkItem) : Bool :=
   (ldArgs items).any fun a => match a.name? with
     | some n => ldRelocatable.contains n
     | none => false
-
-/-- Whether the invocation links an executable with the host gcc's link
-default (the driver then reads `hostPieLink`, at a hosted link of C
-compiled or recorded here, `Driver/Main.lean`: not a freestanding one or
-one of foreign objects only; #187's fifth review): a link of something, not
-`-fsyntax-only` or `-M`/`-MM` alone, nor a partial link (`-r`, which
-links no executable), nor one given the driver's `-pie` or `-no-pie`,
-which the link's later copy of the user's arguments makes win (#187's
-fourth review). -/
-def Options.needsPieLink (o : Options) : Bool :=
-  o.mode == .link && !o.syntaxOnly && !o.depsOnly && !o.items.isEmpty &&
-    !hasDriverFlag o.items "-r" && !ldPartialLink o.items &&
-    !hasDriverFlag o.items "-pie" && !hasDriverFlag o.items "-no-pie"
 
 /-- The words the assembler sees from `-Wa,…` and `-Xassembler …`, in
 order, each with the argument it came from. -/

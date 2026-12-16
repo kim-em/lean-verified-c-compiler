@@ -444,21 +444,35 @@ the host's builds expect and links the host's plain `gcc -c` objects
 (an object compiled `-fno-pie` may hold absolute relocations, such as
 `R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
 cannot resolve, though one without them links). The default is therefore
-host-dependent. The driver reads the link default, when it links, from
-the plan gcc prints for a C link given neither flag (`gcc -### -x c
-/dev/null`: `Driver.hostPieLink`, `Options.hostPieLink`): the link is a
-PIE exactly when ld, reading that plan's words with its option table,
-links one (`ToolArgs.ldLinksPie`: `-pie` or `--pie` last, not an
-option's operand). It reads the compile default, when it preprocesses
-without a code-model flag, from the preprocessor (`gcc -E -dM`'s
-`__PIE__`: `Driver.hostPieLevel`, `Options.hostPieLevel`): a `specs`
-file may set the two apart (#187's third review). Then:
+host-dependent. The driver reads the compile default, when it
+preprocesses without a code-model flag, from the preprocessor (`gcc -E
+-dM`'s `__PIE__`: `Driver.hostPieLevel`, `Options.hostPieLevel`). It
+does not read the link default: the link gets no `-pie` or `-no-pie` of
+the driver's, so it is gcc's own, and the check reads the kind from the
+image's ELF type (`ET_DYN` is a PIE, `ET_EXEC` is not). A `specs` file
+may set the two defaults apart (#187's third and sixth reviews):
 
-* a link with the host C library is `-pie` or `-no-pie`, as the host's
-  default is, then `-Wl,-z,now -Wl,--emit-relocs`
-  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`), and is checked. A
+  * code compiled for a PIE (our level 1 or 2, or a foreign `-fpie`
+    object) linked into an `ET_EXEC` is fine: position-independent code
+    runs at a fixed address too;
+  * code compiled for a non-PIE executable linked into a PIE is the
+    dangerous case, and never yields a binary silently. Our own code is
+    the same under every level (section 1), takes addresses
+    RIP-relative and holds 8-byte address words, so it links into a PIE
+    and is checked under the PIE rules. A foreign `-fno-pie` object with
+    an absolute reference that a PIE cannot hold (`R_X86_64_32S`, say)
+    fails the link (ld: "relocation ... can not be used when making a
+    PIE object"), and ld leaves no output; any absolute or text
+    relocation that did reach a PIE is refused by the check
+    (sections 2 and 3). `tests/run.sh` fakes this mismatch through a
+    `gcc` wrapper first on `PATH`.
+
+Then:
+
+* a link with the host C library gets `-Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) and is checked. A
   user's `-pie` or `-no-pie` (the last of them wins, as today,
-  `Driver.effectivePie`) links the other kind, also checked. The PIE is
+  `Driver.effectivePie`) selects the kind, also checked. The PIE is
   no longer among the links outside the check (`Driver.uncheckedReason`).
   A user's `-static` overrides `-pie`, as in GCC, and stays outside the
   check;
@@ -479,8 +493,11 @@ file may set the two apart (#187's third review). Then:
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
-* a configure-time probe that links a `-fno-pie` object into a PIE, or
-  the other way round, works, since our objects are the same either way.
+* a configure-time probe that links a `-fno-pie` object of ours into a
+  PIE, or the other way round, works: our objects link into either kind
+  of executable. They are not identical: a source that branches on the
+  PIE macros compiles a different branch, and the unit record stores the
+  level, which the check replays (#187's sixth review).
 
 ## 7. Tests
 

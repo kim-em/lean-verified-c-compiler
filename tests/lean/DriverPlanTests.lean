@@ -307,11 +307,11 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["a.o"] == none
 #guard linkRef ["-fvcc-require-image-check", "-c", "a.c"] == none
 #guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
+-- No `-pie` or `-no-pie` of the driver's: gcc's own default, or the user's.
 #guard (ok ["a.c", "-no-pie"]).map (fun o => (hostLink o).items) ==
-  some #[.arg "-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-no-pie"]
--- On a host whose gcc does not link PIEs by default, nor does lean-cc.
-#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink { o with hostPieLink := false }).items) ==
-  some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
+  some #[.arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-no-pie"]
+#guard (ok ["a.c"]).map (fun o => (hostLink o).items) ==
+  some #[.arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩]
 #guard (uncheckedNote "prog" "-static links the host C library statically").startsWith "lean-cc: note: prog: the linked-image check was not run: -static"
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.

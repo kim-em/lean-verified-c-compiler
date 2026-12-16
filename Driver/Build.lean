@@ -612,40 +612,18 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
   return some (ws, runsCpp)
 
-/-- The environment of the code-model probes: the dependency-output
+/-- The environment of the code-model probe (`hostPieLevel`): the dependency-output
 variables (`CUnit.replayClearedEnv`) unset, with which the host
 preprocessor would write a dependency file (#187's third review). -/
 def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray.map (·, none)
-
-/-- **Whether the host gcc links a PIE by default** (`--enable-default-pie`,
-as on Debian, Ubuntu and Arch; not on Amazon Linux or RHEL): its link
-command for a C file given neither `-pie` nor `-no-pie`, as it plans it
-(`gcc -###`, which runs nothing), makes ld link a PIE (`ldLinksPie`, read
-with ld's option table: `--pie` too, not a `-Map` operand; #187's third
-review). The link command is the last one gcc prints. `tools` are the
-invocation's tool selectors (`Options.tools`: `-B`, `--sysroot`,
-`-fuse-ld=`), with which gcc may read another `specs` file and so
-another default (#187's second review), and no target switch the link
-does not get (no `-m64`; #187's fifth review). -/
-def hostPieLink (tools : Array String := #[]) : IO Bool := do
-  let args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"]
-  let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
-  if out.exitCode != 0 then
-    die s!"lean-cc: cannot read the host gcc's link default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
-  let cmds := (out.stderr.splitOn "\n").filter (·.startsWith " ")
-  let some link := cmds.getLast?
-    | die "lean-cc: cannot read the host gcc's link default (gcc -### printed no command)"
-  match ldLinksPie (splitResponse link).toList.tail with
-  | some b => return b
-  | none => die "lean-cc: cannot read the host gcc's link default (its planned link command is not one ld's option table reads)"
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
 its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
 (`gcc -E -dM`), given `args`, the invocation's own preprocessing
 arguments (`pieLevelArgs`: a `specs` file may select the code model by
-any of them, `-pthread` say; #187's fifth review). Read apart from the
-link default, which a `specs` file may set differently (#187's third
-review). With `-nostdinc`, so that no header is included (GCC otherwise
+any of them, `-pthread` say; #187's fifth review). The link's kind is not
+read: it is gcc's own link default, which a `specs` file may set apart
+from this one (`hostLinkArgs`; #187's third and sixth reviews). With `-nostdinc`, so that no header is included (GCC otherwise
 includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
 only gcc's own predefined macros are read (#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
@@ -1821,24 +1799,24 @@ def freestandingLink (o : Options) (start : String) : Options :=
   { o with items := (freestandingArgs start).map LinkItem.arg ++ o.items }
 
 /-- The link arguments the driver adds in front of the user's for any
-other link of C compiled here (a link with the host C library): a
-position-independent executable (`-pie`) if the host gcc links one by
-default, else a non-PIE (`-no-pie`), as gcc would (`Options.hostPieLink`;
-docs/design/CODE-MODELS.md, section 6), with every dynamic symbol bound at load time (`-z now`, no lazy binding)
-and the relocations kept (`--emit-relocs`), the executables the
-linked-image check reads (`CheckImage.dynLinkFlags`, the one place these
-flags are set; docs/design/LINKING.md, *Dynamically linked
-executables*). The user's own arguments come later and win: a `-pie` or
-`-no-pie` of theirs selects the other kind, which the check reads too; a
-`-static` or `-z lazy` is outside the check's scope (`uncheckedReason`). -/
-def hostLinkArgs (o : Options) : Array String :=
-  #[if o.hostPieLink then "-pie" else "-no-pie"] ++ CheckImage.dynLinkFlags.toArray
+other link of C compiled here (a link with the host C library): every
+dynamic symbol bound at load time (`-z now`, no lazy binding) and the
+relocations kept (`--emit-relocs`), the executables the linked-image
+check reads (`CheckImage.dynLinkFlags`, the one place these flags are
+set; docs/design/LINKING.md, *Dynamically linked executables*). No
+`-pie` or `-no-pie`: gcc links the kind its own default gives with the
+link's options, a PIE or not (docs/design/CODE-MODELS.md, section 6),
+which the check reads either way; a probe of that default could miss
+what its `specs` file reads from the link's options (#187's sixth
+review). A user's `-pie` or `-no-pie` selects the kind; a `-static` or
+`-z lazy` is outside the check's scope (`uncheckedReason`). -/
+def hostLinkArgs : Array String := CheckImage.dynLinkFlags.toArray
 
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not
 inputs). -/
 def hostLink (o : Options) : Options :=
-  { o with items := (hostLinkArgs o).map LinkItem.arg ++ o.items }
+  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
 
 /-- The `-z` keywords of the user's link items: the operands of the
 driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
@@ -2035,19 +2013,28 @@ def hostQueryArgs (o : Options) : Array String :=
 of the invocation's host preprocessing step (`hostCpp`: `hostBaseline`,
 the user's preprocessing flags and arguments, `-std=`), so that a
 `specs` file selecting the code model by one of them selects it for the
-probe too (#187's fifth review), but no dependency output and none that
+probe too (#187's fifth review), but no dependency output, none that
 reads a file (`-include`, `-imacros`) or forwards words unread
-(`-Wp,`, `-Xpreprocessor`). No `-fuse-ld=` and no `-m64` the step does
-not get (#187's fourth and fifth reviews). -/
+(`-Wp,`, `-Xpreprocessor`), and no `-D` or `-U`: the probe reads gcc's
+built-in level, and the user's definitions apply over it, in the
+frontend as in gcc (#187's sixth review). `-std=` as the frontend's
+host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`, its last,
+most widely accepted spelling: GCC 11 and 13 take `c2x`, not `c23`). No
+`-fuse-ld=` and no `-m64` the step does not get (#187's fourth and fifth
+reviews). -/
 def pieLevelArgs (o : Options) : Array String := Id.run do
   let mut out : Array String := #[]
   let mut skip := false
   for a in o.cppArgs do
     if skip then skip := false
-    else if a == "-include" || a == "-imacros" || a == "-Xpreprocessor" then skip := true
-    else if a.startsWith "-Wp," then pure ()
+    else if ["-include", "-imacros", "-Xpreprocessor", "-D", "-U"].contains a then skip := true
+    else if a.startsWith "-Wp," || a.startsWith "-D" || a.startsWith "-U" then pure ()
     else out := out.push a
-  return hostBaseline o ++ o.cppFlags ++ out ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
+  return hostBaseline o ++ o.cppFlags ++ out ++ (match o.std with
+    | some s => match CFrontend.Dialect.parse? s with
+      | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
+      | none => #[s!"-std={s}"]
+    | none => #[])
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

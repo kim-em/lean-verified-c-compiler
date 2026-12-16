@@ -408,20 +408,20 @@ theorem freestanding_main : True := by
   run_tac expectEq mainProblems (some [false, false, true, true, true])
   trivial
 
-/-- The link of C compiled here with the host C library (`hostLink`): a
-PIE if the host gcc links one by default (`Options.hostPieLink`), else a
-non-PIE, with eager binding and its relocations kept, the driver's
-arguments before the user's so that the user's (`-pie`, `-no-pie`,
-`-Wl,-z,lazy`) win. -/
-def hostItems (args : List String) (hostPie : Bool := true) : Array String :=
+/-- The link of C compiled here with the host C library (`hostLink`):
+eager binding and the relocations kept, the driver's arguments before
+the user's so that the user's (`-Wl,-z,lazy`) win; no `-pie` or
+`-no-pie`, so gcc's own default, or the user's, is the kind (#187's
+sixth review). -/
+def hostItems (args : List String) : Array String :=
   match parse args with
-  | .ok o => (hostLink { o with hostPieLink := hostPie }).items.filterMap fun | .arg a => some a | _ => none
+  | .ok o => (hostLink o).items.filterMap fun | .arg a => some a | _ => none
   | .error _ => #["parse"]
 
 theorem host_link_args : True := by
-  run_tac expectEq (hostItems ["a.c", "-no-pie"]) #["-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-no-pie"]
-  run_tac expectEq (hostItems ["a.c"] false) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
-  run_tac expectEq (hostItems ["a.c", "-pie"] false) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
+  run_tac expectEq (hostItems ["a.c", "-no-pie"]) #["-Wl,-z,now", "-Wl,--emit-relocs", "-no-pie"]
+  run_tac expectEq (hostItems ["a.c"]) #["-Wl,-z,now", "-Wl,--emit-relocs"]
+  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
   trivial
 
 /-! The intake's one decision (`Compile.sourceCheck`, which both the
@@ -1094,36 +1094,21 @@ theorem pie_macros : True := by
     [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
   trivial
 
-/-- **The link default, read with ld's table** (#187's third review): the
-last of `-pie`/`--pie`/`-pic-executable` and `-no-pie`/`--no-pie` wins,
-an option's operand (`-Map -pie`, `-o -pie`) is not one, and without any
-the link is not a PIE. The probes run only when the invocation uses
-them: the compile default for C or assembly to preprocess without a
-code-model flag, the link default for a link. -/
+/-- **The compile-default probe runs only when the frontend uses it**
+(#187's third to fifth reviews): C it compiles or checks without a
+code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
+objects. Its arguments are the preprocessing step's, without `-D`/`-U`,
+file-reading or forwarded words, and with `-std=` as the frontend's
+host preprocessor spells it (#187's sixth review). -/
 theorem pie_probes : True := by
-  run_tac (expectEq ([["-pie"], ["--pie"], ["-pic-executable"], ["-pie", "-no-pie"], ["--no-pie", "-pie"],
-      ["-Map", "-pie"], ["-o", "-pie"], ["-plugin", "x.so", "-pie", "a.o"], []].map ldLinksPie)
-    [some true, some true, some true, some false, some true, some false, some false, some true, some false])
-  -- ld's abbreviations of its long options (#187's fourth and fifth
-  -- reviews): an unambiguous prefix is the option, with its operand the
-  -- next word if it takes one (so an operand spelled `-pie` is not a
-  -- mode switch); an ambiguous one is not an option.
-  run_tac (expectEq ([["--pic-ex"], ["-pic-ex"], ["-pic-ex", "--no-pi"], ["-pi"], ["-pie", "--relax", "-no-pie", "--pic"],
-      ["-pie", "--sysr", "x"], ["--dynamic-lin", "x", "-pie"], ["--dynamic-li", "x", "-pie"],
-      ["--hash-sty", "gnu", "-pie"], ["-pie", "--hash-sty", "-no-pie"], ["--hash-sty=gnu", "--pic-ex"],
-      ["-pie", "--dynamic-lin", "-no-pie"]].map ldLinksPie)
-    [some true, some true, some false, some false, some true, some true, some true, some true,
-      some true, some true, some true, some true])
-  run_tac (expectEq (ldExpand ["--hash-sty", "gnu", "-pic-ex", "-lfoo", "-Map", "m", "--pie"])
-    ["--hash-style", "gnu", "-pic-executable", "-lfoo", "-Map", "m", "--pie"])
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
-      ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"],
-      ["-r", "x.o"], ["-Wl,-r", "x.o"], ["-pie", "x.o"], ["-no-pie", "x.o"], ["-v"], ["-###", "x.o"]].map fun a =>
-      (ok a).map fun o => (o.needsPieLevel, o.needsPieLink))
-    [some (true, false), some (false, false), some (false, true), some (false, false), some (false, false),
-      some (false, false), some (true, false), some (false, false), some (false, false),
-      some (false, false), some (false, false), some (false, false), some (false, false), some (false, false),
-      some (false, true)])
+      ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
+      (ok a).map (·.needsPieLevel))
+    [some true, some false, some false, some false, some false, some false, some true, some false, some false])
+  run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
+      "-std=c23", "x.c"]).map pieLevelArgs)
+    (some #["-march=x86-64", "-mtune=generic", "-pthread", "-Iinc", "-std=c2x"]))
+  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some #["-march=x86-64", "-mtune=generic", "-std=gnu17"])
   trivial
 
 theorem pthread_reentrant : True := by

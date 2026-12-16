@@ -41,9 +41,8 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
-# The host gcc's code-model default, which lean-cc follows
-# (Driver.hostPieLink), read independently of the driver's probe: the
-# ELF type of a program gcc links given neither -pie nor -no-pie.
+# The host gcc's code-model default, which lean-cc follows (the link
+# gets no -pie or -no-pie of the driver's, Driver.hostLinkArgs): the ELF type of a program gcc links given neither -pie nor -no-pie.
 printf 'int main(void) { return 0; }\n' > "$out/hostpie.c"
 gcc "$out/hostpie.c" -o "$out/hostpie" && LC_ALL=C readelf -h "$out/hostpie" > "$out/hostpie.h" \
   || { echo "cannot link with the host gcc" >&2; exit 1; }
@@ -153,17 +152,19 @@ fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
 # --- The code model follows the host gcc's default both ways
-#     (Driver.hostPieLevel, Driver.hostPieLink): a gcc wrapper first on PATH makes the
-#     default the one asked for in the plan lean-cc reads (gcc -###), and
-#     passes every other run through. The frontend's macros and the host
-#     preprocessor's agree with it, and the link is of that kind, checked.
+#     (Driver.hostPieLevel; the link's kind is gcc's own): a gcc wrapper
+#     first on PATH makes the default the one asked for, FAKE_PIE (-pie
+#     or -no-pie). The frontend's macros and the host preprocessor's agree
+#     with it, and the link is of that kind, checked.
 mkdir -p "$out/fakepie"
-#     The compile default is given to every other run first (the user's
-#     flags come later and win), as a host's own default is. FAKE_LEVEL
-#     sets it apart from the link default (#187's fourth review), and
-#     FAKE_PTHREAD_PIE makes it -fpie under -pthread, as a specs file may
-#     (#187's fifth review); FAKE_LOG, if set, logs each probe.
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase " $* " in *" -pthread "*) [ -n "$FAKE_PTHREAD_PIE" ] && m=-fpie ;; esac\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") [ -n "$FAKE_LOG" ] && echo link >> "$FAKE_LOG"; exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\nexec %s $m "$@"\n' \
+#     The compile default is given to every run that compiles, and
+#     FAKE_PIE to every other run (a link), first, so that the user's
+#     flags come later and win, as a host's own default is. FAKE_LEVEL
+#     sets the compile default apart from the link's (#187's fourth and
+#     sixth reviews), and FAKE_PTHREAD_PIE makes it -fpie under -pthread,
+#     as a specs file may (#187's fifth review); FAKE_LOG, if set, logs
+#     each probe.
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase " $* " in *" -pthread "*) [ -n "$FAKE_PTHREAD_PIE" ] && m=-fpie ;; esac\ncase "$*" in\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -244,22 +245,32 @@ printf 'int f(void) { return 0; }\n' > "$out/fakepie/s.c"
 if fp -pie "$cc" -fsyntax-only -fpie -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err"; then
   pass "code model: -fsyntax-only -fpie probes nothing (an unusable -fuse-ld= is not asked about)"
 else fail "code model: -fsyntax-only -fpie ran a probe: $(head -3 "$out/fakepie/err")"; fi
-#     Differing defaults in one invocation (#187's fourth review): a
-#     level-1 compile default and a non-PIE link default give the level-1
-#     branch in a checked ET_EXEC, and the reverse level 0 in an ET_DYN.
+#     Differing defaults in one invocation (#187's fourth and sixth
+#     reviews): a level-1 compile default and a non-PIE link default give
+#     the level-1 branch in a checked ET_EXEC (PIE code at a fixed
+#     address, fine), and the reverse, code compiled for a non-PIE
+#     executable linked as a PIE, never a silent binary: our level-0 unit
+#     links into an ET_DYN checked under the PIE rules, and a foreign
+#     plain `gcc -c` object (-fno-PIE by default) holding an absolute
+#     R_X86_64_32S fails the link loudly, the existing output unchanged.
 app="$out/fakepie/p1x"
+printf 'int a[4] = {1, 2, 3, 4};\nint g(int i) { return a[i]; }\n' > "$out/fakepie/abs.c"
+printf 'int g(int);\nint main(void) { return g(2); }\n' > "$out/fakepie/absm.c"
 if FAKE_LEVEL=-fpie fp -no-pie "$cc" -fvcc-require-image-check "$out/fakepie/p1.c" -o "$app" 2>"$out/fakepie/err" \
    && LC_ALL=C readelf -h "$app" > "$app.h" 2>&1 && grep -q "Type: *EXEC" "$app.h" && { "$app"; [ $? = 5 ]; } \
    && FAKE_LEVEL=-fno-PIE fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/pm.c" -o "$app.d" 2>>"$out/fakepie/err" \
-   && LC_ALL=C readelf -h "$app.d" > "$app.h" 2>&1 && grep -q "Type: *DYN" "$app.h" && { "$app.d"; [ $? = 4 ]; }; then
-  pass "code model: the compile and link defaults are read apart (level 1 in an ET_EXEC, level 0 in an ET_DYN)"
-else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err")"; fi
-#     Each probe only where its default is used (#187's fourth and fifth
-#     reviews): no compile-default probe for a plan, -E or -M; no
-#     link-default probe for -r, an explicit -pie or -no-pie, a bare -v,
-#     a freestanding link, a link of foreign objects only, or a plan of
-#     objects (-###, which reads no records and shows no link flags).
-#     Every invocation must succeed (a failure logs X).
+   && LC_ALL=C readelf -h "$app.d" > "$app.h" 2>&1 && grep -q "Type: *DYN" "$app.h" && { "$app.d"; [ $? = 4 ]; } \
+   && FAKE_LEVEL=-fno-PIE fp -pie "$out/fakepie/gcc" -O2 -c "$out/fakepie/abs.c" -o "$out/fakepie/abs.o" 2>>"$out/fakepie/err" \
+   && LC_ALL=C readelf -r "$out/fakepie/abs.o" > "$app.r" 2>&1 && grep -q 'R_X86_64_32S' "$app.r" \
+   && echo old > "$app.x" \
+   && ! FAKE_LEVEL=-fno-PIE fp -pie "$cc" "$out/fakepie/absm.c" "$out/fakepie/abs.o" -o "$app.x" 2>"$app.err" \
+   && grep -q 'R_X86_64_32S' "$app.err" && [ "$(cat "$app.x")" = old ] && ! ls -a "$out/fakepie" | grep -q lean-cc; then
+  pass "code model: the compile and link defaults apart (level 1 in an ET_EXEC; level 0 in a checked ET_DYN; a -fno-PIE R_X86_64_32S object fails the PIE link, the output unchanged)"
+else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err") $(head -3 "$app.err" 2>/dev/null)"; fi
+#     The compile-default probe only where its default is used (#187's
+#     fourth to sixth reviews): not for a plan, -E or -M, -r, a link, a
+#     bare -v or -fsyntax-only with a code-model flag. The link default
+#     is never probed. Every invocation must succeed (a failure logs X).
 probelog() {
   rm -f "$out/fakepie/log"; : > "$out/fakepie/log"
   FAKE_LOG="$out/fakepie/log" fp -pie "$@" > /dev/null 2>"$out/fakepie/err" || echo X >> "$out/fakepie/log"
@@ -274,21 +285,23 @@ pl="$pl|$(probelog "$cc" -r "$out/fakepie/m.o" -o "$out/fakepie/m.r.o")|$(probel
 pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/m.o" -o "$out/fakepie/pl")|$(probelog "$cc" -v)"
 pl="$pl|$(probelog "$cc" -fno-pie -nostdlib "$out/fakepie/m.c" -o "$out/fakepie/pl")|$(probelog "$cc" "$out/fakepie/gm.o" -o "$out/fakepie/pl")"
 pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/m.o")|$(probelog "$cc" "$out/fakepie/m.o" -o "$out/fakepie/pl")"
-want="|||||||||level ||link "
+want="|||||||||level ||"
 if [ "$pl" = "$want" ]; then
   pass "code model: each probe runs only for an invocation that uses its default"
 else fail "code model: the probes run ('$pl', want '$want')"; fi
 #     The compile-default probe gets the preprocessing step's own flags
 #     (#187's fifth review): with a default that a specs file selects by
-#     -pthread (faked: -fpie under -pthread), the compiled branch and the
-#     dependency file agree on level 1.
+#     -pthread (faked: -fpie under -pthread), the compiled branch, the
+#     dependency file and the --c-unit replay (with -pthread) agree on level 1.
 mkdir -p "$out/fakepie/pt"
 printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pt/pt.c"
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
 if FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pt.o" -MD -MF "$out/fakepie/pt/pt.d" 2>"$out/fakepie/err" \
    && FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread "$out/fakepie/pt/pt.o" -o "$out/fakepie/pt/pt" 2>>"$out/fakepie/err" \
+   && FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>>"$out/fakepie/err" \
+   && ! FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" 2>/dev/null \
    && { "$out/fakepie/pt/pt"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pt.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pt.d"; then
-  pass "code model: the compile-default probe takes the preprocessing flags (-pthread), so the branch compiled and the dependency file agree"
+  pass "code model: the compile-default probe takes the preprocessing flags (-pthread), so the branch compiled, the dependency file and the --c-unit replay agree"
 else fail "code model: the compile-default probe and the preprocessing flags: $(head -3 "$out/fakepie/err")"; fi
 mkdir -p "$out/fakepie/inc"
 printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
@@ -329,6 +342,16 @@ elif grep -q "the linked image does not match the compiled program" "$out/badimg
 else fail "glibc link: corrupted image: wrong diagnostic: $(head -3 "$out/badimg-dyn.err")"; fi
 if [ "$(gcc -print-prog-name=ld)" == ld ]; then
   [ ! -e "$out/badimg-dyn" ] && pass "glibc link: the rejected image is not published" || fail "glibc link: lean-cc left the rejected image at the output"
+fi
+#     An explicit -pie, whatever the host's default (#187's sixth review):
+#     the corrupted PIE fails its check, and the existing output stays.
+if [ "$(gcc -print-prog-name=ld)" == ld ]; then
+  echo old > "$out/badimg-pie"
+  if PATH="$out/badld:$PATH" "$cc" -pie "$fx/a.c" "$fx/b.c" -o "$out/badimg-pie" 2>"$out/badimg-pie.err"; then
+    fail "glibc link: a corrupted -pie image must make lean-cc fail"
+  elif grep -q "ImageError.code" "$out/badimg-pie.err" && [ "$(cat "$out/badimg-pie")" = old ]; then
+    pass "glibc link: a corrupted -pie image makes lean-cc fail, the existing output unchanged"
+  else fail "glibc link: corrupted -pie image: $(head -3 "$out/badimg-pie.err")"; fi
 fi
 
 # --- PR 21's fourth review: the driver's delivery path.
@@ -913,8 +936,8 @@ elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/res/sa/libf.
 else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
 #     A plain -c asks gcc for its plan once per host step (one assembly),
 #     as before the alias checks grew, besides one code-model probe: the
-#     compile default (Driver.hostPieLevel, gcc -E -dM) for a compile, the
-#     link default (Driver.hostPieLink, gcc -###) for a link.
+#     compile default (Driver.hostPieLevel, gcc -E -dM) for a compile, and
+#     none for a link (its kind is gcc's own default, #187's sixth review).
 mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -E -dM -x c /dev/null ") echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -Evc -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probes
 probes() { grep -Ec -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; }
@@ -927,8 +950,8 @@ PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.
   || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 rm -f "$sl/cnt/log"
 PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 1 ] \
-  && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once (and its code model once)" \
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 0 ] \
+  && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once (and no code-model probe)" \
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 #     A recorded unit's replay makes its private directory in the stable
 #     root, as every scratch directory (PR #43's fourth review): with

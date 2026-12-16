@@ -330,22 +330,20 @@ otherwise `lean-cc` fails listing every problem:
   (`docs/design/LINKING.md`). The user supplies every other foreign
   function as an object (there is no C library); `-pie` is refused;
 * otherwise the link is gcc's, with the host C library, dynamically
-  linked, and the driver puts `-pie` or `-no-pie`, then `-Wl,-z,now
-  -Wl,--emit-relocs` (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`),
-  before the user's arguments. The code model is **the host gcc's
-  default, so it depends on the host**: a position-independent
+  linked, and the driver puts `-Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) before the user's
+  arguments, and no `-pie` or `-no-pie`. The code model is **the host
+  gcc's default, so it depends on the host**: a position-independent
   executable where gcc links PIEs by default (`--enable-default-pie`,
-  as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL). The
-  driver reads it from the link gcc plans for a C file given neither
-  flag (`gcc -### -x c /dev/null`: `Driver.hostPieLink`, the planned ld
-  words read with ld's option table, `ToolArgs.ldLinksPie`), once per
-  invocation that links (`docs/design/CODE-MODELS.md`, section 6). The image is
+  as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
+  The driver does not read it: the check reads the kind from the ELF
+  type of the image gcc produced (`ET_DYN` is a PIE, `ET_EXEC` is not;
+  `docs/design/CODE-MODELS.md`, section 6, #187's sixth review). The image is
   eagerly bound, with its relocations, which the check reads (*Dynamically
   linked executables* in `docs/design/LINKING.md`; the environment's
   return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
-  `-pie` or `-no-pie` comes later and wins, and that kind is checked too.
-  The probe gets the invocation's tool selectors (`-B`, `--sysroot`,
-  `-fuse-ld=`), whose `specs` may set another default. A PIE is checked
+  `-pie` or `-no-pie` selects the kind, and that kind is checked too.
+  A PIE is checked
   under stricter rules than a non-PIE executable for symbolic
   relocations into our data (`docs/design/CODE-MODELS.md`, section 2):
   an address word naming an object that the C library defines weak,
@@ -661,17 +659,16 @@ reads a file or writes dependencies, and no `-fuse-ld=` or `-m64`;
 `Driver.hostPieLevel`, `Driver.pieLevelArgs`), once per invocation
 whose frontend compiles or checks C without a code-model flag: not for
 `-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's fourth
-and fifth reviews). It is read apart from the link default, which a
-`specs` file may set differently (#187's third review); a default of
+and fifth reviews). The link's kind is not read: gcc's link default,
+which a `specs` file may set apart from the compile default (#187's
+third and sixth reviews), decides it, and the check reads the image's
+ELF type (code compiled for a non-PIE executable and linked into a PIE
+either fails the link or fails the check: `docs/design/CODE-MODELS.md`,
+section 6). A default of
 `-fpic` without PIE is refused. The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
 they have gcc's own default, the one the probe read, and both passes
-agree. The link default (`gcc -###` with the tool selectors and no target
-switch the link does not get, `Driver.hostPieLink`) is read once, when
-the driver links a hosted executable of C compiled or recorded here
-given neither `-pie` nor `-no-pie`: not for `-r`, a bare `-v`, a
-freestanding link, a linker query, a link of foreign objects only, or a
-plan of objects, which reads no records (#187's fifth review). For the same preprocessed translation unit the
+agree. For the same preprocessed translation unit the
 code is the same under every level (docs/design/CODE-MODELS.md, section
 1); a source that branches on these macros compiles the branch its level
 selects.
