@@ -518,8 +518,9 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
 -- Issue #19: an operand that names no file (a symbol) is not listed, so
--- `-Wl,-e,main -o main` can be rebuilt. The files ld finds by searching
--- are listed by the link pre-pass (`linkReads`), from ld's own report.
+-- `-Wl,-e,main -o main` can be rebuilt. The files ld would find by
+-- searching are not tracked: a link that replaces an existing file is
+-- refused when ld would search for one (`refuseLinkSearch`).
 #guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
 #guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
 #guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
@@ -537,4 +538,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard rejected ["-c", "-Wa,--version", "a.s"]
 #guard rejected ["-c", "-Xassembler", "-help", "a.s"]
 #guard rejected ["-c", "-Wa,--dump-config", "a.s"]
+-- Only when the build assembles: -S and -E do not.
+#guard (ok ["-S", "-Wa,--version", "a.S"]).isSome
+#guard (ok ["-E", "-Wa,--version", "a.S"]).isSome
 #guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"

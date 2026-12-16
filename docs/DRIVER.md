@@ -91,13 +91,16 @@ read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
 as named; a file ld would find by searching is not followed, so, when
 the build links and replaces an existing file, it is refused if ld would
 search its directories (the `-L` ones, gcc's, those of a script's
-`SEARCH_DIR`) for a file named by a relative path that is not in the
-current directory, where ld looks first: the operand of `-T` or of an ld
-option that searches (the scripts, the version, dynamic-list,
-symbol-list and section-ordering files); if it names an MRI script
-(`-c`, `--mri-script`); and if a linker script it names (by `-T`, an ld
-option, or as an input that is no ELF file nor archive) is not a
-regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
+`SEARCH_DIR`) for a file named by a relative path that is not a
+readable file in the current directory, where ld looks first: the
+operand of `-T` or of an ld option that searches (the scripts, the
+version, dynamic-list, symbol-list and section-ordering files; a
+`--default-script` only without a `-T` script, which overrides it); if
+it names an MRI script (`-c`, `--mri-script`) or chooses an input format
+(`-b`, `--format`); and if a linker script it names (by `-T`, an ld
+option, or as an input reaching ld that is no ELF file nor archive,
+ordinary or thin; a C or assembly source reaches it as its object) is
+not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
 `SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose
 files and directories are not followed. A library that `-l` finds and
 that is a linker script is not followed: a known gap),
@@ -650,7 +653,8 @@ name on its own, and decodes a `#line` name by its own rules; issue
 and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
-`--dump-config`) is refused. The GCC-specific
+`--dump-config`) is refused when the build assembles (`-c`, linking),
+not with `-S` or `-E`. The GCC-specific
 macros that reflect the host compiler's own code-generation state
 (`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
 `__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,

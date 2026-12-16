@@ -308,6 +308,7 @@ same_as_gcc "link -MMD -MP -o with a space" -MMD -MP main.S "odd name.S" f.s -o 
 # dependency file and its target.
 same_as_gcc "-S -MD on .S -o sub/ex.s: sub/ex.d, for sub/ex.s" -S -MD main.S -o sub/ex.s
 same_as_gcc "-S -MMD -MT on .S -o" -S -MMD -MT tgt main.S -o sub/ex.s
+same_as_gcc "-S -Wa,--version: no assembly step, accepted" -S -Wa,--version main.S -o sub/ex.s
 same_as_gcc "-S -MD -MF on .S -o" -S -MD -MF sub/m.dep main.S -o sub/ex.s
 same_as_gcc "-S -MD on .S without -o" -S -MD main.S
 same_as_gcc "-S -MD on two .S inputs" -S -MD main.S "odd name.S"
@@ -756,6 +757,7 @@ printf 'int f(void) { return sizeof __FILE__; }\n' > "$tmpl/pm.c"
 refused_with "-fmacro-prefix-map with C input" "'-fmacro-prefix-map=$work=/src' is not supported with C input" -fsyntax-only -fmacro-prefix-map="$work"=/src "$work/pm.c"
 refused_with "-ffile-prefix-map with C input" "'-ffile-prefix-map=pm.c=pm.c' is not supported with C input" -c -ffile-prefix-map=pm.c=pm.c pm.c -o pm.o
 refused_with "-save-temps -fmacro-prefix-map with C input" "is not supported with C input" -c -save-temps -fmacro-prefix-map=/x=/y pm.c
+refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not supported with C input" -### -fsyntax-only -fmacro-prefix-map=/x=/y pm.c
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
   || fail "-fdebug-prefix-map with C input"
@@ -786,6 +788,30 @@ refused_overwrite "-Wl,--version-script,v.map -o v.map" v.map -nostdlib -Lvs -Wl
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"
 (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map) \
   && pass "a version script in the current directory shadows the -L one, which the link replaces" || fail "shadowed version script"
+# An unreadable file in the current directory does not shadow the -L one.
+cp "$tmpl/vs/v.map" "$tmpl/v.map"; rm -rf "$work"; cp -a "$tmpl" "$work"; chmod 000 "$work/v.map"
+if (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map 2>"$out/ur.err"); then fail "an unreadable v.map shadowing vs/v.map: accepted"
+elif grep -q "ld would search its directories for 'v.map'" "$out/ur.err" && cmp -s "$tmpl/vs/v.map" "$work/vs/v.map"; then pass "an unreadable v.map does not shadow vs/v.map: refused, vs/v.map intact"
+else fail "an unreadable v.map: $(head -1 "$out/ur.err")"; fi
+chmod 600 "$work/v.map"; rm -f "$tmpl/v.map"
+# Rebuilds: a source whose text has INPUT (it reaches ld as an object), a
+# thin archive with a member INPUT.o, a -T script overriding a missing
+# --default-script.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+printf '# INPUT GROUP\n\t.text\n\t.globl f\nf:\n\tret\n' > "$work/src.s"
+(cd "$work" && "$cc" -nostdlib src.s -Wl,-e,f -o s1 && "$cc" -nostdlib src.s -Wl,-e,f -o s1) \
+  && pass "a source with INPUT in a comment rebuilt" || fail "a source with INPUT in a comment rebuilt"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && printf '\t.text\n\t.globl g\ng:\n\tret\n' > g.s && as g.s -o INPUT.o && ar rcT thin.a INPUT.o \
+  && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1 && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1) \
+  && pass "a thin archive with a member INPUT.o rebuilt" || fail "a thin archive rebuilt"
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1 2>/dev/null \
+  && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1 2>/dev/null) \
+  && pass "a -T script overriding a missing --default-script rebuilt" || fail "-T with a missing --default-script rebuilt"
+: > "$tmpl/old.out"
+refused_with "-b binary, replacing a file" "an input format chosen" -nostdlib f.s -Wl,-e,f,-b,binary,vs/v.map -o old.out
+rm -f "$tmpl/old.out"
 # A FIFO in a -L directory that ld does not read is not opened.
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"; mkfifo "$work/vs/w.map"; touch "$work/f"
 (cd "$work" && timeout 20 "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o f) \

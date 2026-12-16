@@ -277,16 +277,23 @@ def parseAsmForwarded (ws : List (String × String)) : Except String (List Arg) 
   let pre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
     if asmChangesTarget w then some (throw (rejectMsg (srcOf w) whyAbi)) else asPre w rest
   match parseArgs (asTable.filter (·.forward)) .refuse pre (ws.map (·.1)) with
-  | .ok as =>
-    -- Issue #19: these print and exit without assembling, so the build's
-    -- steps (and its pre-pass for the files the assembler reads) would not
-    -- produce the outputs they plan.
-    if let some (.opt s _ (w :: _)) := as.find? fun a => (asInfoOnly.contains (a.name?.getD "")) then
-      throw (rejectMsg (srcOf w) s!"'{s.name}' makes the assembler print and exit without assembling")
-    pure as
+  | .ok as => pure as
   | .error w =>
     if w.startsWith "lean-cc: " then throw w
     else throw s!"lean-cc: unsupported assembler option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
+
+/-- Issue #19: an assembler option of `asInfoOnly` among the forwarded
+words `ws`, refused when the build assembles (`Driver.parse`): the
+assembler would print and exit without assembling, so the build's steps
+(and its pre-pass for the files the assembler reads) would not produce
+the outputs they plan. -/
+def asInfoOnlyRefusal (ws : List (String × String)) : Except String Unit := do
+  let srcOf (w : String) : String := ((ws.find? (·.1 == w)).map (·.2)).getD w
+  match parseAsmForwarded ws with
+  | .ok as =>
+    if let some (.opt s _ (w :: _)) := as.find? fun a => (asInfoOnly.contains (a.name?.getD "")) then
+      throw (rejectMsg (srcOf w) s!"'{s.name}' makes the assembler print and exit without assembling")
+  | .error _ => pure ()
 
 /-! ## The linker (GNU `ld`) -/
 

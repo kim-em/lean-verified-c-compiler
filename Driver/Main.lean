@@ -220,6 +220,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
     if cs.any (·.path == "-") then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+    -- Issue #19: refused before the dry run too.
+    if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
+      die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do

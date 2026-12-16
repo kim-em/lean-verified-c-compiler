@@ -307,6 +307,8 @@ def parse (args : List String) : Except String Options := do
   -- operand-aware model (`Driver/ToolArgs.lean`).
   discard <| parseLdForwarded (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
+  if (o.mode == .compile || o.mode == .link) && !o.syntaxOnly && !o.depsOnly then
+    asInfoOnlyRefusal (asmWordsSrc o.asmArgs)
   discard <| parseCppForwarded o.cppFwd.toList
   -- A relocatable link asked of the linker (`-Wl,-r`, `-Xlinker
   -- --relocatable`) is the driver's `-r` too, so that GCC links in its

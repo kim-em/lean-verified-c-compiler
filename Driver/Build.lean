@@ -848,25 +848,37 @@ def scriptReadWord? (b : ByteArray) : Option String :=
       (List.range ws.size).all (fun j => b[i + j]! == ws[j]!) &&
         (i == 0 || !nameByte b[i - 1]!) && (i + ws.size ≥ b.size || !nameByte b[i + ws.size]!)
 
-/-- Is the file at `f` neither an ELF file nor an archive (so that ld
-reads it as a linker script)? False when it cannot be read. -/
+/-- Is the file at `f` neither an ELF file nor an archive, ordinary or
+thin (so that ld reads it as a linker script)? False when it cannot be
+read. -/
 def notElfOrArchive (f : String) : IO Bool := do
   try
     let h ← IO.FS.Handle.mk f .read
     let b ← h.read 8
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
-      !(b.size == 8 && String.fromUTF8? b == some "!<arch>\n")
+      !(b.size == 8 && (String.fromUTF8? b == some "!<arch>\n" || String.fromUTF8? b == some "!<thin>\n"))
+  catch _ => return false
+
+/-- Can ld open the file at `f` for reading: a regular file that opens? -/
+def readableFile (f : String) : IO Bool := do
+  try
+    unless (← System.FilePath.metadata f).type == .file do return false
+    discard <| IO.FS.Handle.mk f .read
+    return true
   catch _ => return false
 
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
 * a file of `ldSearchNames` or of `-T` named by a relative path that is
-  not in the current directory, where ld looks first: ld would search
-  its directories for it;
-* a linker script (of `ldScriptNames`, `-T`, or an input that is no ELF
-  file nor archive) that is not a regular file, or that uses a word of
-  `ldScriptReadWords` (`scriptReadWord?`).
+  not a readable file in the current directory, where ld looks first
+  (`readableFile`): ld would search its directories for it (a
+  `--default-script` only without a `-T` script, which overrides it);
+* an input format chosen (`-b`, `--format`);
+* a linker script (of `ldScriptNames`, `-T`, or an input reaching ld
+  that is no ELF file nor archive, ordinary or thin) that is not a
+  regular file, or that uses a word of `ldScriptReadWords`
+  (`scriptReadWord?`).
 The files named as ld reads them are protected by `forwardedReads`. A
 library `-l` finds that is a linker script is not followed (a known
 gap: docs/DRIVER.md). -/
@@ -874,13 +886,23 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   unless runsLinker o do return
   unless (ldOperandsOf o ldMriNames false).isEmpty do
     die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
-  for f in ldOperandsOf o ldSearchNames true do
-    unless (System.FilePath.mk f).isAbsolute || (← System.FilePath.pathExists f) do
-      die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path that exists)"
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
+    die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
+  -- ld reads `--default-script` only without a `-T` script.
+  let explicit := ldOperandsOf o ["-T", "-script", "--script"] true
+  let defaults := if explicit.isEmpty then ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false else []
+  let searched := ldOperandsOf o (ldSearchNames.filter (!ldScriptNames.contains ·)) false ++ explicit ++ defaults
+  for f in searched do
+    unless (System.FilePath.mk f).isAbsolute || (← readableFile f) do
+      die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
+  -- The inputs that reach ld: the linker inputs given to the driver and
+  -- the operands of the linker words that are not the driver's inputs
+  -- (a C or assembly source reaches ld as its object).
+  let given := o.inputs.toList.map (·.path)
   let positional := (o.inputs.toList.filter fun i => i.lang == .object || i.lang == .archive || i.lang == .sharedObject).map (·.path) ++
-    ldArgs.filterMap fun | .operand w => some w | _ => none
-  let scripts := ldOperandsOf o ldScriptNames true ++ (← positional.filterM notElfOrArchive)
+    ldArgs.filterMap fun | .operand w => if given.contains w then none else some w | _ => none
+  let scripts := explicit ++ defaults ++ (← positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
     if (← System.FilePath.metadata f).type != .file then
