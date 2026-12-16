@@ -669,7 +669,7 @@ the path the call takes, not to the function's name**, so a contract
 can give one function several operation lists. glibc's (the build pinned in `docs/SOURCES.md`) mutex lock and
 unlock take a locked compare-exchange or an exchange on first
 acquisition and final release, and their lists have the barrier,
-**once the process has more than one thread**, and with **lock elision
+**once the calling thread's multiple-threads flag is set**, and with **lock elision
 disabled**: on RTM-capable hardware with the tunable
 `glibc.elision.enable` set, this binary's `pthread_mutex_lock` can take
 `__lll_lock_elision` and return inside a transaction without writing
@@ -681,14 +681,19 @@ creation, an uncontended process-private default mutex is locked and
 unlocked with plain stores (`pthread_mutex_lock` at `0x8e5f8`,
 `__pthread_mutex_unlock_usercnt` at `0x90084`, on glibc's
 single-threaded flag, which the first `pthread_create` clears for
-good). The contract keeps that flag and its lists have no `drain` while
-it is set. **The flag clears at the first thread-creation call, whatever
-its outcome**: the pinned `pthread_create` clears
-`__libc_single_threaded` (at `0x8ba88`) before it allocates the stack
-and calls `create_thread`, so a first `thrd_create` that fails still
-leaves the process on the locked paths. A test makes the first
-creation fail and checks that a following mutex lock takes the locked
-path. That holds for
+good). **The flag the fast path tests is per thread**: the pinned
+mutex lock and unlock test `%fs:0x18` (at `0x8e5ad` and `0x90078`),
+the thread descriptor's multiple-threads field, not the global
+`__libc_single_threaded`. `pthread_create` sets the caller's field on
+success (at `0x8ba07`); a thread created after that starts with it set;
+a clone failure bypasses the store, although the global flag was
+already cleared (at `0x8ba88`). So the contract keeps one flag per
+thread, unset only for the initial thread until its first successful
+creation, and a thread's mutex lists have no `drain` while its flag is
+unset. A test makes the first creation fail and checks that a
+following uncontended lock on the initial thread still takes the
+plain-store path, and that after a successful creation it takes the
+locked one. That holds for
 `libatomic`'s internal locks too (5.2). Nothing is lost: there is no
 other thread to observe the buffer, and `spawn` drains the creator.
 Tests run a lock and an unlock before and after the first thread
@@ -717,8 +722,12 @@ and the model allows it. The TSO tests include this case (8).
   protected. **The channels are not accesses to the `mtx_t` object**,
   so the contracts give the synchronisation objects a race-checked
   footprint of their own: `mtx_init` and `cnd_init` write the object
-  (non-atomic writes, origin `prog`), `mtx_destroy` is a non-atomic
-  write too, `cnd_destroy` is not (below), and `mtx_lock`, `mtx_trylock`,
+  (non-atomic writes, origin `prog`), `mtx_destroy` makes non-atomic
+  accesses on **its actual spans** (the pinned `pthread_mutex_destroy`
+  reads the kind and, on the default path, the user count, and writes
+  only the kind word at offset `0x10`; a test checks that an unordered
+  read of the untouched lock word does not race with it, while one of
+  a kind byte does), `cnd_destroy` is not non-atomic (below), and `mtx_lock`, `mtx_trylock`,
   `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
   are atomic accesses of the object, on the spans below, for race detection (7.26.4p1:
   "For purposes of determining the existence of a data race, lock and
@@ -756,7 +765,8 @@ and the model allows it. The TSO tests include this case (8).
   is still blocked on it), not that every wait call has returned. A
   test destroys a condition variable after a broadcast while the
   broadcasting thread still holds the mutex, and checks that it is
-  defined and race-free. **It implies no barrier and no ordering**: the ordering is
+  defined and race-free and that `cnd_destroy` **returns while the
+  mutex is still held**. **It implies no barrier and no ordering**: the ordering is
   the channels', and the barrier is the path's `drain` (2.2, 5.2), so
   `objAcc` is not an environment RMW in the TSO sense. On the target
   it is performed through the thread's buffer, and a path with a
@@ -804,7 +814,14 @@ The contracts use them like this:
   thread (7.26.5.1p2). The completion is not the caller-visible return.
   The contract performs it as an `envStep` while the call is still
   pending (C/Step.lean's `envStep`): the write of the thread identifier
-  through the `thrd_t *` argument, then `spawn t`. **The model's `TId`
+  through the `thrd_t *` argument, then `spawn t`. **Failures differ by
+  when they happen**: the pinned `pthread_create` stores through the
+  output pointer (at `0x8b8ea`) before it calls `create_thread` (at
+  `0x8b9c2`). So an early failure (no stack, say) writes nothing, and
+  a late failure (the clone fails) has made the ordinary write to
+  `*thr`, with origin `prog`, and spawns nothing. A test makes a late
+  failure while another thread reads the handle's storage without
+  synchronisation, and expects the race. **The model's `TId`
   and the C handle are different things.** `spawn` takes a fresh `TId`
   every time, so no clock record or `thread t` release of an old thread
   is ever inherited. The value written to `*thr` is a handle the
@@ -864,7 +881,16 @@ The contracts use them like this:
   including the completion's release. A scheduled test has an
   effective initialiser read its flag's representation while a second
   caller makes that update, and expects the race; it is separate from
-  the payload test below. A scheduled test has the second
+  the payload test below. **An initialiser that ends its thread** (by
+  `thrd_exit`) does not complete the flag: the pinned
+  `__pthread_once_slow` registers `clear_once_control`, which resets the
+  flag to its initial state and wakes the waiters. So the contract's
+  thread-end path for such a thread has an `objAcc` update resetting
+  the flag, with a `drain`, and no `syncRel` on the flag's key; a waiter
+  then retries from the start, and may become the effective caller,
+  with no completion acquire. A test has the first thread exit inside
+  its initialiser, joins it, and checks that a second `call_once` runs
+  the initialiser. A scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
 - **`cnd_broadcast` wakes every waiter registered before it**
@@ -889,7 +915,12 @@ The contracts use them like this:
   blocks"). So the contract of `cnd_wait` has two steps. The first is
   one `envStep` that performs the mutex's `syncRel` (the unlock) and
   registers the thread as a waiter in the contract's history, with no
-  step of another thread between them. The second, after a wake-up, is
+  step of another thread between them. **After a wake-up the waiter
+  first drops its reference**: both pinned wait paths call
+  `__condvar_confirm_wakeup`, a `lock xadd` on the reference word, so
+  that step is a `drain` and an `objAcc` update of that word, on its
+  own, before any relock. Then `cnd_destroy` can complete while the
+  mutex is still held. The second, after a wake-up, is
   the `syncAcq` on the mutex (the lock) before the return. **Both steps
   access the mutex object**: the first is the unlock's atomic RMW of
   the `mtx_t` (above), the second the relock's, and the timed wait's
@@ -1190,7 +1221,17 @@ writes its free-list metadata into the chunk on the same thread, and
 a user store to the same bytes still buffered must drain before it,
 or it would overwrite the newer metadata. A regression frees a chunk
 with a store to its first word still buffered, and checks that the
-metadata wins. So a stack probe on any thread still
+metadata wins. **Those writes come before the release.** A `free`'s
+metadata writes are part of its operation list, ordered before its
+`syncRel` markers, so they drain before any thread that acquires the
+markers can reuse the chunk. And once the acting thread has released a
+byte (`syncRel` on `byte a`), that byte is no longer private to it:
+no silent `Scribble` write of it by that thread is allowed until the
+byte is acquired again. Otherwise another thread could acquire the
+marker, reuse the chunk, and drain its own initialisation before the
+old metadata, which would then overwrite it. A cross-thread test frees
+a chunk on A, reuses it on B through the allocator's channel, writes
+and reads it there, and checks that B reads its own bytes. So a stack probe on any thread still
 hits an unmapped guard and gives the exhaustion fault. A test runs an unrelated foreign call on one thread and
 checks that another thread's live locals and TLS are unchanged.
 
@@ -2001,6 +2042,7 @@ one follows from the rules above and the paragraphs cited.
 | fence-to-fence | release fence, relaxed store, relaxed load, acquire fence | synchronizes | 7.17.4p2 |
 | release store, release-only RMW reading it, acquire fence | release; `fetch_add` release; acquire fence | synchronizes | 7.17.4p4 |
 | two atomic writers, one non-atomic reader synchronized with one writer | relaxed, relaxed + release flag, acquire | race with the other writer | 5.1.2.4p35 |
+| A's ordinary write of `x`, then A's relaxed GNU atomic store to `x`; B's relaxed GNU atomic load of `x`, unsynchronised | plain, relaxed, relaxed | B races with A's earlier ordinary write, though A's latest access is atomic (the records are kept per kind) | 5.1.2.4p35, 3.2 |
 | free, then reallocation of the region on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2 |
 | first atomic load of a statically initialised `_Atomic int` | any | reads the initial value | 3.2 |
 | an automatic `_Atomic int` initialised by its declaration (non-atomic, 7.17.2.1), its address passed to another thread with no other edge, a release store, and an acquire load there that reads it | declaration initialiser, release, acquire | no race on the atomic object | 5.1.2.4p11, p35; 3.3 |
@@ -2562,10 +2604,9 @@ Steps:
     16-byte atomic. Any larger object, or one that no aligned
     16-byte word contains, takes the **lock path** for every
     operation: the helper takes a lock with a locked instruction, so
-    the operation needs an empty buffer, **once the process has more
-    than one thread**; before the first thread creation the lock is
-    glibc's single-threaded plain-store path (2.2), and the entry has no
-    `drain` either. A test makes an unrelated store, calls a lock-path
+    the operation needs an empty buffer, **once the calling thread's
+    multiple-threads flag is set** (2.2); before that the lock is
+    glibc's plain-store path, and the entry has no `drain` either. A test makes an unrelated store, calls a lock-path
     helper before any thread creation, and checks that the store can
     still be pending at the helper's return. **It also unlocks with one**,
     after the result copy: a failed 24-byte `__atomic_compare_exchange`
@@ -2575,7 +2616,7 @@ Steps:
     `glibc-2.34-231.amzn2023.0.8.x86_64`) once the process has more
     than one thread; before the first thread creation it is a plain
     store (2.2). So the lock path's list ends with a `drain` after its
-    last write when the process is multi-threaded, and then the helper
+    last write when the calling thread's flag is set, and then the helper
     never returns with its result copy buffered. Tests check the
     thread's buffer at the helper's return before and after the first
     thread creation.
@@ -3095,7 +3136,14 @@ before its own, 3.4), so the source can take the RMW's value-dependent
 `wrong` step there (R12), and everything the target does after that
 point, the fault included, is allowed. A fixed-schedule regression
 samples `INT_MIN`, lets another thread store 5, and then divides by
--1: the source goes `wrong` at the sample.
+-1: the source goes `wrong` at the sample. **Every failed `cmpxchg`
+is a sample point too**: it returns the latest value, which is the
+next candidate's input, and at that point that entry is the one an RMW
+would read, so a fault computing from it is matched to the source's
+`wrong` there. A second regression samples 1, loses its first
+`cmpxchg` to a store of `INT_MIN`, and faults dividing the returned
+`INT_MIN` by -1 after a third thread has replaced and published a safe
+value: the source goes `wrong` at the failed `cmpxchg`.
 
 Two consequences for the proof and for interoperation:
 - **The barrier is on the store side.** GCC puts the `seq_cst` cost on
