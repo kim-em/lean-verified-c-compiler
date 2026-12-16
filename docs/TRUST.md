@@ -590,10 +590,14 @@ its boundary assumes of the other code in the process:
   milestone 4: every volatile object of no C size has an object symbol
   whose size is a positive whole number of elements, and at an address
   lies inside one foreign non-`.text` piece, disjoint from the other
-  declared objects; it holds when the units have no volatile object, as every unit
-  the compiler accepts until volatile part (c), and the linked-image
-  check does not check it); an image failing them is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  declared objects, those of no size included; it holds when the units
+  have no volatile object, as every unit the compiler accepts until
+  volatile part (c), and the linked-image check does not check it); an
+  image failing `objsFit` or `declsFit` is undefined C (C17 6.2.7p2,
+  6.7.5p7), so rejecting it is sound. An image failing `volsFit` need
+  not be undefined C (a foreign array whose ELF symbol has no size, say).
+  It is rejected because the loader cannot establish the volatile
+  object's extent from the symbol table, which is sound but incomplete. The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to

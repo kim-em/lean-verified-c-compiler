@@ -286,8 +286,9 @@ theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (
 third and fourth reviews of PR #142): an object `z` of no C size, of
 `int` elements, needs a positive symbol size that is a multiple of 4, an
 object symbol, and, at an address, an extent inside a foreign piece that
-is not `.text` and clear of the declared object `w` and of the other such
-object `v`; one with a C size, and an interface with no volatile object,
+is not `.text` and clear of the declared object `w`, of the other such
+object `v`, and of `v` as a declaration of no size that is not volatile
+(`F.objAligns`, at its symbol's size; Codex's fifth review); one with a C size, and an interface with no volatile object,
 need nothing. `vfL sz pc` has `z` of symbol size `sz` (a function if
 `fn`), in a 16-byte piece at `0x1000` with `w` at offset 4 and `v` at
 offset 12 (no piece if `pc` is `none`). -/
@@ -315,7 +316,10 @@ theorem vols_fit_placed :
       volsFit (vfL 8 (some (true, .text))) vfF = false ∧
       volsFit (vfL 8 (some (false, .data))) vfF = false ∧
       volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = true ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = false := by
+      volsFit (vfL 16 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = false ∧
+      volsFit (vfL 16 (some (true, .data))) { vfF with objAligns := [("z", 4), ("v", 4)] } = false ∧
+      volsFit (vfL 16 (some (true, .data))) { vfF with objs := [("v", 4, 4)], objAligns := [("v", 4)] } = false ∧
+      volsFit (vfL 12 (some (true, .data))) { vfF with objAligns := [("z", 4), ("v", 4)] } = true := by
   decide +kernel
 
 /-- The link's table is our components' (a foreign component's entries

@@ -1119,8 +1119,13 @@ elements the environment chooses, so a symbol of size zero would leave
 its bytes to untagged accesses, and an oversized or misshapen one would
 not be the object), an object symbol, and, at an address, an extent
 inside one foreign piece that is not `.text` (so neither our units'
-storage nor the stack) disjoint from every other object of `Iface.objs`
-and every other `elems` object. It holds when the units have no
+storage nor the stack) disjoint from every other object our units declare
+and no unit defines (`Iface.objs` at its declared size; a declaration of
+no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
+not list, at its symbol's size) and every other `elems` object. A symbol
+the loader rejects for this need not be undefined C (an ELF symbol
+without a size, say): the image is rejected because the loader cannot
+establish the object's extent from it. It holds when the units have no
 volatile object, and the linked-image check does not check it. These are
 taken from the source and the link, not from the compiler.
 
@@ -1178,9 +1183,15 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 ## Known gaps
 
 - Volatile accesses (*Volatile accesses*): only objects with static
-  storage duration have volatile ranges. An automatic volatile object's
-  bytes are on the stack, which is reused, so an unlisted access to one
-  is not refused (its own accesses are the table's events). A volatile
+  storage duration and a type with a volatile part have volatile ranges.
+  An automatic volatile object's bytes are on the stack, which is reused,
+  so an unlisted access to one is not refused (its own accesses are the
+  table's events). The same holds for a volatile access to an object
+  whose declared type is not volatile, `*(volatile int *)&x` for a plain
+  global `int x` say (C17 6.3.2.3p2 allows adding the qualifier; under
+  this project's profile the access is volatile): `x` has no range, so
+  such an access relies on the table alone, and an unmarked one steps
+  silently. A volatile
   member of a structure or union, and an access that is not one data
   access of the declared width (a read-modify-write, a split access), are
   outside the model.

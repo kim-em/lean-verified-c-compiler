@@ -677,7 +677,11 @@ trust the symbol table, the loader assumption asks of each such object
 * if it has an address `a`, then `[a, a + n)` lies inside one foreign
   piece that is not `.text` (so it is neither our units' storage nor the
   stack, `Link.LinkLoaded.pieces`), and is disjoint from the extent of
-  every other object of `F.objs` and of every other such object.
+  every other object our units declare and no unit defines: of `F.objs`
+  at its declared size, and of `F.objAligns` that `F.objs` does not list
+  (an array of unknown length that no declaration completes, volatile
+  or not; Codex's fifth review) at its symbol's size, and of every other
+  such object.
 
 An object only one of our units defines lies in our pieces and has a C
 size, so `elems` is the environment's (an object of no C size our units
@@ -685,6 +689,8 @@ define is rejected, which is sound). Codex's second, third and fourth
 reviews of PR #142. Decidable, so a link check can establish it; it
 holds when the units have no volatile object. -/
 def volsFit (L : Link.Linked) (F : Iface) : Bool :=
+  let sizeless : List (Label × Nat) := F.objAligns.filterMap fun (l, _) =>
+    if F.objs.any (·.1 == l) then none else some (l, symSize L l)
   let elemExts : List (Label × Nat) := F.vols.filterMap fun (l, x) => match x with
     | .elems _ => some (l, symSize L l)
     | .size _ => none
@@ -695,7 +701,7 @@ def volsFit (L : Link.Linked) (F : Iface) : Bool :=
         match addrNat L l with
         | some a => L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) &&
               decide (a + symSize L l ≤ p.hi)) &&
-            ((F.objs.map fun o => (o.1, o.2.1)) ++ elemExts).all fun ((l', n') : Label × Nat) => l == l' ||
+            ((F.objs.map fun o => (o.1, o.2.1)) ++ sizeless ++ elemExts).all fun ((l', n') : Label × Nat) => l == l' ||
               match addrNat L l' with
               | some a' => decide (a + symSize L l ≤ a') || decide (a' + n' ≤ a)
               | none => true
