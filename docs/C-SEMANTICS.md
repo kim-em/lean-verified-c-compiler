@@ -691,8 +691,10 @@ semantics never recomputes a layout: `compSize`, `compAlign`,
 union type, or a fixed array of any of these, arrays included: *Arrays
 of arrays*) read the table of
 the unit the code belongs to (`Linked.comps`, the activation's unit). The
-old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
-(`objSize` agrees with them there, `Proof.CStep.objSize_of_sizeOf`).
+old `sizeOf`/`alignOf` are kept for the scalar types and their
+one-dimensional arrays (`objSize` agrees with them where they have a
+result, `Proof.CStep.objSize_of_sizeOf`); for an array of arrays they
+have none (`int [2][3]`), so only `objSize`/`objAlign` give its layout.
 
 | Rule | Clause | Where |
 |---|---|---|
@@ -894,7 +896,7 @@ compiled program meets it (*Known imprecisions*).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first three; the last two are more defined than C:
+first four; the last two are more defined than C:
 
 * an initialiser reached again by a backward `goto` inside the object's
   block runs on the same object after `initAgg`'s pre-zeroing, so for a
@@ -918,6 +920,13 @@ first three; the last two are more defined than C:
   return a[0][0];` is defined here, as `register int a[3]` indexed is,
   where C17 6.3.2.1p3 makes the decay of a `register` array undefined.
   It restricts only the compiler;
+* a store into a member of a `volatile` structure or union in its
+  initialiser is a plain store: `subobject` gives a member its declared
+  type, without the enclosing object's qualifiers (6.5.2.3p3), so the
+  four stores of `volatile struct S { int m[2][2]; } s = {{{1, 2}, {3,
+  4}}};` are not volatile writes, as the one store of `volatile struct T
+  { int x; } t = {1};` is not (the intake refuses every `volatile`
+  object, `QualType.slice?`);
 * a parameter declared with `static` in its outermost bound (`int
   a[static 2][3]`) is an `int (*)[3]`: the frontend drops the bound, so
   a call passing an `int [1][3]` is defined here, as one passing an `int
@@ -3284,6 +3293,15 @@ checked for compatibility (*Type compatibility*).
   The same for subtraction and relational comparison of pointers into
   different rows. More defined than C; the compiler must not use row
   bounds.
+* Alignment specifiers are not compared across units: the link check
+  (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
+  its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern
+  _Alignas(4) int g[2][3];` in another unit links, as `_Alignas(8) int
+  x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p7 makes
+  different specifiers undefined. The frontend gives an object's
+  alignment, not its specifiers. More defined than C; the intake refuses
+  an explicit alignment other than the type's own (`Slice.checkAlign`)
+  and every array of arrays (`Slice.checkObjTy`).
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an

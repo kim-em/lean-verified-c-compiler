@@ -705,4 +705,65 @@ theorem frontend_static_one_past : True := by
           ["&(*(add4(decay(*(add12(decay(a):ptr([3]int), 2)):[3]int):ptr(int), 0)):int)"]]
   trivial
 
+/-! ### At startup: `int a[2][3]; int *q = &a[2][0];` -/
+
+def aVarG : Ast.Expr := .mk (.var (.global "a")) mat .lvalue default
+def decayG : Ast.Expr := .mk (.conv .arrayDecay aVarG false false) rowPtrTy .rvalue default
+def rowAddG : Ast.Expr := .mk (.ptrAdd decayG (ex (.intConst 2)) 12 false) rowPtrTy .rvalue default
+def rowG : Ast.Expr := .mk (.deref rowAddG true) row3 .lvalue default
+def rowDecayG : ExprNode := .conv .arrayDecay rowG false false
+def elemG : Ast.Expr := .mk (.ptrAdd (.mk rowDecayG ptrTy .rvalue default) (ex (.intConst 0)) 4 false) ptrTy .rvalue default
+/-- `&a[2][0]`, as the frontend keeps it (`frontend_static_one_past`). -/
+def qExpr : Ast.Expr := .mk (.addrOf (.mk (.deref elemG true) intTy .lvalue default)) ptrTy .rvalue default
+
+def gMat : GlobalVar := { gv "a" .external .tentative with type := mat, align := 16 }
+def qInit : GlobalInit := { typed := .scalar qExpr, flat := #[.addr "a" 24] }
+def gQ : GlobalVar := { gv "q" .external .definition with type := ptrTy, align := 8, init := some qInit }
+def unitQ : Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := #[gMat, gQ], functions := #[] }
+def LQ : Linked := { target := T, units := [unitQ] }
+
+/-- **`int *q = &a[2][0];` is undefined at startup** (C17 6.6p9, 6.5.6p8):
+its typed initialiser evaluates `a + 2`, one past the last row, then
+decays the row there, which has no step (`row_decay_one_past_ub`), so
+`InitExprsOK` fails in the startup memory where `a` is its 24-byte block,
+although its flattened relocation `a + 24` is the one `&a[2]` has, which
+is defined (`row_addr_one_past`). -/
+theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
+  intro h
+  have hd : LQ.objDefs ⟨none, "q"⟩ = [(0, gQ)] := rfl
+  have hres : LQ.resolve 0 "a" = some 0 := by decide
+  have hb : matObj.blocks 0 = some (blk0 24 16 (.object true) .unit none false) := rfl
+  refine h ⟨none, "q"⟩ (by decide) (0, gQ) (by rw [hd]; exact List.mem_singleton_self _) _ rfl _
+    (List.mem_singleton_self _) ⟨_, _, _, .hole [], _,
+      .step .here (.unfold rfl)
+      (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
+        (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl .here)))))) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))))) (.globalVar hres)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 0) rfl .here))))))
+        (.arrayDecay rfl (.blk hb rfl rfl (by decide) (aligned_mat 0 (by decide))))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+          (.kid (i := 1) rfl .here)))))) .intConst
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))))
+        (.ptrAdd noConflict_nil2 (.blk hb rfl rfl (by decide) (by decide) (by decide)))
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) .deref
+        .refl))))))))))),
+      .kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)), .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
+  rintro ⟨r', m', hr⟩
+  cases hr with
+  | arrayDecay hext hr =>
+    have : arrayExtent T #[] row3.ty = (12, 4) := rfl
+    cases hext
+    cases hr with
+    | blk hb' _ _ hle =>
+      simp [matObj, mem1, Mem.commitAdd, Mem.commit] at hb'; subst hb'; exact absurd hle (by decide)
+
 end VerifiedCC.C.SemTestsMultidim

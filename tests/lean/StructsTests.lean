@@ -124,6 +124,9 @@ def accepted (src : String) : Bool :=
   (fun l => !l.isEmpty && l.all (· == "slice.init")) == some true
 #guard (ids? "struct S { int a; int m[2][3]; }; int f(void) { struct S s = {1}; return s.a; }").map
   (fun l => !l.isEmpty && l.all (· == "slice.init")) == some true
+-- An initialiser whose path skips the member array of arrays is accepted:
+-- `rowsOnPath` refuses paths into rows, not types that hold rows.
+#guard accepted "union U { int m[2][3]; int x; }; int f(void) { union U u = {.x = 7}; return u.x; }"
 
 /-! ### Hand-made tables -/
 
