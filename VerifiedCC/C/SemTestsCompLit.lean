@@ -15,7 +15,8 @@ they reuse), of compound literals (`Red.litStart` to `Red.litDone`; C17
 `Step.gotoInUB`; GCC's manual, *Statement Exprs*), docs/C-SEMANTICS.md,
 *Compound literals and statement expressions*. `scripts/mutation_check.py`
 checks that they reject their mutations. The frontend's representation is
-checked in `SemTestsCompLitFrontend.lean`.
+checked in `SemTestsCompLitFrontend.lean`, and the bit-fields of literals
+(`Red.litPickBF` to `Red.litZeroBF`) in `SemTestsCompLitBF.lean`.
 
 Compound literals:
 
@@ -66,8 +67,6 @@ Compound literals:
   domain);
 * `lit_flex_stuck` (a structure with a flexible array member: outside
   the domain);
-* `lit_bitfield_stuck` (a store or zero step into a bit-field member:
-  outside the domain);
 * `lit_range_shared_stuck`, `lit_range_temp_stuck` (a GNU range
   designator's stores sharing one value expression, or assigning the
   temporary later ones read: outside the domain);
@@ -240,6 +239,11 @@ theorem lit_ptr_runs :
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
       (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
+/-- A path the literal's type has no bit-field at (`bfSubobject`), so
+neither `Red.litPickBF` nor `Red.litZeroBF` takes its step. -/
+theorem bfNone {α : Type} {o : Option α} {a : α} (h : o = some a) (hn : o = none) : False := by
+  rw [hn] at h; cases h
+
 theorem single_eq {α : Type} {a b : α} {pre rest : List α} (h : [a] = pre ++ b :: rest) :
     pre = [] ∧ a = b ∧ rest = [] := by
   rcases pre with _ | ⟨c, pre⟩
@@ -267,6 +271,11 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
+  | @litPickBF x steps pre rest ty fp m lv path e off bf _ hs =>
+    rcases pre with _ | ⟨c, _ | ⟨d, pre⟩⟩ <;> simp at hs
+    · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inl rfl, rfl⟩
+    · obtain ⟨rfl, ⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨.inr rfl, rfl⟩
+  | litZeroBF _ _ hs => simp at hs
 
 /-- Both steps, for `a = 1`: the first store's value or the second's. -/
 theorem lit_both_picks (a b : Ast.Expr) :
@@ -508,6 +517,13 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
+  | litPickBF hl hs hbf =>
+    have el : (XL ptTy).act.localVar litName = some _ := rfl
+    rw [el] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hbf rfl
+  | litZeroBF _ _ hs => simp at hs
 
 /-- A structure with a volatile member, `struct { volatile int v; }`, and
 a packed structure, `struct __attribute__((packed)) { char c; int x; }`
@@ -635,44 +651,6 @@ theorem lit_flex_stuck (m : Mem) :
     rw [e] at hl; cases hl
     exact hf (.here rfl rfl)
 
-/-- A literal of a structure with a named bit-field is stuck once
-started: neither the store of `a`, `(struct bfs){.a = 1}`, nor its zero
-step, which the frontend gives for `(struct bfs){.b = 1}`, has a rule
-(`subobject` has no bit-field member; `Step.initStoreBF` and
-`Step.initZeroBF` are a declared object's). Outside the domain, not
-undefined, and unreachable: the intake refuses every compound literal
-(`tests/intake/reject/complit-bitfield.c`). -/
-theorem lit_bitfield_stuck (e : Ast.Expr) (m : Mem) :
-    (¬ RedInSlice T (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void []]) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void []]) m r' m') ∧
-    (¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) m r' m') := by
-  have es : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy [.member 5 0] = none := rfl
-  have el : (XV bfsTy).act.localVar litName = some { lvOf bfsTy with align := 1 } := rfl
-  refine ⟨⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩, ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩⟩
-  · rintro ⟨r', m', h⟩
-    cases h with
-    | litPick hl hs _ hsub =>
-      rw [el] at hl; cases hl
-      obtain ⟨rfl, hs, rfl⟩ := single_eq hs
-      simp at hs; obtain ⟨rfl, rfl⟩ := hs
-      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
-    | litZero _ _ hs => simp at hs
-    | litZeroSplit _ _ hs => simp at hs
-    | litString _ _ hs => simp at hs
-  · rintro ⟨r', m', h⟩
-    cases h with
-    | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
-    | litZero _ hl hs hsub =>
-      rw [el] at hl; cases hl
-      simp at hs; obtain ⟨rfl, rfl⟩ := hs
-      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
-    | litZeroSplit _ hl hs hsub =>
-      rw [el] at hl; cases hl
-      simp at hs; obtain ⟨rfl, rfl⟩ := hs
-      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
-    | litString _ _ hs => simp at hs
-
 /-- The packed literal's block, one byte aligned. -/
 def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
 
@@ -706,6 +684,13 @@ theorem lit_packed_stuck (e : Ast.Expr) :
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
+  | litPickBF hl hs hbf =>
+    have el : (XV pkTy).act.localVar litName = some _ := rfl
+    rw [el] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hbf rfl
+  | litZeroBF _ _ hs => simp at hs
 
 /-- The zero step of `x`, at offset 1 of the packed literal (`x` left
 out of the list, as in `(struct pk){.c = 1}`), is not taken either: the
@@ -741,6 +726,11 @@ theorem lit_packed_zero_stuck :
     rw [es] at hsub; cases hsub
     cases hc
   | litString _ _ hs => simp at hs
+  | litPickBF _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litZeroBF _ hl hs hbf =>
+    rw [el] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hbf rfl
 
 /-- The string step of `y`, a wide-character array at offset 1 of a
 packed literal (`(struct pkw){.y = L"a"}`), is not taken: the `int`
@@ -771,6 +761,8 @@ theorem lit_packed_wstring_stuck :
     have ha := ha (fun _ => 8)
       (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
+  | litPickBF _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litZeroBF _ _ hs => simp at hs
 
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
 if (j < 2) goto again; return p == q && q->i == 1;`), with an `int`
@@ -1167,6 +1159,7 @@ theorem lit_void_store_ub :
     rw [e] at hl; cases hl; cases hs; cases ha
     cases hi with
     | mk _ _ he => cases he
+  | litBFIndet _ _ _ hi => simp [bfIndetVal] at hi
 
 /-- A literal with a volatile part is outside the domain: its store is
 never picked (no step), and the node is not in the slice, so it is stuck,
@@ -1191,6 +1184,13 @@ theorem lit_volatile_stuck :
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
+  | litPickBF hl hs hbf =>
+    have el : (XL volIntTy).act.localVar litName = some _ := rfl
+    rw [el] at hl; cases hl
+    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hbf rfl
+  | litZeroBF _ _ hs => simp at hs
 
 /-! ### Statement expressions -/
 

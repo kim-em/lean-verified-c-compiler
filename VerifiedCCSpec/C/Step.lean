@@ -291,41 +291,6 @@ def Act.rangeTemp (a : Act) (t : String) : Bool :=
   match a.localVar t with
   | some v => isRangeTempVar v
   | none => false
-/-- The bit-field at the end of `path` in an object of type `ty`, as
-`subobject` finds subobjects (an element, a member, then a subobject of
-that), ending in a bit-field member: the offset of its structure or union
-in the object and its layout, for a non-volatile member of an integer type
-in a non-volatile object: none if the member, or any structure, union or
-array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
-*Bit-fields*; a volatile bit-field has no rule). -/
-def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
-  | .mk (.composite c) qc _, [.member c' i] =>
-      if c' = c ∧ qc.volatile = false then
-        match memberOf cs c i with
-        | some { bitField := some bf, type := .mk (.int _) q _, .. } => if q.volatile then none else some (0, bf)
-        | _ => none
-      else none
-  | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
-      if i < n ∧ qa.volatile = false then
-        match objSize T cs q.ty, bfSubobject T cs q rest with
-        | some sz, some (o, bf) => some (i * sz + o, bf)
-        | _, _ => none
-      else none
-  | .mk (.composite c) qc _, .member c' i :: rest =>
-      if c' = c ∧ qc.volatile = false then
-        match memberOf cs c i with
-        | some mb => if mb.bitField = none then
-            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
-        | none => none
-      else none
-  | _, _ => none
-
-/-- The storage unit of the bit-field `bf` of the structure or union at
-offset `off` of block `b` lies within a live object (the initialisation
-of an automatic object's bit-field, `Step.initBFV`). -/
-def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
-  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
-
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
