@@ -1,10 +1,10 @@
-"""Mutation checks of the semantics' regression tests (PLAN.md,
+"""Mutation checks of the trusted code's regression tests (PLAN.md,
 *Validation*: mutation testing of the semantics and the target lifting).
 
-Each mutation is a small textual change to a definition of the source
-semantics (`VerifiedCCSpec/Spike/Mem.lean`, `Lang.lean`) or of the target
-lifting (`VerifiedCCSpec/Target/X64/Machine.lean`, `Lift.lean`), paired with the regression test
-that must reject it. For each mutation the script copies the repository
+Each mutation is a small textual change to a definition of trusted code
+(`trusted`: the specification, `VerifiedCCSpec/`, with the pinned
+frontend, and the linked-image check; docs/design/MUTATIONS.md, *Scope*),
+paired with the regression test that must reject it. For each mutation the script copies the repository
 (its tracked and untracked-but-not-ignored files, and `.lake`) to a
 scratch directory, applies the change there, runs `lake build` of the
 test's module, and reports
@@ -40,13 +40,19 @@ tests) with errors, so that one sees what else rejects it. The working
 tree is never modified. Before the
 mutations, the unmutated copy must build every test module (`BASELINE`).
 
-Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [ID...]
+With `--shard I/N` only the mutations whose index in the list is I-1
+modulo N run (or are listed), so N jobs together run the list once
+(.github/workflows/mutation-weekly.yml).
+
+Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [--shard I/N] [ID...]
 (see scripts/mutation-check.sh). The mutations are documented in
 docs/design/MUTATIONS.md.
 """
+import fcntl
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -54,6 +60,30 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# The trusted code the mutations may change (docs/design/MUTATIONS.md,
+# *Scope*): the specification, the pinned frontend it includes, and the
+# linked-image check (docs/TRUST.md, *Trusted tooling outside the
+# specification*). scripts/mutation_trim.py deletes the mutations of any
+# other file; tests/mutation_check_test.py checks that none is listed.
+TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/CFrontend/")
+TRUSTED_FILES = frozenset((
+    "VerifiedCC/Target/ImageCheck.lean",
+    "VerifiedCC/Target/ImageUnits.lean",
+    "VerifiedCC/Target/LinkCheck.lean",
+    "VerifiedCC/Target/Elf.lean",
+    "VerifiedCC/Target/Disasm.lean",
+))
+
+
+def trusted(path):
+    """Whether PATH is trusted code a mutation may change: under a trusted
+    directory, or one of the trusted files (by exact path: a test file
+    beside them, e.g. ImageTests.lean, is not trusted). PATH must be
+    normalised (no `..`, `.` or doubled `/`)."""
+    if os.path.isabs(path) or os.path.normpath(path) != path:
+        return False  # `VerifiedCCSpec/../Driver/X.lean` is not under VerifiedCCSpec/
+    return path.startswith(TRUSTED_DIRS) or path in TRUSTED_FILES
 
 MEM = "VerifiedCCSpec/Spike/Mem.lean"
 LANG = "VerifiedCCSpec/Spike/Lang.lean"
@@ -1303,619 +1333,6 @@ MUTATIONS += [
          test=(C_TESTS_R2, "putchar_output_checked")),
 ]
 
-# --- Milestone 3, lane B ---
-CFG_SEM = "VerifiedCC/IR/Cfg/Sem.lean"
-CFG_TESTS = "VerifiedCC/IR/Cfg/SemTests.lean"
-MUTATIONS += [
-    dict(id="cfg-branch-swap",
-         what="Step.branch: a nonzero condition takes the second edge",
-         file=CFG_SEM,
-         hunks=[("Take R gs a (if b then t else f) blk a'", "Take R gs a (if b then f else t) blk a'")],
-         test=(CFG_TESTS, "branch_takes_true")),
-    dict(id="cfg-branch-indet",
-         what="Step.branchUB: only a false condition is undefined, so a branch on an indeterminate value is not",
-         file=CFG_SEM,
-         hunks=[("R.eval (a.ctx gs) a.temps c = some v → C.truth m v = none) →",
-                 "R.eval (a.ctx gs) a.temps c = some v → C.truth m v = some false) →")],
-         test=(CFG_TESTS, "branch_undef_ub")),
-    dict(id="cfg-edge-noargs",
-         what="Act.enter: an edge's arguments are not passed to the target block's parameters",
-         file=CFG_SEM,
-         hunks=[("{ a with temps := a.temps.setAll (blk.params.zip vs) }", "{ a with temps := a.temps }")],
-         test=(CFG_TESTS, "edge_simultaneous")),
-    dict(id="cfg-alloc-order",
-         what="Step.alloc: a new scope's instances go after the older live instances, so a return frees "
-              "the outer scopes first, unlike the C semantics",
-         file=CFG_SEM,
-         hunks=[("live := bs ++ a.live }", "live := a.live ++ bs }")],
-         test=(CFG_TESTS, "alloc_scope_first")),
-    dict(id="cfg-alloc-noplace",
-         what="AllocSlots: no placement condition, so an object of 2^64 bytes gets an instance",
-         file=CFG_SEM,
-         hunks=[("(∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →\n      AllocSlots f",
-                 "True →\n      AllocSlots f")],
-         test=(CFG_TESTS, "alloc_unplaceable_ub")),
-    dict(id="cfg-free-noop",
-         what="Step.free: the instances stay alive in memory",
-         file=CFG_SEM,
-         hunks=[("stk (m.freeAll (a.instances ss)))", "stk m)")],
-         test=(CFG_TESTS, "free_kills")),
-    dict(id="cfg-ret-nofree",
-         what="Step.retInternal: returning into a caller does not end the callee's slot instances",
-         file=CFG_SEM,
-         hunks=[("(.run body term (a'.setDst dst v) stk (m.freeAll a.live))", "(.run body term (a'.setDst dst v) stk m)")],
-         test=(CFG_TESTS, "ret_frees_live")),
-    dict(id="cfg-retval-undef",
-         what="retVal: ret none returns an indeterminate value from a function with a result, so falling "
-              "off the end of a non-void function is undefined in its caller (C11 6.9.1p12 makes only a use "
-              "of the value undefined)",
-         file=CFG_SEM,
-         hunks=[("  | none => some .void", "  | none => some (if a.fn.sig.ret = none then .void else .undef)")],
-         test=(CFG_TESTS, "ret_none_nonvoid_defined")),
-    dict(id="cfg-retout-free-first",
-         what="Step.retOut: the activation's objects die before the value is converted, so returning the "
-              "address of a local to the environment is undefined",
-         file=CFG_SEM,
-         hunks=[("ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃",
-                 "ToAbiRet (m.freeAll a.live) a.fn.sig.ret v m₁ x → m₁.ExposeClosure [v] m₃")],
-         test=(CFG_TESTS, "retOut_local_exposed")),
-    dict(id="cfg-call-noframe",
-         what="CallStep.internal: the caller is not suspended (no frame), so the callee's return does not "
-              "come back to it",
-         file=CFG_SEM,
-         hunks=[("(Act.start u fn σ bs) (.internal dst body term a :: stk) m')", "(Act.start u fn σ bs) stk m')")],
-         test=(CFG_TESTS, "call_internal_silent")),
-    dict(id="cfg-extcall-silent",
-         what="CallStep.external: a call to the environment makes no event",
-         file=CFG_SEM,
-         hunks=[("CallStep log a dst f sig args body term stk m (some (.extCall sym abis))",
-                 "CallStep log a dst f sig args body term stk m none")],
-         test=(CFG_TESTS, "call_external_event")),
-    dict(id="cfg-extret-nodst",
-         what="Step.extRet: an external call's result is not stored in its destination",
-         file=CFG_SEM,
-         hunks=[("(.run body term (a.setDst dst v) stk m₂)", "(.run body term a stk m₂)")],
-         test=(CFG_TESTS, "extRet_sets_dst")),
-    dict(id="cfg-sym-static",
-         what="symOfRef: an internal-linkage symbol is shared across the units",
-         file=CFG_SEM,
-         hunks=[("if r.internal then ⟨some u, r.name⟩ else ⟨none, r.name⟩", "⟨none, r.name⟩")],
-         test=(CFG_TESTS, "syms_shared_and_static")),
-]
-
-LIN = "VerifiedCC/Compile/Linearise.lean"
-LIN_TESTS = "VerifiedCC/Compile/LineariseTests.lean"
-MUTATIONS += [
-    dict(id="lin-seq-order",
-         what="linearise: seq a b runs b before a",
-         file=LIN,
-         hunks=[("    let r := go b env k s\n    go a env r.1 r.2", "    let r := go a env k s\n    go b env r.1 r.2")],
-         test=(LIN_TESTS, "lin_straight_line")),
-    dict(id="lin-loop-noback",
-         what="linearise: a loop's body falls through to the code after the loop (no back edge)",
-         file=LIN,
-         hunks=[("let tb := go body (.target l.1 :: env) ([], goto h.1) h.2", "let tb := go body (.target l.1 :: env) ([], goto l.1) h.2")],
-         test=(LIN_TESTS, "lin_loop")),
-    dict(id="lin-ite-swap",
-         what="linearise: ite c a b runs b when c is nonzero",
-         file=LIN,
-         hunks=[("(([], .branch c ⟨la.1, []⟩ ⟨lb.1, []⟩), lb.2)", "(([], .branch c ⟨lb.1, []⟩ ⟨la.1, []⟩), lb.2)")],
-         test=(LIN_TESTS, "lin_loop")),
-    dict(id="lin-scope-nofree",
-         what="linearise: falling through the end of a scope does not free its slots",
-         file=LIN,
-         hunks=[("(.free ss :: k.1, k.2)", "(k.1, k.2)")],
-         test=(LIN_TESTS, "lin_loop")),
-    dict(id="lin-exit-depth",
-         what="exitTail: exit n leaves only the innermost construct, whatever n",
-         file=LIN,
-         hunks=[("  | .target _ :: env, n + 1, acc => exitTail env n acc", "  | .target l :: _, n + 1, acc => (freeOf acc, goto l)")],
-         test=(LIN_TESTS, "lin_continue_break")),
-    dict(id="lin-exit-order",
-         what="exitTail: an exit frees the outer scopes before the inner ones",
-         file=LIN,
-         hunks=[("exitTail env n (acc ++ ss)", "exitTail env n (ss ++ acc)")],
-         test=(LIN_TESTS, "lin_exit_frees")),
-]
-
-# --- Milestone 3, lane A ---
-LC_EXPR = "VerifiedCC/IR/Expr/Sem.lean"
-LC_INSTR = "VerifiedCC/IR/Instr/Sem.lean"
-LC_SYN = "VerifiedCC/IR/Lc.lean"
-LC_SEM = "VerifiedCC/IR/Lc/Sem.lean"
-LC_TESTS = "VerifiedCC/IR/Lc/SemTests.lean"
-MUTATIONS += [
-    dict(id="lc-bin-unsigned",
-         what="Expr.eval: binary operators ignore the type's signedness (signed overflow is defined)",
-         file=LC_EXPR,
-         hunks=[("      | some x, some y => (intArith op.op s w.n x y).map .int\n      | _, _ => none\n  | _, .shift",
-                 "      | some x, some y => (intArith op.op false w.n x y).map .int\n      | _, _ => none\n  | _, .shift")],
-         test=(LC_TESTS, "lc_add_overflow_ub")),
-    dict(id="lc-const-unsigned",
-         what="constVal: a constant is read unsigned whatever its type",
-         file=LC_EXPR,
-         hunks=[("if s then v.toInt else v.toNat", "if s then v.toNat else v.toNat")],
-         test=(LC_TESTS, "lc_const_signedness")),
-    dict(id="lc-conv-nowrap",
-         what="convTo: a conversion to a signed type keeps an out-of-range value",
-         file=LC_EXPR,
-         hunks=[("if s then wrapS w.n v else wrapU w.n v", "if s then v else wrapU w.n v")],
-         test=(LC_TESTS, "lc_conv_wraps")),
-    dict(id="lc-indet-zero",
-         what="asInt: an indeterminate operand reads as 0, so arithmetic on it is defined",
-         file=LC_EXPR,
-         hunks=[("  | some (.int v) => some v\n  | _ => none", "  | some (.int v) => some v\n  | _ => some 0")],
-         test=(LC_TESTS, "lc_indet_operand_ub")),
-    dict(id="lc-shift-countsign",
-         what="Expr.eval: a shift is performed with the count's signedness, not the left operand's",
-         file=LC_EXPR,
-         hunks=[("  | _, .shift (w := w) (s := s) op a n =>", "  | _, .shift (w := w) (s' := s) op a n =>")],
-         test=(LC_TESTS, "lc_shift_count_type")),
-    dict(id="lc-ptradd-unscaled",
-         what="InstrStep.ptrAdd: the offset is not scaled by the element size",
-         file=LC_INSTR,
-         hunks=[("      m.PtrAdd (m.norm q) (n * scale) q' →", "      m.PtrAdd (m.norm q) n q' →")],
-         test=(LC_TESTS, "lc_ptrAdd_scaled")),
-    dict(id="lc-store-chunk",
-         what="InstrStep.store: every store writes a pointer-sized chunk",
-         file=LC_INSTR,
-         hunks=[("      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' →", "      e.eval X ρ = some v → m.Store .ptr al q v b off m' →")],
-         test=(LC_TESTS, "lc_store_load")),
-    dict(id="lc-exit-nofree",
-         what="Cont.exitOut: an exit does not free the slot instances of the scopes it leaves",
-         file=LC_SEM,
-         hunks=[("  | n, .scope bs k => (k.exitOut n).map fun (bs', k') => (bs ++ bs', k')",
-                 "  | n, .scope bs k => (k.exitOut n).map fun (bs', k') => (bs', k')")],
-         test=(LC_TESTS, "lc_exit_frees")),
-    dict(id="lc-exit-depth",
-         what="Cont.exitOut: an exit leaves only loops, passing through blocks",
-         file=LC_SEM,
-         hunks=[("  | 0, .block k | 0, .loop _ k => some ([], k)\n",
-                 "  | 0, .loop _ k => some ([], k)\n  | 0, .block k => k.exitOut 0\n")],
-         test=(LC_TESTS, "lc_exit_frees")),
-    dict(id="lc-scopes-order",
-         what="Cont.scopes: a return frees the outer scopes first",
-         file=LC_SEM,
-         hunks=[("  | .scope bs k => bs ++ k.scopes", "  | .scope bs k => k.scopes ++ bs")],
-         test=(LC_TESTS, "lc_scopes_order")),
-    dict(id="lc-falloff-undef",
-         what="Step.skipStop: falling off the end of a non-void function returns an indeterminate value, "
-              "so the call is undefined in its caller (C11 6.9.1p12 makes only a use of the value undefined)",
-         file=LC_SEM,
-         hunks=[("(.ret .void .stop a stk m)", "(.ret (if a.fn.sig.ret.isNone then .void else .undef) .stop a stk m)")],
-         test=(LC_TESTS, "lc_fall_off_void")),
-    dict(id="lc-symref-global",
-         what="symOfRef: every reference is global, so two units' static objects are one",
-         file=LC_SEM,
-         hunks=[("def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩",
-                 "def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨none, g.name⟩ else ⟨none, g.name⟩")],
-         test=(LC_TESTS, "lc_resolve")),
-    dict(id="lc-ok-exit",
-         what="Stmt.check: an exit may leave one construct more than encloses it",
-         file=LC_SYN,
-         hunks=[("  | .exit n => decide (n < depth)", "  | .exit n => decide (n ≤ depth)")],
-         test=(LC_TESTS, "lc_ok_exit_depth")),
-    dict(id="lc-ok-bound-once",
-         what="Func.check: a slot may be bound by both the parameters and a scope",
-         file=LC_SYN,
-         hunks=[("  bound.Nodup && bound.all (· ∈ ids)", "  bound.all (· ∈ ids)")],
-         test=(LC_TESTS, "lc_ok_slot_once")),
-    dict(id="lc-ok-callsig",
-         what="Instr.sigOk: a call's arguments need not have the parameter types",
-         file=LC_SYN,
-         hunks=[("  | .call dst _ sig args => args.map (·.1) == sig.params &&", "  | .call dst _ sig args => args.length == sig.params.length &&")],
-         test=(LC_TESTS, "lc_ok_accepts")),
-]
-
-# --- Milestone 3, lane B (round 2: symbol order, Cfg.lts, Linearise.correct) ---
-CFG_LTS = "VerifiedCC/IR/Cfg/Lts.lean"
-CFG_LTS_TESTS = "VerifiedCC/IR/Cfg/LtsTests.lean"
-MUTATIONS += [
-    dict(id="lin-syms-dropped",
-         what="linearise: the unit's symbol list is not copied, so the linearised units have no symbols",
-         file=LIN,
-         hunks=[("{ target := u.target, syms := u.syms, globals := u.globals,", "{ target := u.target, globals := u.globals,")],
-         test=(LIN_TESTS, "lin_syms_order")),
-    dict(id="cfg-syms-old-order",
-         what="Cfg.syms: globals, then declared, then defined functions, not the C semantics' source order",
-         file=CFG_SEM,
-         hunks=[("C.dedup (gs.zipIdx.flatMap fun (g, u) => g.syms.map (symOfRef u))",
-                 "C.dedup (gs.zipIdx.flatMap fun (g, u) => g.globals.map (symOfRef u ·.name) ++ "
-                 "g.decls.map (symOfRef u ·.name) ++ g.funcs.map (symOfRef u ·.name))")],
-         test=(LIN_TESTS, "lin_syms_order")),
-    dict(id="cfg-free-noerase",
-         what="eraseEach: a freed instance stays in the live list, so the return frees it again",
-         file=CFG_SEM,
-         hunks=[("  | b :: bs => eraseEach (l.erase b) bs", "  | b :: bs => eraseEach l bs")],
-         test=(CFG_TESTS, "free_kills")),
-    dict(id="lin-exit-nofree",
-         what="freeOf: an exit frees none of the scopes it leaves",
-         file=LIN,
-         hunks=[("  | ss => [.free ss]", "  | _ => []")],
-         test=(LIN_TESTS, "lin_exit_frees")),
-    dict(id="cfg-lts-rules",
-         what="Cfg.lts: no instruction has a step (not lane A's rules)",
-         file=CFG_LTS,
-         hunks=[(":= ltsWith instrSem gs E", ":= ltsWith { instrSem with exec := fun _ _ _ _ _ _ => False } gs E")],
-         test=(CFG_LTS_TESTS, "lts_set_step")),
-]
-
-# --- Milestone 3, lane C ---
-FLAT_EXPR = "VerifiedCC/IR/Expr/Flat.lean"
-FLAT_CFG = "VerifiedCC/IR/Cfg/Flat.lean"
-FLAT_TESTS = "VerifiedCC/Bridge/FlatTests.lean"
-FLAT_MEM = "VerifiedCC/Bridge/FlatMem.lean"
-LAYOUT = "VerifiedCC/Bridge/Layout.lean"
-MUTATIONS += [
-    dict(id="flat-signed-overflow",
-         what="Expr.feval: signed integer + is computed unsigned, so INT_MAX + 1 wraps",
-         file=FLAT_EXPR,
-         hunks=[("let r ← C.intArith op.op s w.n (ival s x) (ival s y)",
-                 "let r ← C.intArith op.op false w.n (ival s x) (ival s y)")],
-         test=(FLAT_TESTS, "feval_add_overflow")),
-    dict(id="flat-conv-zext",
-         what="Expr.feval: a signed source is zero-extended by a conversion",
-         file=FLAT_EXPR,
-         hunks=[("pure (BitVec.ofInt w'.n (ival s x))", "pure (BitVec.ofInt w'.n (ival false x))")],
-         test=(FLAT_TESTS, "feval_conv_sign")),
-    dict(id="flat-store-reserved",
-         what="storeBytes: a program store may overwrite reserved frame bytes (the return address)",
-         file=FLAT_CFG,
-         hunks=[("if touches R a bs.length || touches W a bs.length then none",
-                 "if false || touches W a bs.length then none")],
-         test=(FLAT_TESTS, "store_retaddr_wrong")),
-    dict(id="flat-reserved-none",
-         what="FAct.reserved: no frame byte is reserved, so the environment may read a return address",
-         file=FLAT_CFG,
-         hunks=[("decide (a.sp ≤ x ∧ x < a.base) && !a.inSlot x", "decide (a.sp ≤ x ∧ x < a.base) && false")],
-         test=(FLAT_TESTS, "env_read_reserved_bad")),
-    dict(id="flat-owned-stack",
-         what="Owned: the stack is not the units', so the environment may allocate over it",
-         file=FLAT_CFG,
-         hunks=[("(FL.stackLo - 16 ≤ x ∧ x < FL.top) ∨", "False ∨")],
-         test=(FLAT_TESTS, "env_alloc_stack_bad")),
-    dict(id="flat-callin-room",
-         what="Step.callInFault: a call-in faults only below the stack, not when the frame does not fit",
-         file=FLAT_CFG,
-         hunks=[("sp' < FL.stackLo + fl.size →", "sp' < FL.stackLo →")],
-         test=(FLAT_TESTS, "callIn_low_faults")),
-    dict(id="flat-callee-base",
-         what="CallStep.internal: the callee's frame starts at the caller's frame base, over the caller's frame",
-         file=FLAT_CFG,
-         hunks=[("(.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap⟩",
-                 "(.run ⟨u, fn, fl, a.base, a.sp, FTemps.zero, a.heap⟩")],
-         test=(FLAT_TESTS, "internal_call_base")),
-    dict(id="flat-ptrdiff-order",
-         what="FAct.instr ptrDiff: the distance from the first operand to the second",
-         file=FLAT_CFG,
-         hunks=[("BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / scale)", "BitVec.ofInt 64 (((w.toNat : Int) - v.toNat) / scale)")],
-         test=(FLAT_TESTS, "ptrDiff_dist")),
-    dict(id="flat-store-readonly",
-         what="storeBytes: a program store may write a read-only object the units define",
-         file=FLAT_CFG,
-         hunks=[("if touches R a bs.length || touches W a bs.length then none", "if touches R a bs.length || false then none")],
-         test=(FLAT_TESTS, "store_readonly_wrong")),
-    dict(id="flat-env-write-readonly",
-         what="EnvBadOps.writeBad: the environment may write the units' read-only objects",
-         file=FLAT_MEM,
-         hunks=[("  | writeBad {m a v ops} : R a ∨ W a ∨ m a = none →", "  | writeBad {m a v ops} : R a ∨ False ∨ m a = none →")],
-         test=(FLAT_TESTS, "env_write_readonly_bad")),
-    dict(id="flat-env-read-unmapped",
-         what="EnvBadOps.readBad: an environment read of unmapped memory is not a violation",
-         file=FLAT_MEM,
-         hunks=[("  | readBad {m a v ops} : R a ∨ m a = none →", "  | readBad {m a v ops} : R a →")],
-         test=(FLAT_TESTS, "env_read_unmapped_bad")),
-]
-
-# --- Milestone 3, lane A3: Lc and Cfg follow the C semantics' second review ---
-MUTATIONS += [
-    dict(id="lc-idle-free",
-         what="Step.envIdle: the environment may compute silently only where the call's contract allows "
-              "divergence (PR 21's second review: it computes silently whatever the contract says)",
-         file=LC_SEM,
-         hunks=[("  | envIdle {f args hist rt dst k a stk m} :\n",
-                 "  | envIdle {f args hist rt dst k a stk m} : (E.contract f).diverge log args hist →\n")],
-         test=(LC_TESTS, "lc_idle_needs_contract")),
-    dict(id="cfg-idle-free",
-         what="Step.envIdle: the environment may compute silently only where the call's contract allows "
-              "divergence (PR 21's second review: it computes silently whatever the contract says)",
-         file=CFG_SEM,
-         hunks=[("  | envIdle {f args hist rt dst body term a stk m} :\n",
-                 "  | envIdle {f args hist rt dst body term a stk m} : (E.contract f).diverge log args hist →\n")],
-         test=(CFG_TESTS, "idle_needs_contract")),
-]
-
-# --- Milestone 3, lane A3: pointer-to-integer conversion, every placement (RedUB.ptrToIntRange) ---
-MUTATIONS += [
-    dict(id="lc-ptrtoint-some-placement",
-         what="InstrStep.ptrToInt: defined when the placement chosen fits, though another placement does not",
-         file=LC_INSTR,
-         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
-                 "      Sty.IntFits w s a.toNat →")],
-         test=(LC_TESTS, "lc_ptrToInt_high_placement_ub")),
-    dict(id="lc-ptrtoint-never",
-         what="InstrStep.ptrToInt: never defined",
-         file=LC_INSTR,
-         hunks=[("      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →",
-                 "      False →")],
-         test=(LC_TESTS, "lc_ptrToInt_placed")),
-]
-
-# --- Milestone 3, lane C2: exit and abort carry the environment's operations ---
-MUTATIONS += [
-    dict(id="flat-exit-ops-unchecked",
-         what="Flat.EnvWrong: an exit or abort with impermissible operations is not a violation",
-         file="VerifiedCC/IR/Cfg/Flat.lean",
-         hunks=[("  | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m h ops\n", "")],
-         test=("VerifiedCC/Bridge/FlatTests.lean", "exit_read_reserved_bad")),
-]
-
-# --- Milestone 3, lane C2: a call into an unknown name checks the operations first ---
-MUTATIONS += [
-    dict(id="flat-callin-unknown-ops-unchecked",
-         what="Flat.EnvWrong: a call in at an unknown address is a violation whatever the operations",
-         file="VerifiedCC/IR/Cfg/Flat.lean",
-         hunks=[("(∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨", "findByAddr gs FL fa = none ∨")],
-         test=("VerifiedCC/Bridge/FlatTests.lean", "callIn_unknown_impossible")),
-]
-
-
-# --- Milestone 3, lane D ---
-MX_SEM = "VerifiedCC/Backend/X64/Mx/Sem.lean"
-MX_TESTS = "VerifiedCC/Backend/X64/Mx/SemTests.lean"
-SEL = "VerifiedCC/Backend/X64/Select.lean"
-SEL_TESTS = "VerifiedCC/Backend/X64/Mx/SelectTests.lean"
-MUTATIONS += [
-    dict(id="mx-write32-keeps",
-         what="Regs.setW: a 32-bit write keeps the upper half instead of zero-extending",
-         file=MX_SEM,
-         hunks=[("Regs := ρ.set r (v.setWidth 64)",
-                 "Regs := ρ.set r (if w = .b32 then (ρ r &&& 0xFFFFFFFF00000000) ||| v.setWidth 64 else v.setWidth 64)")],
-         test=(MX_TESTS, "add32_zero_extends")),
-    dict(id="mx-write8-keeps",
-         what="Regs.setW: an 8- or 16-bit write keeps the other bits (x86's own partial writes)",
-         file=MX_SEM,
-         hunks=[("Regs := ρ.set r (v.setWidth 64)",
-                 "Regs := ρ.set r (if w.n < 32 then (ρ r &&& ~~~ (BitVec.allOnes w.n).setWidth 64) ||| v.setWidth 64 else v.setWidth 64)")],
-         test=(MX_TESTS, "mov8_zero_extends")),
-    dict(id="mx-write8-sext",
-         what="Regs.setW: a write sign-extends",
-         file=MX_SEM,
-         hunks=[("Regs := ρ.set r (v.setWidth 64)", "Regs := ρ.set r (v.signExtend 64)")],
-         test=(MX_TESTS, "mov8_zero_extends")),
-    dict(id="mx-div-zero",
-         what="exec .div: division by zero is defined",
-         file=MX_SEM,
-         hunks=[("      if d = 0 then .wrong", "      if False then .wrong")],
-         test=(MX_TESTS, "div_zero_wrong")),
-    dict(id="mx-sdiv-overflow",
-         what="exec .div: the overflowing signed quotient is defined",
-         file=MX_SEM,
-         hunks=[("else if signed ∧ n = BitVec.intMin w.n", "else if False ∧ n = BitVec.intMin w.n")],
-         test=(MX_TESTS, "sdiv_overflow_wrong")),
-    dict(id="mx-shift-mask",
-         what="shiftMask: counts are masked modulo the width (not modulo 32 below 64 bits)",
-         file=MX_SEM,
-         hunks=[("(c.setWidth 8).toNat % (if w = .b64 then 64 else 32)", "(c.setWidth 8).toNat % w.n")],
-         test=(MX_TESTS, "shl8_wide")),
-    dict(id="mx-cond-l-unsigned",
-         what="Cond.eval: `l` compares unsigned",
-         file=MX_SEM,
-         hunks=[("  | .l, x, y => x.slt y", "  | .l, x, y => x.ult y")],
-         test=(MX_TESTS, "setcc_signed")),
-    dict(id="mx-reserved-slots",
-         what="Act.reserved: the slots are reserved too",
-         file=MX_SEM,
-         hunks=[("decide (x < a.base) && !a.inSlot x", "decide (x < a.base) && true")],
-         test=(MX_TESTS, "store_slot_ok")),
-    dict(id="mx-reserved-none",
-         what="Act.reserved: nothing is reserved (the return address is the program's)",
-         file=MX_SEM,
-         hunks=[("  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x",
-                 "  false && decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x")],
-         test=(MX_TESTS, "store_retaddr_wrong")),
-    dict(id="mx-readonly-none",
-         what="readOnly: no byte is read-only",
-         file=MX_SEM,
-         hunks=[("    g.readOnly && g.init.isSome && match", "    false && g.init.isSome && match")],
-         test=(MX_TESTS, "env_write_readonly_envBad")),
-    dict(id="mx-ofbytes-be",
-         what="ofBytes: big-endian",
-         file=MX_SEM,
-         hunks=[("def ofBytes (bs : List (BitVec 8)) : BitVec 64 := Flat.ofBytes 64 bs",
-                 "def ofBytes (bs : List (BitVec 8)) : BitVec 64 := Flat.ofBytes 64 bs.reverse")],
-         test=(MX_TESTS, "load_le")),
-    dict(id="mx-slot-above",
-         what="baseVal: a slot is at B + off instead of B - off",
-         file=MX_SEM,
-         hunks=[("fun off => BitVec.ofNat 64 (a.base - off)", "fun off => BitVec.ofNat 64 (a.base + off)")],
-         test=(MX_TESTS, "lea_slot")),
-    dict(id="mx-argsfit-width",
-         what="argsFit: argument widths are not checked",
-         file=MX_SEM,
-         hunks=[("  | (w, _) :: ps, .mk n _ :: vs => n == w.n && argsFit ps vs", "  | (w, _) :: ps, .mk n _ :: vs => argsFit ps vs")],
-         test=(MX_TESTS, "callIn_wrong_width_envBad")),
-    dict(id="mx-env-write-reserved-bad",
-         what="EnvRespBad: the reserved bytes are not protected from the environment (no violation)",
-         file=MX_SEM,
-         hunks=[("    EnvBadOps (fun x => stkReserved stk x = true) (fun _ => False)",
-                 "    EnvBadOps (fun _ => False) (fun _ => False)")],
-         test=(MX_TESTS, "env_write_retaddr_envBad")),
-    dict(id="mx-env-write-reserved-ok",
-         what="EnvResp: the environment may write a reserved byte",
-         file=MX_SEM,
-         hunks=[("    EnvOps (fun x => stkReserved stk x = true) (fun _ => False)",
-                 "    EnvOps (fun _ => False) (fun _ => False)")],
-         test=(MX_TESTS, "env_write_retaddr_not_ok")),
-    dict(id="mx-callfault-guard",
-         what="Step.callFault: the guard below stackLo is not counted",
-         file=MX_SEM,
-         hunks=[("argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < FL.stackLo + fr.size →\n"
-                 "      Step (.run a (.call f args ret :: is) t stk m) none .fault",
-                 "argsFit fn.params (abiArgs a.regs args) = true → frameBase a.sp < fr.size →\n"
-                 "      Step (.run a (.call f args ret :: is) t stk m) none .fault")],
-         test=(MX_TESTS, "callInt_fault")),
-    dict(id="mx-retout-value",
-         what="Step.retOut: the returned value is not the register's",
-         file=MX_SEM,
-         hunks=[("(some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r)))))",
-                 "(some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r + 1)))))")],
-         test=(MX_TESTS, "inc_trace")),
-    dict(id="sel-cmp-lt-unsigned",
-         what="cmpCond: a signed < is selected as an unsigned comparison",
-         file=SEL,
-         hunks=[("  | .lt => if s then .l else .b", "  | .lt => .b")],
-         test=(SEL_TESTS, "cmp_signed_l")),
-    dict(id="sel-shr-logical",
-         what="selExpr: a signed >> is selected as a logical shift",
-         file=SEL,
-         hunks=[("        | .shr => if s then .sar else .shr", "        | .shr => .shr")],
-         test=(SEL_TESTS, "shr_signed_sar")),
-    dict(id="sel-conv-zero",
-         what="selExpr: a widening conversion of a signed value zero-extends",
-         file=SEL,
-         hunks=[("(ia ++ [.movx (if s then .sign else .zero) w d oa]", "(ia ++ [.movx .zero w d oa]")],
-         test=(SEL_TESTS, "conv_widen_sign")),
-    dict(id="sel-div-rem-swapped",
-         what="selExpr: division keeps the remainder",
-         file=SEL,
-         hunks=[("          let q := if op = .div then some d else none\n          let r := if op = .div then none else some d",
-                 "          let q := if op = .div then none else some d\n          let r := if op = .div then some d else none")],
-         test=(SEL_TESTS, "div_tile")),
-    dict(id="sel-ptradd-unscaled",
-         what="selInstr .ptrAdd: the offset is not scaled",
-         file=SEL,
-         hunks=[(".alu .imul .b64 t rn (.imm (BitVec.ofNat 64 scale))", ".alu .imul .b64 t rn (.imm 1)")],
-         test=(SEL_TESTS, "ptrAdd_scales")),
-    dict(id="sel-ptrcmp-signed",
-         what="selInstr .ptrCmp: pointers compare signed",
-         file=SEL,
-         hunks=[("(cmpCond false op) (tempReg x) rp oq", "(cmpCond true op) (tempReg x) rp oq")],
-         test=(SEL_TESTS, "ptrCmp_unsigned")),
-    dict(id="sel-entry-store-width",
-         what="entryBlock: an argument is stored as one byte",
-         file=SEL,
-         hunks=[(".store (Mx.width p.1.2) { base := .slot p.1.1 }", ".store .b8 { base := .slot p.1.1 }")],
-         test=(SEL_TESTS, "inc_select")),
-    dict(id="sel-tempreg-untyped",
-         what="tempReg: temporaries of different types share a register",
-         file=SEL,
-         hunks=[("⟨3 * (9 * x.idx + styCode t)⟩", "⟨3 * (9 * x.idx)⟩")],
-         test=(SEL_TESTS, "regs_disjoint")),
-    dict(id="sel-entry-label-clash",
-         what="entryLabel: the new entry block reuses the highest label",
-         file=SEL,
-         hunks=[("(f.blocks.map (·.1)).foldl max 0 + 1", "(f.blocks.map (·.1)).foldl max 0")],
-         test=(SEL_TESTS, "all_select_ok")),
-    dict(id="sel-arg-unsigned",
-         what="selArgs: every call argument is marked unsigned, so emission zero-extends a signed char",
-         file=SEL,
-         hunks=[("(ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)", "(ie ++ is, ⟨Mx.width t, false, r⟩ :: rs, k₂)")],
-         test=(SEL_TESTS, "call_args_signedness")),
-    dict(id="mx-env-alloc-owned",
-         what="EnvResp: an environment allocation over the units' memory is refused (Mx is permissive there)",
-         file=MX_SEM,
-         hunks=[("    EnvOps (fun x => stkReserved stk x = true) (fun _ => False)",
-                 "    EnvOps (fun x => stkReserved stk x = true) (fun _ => True)")],
-         test=(MX_TESTS, "env_alloc_mapped_ok")),
-    dict(id="sel-ptrdiff-no-mask",
-         what="selInstr .ptrDiff: the distance is divided without the sign mask (wrong for p < q)",
-         file=SEL,
-         hunks=[(".alu .xor .b64 y d (.reg mk)", ".alu .xor .b64 y d (.imm 0)")],
-         test=(SEL_TESTS, "ptrDiff_tile_floor")),
-    dict(id="mx-noaddr-stuck",
-         what="Res.ofOption: an undeclared slot or a symbol without an address is stuck, not undefined",
-         file=MX_SEM,
-         hunks=[("  | some x => .ok x\n  | none => .wrong", "  | some x => .ok x\n  | none => .stuck")],
-         test=(SEL_TESTS, "undeclared_slot_wrong")),
-    dict(id="flat-private-heap",
-         what="FlatLayout.Private: the environment's live allocations are private to it (it may change them unlisted)",
-         file=LAYOUT,
-         hunks=[("¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n) ∧ ¬ Flat.InRanges h a",
-                 "¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n)")],
-         test=(FLAT_TESTS, "env_scribble_alloc_kept")),
-    dict(id="flat-heap-norecord",
-         what="heapAfter: an allocation is not recorded",
-         file=FLAT_MEM,
-         hunks=[("  | h, .alloc a n :: ops => heapAfter ((a, a + n) :: h) ops",
-                 "  | h, .alloc _ _ :: ops => heapAfter h ops")],
-         test=(FLAT_TESTS, "heap_records")),
-    dict(id="flat-scribble-none",
-         what="Scribble: the environment may not change its private bytes",
-         file=FLAT_MEM,
-         hunks=[("(¬ (lo ≤ a ∧ a < sp) → ¬ Pv a → m' a = m a)", "(¬ (lo ≤ a ∧ a < sp) → m' a = m a)")],
-         test=(FLAT_TESTS, "env_scribble_private_ok")),
-    dict(id="mx-retout-noheap",
-         what="Step.retOut: the environment resumes with no live allocation (the activation's are forgotten)",
-         file=MX_SEM,
-         hunks=[("        (.wait stk m' a.outSP a.heap)", "        (.wait stk m' a.outSP [])")],
-         test=(MX_TESTS, "retOut_value_heap")),
-    dict(id="mx-envresp-noheap",
-         what="Mx.EnvResp: the live allocations are private to the environment before its operations",
-         file=MX_SEM,
-         hunks=[("  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) h) FL.stackLo sp m m₁ ∧",
-                 "  ∃ m₁ m₂, Scribble (FL.Private (symsOf P) []) FL.stackLo sp m m₁ ∧")],
-         test=(MX_TESTS, "env_scribble_alloc_kept")),
-]
-
-# --- Milestone 3, lane D2: Mx exit and abort carry the environment's operations ---
-MUTATIONS += [
-    dict(id="mx-exit-ops-unchecked",
-         what="Mx.EnvWrong: an exit or abort with impermissible operations is not a violation",
-         file=MX_SEM,
-         hunks=[("  | .exit _ ops | .abort ops => EnvRespBad P FL stk sp m h ops\n", "")],
-         test=(MX_TESTS, "exit_write_retaddr_envBad")),
-]
-
-# --- Milestone 3, lane D2: the environment's output and input in flat and Mx ---
-MUTATIONS += [
-    dict(id="flat-envops-no-output",
-         what="Flat.EnvOps: the environment's output is never permitted",
-         file=FLAT_MEM,
-         hunks=[("  | output {m m' fd v ops} : EnvOps R O W m ops m' → EnvOps R O W m (.output fd v :: ops) m'\n", "")],
-         test=(FLAT_TESTS, "exit_output_halts")),
-    dict(id="flat-envbadops-no-output",
-         what="Flat.EnvBadOps: a violation after output is not a violation",
-         file=FLAT_MEM,
-         hunks=[("  | output {m fd v ops} : EnvBadOps R O W m ops → EnvBadOps R O W m (.output fd v :: ops)\n", "")],
-         test=(FLAT_TESTS, "output_read_reserved_bad")),
-]
-
-# --- Milestone 3, lane D2: a `ret none` of a non-void function returns any bits (flat, Mx) ---
-MUTATIONS += [
-    dict(id="flat-ret-missing-wrong",
-         what="Flat.FStep.retWrong: a `ret none` of a non-void function is undefined",
-         file="VerifiedCC/IR/Cfg/Flat.lean",
-         hunks=[("      (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →\n"
-                 "          (setDst c.temps dst (some ⟨t, x⟩)).isSome) →\n", "")],
-         test=(FLAT_TESTS, "ret_missing_not_wrong")),
-    dict(id="flat-ret-missing-zero",
-         what="Flat.FStep.retOutMissing: a `ret none` of a non-void function returns 0",
-         file="VerifiedCC/IR/Cfg/Flat.lean",
-         hunks=[("(some (.retOut (some (FVal.abi ⟨t, x⟩))))", "(some (.retOut (some (FVal.abi ⟨t, x &&& 0⟩))))")],
-         test=(FLAT_TESTS, "ret_missing_any")),
-    dict(id="mx-ret-missing-none",
-         what="Mx.Step.retOut: a `ret none` of a non-void function returns no value",
-         file=MX_SEM,
-         hunks=[("      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' →",
-                 "      True → FrameMem a.sp a.base m m' →")],
-         test=(MX_TESTS, "retOut_missing_some")),
-    dict(id="mx-ret-missing-zero",
-         what="Mx.Step.retOutMissing: a `ret none` of a non-void function returns 0",
-         file=MX_SEM,
-         hunks=[("(some (.retOut (some (.mk (width t).n y))))", "(some (.retOut (some (.mk (width t).n (y &&& 0)))))")],
-         test=(MX_TESTS, "retOut_heap")),
-]
-
-# --- Milestone 3, lane C3: Mx's call into an unknown name checks the operations first (as Flat) ---
-MUTATIONS += [
-    dict(id="mx-callin-unknown-ops-unchecked",
-         what="Mx.EnvWrong: a call in at an unknown address is a violation whatever the operations",
-         file=MX_SEM,
-         hunks=[("(∃ m', EnvResp P FL stk sp m h ops m' ∧ findByAddr P FL fa = none) ∨", "findByAddr P FL fa = none ∨")],
-         test=(MX_TESTS, "callIn_unknown_impossible")),
-]
-
 
 # --- PR 10 review 3, linking ---
 MUTATIONS += [
@@ -2188,21 +1605,6 @@ MUTATIONS += [
          test=(OPEN_TESTS, "boot_calls_main")),
 ]
 
-# --- Milestone 3, lane A4: Lc after the C semantics' third review ---
-MUTATIONS += [
-    dict(id="lc-envstep-free",
-         what="Step.envStep: the environment may make operations during a call whatever its contract says",
-         file=LC_SEM,
-         hunks=[("  | envStep {f args hist rt dst k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →",
-                 "  | envStep {f args hist rt dst k a stk m ops m₁} : True →")],
-         test=(LC_TESTS, "lc_envStep_needs_contract")),
-    dict(id="lc-extret-no-log",
-         what="Step.extRet: the contract sees an empty trace, not the execution's",
-         file=LC_SEM,
-         hunks=[("      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →",
-                 "      (E.contract f).allowed [] args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →")],
-         test=(LC_TESTS, "lc_contract_sees_log")),
-]
 
 # --- PR 10 review 4 (and the bridge lanes' requests), C semantics and linking ---
 C_TESTS_R4 = "VerifiedCC/C/SemTestsR4.lean"
@@ -2426,151 +1828,6 @@ MUTATIONS += [
          test=(OPEN_TESTS, "iface_used_decl")),
 ]
 
-# --- Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review ---
-MUTATIONS += [
-    dict(id="lc-r4-idle-bad",
-         what="Lc Step.envIdleBad restored: silent divergence the contract forbids is a finite contract violation",
-         file=LC_SEM,
-         hunks=[("      Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)\n",
-                 "      Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)\n"
-                 "  | envIdleBad {f args hist rt dst k a stk m} : ¬ (E.contract f).diverge log args hist →\n"
-                 "      Step (.wait (.pending f args hist rt dst k a :: stk) m) none .envWrong\n")],
-         test=(LC_TESTS, "lc_idle_forbidden_envBad")),
-    dict(id="lc-r4-callin-addr",
-         what="Lc CallInTarget: the callee is not identified by its address",
-         file=LC_SEM,
-         hunks=[("  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧\n"
-                 "    blk.kind = .function (some u) f ∧ funcIn us u f = some fn",
-                 "  ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ True ∧\n"
-                 "    blk.kind = .function (some u) f ∧ funcIn us u f = some fn")],
-         test=(LC_TESTS, "lc_callIn_by_address")),
-    dict(id="cfg-r4-idle-bad",
-         what="Cfg Step.envIdleBad restored: silent divergence the contract forbids is a finite contract violation",
-         file=CFG_SEM,
-         hunks=[("        (.wait (.pending f args hist rt dst body term a :: stk) m)\n  /-- During an external call, the environment makes operations",
-                 "        (.wait (.pending f args hist rt dst body term a :: stk) m)\n"
-                 "  | envIdleBad {f args hist rt dst body term a stk m} : ¬ (E.contract f).diverge log args hist →\n"
-                 "      Step (.wait (.pending f args hist rt dst body term a :: stk) m) none .envWrong\n"
-                 "  /-- During an external call, the environment makes operations")],
-         test=(CFG_TESTS, "idle_forbidden_envBad")),
-]
-
-# --- Milestone 3, lane D3: flat and Mx on the fourth C semantics (call in by address, envStep) ---
-MUTATIONS += [
-    dict(id="flat-callin-any-addr",
-         what="Cfg.findByAddr: the call in ignores the address (the first function the units define)",
-         file=FLAT_CFG,
-         hunks=[("(funcsOf gs).find? fun (u, fn) => FL.symAddr (symOfRef u fn.name) == some fa",
-                 "(funcsOf gs).find? fun (_, _) => true")],
-         test=(FLAT_TESTS, "callIn_decl_addr_bad")),
-    dict(id="mx-callin-any-addr",
-         what="Mx.findByAddr: the call in ignores the address (the first function the units define)",
-         file=MX_SEM,
-         hunks=[("(funcsOf P).find? fun (u, fn) => FL.symAddr (Cfg.symOfRef u fn.name) == some fa",
-                 "(funcsOf P).find? fun (u, fn) => FL.symAddr (Cfg.symOfRef u fn.name) == some fa || true")],
-         test=(MX_TESTS, "callIn_object_addr_envBad")),
-    dict(id="flat-envstep-heap",
-         what="Cfg.FStep.envStep: the operations' allocations are not recorded",
-         file=FLAT_CFG,
-         hunks=[("(.wait (.pending a dst ret f rest term :: stk) m' sp (heapAfter h ops))",
-                 "(.wait (.pending a dst ret f rest term :: stk) m' sp h)")],
-         test=(FLAT_TESTS, "envStep_alloc_heap")),
-    dict(id="mx-envstep-heap",
-         what="Mx.Step.envStep: the operations' allocations are not recorded",
-         file=MX_SEM,
-         hunks=[("(.wait (.pending a ret is t :: stk) m' sp (heapAfter h ops))",
-                 "(.wait (.pending a ret is t :: stk) m' sp h)")],
-         test=(MX_TESTS, "envStep_alloc_heap")),
-    dict(id="flat-envstep-bad-unchecked",
-         what="Cfg.EnvWrong: impermissible operations of an envStep are no violation",
-         file=FLAT_CFG,
-         hunks=[("""  | .envStep ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
-      EnvRespBad gs FL stk sp m h ops""", "  | .envStep _ => False")],
-         test=(FLAT_TESTS, "envStep_read_reserved_bad")),
-    dict(id="mx-envstep-bad-unchecked",
-         what="Mx.EnvWrong: impermissible operations of an envStep are no violation",
-         file=MX_SEM,
-         hunks=[("  | .envStep ops => ∃ a r rest t stk', stk = .pending a r rest t :: stk' ∧ EnvRespBad P FL stk sp m h ops",
-                 "  | .envStep _ => False")],
-         test=(MX_TESTS, "envStep_retaddr_envBad")),
-]
-
-# --- Milestone 3, lane D3: a program store writes only bytes known to be writable ---
-MUTATIONS += [
-    dict(id="mx-store-mapped",
-         what="Mx exec .store: every mapped byte that is not read-only is writable (padding, foreign data)",
-         file=MX_SEM,
-         hunks=[("      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v)",
-                 "      let m' ← storeBytes R (readOnly P FL) m p (bytesOf w v)")],
-         test=(MX_TESTS, "store_padding_wrong")),
-    dict(id="mx-writable-heap-syms",
-         what="Mx.writable: an allocation of the environment makes the units' symbols writable",
-         file=MX_SEM,
-         hunks=[("    (inHeap h x && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x)",
-                 "    (inHeap h x && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x && false)")],
-         test=(MX_TESTS, "store_heap_over_rodata_wrong")),
-    dict(id="mx-writable-no-heap",
-         what="Mx.writable: the environment's live allocations are not writable",
-         file=MX_SEM,
-         hunks=[("    (inHeap h x && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x)",
-                 "    (false && !(symsOf P).any fun (s, n) => covers (FL.symAddr s) n x)")],
-         test=(MX_TESTS, "store_heap_ok")),
-    dict(id="mx-writable-no-globals",
-         what="Mx.writable: the units' writable objects are not writable",
-         file=MX_SEM,
-         hunks=[("u.globals.any fun g => !g.readOnly && covers", "u.globals.any fun g => false && covers")],
-         test=(MX_TESTS, "store_global_ok")),
-    dict(id="mx-writable-defs-only",
-         what="Mx.writable: an object the units only declare (the environment's) is not writable",
-         file=MX_SEM,
-         hunks=[("u.globals.any fun g => !g.readOnly && covers", "u.globals.any fun g => !g.readOnly && g.init.isSome && covers")],
-         test=(MX_TESTS, "store_declared_ok")),
-    dict(id="mx-writable-readonly",
-         what="Mx.writable: read-only objects are writable",
-         file=MX_SEM,
-         hunks=[("u.globals.any fun g => !g.readOnly && covers", "u.globals.any fun g => covers")],
-         test=(MX_TESTS, "store_rodata_wrong")),
-    dict(id="mx-writable-no-stack",
-         what="Mx.writable: the stack is not writable",
-         file=MX_SEM,
-         hunks=[("def writable (h : Heap) (x : Nat) : Bool :=\n  decide (FL.stackLo ≤ x ∧ x < FL.top) ||",
-                 "def writable (h : Heap) (x : Nat) : Bool :=\n  false ||")],
-         test=(MX_TESTS, "store_stack_ok")),
-    dict(id="flat-store-mapped",
-         what="Cfg.FStep.instr: every mapped byte that is not read-only is writable (padding, foreign data)",
-         file=FLAT_CFG,
-         hunks=[("      a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →",
-                 "      a.instr FL (runReserved a stk) (readOnlyB gs FL) m i = none →")],
-         test=(FLAT_TESTS, "store_padding_wrong")),
-    dict(id="flat-store-heap-ignored",
-         what="Cfg.FStep.instr: the running activation's live allocations are not passed (none is writable)",
-         file=FLAT_CFG,
-         hunks=[("      a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →",
-                 "      a.instr FL (runReserved a stk) (fun x => !writableB gs FL [] x) m i = some (temps, m') →")],
-         test=(FLAT_TESTS, "store_heap_ok")),
-    dict(id="flat-writable-heap-syms",
-         what="Cfg.writableB: an allocation of the environment makes the units' symbols writable",
-         file=FLAT_CFG,
-         hunks=[("    (inHeap h x && !(symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x)",
-                 "    (inHeap h x && !(symsOf gs).any fun (s, n) => covers (FL.symAddr s) n x && false)")],
-         test=(FLAT_TESTS, "store_heap_over_rodata_wrong")),
-    dict(id="flat-writable-no-globals",
-         what="Cfg.writableB: the units' writable objects are not writable",
-         file=FLAT_CFG,
-         hunks=[("g.globals.any fun y => !y.readOnly && covers", "g.globals.any fun y => false && covers")],
-         test=(FLAT_TESTS, "store_global_ok")),
-    dict(id="flat-writable-defs-only",
-         what="Cfg.writableB: an object the units only declare (the environment's) is not writable",
-         file=FLAT_CFG,
-         hunks=[("g.globals.any fun y => !y.readOnly && covers", "g.globals.any fun y => !y.readOnly && y.init.isSome && covers")],
-         test=(FLAT_TESTS, "store_declared_ok")),
-    dict(id="flat-writable-no-stack",
-         what="Cfg.writableB: the stack is not writable",
-         file=FLAT_CFG,
-         hunks=[("def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=\n  decide (FL.stackLo ≤ x ∧ x < FL.top) ||",
-                 "def writableB (gs : List Unit) (FL : FlatLayout) (h : Heap) (x : Nat) : Bool :=\n  false ||")],
-         test=(FLAT_TESTS, "store_stack_ok")),
-]
 
 # --- Milestone 3: Typed, void expressions have no value (C17 6.5.15p3, 6.5.17p2, 6.3.2.3p3) ---
 TYPED = "VerifiedCCSpec/Frontend/Typed.lean"
@@ -2629,35 +1886,6 @@ MUTATIONS += [
          test=(C_TESTS_R4, "env_alloc_area_violation")),
 ]
 
-# --- Milestone 3, lane A8: const objects (C11 6.7.3p6, 6.7.9; C.localKind, Mem.Initialise) ---
-LOWER = "VerifiedCC/Compile/Lower.lean"
-MUTATIONS += [
-    dict(id="lc-slot-kind",
-         what="AllocSlots: a slot is allocated writable whatever its declaration (C's localKind makes a const "
-              "object read-only)",
-         file=LC_INSTR,
-         hunks=[("      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
-                 "(m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →",
-                 "      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) "
-                 "(m.alloc d.size d.align).1 ss σ' m' bs →")],
-         test=(LC_TESTS, "lc_slot_readonly")),
-    dict(id="lc-init-store",
-         what="InstrStep.init: an initialisation is a store, undefined on a read-only (const) object",
-         file=LC_INSTR,
-         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →",
-                 "m.Store (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →")],
-         test=(LC_TESTS, "lc_init_const")),
-    dict(id="lower-slot-writable",
-         what="Lower.func: a const object's slot is declared writable",
-         file=LOWER,
-         hunks=[("writable := !C.constObj v.type } : SlotDecl)", "writable := true } : SlotDecl)")],
-         test=(LOWER_TESTS, "lower_const_local")),
-    dict(id="lower-init-as-store",
-         what="Lower.initStep: an initialiser is lowered to a store (undefined on a const object)",
-         file=LOWER,
-         hunks=[("      emitI (.init addr v al)\n    pure st", "      emitI (.store addr v al)\n    pure st")],
-         test=(LOWER_TESTS, "lower_const_local")),
-]
 
 # --- Milestone 3, lane A7: contracts do not see Mem.extDefs (Mem.envView) ---
 MUTATIONS += [
@@ -2672,16 +1900,6 @@ MUTATIONS += [
          hunks=[("(.wait [] m) →\n      (E.contract \"exit\").pre log [v] m.envView →",
                  "(.wait [] m) →\n      (E.contract \"exit\").pre log [v] m →")],
          test=(C_TESTS_R4, "main_ret_pre_blind")),
-    dict(id="lc-a7-pre-view",
-         what="Lc CallStep.external: the precondition sees Mem.extDefs, which Lc does not keep",
-         file=LC_SEM,
-         hunks=[("(E.contract sym).pre log vs m.envView →", "(E.contract sym).pre log vs m →")],
-         test=(LC_TESTS, "lc_ext_pre_blind")),
-    dict(id="cfg-a7-pre-view",
-         what="Cfg CallStep.external: the precondition sees Mem.extDefs, which Cfg does not keep",
-         file=CFG_SEM,
-         hunks=[("(E.contract sym).pre log vs m.envView →", "(E.contract sym).pre log vs m →")],
-         test=(CFG_TESTS, "ext_pre_blind")),
 ]
 # --- Integration round 2: the loaded image's footprint (decision 12) ---
 MUTATIONS += [
@@ -3161,16 +2379,6 @@ MUTATIONS += [
 TESTS_SRC = "tests/lean/"
 
 
-# --- Milestone 3, lane A15: the facts of the first slice (RetsOK) ---
-MUTATIONS += [
-    dict(id="lower-ret-fnptr",
-         what="Lower.func: a function returning a function pointer is lowered (its C result type does not "
-              "lower to the lowered result type, RetsOK)",
-         file=LOWER,
-         hunks=[("    (if retFnPtr f.type.ret then none else sigOf? T f.type)", "    (sigOf? T f.type)")],
-         test=(LOWER_TESTS, "lower_fnptr_ret")),
-]
-
 # --- Milestone 3, lane A15: objects of the startup memory have positive sizes (C17 6.2.6.1p2) ---
 MUTATIONS += [
     dict(id="c-env-static-size",
@@ -3190,37 +2398,6 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_global_size")),
 ]
 
-# --- Milestone 3, integration A: Lower.unit's declarations are the used ones (as unitRefs) ---
-MUTATIONS += [
-    dict(id="lower-unused-decl",
-         what="Lower.unit: an unused function declaration (a header prototype) is kept in the unit's decls, "
-              "and so reaches its interface",
-         file=LOWER,
-         hunks=[("    if f.body.isNone && (C.usedSyms P).contains f.symbol then", "    if f.body.isNone then")],
-         test=(LOWER_TESTS, "lower_unused_decl")),
-]
-
-# --- Milestone 3, integration A: a const declaration is read-only in the lowered unit ---
-MUTATIONS += [
-    dict(id="lower-const-decl",
-         what="Lower.global: a declaration of a const object keeps the frontend's placement flag (not read-only), "
-              "so a store to it is defined in Mx where C's is undefined",
-         file=LOWER,
-         hunks=[("  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)\n",
-                 "  let readOnly := C.constObj g.type && g.readOnly\n")],
-         test=(LOWER_TESTS, "lower_const_decl")),
-]
-
-# --- Milestone 3, integration A: an init targets a current slot (the compiled init is a store) ---
-MUTATIONS += [
-    dict(id="lc-init-slot",
-         what="InstrStep.init: an initialisation of any object, not only a current slot instance, is defined "
-              "(an init of a read-only global would be defined in Lc/Cfg and refused by the flat store)",
-         file=LC_INSTR,
-         hunks=[("m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →",
-                 "m.Initialise (Cfg.chunkOf t) al q v b off m' →")],
-         test=(LC_TESTS, "lc_init_not_slot")),
-]
 
 # --- Milestone 3, integration J: used declarations and call types are prototyped (Typed) ---
 MUTATIONS += [
@@ -3238,48 +2415,6 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_funType_proto")),
 ]
 
-# --- Milestone 3, lane E5: emission's checks (`unitChecks`, untrusted;
-#     correctness assumes each, Proof/Emit/EmitChecks.lean) ---
-EMIT = "VerifiedCC/Backend/X64/Emit.lean"
-EMIT_TESTS = "VerifiedCC/Proof/Emit/Tests.lean"
-MUTATIONS += [
-    dict(id="emit-params-seven",
-         what="unitChecks: a function may take seven parameters",
-         file=EMIT,
-         hunks=[("decide (f.params.length ≤ argRegs.length)", "decide (f.params.length ≤ argRegs.length + 1)")],
-         test=(EMIT_TESTS, "seven_params_unchecked")),
-    dict(id="emit-ret-width",
-         what="retWidthOk: a return's width is not checked against the result type",
-         file=EMIT,
-         hunks=[("  | .ret (some (w, _)) => f.sig.ret.map (fun t => (Mx.width t).n) == some w.n",
-                 "  | .ret (some (_, _)) => true")],
-         test=(EMIT_TESTS, "ret_width_unchecked")),
-    dict(id="emit-internal-call",
-         what="callResolved: a call of an internal function the unit does not define passes",
-         file=EMIT,
-         hunks=[("  | .call f _ _ => !f.internal || u.funcs.any (·.name == f)", "  | .call _ _ _ => true")],
-         test=(EMIT_TESTS, "undef_internal_unchecked")),
-    dict(id="emit-instr-size0",
-         what="dirPlaceable: an instruction of size zero (an encoding failure) is placeable",
-         file=EMIT,
-         hunks=[("  | .instr _ => decide (0 < d.size)", "  | .instr _ => true")],
-         test=(EMIT_TESTS, "placeable_cases")),
-    dict(id="emit-bytes-size0",
-         what="dirPlaceable: nonempty data of size zero is placeable",
-         file=EMIT,
-         hunks=[("  | .byteArray b => d.size != 0 || b.isEmpty", "  | .byteArray _ => true")],
-         test=(EMIT_TESTS, "placeable_cases")),
-    dict(id="emit-word-size0",
-         what="dirPlaceable: a nonzero-width word of size zero is placeable",
-         file=EMIT,
-         hunks=[("  | .word n _ => d.size != 0 || n == 0", "  | .word _ _ => true")],
-         test=(EMIT_TESTS, "placeable_cases")),
-    dict(id="emit-sections-unchecked",
-         what="unitChecks: the model's directives are not checked",
-         file=EMIT,
-         hunks=[("  (sections.all fun s => s.dirs.all dirPlaceable)", "  (sections.all fun _ => true)")],
-         test=(EMIT_TESTS, "placeable_cases")),
-]
 
 # Integration round 3: the loader assumption's stack alignment
 # (`X64.Loaded.stackAlign`, the psABI's page size and process-entry rsp).
@@ -3373,21 +2508,6 @@ MUTATIONS += [
          test=(MAIN_COMPOSE, "linkedFromObj_of")),
 ]
 
-# Integration round 3: the sections' alignment (`secAlign`, `ObjSection.align`)
-# and the power-of-two check of defined objects' alignment (`globalAlignOk`).
-MUTATIONS += [
-    dict(id="emit-secalign-one",
-         what="secAlign: every section has alignment 1",
-         file=EMIT,
-         hunks=[("    (fun a g => max a (2 ^ Nat.log2 g.align)) 1", "    (fun a _ => a) 1")],
-         test=(EMIT_TESTS, "secAlign_cases")),
-    dict(id="emit-global-align-unchecked",
-         what="globalAlignOk: a defined object of any alignment passes",
-         file=EMIT,
-         hunks=[("  g.init.isNone || (decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align)",
-                 "  g.init.isNone || true")],
-         test=(EMIT_TESTS, "global_align_cases")),
-]
 
 # Integration round 3: the statements place each section at a multiple of
 # its alignment (`LinkedFrom`), which the linked-image check checks
@@ -3443,48 +2563,6 @@ MUTATIONS += [
          test=(OPEN_TESTS, "alloc_not_readOnly")),
 ]
 
-# --- Milestone 3, lane E6: an external call agrees with the declarations
-#     (Lc.ExtSigOK, untrusted IR semantics; C has it through ExtDefOK) ---
-MUTATIONS += [
-    dict(id="lc-e6-ext-sig",
-         what="Lc CallStep.external: the call's signature need not be the declarations'",
-         file=LC_SEM,
-         hunks=[("CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →",
-                 "CalleeBlock m v b (.function none sym) → True →")],
-         test=(LC_TESTS, "lc_ext_sig_mismatch")),
-    dict(id="cfg-e6-ext-sig",
-         what="Cfg CallStep.external: the call's signature need not be the declarations'",
-         file=CFG_SEM,
-         hunks=[("      Lc.ExtSigOK (gs.map (·.decls)) sym sig → (E.contract sym).pre log vs m.envView →",
-                 "      True → (E.contract sym).pre log vs m.envView →")],
-         test=(CFG_TESTS, "ext_sig_mismatch")),
-]
-
-# --- Milestone 3, lane E6: Mx's indirect external call fits its declarations ---
-MUTATIONS += [
-    dict(id="mx-e6-declfits-args",
-         what="Mx.declFits: the arguments' widths are not compared with the declaration's",
-         file=MX_SEM,
-         hunks=[("    (d.sig.params.map (fun t => (width t).n) == args.map (·.w.n) &&", "    (true &&")],
-         test=(MX_TESTS, "declFits_cases")),
-]
-
-# --- Milestone 3, lane E6: at most six arguments per call and six
-#     parameters per declaration (`unitChecks`, untrusted) ---
-MUTATIONS += [
-    dict(id="emit-e6-call-args",
-         what="callArgsOk: a call may pass seven arguments",
-         file=EMIT,
-         hunks=[("  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)",
-                 "  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length + 1)")],
-         test=(EMIT_TESTS, "seven_args_unchecked")),
-    dict(id="emit-e6-decl-params",
-         what="unitChecks: a declaration may have seven parameters",
-         file=EMIT,
-         hunks=[("  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length))",
-                 "  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length + 1))")],
-         test=(EMIT_TESTS, "seven_args_unchecked")),
-]
 
 # --- Milestone 3, lane E6: our modifiable objects lie outside the
 #     read-only data (trusted, Target/Link.lean) ---
@@ -3495,17 +2573,6 @@ MUTATIONS += [
          hunks=[("        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none",
                  "        if True then none")],
          test=(LINKTESTS, "writable_in_rodata_rejected")),
-]
-
-# Lane E7: `Emit.symName` names a symbol of internal linkage only if its
-# unit defines the label (5fc22a0).
-MUTATIONS += [
-    dict(id="emit-e7-symname-undefined",
-         what="Emit.symName: an internal symbol is named tag.name whether or not its unit defines the label",
-         file=EMIT,
-         hunks=[("    if (o.tag ++ \".\" ++ s.name) ∈ o.labels then some (o.tag ++ \".\" ++ s.name) else none",
-                 "    some (o.tag ++ \".\" ++ s.name)")],
-         test=(EMIT_TESTS, "symName_internal_defined")),
 ]
 
 
@@ -3519,71 +2586,6 @@ MUTATIONS += [
          test=(LOWER_TESTS, "typed_callee_compat")),
 ]
 
-# --- Milestone 3, lane A22: the lowered unit's globals are its used or defined objects ---
-MUTATIONS += [
-    dict(id="lower-unused-obj-decl",
-         what="Lower.unit: an unused object declaration is a global of the lowered unit (no symbol of the link, "
-              "unconstrained by C.Linked.WF: IfaceMx.sameSize, objLocalDef)",
-         file=LOWER,
-         hunks=[("    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)",
-                 "    true || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)")],
-         test=(LOWER_TESTS, "lower_unused_obj_decl")),
-]
-
-# --- Milestone 3, lane A22: a direct external call has a declaration of its widths (unitChecks) ---
-MUTATIONS += [
-    dict(id="emit-call-declared",
-         what="callDeclared: a direct call of an external function the unit does not define needs no declaration",
-         file=EMIT,
-         hunks=[("  | .call f args ret => f.internal || u.funcs.any (·.name == f) ||",
-                 "  | .call f args ret => true || f.internal || u.funcs.any (·.name == f) ||")],
-         test=(EMIT_TESTS, "undeclared_call_unchecked")),
-    dict(id="emit-call-declared-widths",
-         what="callDeclared: the declaration's parameter widths are not compared with the call's",
-         file=EMIT,
-         hunks=[("      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&",
-                 "      u.decls.any fun d => d.name == f && true &&")],
-         test=(EMIT_TESTS, "undeclared_call_unchecked")),
-]
-
-# The bridge's startup relation and invariant ask the loaded flat memory to
-# map the stack, not the 16 bytes below it, which in a loaded image are the
-# loader's unmapped guard (docs/design/MUTATIONS.md, *Milestone 3, the
-# bridge's startup*).
-BRIDGE_INIT_TESTS = "VerifiedCC/Bridge/InitTests.lean"
-MUTATIONS += [
-    dict(id="bridge-init-guard16",
-         what="InitInv.stackMapped: the 16 bytes below the stack must be mapped too",
-         file="VerifiedCC/Bridge/Init.lean",
-         hunks=[("stackMapped : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome",
-                 "stackMapped : ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f₀ x).isSome")],
-         test=(BRIDGE_INIT_TESTS, "guard_unmapped_init")),
-    dict(id="bridge-inv-guard16",
-         what="StackMapped: the 16 bytes below the stack must be mapped too",
-         file="VerifiedCC/Bridge/Inv.lean",
-         hunks=[("  ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome",
-                 "  ∀ x, FL.stackLo - 16 ≤ x → x < FL.top → (f x).isSome")],
-         test=(BRIDGE_INIT_TESTS, "guard_unmapped_stackMapped")),
-]
-MUTATIONS += [
-    dict(id="reflabel-any-internal",
-         what="refLabel: a name is internal if any entry of the unit is (not the first, as C.declLinkage)",
-         file="VerifiedCC/Backend/X64/Emit.lean",
-         hunks=[("  match u.globals.find? (·.name.name == n) with\n  | some g => g.name.internal\n  | none =>",
-                 "  match u.globals.find? (fun g => g.name.name == n && g.name.internal) with\n  | some g => g.name.internal\n  | none =>")],
-         test=("VerifiedCC/Backend/X64/RefLabelTests.lean", "refLabel_first")),
-]
-
-# --- Milestone 3, StartBlocksPiece: only a const object is read-only in the lowered unit ---
-MUTATIONS += [
-    dict(id="lower-readonly-nonconst",
-         what="Lower.global: the frontend's readOnly flag makes any object read-only, also one whose type is not "
-              "const (writable in C, C.objKind), so a defined store to it faults on the machine",
-         file=LOWER,
-         hunks=[("  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)\n",
-                 "  let readOnly := g.readOnly || (C.constObj g.type && g.status == .declaration)\n")],
-         test=(LOWER_TESTS, "lower_readonly_nonconst")),
-]
 
 # --- Milestone 3, StartBlocksPiece: a used declaration has a function type of the slice ---
 MUTATIONS += [
@@ -3650,12 +2652,6 @@ MUTATIONS += [
 OBJ = "VerifiedCCSpec/Target/X64/Obj.lean"
 LINK_PIPE_TESTS = "VerifiedCC/Compile/LinkPipelineTests.lean"
 MUTATIONS += [
-    dict(id="emit-drop-writable",
-         what="Emit.emit: the object's writable metadata is dropped (a declared non-const object links "
-              "against a foreign .rodata definition)",
-         file=EMIT,
-         hunks=[("tag := o.unitTag, writable := e.writable }", "tag := o.unitTag, writable := [] }")],
-         test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
     dict(id="obj-component-writable",
          what="Object.component: the link component has no writable objects",
          file=OBJ,
@@ -3673,11 +2669,6 @@ MUTATIONS += [
                  "    (alignErrors (placements units ours)).map .image\n",
                  "    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc])\n")],
          test=(IMGTESTS, "model_piece_align")),
-    dict(id="cunit-drop-align",
-         what="CUnit.unitOfObj: the compiled sections' alignment is not carried to the check",
-         file="Driver/CUnit.lean",
-         hunks=[("dirs := s.dirs, align := s.align }", "dirs := s.dirs }")],
-         test=("tests/lean/DriverTests.lean", "unitOfObj_align")),
 ]
 # Lane T (totality): a static function without a body is rejected whatever
 # its `definition` field says (Slice.checkStaticDecl).
@@ -3795,12 +2786,6 @@ MUTATIONS += [
          file=OPEN,
          hunks=[("    | some a => decide (a % al = 0) &&\n", "    | some a => true &&\n")],
          test=(IMGTESTS, "iface_fit_checked")),
-    dict(id="cunit-iface-empty",
-         what="CUnit.ifaceOfTagged: the C units' sources are dropped, so the linked-image check asks nothing of the "
-              "foreign definitions of their declarations",
-         file="Driver/CUnit.lean",
-         hunks=[("units := srcs.map (·.1) }", "units := [] }")],
-         test=("tests/lean/DriverTests.lean", "ifaceOfC_objs")),
 ]
 
 # --- PR 21, round 2: the statements' premises are satisfiable ---
@@ -3861,11 +2846,6 @@ MUTATIONS += [
                  "      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
                  "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length) := by")],
          test=(IMGTESTS, "arity_checked")),
-    dict(id="cunit-tag-stem",
-         what="CUnit.tagOf: the tag is the file's stem only, so a/io.c and b/io.c get one tag",
-         file="Driver/CUnit.lean",
-         hunks=[("\"unit\") ++ \"_\" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)", "\"unit\")")],
-         test=("tests/lean/DriverTests.lean", "tagOf_distinct")),
     dict(id="s1-static-unused",
          what="Slice.checkStaticDecl: an unused static prototype is rejected too",
          file=SLICE,
@@ -3975,91 +2955,8 @@ MUTATIONS += [
 
 # --- Milestone 3, lane F: C input through the verified pipeline in the
 #     driver (Driver/CUnit.lean, Driver/Build.lean) ---
-DTESTS = "tests/lean/DriverTests.lean"
 CCTESTS = "tests/lean/CompiledLoadedTests.lean"
-MUTATIONS += [
-    dict(id="cunit-tag-chars",
-         what="CUnit.sanitizeTag: characters outside letters, digits and _ are kept (d-x stays d-x)",
-         file="Driver/CUnit.lean",
-         hunks=[("c.toNat < 128 || c == '_' then c else '_'", "c.toNat < 128 || c == '_' then c else c")],
-         test=(DTESTS, "tag_sanitized")),
-    dict(id="cunit-tag-prefix",
-         what="CUnit.sanitizeTag: a tag starting with a digit or __vcc_ gets no u_ prefix",
-         file="Driver/CUnit.lean",
-         hunks=[('!t.startsWith "__vcc_" then t else "u_" ++ t', '!t.startsWith "__vcc_" then t else t')],
-         test=(DTESTS, "tag_sanitized")),
-    dict(id="cunit-unique-tag",
-         what="CUnit.uniqueTag: a second unit of one stem gets the same tag",
-         file="Driver/CUnit.lean",
-         hunks=[("if !used.contains t then t else", "if true then t else")],
-         test=(DTESTS, "unique_tag")),
-    dict(id="cunit-foreign-arity",
-         what="CUnit.foreignOf: every foreign function's contract has arity 0",
-         file="Driver/CUnit.lean",
-         hunks=[("arity := sig.args.length", "arity := 0")],
-         test=(DTESTS, "foreign_arities")),
-    dict(id="cunit-reject-reasons",
-         what="intakeMessage (CUnit.errorMessage): compileUnit's rejection reasons are not reported",
-         file="Driver/Frontend.lean",
-         hunks=[("(rs.toList.map (·.render) ++", "((rs.toList.map (·.render)).take 0 ++")],
-         test=(DTESTS, "rejection_reported")),
-    dict(id="build-frame-pointer",
-         what="verifiedUnhonoured: -fomit-frame-pointer refused, -fno-omit-frame-pointer accepted (the backend keeps none)",
-         file="Driver/Build.lean",
-         hunks=[("c.omitFramePointer == some false then", "c.omitFramePointer == some true then")],
-         test=(DTESTS, "verified_refusals")),
-    dict(id="build-require-check",
-         what="linkRefusal: -fvcc-require-image-check does not refuse a link with the C library",
-         file="Driver/Build.lean",
-         hunks=[("else if o.requireImageCheck && !isFreestanding o then", "else if false then")],
-         test=(DTESTS, "link_refusals")),
-    dict(id="build-free-pie",
-         what="linkRefusal: -nostdlib -pie (a PIE the check does not read) is not refused",
-         file="Driver/Build.lean",
-         hunks=[('isFreestanding o && effectivePie o.items == some true', 'false && effectivePie o.items == some true')],
-         test=(DTESTS, "link_refusals")),
-    dict(id="build-freestanding",
-         what="isFreestanding: a -nostdlib link is not taken for freestanding (so not checked)",
-         file="Driver/Build.lean",
-         hunks=[('hasDriverFlag o.items "-nostdlib"', 'hasDriverFlag o.items "-nostdlib-x"')],
-         test=(DTESTS, "link_refusals")),
-    dict(id="build-host-eager",
-         what="dynLinkFlags (hostLinkArgs): a link with the host C library binds lazily (no -z now), outside the dynamic image check's scope",
-         file="Driver/CheckImage.lean",
-         hunks=[('def dynLinkFlags : List String := ["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]', 'def dynLinkFlags : List String := ["-no-pie", "-Wl,--emit-relocs"]')],
-         test=(DTESTS, "host_link_args")),
-]
 
-# Integration K: the intake's one decision (Compile.sourceCheck) gives
-# -fsyntax-only and compilation the same diagnostics.
-MUTATIONS += [
-    dict(id="cunit-error-differs",
-         what="CUnit.errorMessage: compilation's diagnostic of a rejected unit differs from -fsyntax-only's (intakeMessage)",
-         file="Driver/CUnit.lean",
-         hunks=[("  intakeMessage path e\n", "  intakeMessage (path ++ \" \") e\n")],
-         test=(DTESTS, "intake_agrees")),
-]
-
-# Integration K, after lane D: the driver checks default links with the
-# host C library; only the user's -pie, -static and -z lazy are not.
-MUTATIONS += [
-    dict(id="build-unchecked-lazy",
-         what="uncheckedReason: the user's -z lazy is not recognised (the check would run on a lazily bound image)",
-         file="Driver/Build.lean",
-         hunks=[('if k == "lazy" then true else', 'if k == "lazy-x" then true else')],
-         test=(DTESTS, "link_refusals")),
-    dict(id="build-unchecked-wl",
-         what="zKeywords: the -z keywords of -Wl, and -Xlinker are not read",
-         file="Driver/Build.lean",
-         hunks=[('    (ldArgs items).filterMap fun a => if a.name? == some "-z" then a.value? else none',
-                 '    ([] : List Arg).filterMap fun a => if a.name? == some "-z" then a.value? else none')],
-         test=(DTESTS, "link_refusals")),
-    dict(id="build-unchecked-static",
-         what="uncheckedReason: -static (a static glibc) is taken for a checked link",
-         file="Driver/Build.lean",
-         hunks=[('if hasDriverFlag items "-static" then', 'if false then')],
-         test=(DTESTS, "link_refusals")),
-]
 
 # PR 21's fourth review (R4): the dynamic loader's tables, DT_RELACOUNT,
 # the dynamic section's DT_DEBUG write and RELRO in static files.
@@ -4130,26 +3027,6 @@ MUTATIONS += [
 # revealed at its loaded bytes (tests/lean/ImageStartTests.lean).
 ISTESTS = "tests/lean/ImageStartTests.lean"
 MUTATIONS += [
-    dict(id="r4-pie-last",
-         what="effectivePie: a later -no-pie does not undo -pie (-pie -no-pie taken for a PIE, left unchecked)",
-         file="Driver/Build.lean",
-         hunks=[('    | ("-no-pie", none) => some false\n', '    | ("-no-pie", none) => acc\n')],
-         test=(DTESTS, "effective_link_options")),
-    dict(id="r4-lazy-last",
-         what="effectiveLazy: a later -z now does not undo -z lazy (-z lazy,-z now left unchecked)",
-         file="Driver/Build.lean",
-         hunks=[('else if k == "now" then false else acc', 'else acc')],
-         test=(DTESTS, "effective_link_options")),
-    dict(id="r4-partial-link",
-         what="isPartialLink: -r is not a partial link (it gets startup code and the executable check)",
-         file="Driver/Build.lean",
-         hunks=[('  hasDriverFlag o.items "-r" || ldPartialLink', '  false || ldPartialLink')],
-         test=(DTESTS, "effective_link_options")),
-    dict(id="r4-frontend-args",
-         what="CheckImage.frontendArg: -D is not replayed for --c-unit (a unit compiled with -DVAL=2 is checked with VAL=1)",
-         file="Driver/CheckImage.lean",
-         hunks=[('(a.startsWith "-D" && a.length > 2) ||', 'false ||')],
-         test=(DTESTS, "check_image_frontend_args")),
     dict(id="r4-image-start-bytes",
          what="ImageMem: the foreign objects' bytes are not compared with the loaded ones (any byte of y passes)",
          file="VerifiedCCSpec/Correctness.lean",
@@ -4190,37 +3067,6 @@ MUTATIONS += [
          hunks=[("  f.loads.any fun s => s.exec && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi",
                  "  f.loads.any fun s => false && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi")],
          test=(ELFTESTS, "dyn_relro_code")),
-]
-
-
-# PR 21's fifth review (lane R5): the driver reads the link options with
-# their operands, makes a forwarded partial link the driver's -r, and boots
-# only int main(void) on the freestanding startup path. (CLinkCheck's
-# length-based initOKB is proved sound, initOKB_sound, so a mutant of it
-# fails that proof first.)
-MUTATIONS += [
-    dict(id="r5-partial-raw",
-         what="isPartialLink: the forwarded words are read without operands (-Wl,-Map,-r taken for -r, left unchecked)",
-         file="Driver/Build.lean",
-         hunks=[("  hasDriverFlag o.items \"-r\" || ldPartialLink o.items\n",
-                 "  hasDriverFlag o.items \"-r\" || (linkerWords o.items).any (ldRelocatable.contains ·.1)\n")],
-         test=(DTESTS, "link_operands")),
-    dict(id="r5-driver-operand",
-         what="driverLinkArgs: -T takes no operand (-T -r taken for the driver's -r)",
-         file="Driver/Args.lean",
-         hunks=[('      if a == "-Xlinker" || a == "-T" || a == "-u" || a == "-z" then pending := some a\n      else out := out.push (a, none)',
-                 '      if a == "-Xlinker" || a == "-u" || a == "-z" then pending := some a\n      else out := out.push (a, none)')],
-         test=(DTESTS, "link_operands")),
-    dict(id="r5-partial-normalise",
-         what="parse: a forwarded partial link (-Wl,-r) is not made the driver's -r (GCC links startup files and -lc)",
-         file="Driver/Args.lean",
-         hunks=[('    return { o with items := o.items.push (.arg "-r") }\n', '    return o\n')],
-         test=(DTESTS, "link_operands")),
-    dict(id="r5-main-params",
-         what="CLinkCheck.mainProblem: a main with parameters passes on the freestanding path",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("!(body.params.isEmpty && d.type.ret.ty", "!(true && d.type.ret.ty")],
-         test=(DTESTS, "freestanding_main")),
 ]
 
 
@@ -4306,41 +3152,6 @@ MUTATIONS += [
 ]
 
 
-
-# PR 21's sixth review (lane R6, driver): the freestanding startup's main
-# must be a unit's checked int main(void); every write of a staged build
-# is compared with the output (the time report included); the linker's
-# outputs derived from the staging name are refused.
-MUTATIONS += [
-    dict(id="r6-drv-main-foreign",
-         what="CLinkCheck.mainProblem: units that define no main pass (the startup calls a foreign object's main)",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  if mains.isEmpty then\n    some \"a freestanding link", "  if false then\n    some \"a freestanding link")],
-         test=(DTESTS, "freestanding_main")),
-    dict(id="r6-drv-main-static",
-         what="CLinkCheck.mainProblem: a static main counts as the one the startup calls",
-         file="Driver/CLinkCheck.lean",
-         hunks=[('if f.symbol == "main" && f.linkage == .external then', 'if f.symbol == "main" then')],
-         test=(DTESTS, "freestanding_main")),
-    dict(id="r6-drv-timereport",
-         what="unplannedWrites: the time report is not compared with the staged link's output",
-         file="Driver/Build.lean",
-         hunks=[("def unplannedWrites (o : Options) : List String := o.timeReport.toList",
-                 "def unplannedWrites (o : Options) : List String := []")],
-         test=(DTESTS, "staged_writes_named")),
-    dict(id="r6-drv-map-dir",
-         what="stagedLinkProblem: a link map named by a directory (named after the staging name) is accepted",
-         file="Driver/Build.lean",
-         hunks=[("(v.contains '%' || isDir v)", "(v.contains '%')")],
-         test=(DTESTS, "staged_link_derived")),
-    dict(id="r6-drv-depfile",
-         what="stagedLinkProblem: the linker's --dependency-file (its target the staging name) is accepted",
-         file="Driver/Build.lean",
-         hunks=[('      else if s.slotName == "deps" then\n', '      else if false then\n')],
-         test=(DTESTS, "staged_link_derived")),
-]
-
-
 # PR 21's seventh review (lane R7): the hash and version tags name the
 # tables the reader checks, which stay walkable inside them, and are in
 # the loader's metadata; the program headers are mapped where AT_PHDR
@@ -4398,36 +3209,9 @@ MUTATIONS += [
 ]
 
 
-# PR 21's seventh review (lane R7, driver): the alias check resolves
-# dangling symbolic links (and refuses a looping one).
-MUTATIONS += [
-    dict(id="r7-drv-dangling",
-         what="canonicalPath: a dangling symlink stands for its own name, not its target (a time report through it may write the output)",
-         file="Driver/Build.lean",
-         hunks=[('  if ← isSymlink p then\n    let out ← IO.Process.output { cmd := "readlink"',
-                 '  if false then\n    let out ← IO.Process.output { cmd := "readlink"')],
-         test=(DTESTS, "aliases_dangling")),
-    dict(id="r7-drv-symlink-loop",
-         what="canonicalPath: a looping symlink chain resolves to a link of it instead of being refused",
-         file="Driver/Build.lean",
-         hunks=[("    if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then", "    if out.exitCode != 0 || r.isEmpty then")],
-         test=(DTESTS, "aliases_dangling")),
-]
-
-
 # PR 21's seventh review (lane R7, driver): the freestanding startup's
 # call reaches the compiled main.
 MUTATIONS += [
-    dict(id="r7-drv-start-dest",
-         what="startCallProblemOf: the startup's call may reach another address than the compiled main (--wrap=main)",
-         file="Driver/CheckImage.lean",
-         hunks=[("        if dest != m then\n", "        if false then\n")],
-         test=(DTESTS, "start_calls_main")),
-    dict(id="r7-drv-start-ret",
-         what="startCallProblemOf: the environment's return label need not be the startup call's return site",
-         file="Driver/CheckImage.lean",
-         hunks=[("    else if er.value != a + 5 then\n", "    else if false then\n")],
-         test=(DTESTS, "start_calls_main")),
     # PR 21's seventh review (R7: 8): one compiled unit meets both premises and runs a call/return trace.
     dict(id="r7-cc-foreign-in-code",
          what="Open.Boundary.foreignInCode: the foreign code must end before the end of the code",
@@ -4444,18 +3228,6 @@ MUTATIONS += [
          file=MAIN_CORR,
          hunks=[("    (∀ c ∈ foreign, c.foreign = true) ∧\n", "    (∀ c ∈ foreign, c.foreign = false) ∧\n")],
          test=(CCTESTS, "cc_linkedFrom")),
-    # PR #96's first review: the driver returns compileUnit's object unchanged.
-    dict(id="r96-drv-compile-result",
-         what="compileProgram: the driver returns another object than compileUnit's (its tag changed)",
-         file="Driver/CUnit.lean",
-         hunks=[("  | .ok o => .ok o\n", "  | .ok o => .ok { o with tag := o.tag ++ \"_\" }\n")],
-         test=("Driver/CUnit.lean", "compileProgram_eq")),
-    # PR #96's second review: the text the driver assembles is the object's printing.
-    dict(id="r96-drv-emit-text",
-         what="emitText: the driver assembles other text than the asm library's printing of the object",
-         file="Driver/CUnit.lean",
-         hunks=[("  (compileProgram path tag p).map fun o => (o, o.asm.print)\n", "  (compileProgram path tag p).map fun o => (o, \"\")\n")],
-         test=("Driver/CUnit.lean", "emitText_eq")),
 ]
 
 
@@ -4469,12 +3241,6 @@ MUTATIONS += [
                 ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
                 ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
          test=(IMGTESTS, "model_linkedFrom_order")),
-    dict(id="r8-drv-readlink-trim",
-         what="canonicalPath: readlink's output is trimmed of all whitespace (a target ending in a space loses it)",
-         file="Driver/Build.lean",
-         hunks=[('    let r := if out.stdout.endsWith "\\n" then String.ofList out.stdout.toList.dropLast else out.stdout\n',
-                 '    let r := out.stdout.trimAscii.toString\n')],
-         test=(DTESTS, "aliases_trailing_space")),
     dict(id="r8-elf-name-offsets",
          what="dynamicErrors: DT_NEEDED, DT_RPATH and DT_RUNPATH offsets need not name strings of the dynamic string table",
          file=ELF,
@@ -4544,23 +3310,6 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("relroMapProblems f ++ relroExecProblems f\n", "relroMapProblems f ++ []\n")],
          test=(ELFTESTS, "loader_relro_exec")),
-    dict(id="r9-drv-object-only",
-         what="linkRefusal: -fvcc-require-image-check accepts a final link of objects with no C source (unchecked)",
-         file="Driver/Build.lean",
-         hunks=[("  if o.requireImageCheck && uncheckedFinalLink o && !records then\n", "  if false then\n")],
-         test=(DTESTS, "object_only_links")),
-    dict(id="r9-drv-staging-name",
-         what="stagingPath: the staging name includes the output's name (too long for a long valid output name)",
-         file="Driver/Build.lean",
-         hunks=[("def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString",
-                 "def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / (stagedName ++ String.ofList (List.replicate 40 'x'))).toString")],
-         test=(DTESTS, "staging_name_short")),
-    dict(id="r10-drv-plan-unchecked",
-         what="uncheckedFinalLink: decided by input kinds (objects, archives) again: -l and assembly links pass unchecked",
-         file="Driver/Build.lean",
-         hunks=[("    | .ok p => p.linksExecutable o && p.compiledUnits == 0\n",
-                 "    | .ok p => p.linksExecutable o && p.compiledUnits == 0 && o.inputs.any fun i => i.lang == .object || i.lang == .archive\n")],
-         test=(DTESTS, "object_only_links")),
     dict(id="r10-elf-phdr-unique",
          what="dynamicErrors: a second loadable segment may map e_phoff (Linux's AT_PHDR is the last one's)",
          file=ELF,
@@ -4715,133 +3464,19 @@ MUTATIONS += [
          test=(INTS_TESTS, "ptr_add_index")),
 ]
 
-# --- Milestone 5, lane D: -pthread with C input is GCC's -D_REENTRANT at
-# preprocessing (Driver.pthreadFirst, Driver.pthreadIn), against
-# tests/lean/DriverTests.lean.
-MUTATIONS += [
-    dict(id="m5d-pthread-last",
-         what="Driver.pthreadFirst: -pthread's _REENTRANT comes after the command line's -D and -U, "
-              "so -pthread -U_REENTRANT leaves it defined (GCC's specs put it first)",
-         file="Driver/Frontend.lean",
-         hunks=[('{ f with macros := #[.define "_REENTRANT"] ++ f.macros }',
-                 '{ f with macros := f.macros ++ #[.define "_REENTRANT"] }')],
-         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
-    dict(id="m5d-pthread-drop",
-         what="Driver.pthreadIn: -pthread is dropped at preprocessing (no _REENTRANT)",
-         file="Driver/Frontend.lean",
-         hunks=[('    if a == "-pthread" then true\n', '    if a == "-pthread" then false\n')],
-         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
-    dict(id="m5d-pthread-operand",
-         what="Driver.pthreadIn: the operand of -include (a file named -pthread) is taken for -pthread",
-         file="Driver/Frontend.lean",
-         hunks=[('      | _ :: rest\' => pthreadIn rest\'\n', '      | r :: rest\' => r == "-pthread" || pthreadIn rest\'\n')],
-         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
-]
-
-# --- PR 50's first review: --check-image replays -pthread for its
-# --c-units (Driver.CheckImage.frontendArg), against tests/lean/DriverTests.lean.
-MUTATIONS += [
-    dict(id="m5d-checkimage-pthread",
-         what="CheckImage.frontendArg: --check-image does not take -pthread, so a unit compiled with it "
-              "cannot be checked as compiled",
-         file="Driver/CheckImage.lean",
-         hunks=[('    a.startsWith "-std=" || a == "-w" || a == "-pthread"\n', '    a.startsWith "-std=" || a == "-w"\n')],
-         test=("tests/lean/DriverTests.lean", "check_image_frontend_args")),
-]
 
 # PR 21's eleventh review (issue #40) and issue #39.
 MUTATIONS += [
-    dict(id="r11-drv-staging-private",
-         what="stagingPath: the image is staged in the output's directory itself, not a private directory",
-         file="Driver/Build.lean",
-         hunks=[("  let d := if r.stdout.endsWith \"\\n\" then String.ofList r.stdout.toList.dropLast else r.stdout\n",
-                 "  let d := root\n")],
-         test=(DTESTS, "staging_name_short")),
-    dict(id="r11-drv-staging-reserved",
-         what="stagingPath: the staged file is not created (reserved) before the link",
-         file="Driver/Build.lean",
-         hunks=[("(reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)",
-                 "(reserve : String → IO Unit := fun _ => pure ())")],
-         test=(DTESTS, "staging_name_short")),
     dict(id="r11-elf-verneed-file",
          what="lookupTableErrors: a DT_VERNEED entry's vn_file need not name a DT_NEEDED dependency",
          file=ELF,
          hunks=[("        unless file.any needed.contains do\n",
                  "        unless true do\n")],
          test=(ELFTESTS, "dyn_verneed_file")),
-    dict(id="r11-replay-foreign",
-         what="replayForeign: the replay takes the explicit --foreign functions only (putchar unknown)",
-         file="Driver/CheckImage.lean",
-         hunks=[("  (foreign ++ derived.filter fun d => !foreign.any (·.name == d.name)).eraseDups",
-                 "  (foreign ++ derived.filter fun _ => false).eraseDups")],
-         test=(DTESTS, "replay_foreign")),
-    dict(id="r11-replay-foreign-override",
-         what="replayForeign: an explicit arity no longer replaces the derived one (both declared)",
-         file="Driver/CheckImage.lean",
-         hunks=[("derived.filter fun d => !foreign.any", "derived.filter fun d => true || !foreign.any")],
-         test=(DTESTS, "replay_foreign")),
-    dict(id="r11-dep-env-guard",
-         what="frontendSlice: the frontend's host preprocessor runs with DEPENDENCIES_OUTPUT set",
-         file="Driver/Frontend.lean",
-         hunks=[("  if let some v ← depEnvSet getEnv then\n", "  if let some v ← depEnvSet (fun _ => pure none) then\n")],
-         test=(DTESTS, "dep_env_guard")),
-    dict(id="r11-drv-stage-unchecked",
-         what="stagedLink: a link outside the check's scope (-pie) is staged too",
-         file="Driver/Build.lean",
-         hunks=[("    (isFreestanding o || (uncheckedReason o).isNone)\n", "    true\n")],
-         test=(DTESTS, "staged_only_checked")),
-    dict(id="i39-linker-query",
-         what="linkerQuery: -Wl,--version is an unchecked final link (refused under -fvcc-require-image-check)",
-         file="Driver/Build.lean",
-         hunks=[("!o.items.isEmpty && !linkerQuery o &&", "!o.items.isEmpty &&")],
-         test=(DTESTS, "linker_queries")),
-    dict(id="i39-linker-query-v",
-         what="ldQueryNames: -v counts as a pure linker query (ld goes on to link)",
-         file="Driver/Build.lean",
-         hunks=[('def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]',
-                 'def ldQueryNames : List String := ["--version", "-version", "--help", "-help", "-v"]')],
-         test=(DTESTS, "linker_queries")),
-    dict(id="i39-linker-query-operand",
-         what="linkerQuery: a word that is another option's operand (a map named --version) counts as a query",
-         file="Driver/Build.lean",
-         hunks=[("    as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false",
-                 "    as.any fun | .opt s _ ws => ldQueryNames.any ws.contains || ldQueryNames.contains s.name | _ => false")],
-         test=(DTESTS, "linker_queries")),
 ]
 
 # PR #43, Codex round 1.
 MUTATIONS += [
-    dict(id="p43-staging-cleanup-ours",
-         what="Staging.cleanup: removes through a replaced staging entry (no ours check)",
-         file="Driver/Build.lean",
-         hunks=[("  unless ← s.ours do return\n  if (← entryInfo s.path).isSome then", "  if (← entryInfo s.path).isSome then")],
-         test=(DTESTS, "staging_cleanup")),
-    dict(id="p43-staging-publish-ours",
-         what="Staging.publish: renames from a replaced staging entry",
-         file="Driver/Build.lean",
-         hunks=[("  unless ← s.ours do\n    die s!\"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published\"",
-                 "  unless true do\n    die s!\"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published\"")],
-         test=(DTESTS, "staging_cleanup")),
-    dict(id="p43-staging-reserve-cleanup",
-         what="stagingPath: a failed reservation leaves the staging directory",
-         file="Driver/Build.lean",
-         hunks=[("  catch e => s.cleanup; throw e\n", "  catch e => throw e\n")],
-         test=(DTESTS, "staging_cleanup")),
-    dict(id="p43-staging-mode",
-         what="stagingPath: the staging directory readable by the group (mode 750)",
-         file="Driver/Build.lean",
-         hunks=[("  let some id ← entryInfo d\n", "  discard <| IO.Process.output { cmd := \"chmod\", args := #[\"750\", \"--\", d] }\n  let some id ← entryInfo d\n")],
-         test=(DTESTS, "staging_name_short")),
-    dict(id="p43-replay-mixed",
-         what="replayForeign: with registry units the C units' externals are derived too",
-         file="Driver/CheckImage.lean",
-         hunks=[("  if mixed then foreign else\n", "  if false then foreign else\n")],
-         test=(DTESTS, "replay_foreign")),
-    dict(id="p43-c-linker-query",
-         what="linkRefusal: a link of C with -Wl,--version is not refused (an empty image checked)",
-         file="Driver/Build.lean",
-         hunks=[("  else if linkerQuery o && o.inputs.any (·.lang == .c) then\n", "  else if false then\n")],
-         test=(DTESTS, "linker_queries")),
     dict(id="p43-elf-verneed-offset",
          what="lookupTableErrors: vn_file compared with the DT_NEEDED offsets, not their names",
          file=ELF,
@@ -4852,60 +3487,6 @@ MUTATIONS += [
 
 # PR #43, Codex round 2.
 MUTATIONS += [
-    dict(id="p43r2-stable-chain",
-         what="stableDir: only the output's directory examined, not the directories above it",
-         file="Driver/Build.lean",
-         hunks=[("  for d in dirChain real do\n", "  for d in [real] do\n")],
-         test=(DTESTS, "staging_stable")),
-    dict(id="p43r2-stable-real",
-         what="stableDir: the output's directory examined (and staged in) by its path as given, not its real path",
-         file="Driver/Build.lean",
-         hunks=[("    | .ok r => pure r.toString\n    | .error e => return .error s!\"{dir} cannot be resolved: {e}\"",
-                 "    | .ok _ => pure dir\n    | .error e => return .error s!\"{dir} cannot be resolved: {e}\"")],
-         test=(DTESTS, "staging_stable")),
-    dict(id="p43r2-stable-owner",
-         what="unstableReason: a directory of another user accepted",
-         file="Driver/Build.lean",
-         hunks=[("  else if e.uid != euid && e.uid != 0 then some", "  else if false then some")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-stable-group",
-         what="unstableReason: a group-writable directory (not sticky, not the user's private group) accepted",
-         file="Driver/Build.lean",
-         hunks=[("  else if e.mode &&& 0o020 != 0 then some s!\"is writable by its group", "  else if false then some s!\"is writable by its group")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-stable-other",
-         what="unstableReason: a directory writable by others (not sticky) accepted",
-         file="Driver/Build.lean",
-         hunks=[("  else if e.mode &&& 0o002 != 0 then some \"is writable by other users and not sticky\"",
-                 "  else if false then some \"is writable by other users and not sticky\"")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-stable-sticky",
-         what="unstableReason: a sticky directory writable by others (as /tmp) refused",
-         file="Driver/Build.lean",
-         hunks=[("  else if e.mode &&& 0o1000 != 0 then none\n", "  else if false then none\n")],
-         test=(DTESTS, "staging_stable")),
-    dict(id="p43r2-stable-symlink",
-         what="unstableReason: an entry that is not a directory (a symbolic link) accepted",
-         file="Driver/Build.lean",
-         hunks=[("  if !isDirMode e.mode then some \"is not a directory\"", "  if false then some \"is not a directory\"")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-numeric-mode",
-         what="parseEntryInfo: stat's %f mode read as decimal (no mode parsed: no staging is private)",
-         file="Driver/Build.lean",
-         hunks=[("mode := ← hexValue? f }", "mode := ← f.toNat? }")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-private-owner",
-         what="privateStaging: a staging directory of another user accepted",
-         file="Driver/Build.lean",
-         hunks=[("  isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700",
-                 "  isDirMode e.mode && e.mode &&& 0o777 == 0o700")],
-         test=(DTESTS, "staging_stable_rule")),
-    dict(id="p43r2-private-mode",
-         what="privateStaging: a staging directory others may enter (mode 0701) accepted",
-         file="Driver/Build.lean",
-         hunks=[("  isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700",
-                 "  isDirMode e.mode && e.uid == euid && e.mode &&& 0o770 == 0o700")],
-         test=(DTESTS, "staging_stable_rule")),
     dict(id="p43r2-elf-verneed-token",
          what="lookupTableErrors: a vn_file with a dynamic string token matched against DT_NEEDED as written",
          file=ELF,
@@ -5019,7 +3600,6 @@ MUTATIONS += [
 ]
 
 # Milestone 4, structures and unions: Codex round 1 on PR #51.
-CLINK = "Driver/CLinkCheck.lean"
 MUTATIONS += [
     dict(id="m4s-r1-member-const",
          what="Slice.memberOk: a structure with a const member is of the slice",
@@ -5108,15 +3688,7 @@ MUTATIONS += [
          hunks=[("  ∃ R, L.CompRel u₁ u₂ R ∧ (u₁ = u₂ → ∀ a b, R a b = true → a = b) ∧ P R = true",
                  "  ∃ R, L.CompRel u₁ u₂ R ∧ P R = true")],
          test=(C_TESTS_STRUCTS, "compat_same_unit_by_entry")),
-    dict(id="m4s-r1-clink-closure",
-         what="CLinkCheck.candidate: the candidate relation is only the pairs the types meet, not those their "
-              "members meet, so units sharing a structure holding a structure do not link",
-         file=CLINK,
-         hunks=[("  closure (L.comps u₁) (L.comps u₂) ((L.comps u₁).size * (L.comps u₂).size + 1) [] init.eraseDups",
-                 "  closure (L.comps u₁) (L.comps u₂) 0 [] init.eraseDups")],
-         test=(STRUCTS_TESTS, "link_structural")),
 ]
-
 
 
 JUMPTESTS = "VerifiedCC/C/SemTestsJump.lean"
@@ -5184,60 +3756,6 @@ MUTATIONS += [
          test=(JUMPTESTS, "goto_back_keeps")),
 ]
 
-LC_IR = "VerifiedCC/IR/Lc.lean"
-MUTATIONS += [
-    dict(id="m4-lin-case-lo",
-         what="caseTest: a case range excludes its low end",
-         file=LIN,
-         hunks=[(".bin .and (.cmp .ge e (.const (BitVec.ofInt w.n lo)))", ".bin .and (.cmp .gt e (.const (BitVec.ofInt w.n lo)))")],
-         test=(LIN_TESTS, "lin_switch")),
-    dict(id="m4-lin-nodefault",
-         what="switchFallback: a switch with no matching case skips its default label",
-         file=LIN,
-         hunks=[("  | some (fs, t) => enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)\n  | none => ([], goto after)",
-                 "  | some _ => ([], goto after)\n  | none => ([], goto after)")],
-         test=(LIN_TESTS, "lin_switch")),
-    dict(id="m4-lin-chain-swap",
-         what="chain: a test that holds goes on to the next test, one that fails to its case",
-         file=LIN,
-         hunks=[("    (([], .branch c ⟨lt.1, []⟩ ⟨lr.1, []⟩), lt.2)", "    (([], .branch c ⟨lr.1, []⟩ ⟨lt.1, []⟩), lt.2)")],
-         test=(LIN_TESTS, "lin_switch")),
-    dict(id="m4-lin-goto-noalloc",
-         what="linearise: a goto enters the scopes on its path without allocating them",
-         file=LIN,
-         hunks=[("allocs (path.drop (Lc.keptScopes S path).length), goto l), s)", "allocs [], goto l), s)")],
-         test=(LIN_TESTS, "lin_goto_enter")),
-    dict(id="m4-lin-goto-realloc",
-         what="linearise: a goto allocates anew the scopes it stays in",
-         file=LIN,
-         hunks=[("allocs (path.drop (Lc.keptScopes S path).length), goto l), s)", "allocs path, goto l), s)")],
-         test=(LIN_TESTS, "lin_goto_enter")),
-    dict(id="m4-lin-goto-nofree",
-         what="linearise: a goto leaves scopes without freeing them",
-         file=LIN,
-         hunks=[("((freeOf (S.filter (· ∉ Lc.keptSlots S path)) ++ allocs", "((allocs")],
-         test=(LIN_TESTS, "lin_goto_leave")),
-    dict(id="m4-lc-goto-path",
-         what="Stmt.gotosOk: a goto's path need not be the scopes on the way to its label",
-         file=LC_IR,
-         hunks=[("    | some (fs, _) => PathFrame.scopes fs == path && S.filter", "    | some (fs, _) => S.filter")],
-         test=(LIN_TESTS, "lc_goto_checked")),
-]
-
-# Milestone 4, switch: the compare chain and caseFits at the promoted
-# type of the controlling expression, not only int.
-MUTATIONS += [
-    dict(id="m4-lin-case-32",
-         what="caseTest: a case range's upper end truncated to 32 bits",
-         file=LIN,
-         hunks=[("(.cmp .le e (.const (BitVec.ofInt w.n hi)))", "(.cmp .le e (.const (BitVec.ofInt w.n (hi % 4294967296))))")],
-         test=(LIN_TESTS, "lin_switch_u64")),
-    dict(id="m4-lc-casefits-signed",
-         what="caseFits: an unsigned controlling type's values read as signed",
-         file=LC_IR,
-         hunks=[("  (if s then (BitVec.ofInt w.n v).toInt else", "  (if true then (BitVec.ofInt w.n v).toInt else")],
-         test=(LIN_TESTS, "case_fits_types")),
-]
 
 # PR 49, Codex round 1: a switch on a missing value, and the blocks
 # switchV enters.
@@ -5271,16 +3789,6 @@ MUTATIONS += [
          file=CFE_BODY,
          hunks=[('  if clash then\n    error pos "stmt.duplicate-case"', '  if false then\n    error pos "stmt.duplicate-case"')],
          test=(JUMPFE_TESTS, "frontend_case_duplicate")),
-    dict(id="m4-lc-goto-case",
-         what="JumpTo.hits: a goto reaches a case label with its number",
-         file=LC_IR,
-         hunks=[("  | .label l, .label l' _ => l == l'", "  | .label l, .label l' _ => l == l'\n  | .label l, .case l' _ _ _ => l == l'")],
-         test=(LIN_TESTS, "lc_jump_kinds")),
-    dict(id="m4-lin-block-exit",
-         what="go: a block nested in a switch body is no exit target",
-         file=LIN,
-         hunks=[("    go body (.target l.1 :: env) ([], goto l.1) l.2", "    go body env ([], goto l.1) l.2")],
-         test=(LIN_TESTS, "lin_switch_exit_depth")),
 ]
 
 # Issue 55: a switch from its statement, and a jump that can be placed is
@@ -5385,28 +3893,6 @@ MUTATIONS += [
 #     objects (Driver/Frontend.lean), continue in do and step-only for
 #     loops (C/Step.lean), loop bodies scoped on their own ---
 MUTATIONS += [
-    dict(id="m4-for-decl-fun",
-         what="forDeclFunctions: a function declarator in a for clause 1 is not reported (C17 6.8.5p3)",
-         file="Driver/Frontend.lean",
-         hunks=[("  match declKind d with\n  | 2 => true\n", "  match declKind d with\n  | 2 => false\n")],
-         test=(DTESTS, "for_decl_functions")),
-    dict(id="m4-for-decl-typedef",
-         what="forDeclFunctions: a typedef name for a function type in a for clause 1 is not reported",
-         file="Driver/Frontend.lean",
-         hunks=[("    | .type (.typedefName _ n) => funTypedefs.contains n\n", "    | .type (.typedefName _ _) => false\n")],
-         test=(DTESTS, "for_decl_functions")),
-    dict(id="m4-for-decl-block-typedef",
-         what="forDeclFunctions: block-scope typedefs are not added to the function typedef names",
-         file="Driver/Frontend.lean",
-         hunks=[("    | .decl d => (addFunTypedefs acc.1 d, acc.2)\n    | .stmt s => forDeclStmt acc s",
-                 "    | .decl _ => acc\n    | .stmt s => forDeclStmt acc s")],
-         test=(DTESTS, "for_decl_functions")),
-    dict(id="m4-for-decl-ptr",
-         what="declKind: a pointer to a function counts as a function, so valid clause-1 objects are reported",
-         file="Driver/Frontend.lean",
-         hunks=[("    | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k",
-                 "    | .func _ inner .. => 2")],
-         test=(DTESTS, "for_decl_functions")),
     dict(id="m4-do-continue-body",
          what="nullDo: the end of a do loop's body (and continue) runs the body again without the condition",
          file=C_STEP,
@@ -5461,34 +3947,6 @@ MUTATIONS += [
          hunks=[("         (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else",
                  "         false then ok else")],
          test=(STRUCTS_TESTS, "init_dest_bad_object")),
-    dict(id="m4s-r2-zero-bound",
-         what="Lower.zeroBody: the zeroing loop stops one element early (the last bytes keep their old values)",
-         file=LOWER,
-         hunks=[("  .seq (.ite (.cmp .lt (.temp i) (constOf .b64 true k)) .skip (.exit 0))",
-                 "  .seq (.ite (.cmp .lt (.temp i) (constOf .b64 true (k - 1))) .skip (.exit 0))")],
-         test=(LOWER_TESTS, "lower_union_zero")),
-    dict(id="m4s-r2-zero-start",
-         what="Lower.zeroLoop: the zeroing loop's counter starts at 1 (the first element keeps its old value)",
-         file=LOWER,
-         hunks=[("    emitI (.set i (constOf .b64 true 0))", "    emitI (.set i (constOf .b64 true 1))")],
-         test=(LOWER_TESTS, "lower_union_zero")),
-    dict(id="m4s-r2-zero-step",
-         what="Lower.zeroBody: the zeroing loop's counter counts by 2 (every other element zeroed)",
-         file=LOWER,
-         hunks=[("        (.instr (.set i (.bin .add (.temp i) (constOf .b64 true 1))))))",
-                 "        (.instr (.set i (.bin .add (.temp i) (constOf .b64 true 2))))))")],
-         test=(LOWER_TESTS, "lower_union_zero")),
-    dict(id="m4s-r2-zero-value",
-         what="Lower.zeroBody: the zeroing loop stores ones",
-         file=LOWER,
-         hunks=[("      (.seq (.instr (.init (.temp p) (constOf w false 0) 1))",
-                 "      (.seq (.instr (.init (.temp p) (constOf w false 1) 1))")],
-         test=(LOWER_TESTS, "lower_union_zero")),
-    dict(id="m4s-r2-zero-scale",
-         what="Lower.zeroBody: the zeroing loop steps its address by one byte, not one element",
-         file=LOWER,
-         hunks=[("    (.seq (.instr (.ptrAdd p base (.temp i) es))", "    (.seq (.instr (.ptrAdd p base (.temp i) 1))")],
-         test=(LOWER_TESTS, "lower_array_zero")),
 ]
 # Milestone 4, structures and unions: Codex round 3 on PR #51.
 MUTATIONS += [
@@ -5526,97 +3984,12 @@ MUTATIONS += [
          hunks=[("  | some _ => if inits.contains v.name then ok else",
                  "  | some c => if c == 0 || inits.contains v.name then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
-    dict(id="m4s-r3-align-alignas",
-         what="Driver.alignedScan: an alignment specifier on a member is not refused",
-         file="Driver/Frontend.lean",
-         hunks=[("      | .kw .alignas => if inBody then some .member else alignedScan toks fuel (i + 1) stack 0",
-                 "      | .kw .alignas => alignedScan toks fuel (i + 1) stack 0")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r3-align-attr",
-         what="Driver.alignedScan: an aligned attribute on a member is not refused",
-         file="Driver/Frontend.lean",
-         hunks=[("        let (j, a, br) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false false\n        alignGroupHit inBody a br",
-                 "        let (j, a, br) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false false\n        alignGroupHit false a br")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r3-align-tag",
-         what="Driver.alignedScan: a tagged structure's body is not recognised (only anonymous ones)",
-         file="Driver/Frontend.lean",
-         hunks=[("      | .ident _ => alignedScan toks fuel (i + 1) stack (if pend == 1 then 2 else 0)",
-                 "      | .ident _ => alignedScan toks fuel (i + 1) stack 0")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r3-align-body",
-         what="Driver.alignedScan: every brace opens a structure body (a function's objects are refused)",
-         file="Driver/Frontend.lean",
-         hunks=[("      | .punct .lbrace => alignedScan toks fuel (i + 1) ((pend != 0) :: stack) 0",
-                 "      | .punct .lbrace => alignedScan toks fuel (i + 1) (true :: stack) 0")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r3-align-sys",
-         what="Driver.alignedMemberAt: the declarations of system headers are not scanned (round 4: only max_align_t is admitted)",
-         file="Driver/Frontend.lean",
-         hunks=[("      | some h => if sys pos.file && alignedAllowed.contains text then none else some (pos, h)",
-                 "      | some h => if sys pos.file then none else some (pos, h)")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r3-zero-run-adjacent",
-         what="Lower.groupCons: zeros are merged only when the next starts a byte later (never, for adjacent ones)",
-         file=LOWER,
-         hunks=[("    | some (off', k', es') => if off' = off + k * es ∧ es' = es then",
-                 "    | some (off', k', es') => if off' = off + k * es + 1 ∧ es' = es then")],
-         test=(LOWER_TESTS, "lower_zero_run")),
-    dict(id="m4s-r3-zero-run-count",
-         what="Lower.groupCons: a merged run drops the elements of its first step",
-         file=LOWER,
-         hunks=[("    if off' = off + k * es ∧ es' = es then .run off es (k + K) :: gs' else .one i :: gs",
-                 "    if off' = off + k * es ∧ es' = es then .run off es K :: gs' else .one i :: gs")],
-         test=(LOWER_TESTS, "lower_zero_run")),
-    dict(id="m4s-r3-zero-run-pair",
-         what="Lower.groupCons: a pair of zeros merged keeps the elements of the second only",
-         file=LOWER,
-         hunks=[("then .run off es (k + k') :: gs' else .one i :: gs", "then .run off es k' :: gs' else .one i :: gs")],
-         test=(LOWER_TESTS, "lower_zero_run")),
 ]
 
 # --- Milestone 4, lane A2: the follow-ups of the integer slice (issue #48)
 # and _Bool, against tests/lean/DriverTests.lean and tests/lean/BoolTests.lean.
 BOOL_TESTS = "tests/lean/BoolTests.lean"
 MUTATIONS += [
-    dict(id="m4b-folded-rem-off",
-         what="FoldedRem.foldedRems: no '%' token is taken for a folded remainder, so a constant "
-              "expression hiding INT_MIN % -1 (C17 6.5.5p6) is accepted",
-         file="Driver/FoldedRem.lean",
-         hunks=[("if (t.kind == .punct .percent || t.kind == .punct .modAssign) && !kept.contains t.pos",
-                 "if false && !kept.contains t.pos")],
-         test=(DTESTS, "folded_rems")),
-    dict(id="m4b-folded-rem-kept",
-         what="FoldedRem.exprRems: a remainder node of a function body is not counted, so every "
-              "run-time '%' is refused",
-         file="Driver/FoldedRem.lean",
-         hunks=[("    | .arith .rem _ a b => loc :: (exprRems a ++ exprRems b)", "    | .arith .rem _ a b => exprRems a ++ exprRems b")],
-         test=(DTESTS, "folded_rems")),
-    dict(id="m4b-argext-signed",
-         what="argExt: a signed 8-bit call argument is zero-extended to 32 bits, so a foreign callee "
-              "relying on the extension (Clang's) reads -5 as 251",
-         file="VerifiedCC/Backend/X64/Frame.lean",
-         hunks=[("  | .b8, true => [i64 (w := .W32) (.movsx (w' := .W8) (.reg (r32 R)) (.reg (.low R .W8)))]",
-                 "  | .b8, true => zext .b8 R")],
-         test=(BOOL_TESTS, "arg_ext_32")),
-    dict(id="m4b-argext-off",
-         what="argExt: narrow call arguments are passed without extension to 32 bits",
-         file="VerifiedCC/Backend/X64/Frame.lean",
-         hunks=[("def argExt (a : Mx.Arg) (R : Reg64) : Code :=\n  match", "def argExt (a : Mx.Arg) (R : Reg64) : Code :=\n  if True then [] else\n  match")],
-         test=(BOOL_TESTS, "arg_ext_32")),
-    dict(id="m4b-tobool-trunc",
-         what="Lower: a conversion to _Bool truncates to the byte instead of comparing with 0, so "
-              "(_Bool)256 is 0 (C17 6.3.1.2)",
-         file=LOWER,
-         hunks=[("some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩",
-                 "some <$> setFresh ⟨.int .b8 false, .conv c⟩")],
-         test=(BOOL_TESTS, "toBool_values")),
-    dict(id="m4b-bool-signed",
-         what="Lower.styOf?: _Bool is lowered to the signed byte, so a unit with a _Bool object and a "
-              "conversion to it (an unsigned byte) does not lower",
-         file=LOWER,
-         hunks=[("then some (.int .b8 false) else none", "then some (.int .b8 true) else none")],
-         test=(BOOL_TESTS, "bool_intake")),
     dict(id="m4b-tobool-any",
          what="Slice.toBoolConv: a toBool conversion to a type other than _Bool is accepted",
          file=SLICE,
@@ -5662,164 +4035,8 @@ MUTATIONS += [
 ]
 
 
-# --- Milestone 4, lane A2, PR #53 reviews 1 and 2: folded remainders
-# (no system-header exemption, '%=' too), the system headers given to the
-# elaborator, the allowlist of static integer initialisers, and the null
-# pointer's conversion to _Bool.
-BINIT = "Driver/BoolInit.lean"
-FREM = "Driver/FoldedRem.lean"
-MUTATIONS += [
-    dict(id="m4b-folded-rem-sysexempt",
-         what="FoldedRem.foldedRems: a '%' token flagged as in a system header is exempt (also one of "
-              "a system macro expanded into user code, or of a user header after a nested include)",
-         file=FREM,
-         hunks=[("(t.kind == .punct .percent || t.kind == .punct .modAssign) && !kept.contains t.pos",
-                 "(t.kind == .punct .percent || t.kind == .punct .modAssign) && !t.sysHeader && !kept.contains t.pos")],
-         test=(DTESTS, "folded_rems_sys")),
-    dict(id="m4b-folded-rem-modassign",
-         what="FoldedRem.foldedRems: a '%=' token is not checked, so a discarded or folded one passes",
-         file=FREM,
-         hunks=[("(t.kind == .punct .percent || t.kind == .punct .modAssign)", "(t.kind == .punct .percent)")],
-         test=(DTESTS, "folded_rems_assign")),
-    dict(id="m4b-folded-rem-modassign-kept",
-         what="FoldedRem.exprRems: a '%=' node evaluated at run time is not counted, so it is refused",
-         file=FREM,
-         hunks=[("    | .compoundAssign .rem _ a b _ _ _ => loc :: (exprRems a ++ exprRems b)\n", "")],
-         test=(DTESTS, "folded_rems_assign")),
-    dict(id="m4b-overflow-sys",
-         what="Overflow.overflowIn: the second elaboration drops the warnings of the files with a token "
-              "flagged as in a system header, so an overflow in user code expanding a system macro, or "
-              "after a forged line marker, passes",
-         file="Driver/Overflow.lean",
-         hunks=[("  let (tu, _, _) := Syntax.parseTextFull fo.dialect file text\n  let ds := (Elab.elaborate fo {} tu).2",
-                 "  let (tu, _, sys) := Syntax.parseTextFull fo.dialect file text\n  let ds := (Elab.elaborate fo sys tu).2")],
-         test=(DTESTS, "overflow_anywhere")),
-    dict(id="m4b-boolinit-ident",
-         what="BoolInit.intInitBad: an identifier in an integer object's static initialiser is accepted, "
-              "so `int x = (B)(a + 100);` through a typedef B of _Bool passes, and an enumerator too",
-         file=BINIT,
-         hunks=[("    | .ident _ | .kw .bool => .inl t.pos", "    | .kw .bool => .inl t.pos")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-boolkw",
-         what="BoolInit.intInitBad: a _Bool cast in an integer object's static initialiser is accepted, "
-              "so `int x = (_Bool)(a + 100);` passes",
-         file=BINIT,
-         hunks=[("    | .ident _ | .kw .bool => .inl t.pos", "    | .ident _ => .inl t.pos")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-kw",
-         what="BoolInit.boolOk: keywords (casts, sizeof) are in the _Bool allowlist, so "
-              "`_Bool f = (int *)0 + 1;` passes",
-         file=BINIT,
-         hunks=[("  | .punct p => boolPunct p\n  | _ => false", "  | .punct p => boolPunct p\n  | .kw _ => true\n  | _ => false")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-array",
-         what="BoolInit.cHasInt: an array of integers is not checked",
-         file=BINIT,
-         hunks=[("  | .array (.mk t _ _) _ => cHasInt t\n", "")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-qcomma",
-         what="BoolInit.initEnd: a comma in the middle operand of '?:' ends the initialiser, so the "
-              "arm after it is not checked",
-         file=BINIT,
-         hunks=[("    else if d == 0 && k == .punct .comma && q == 0 then i",
-                 "    else if d == 0 && k == .punct .comma then i")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-sizeof",
-         what="BoolInit.intInitBad: the operand of sizeof is checked too, so "
-              "`sizeof(g) / sizeof(g[0])` is refused",
-         file=BINIT,
-         hunks=[("    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr (0, 1)\n    | .ident _ | .kw .bool",
-                 "    | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => .inr (0, 0)\n    | .ident _ | .kw .bool")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-postfix",
-         what="BoolInit.intInitBad: the operand of an unparenthesised sizeof never ends, so everything "
-              "after `sizeof g[0]` is skipped (`int q = sizeof g[0] + (_Bool)g;` passes)",
-         file=BINIT,
-         hunks=[("      | .punct .inc | .punct .dec => .inr (0, 2)\n      | _ => ordinary",
-                 "      | .punct .inc | .punct .dec => .inr (0, 2)\n      | _ => .inr (0, 2)")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-zero",
-         what="BoolInit.boolInitPtrs: an object without an initialiser (zero-initialised) is refused",
-         file=BINIT,
-         hunks=[("        | none => if zeroInit g.init then none else some g.loc", "        | none => some g.loc")],
-         test=(DTESTS, "bool_init_zero")),
-    dict(id="m4b-boolinit-braces",
-         what="BoolInit.boolInitBad: the outer braces of a _Bool initialiser are refused",
-         file=BINIT,
-         hunks=[("  let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts",
-                 "  let inner : List Token := ts")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-tobool-ptr-one",
-         what="Lower: a pointer converted to _Bool is 1 whatever its truth, so a null pointer converts "
-              "to 1",
-         file=LOWER,
-         hunks=[("    let ⟨_, _, c⟩ ← condOf v\n    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩",
-                 "    let ⟨w, s, c⟩ ← condOf v\n    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne "
-                 "(if v.1 = .ptr then constOf w s 1 else c) (constOf _ _ 0))⟩")],
-         test=(BOOL_TESTS, "toBool_values")),
-    dict(id="m4b-boolinit-generic",
-         what="BoolInit.intInitBad: an unparenthesised generic selection ends the sizeof operand, so "
-              "`sizeof _Generic(0, int: a)` is refused",
-         file=BINIT,
-         hunks=[("      -- A generic selection: its parenthesised group is skipped next.\n"
-                 "      | .kw .generic => .inr (0, 1)\n", "")],
-         test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-overflow-errors",
-         what="Overflow.overflowIn: an error of the second elaboration (without the system headers' "
-              "leniency) is ignored, so an overflow it never reaches passes",
-         file="Driver/Overflow.lean",
-         hunks=[("    | some d => .incomplete d", "    | some _ => .clean")],
-         test=(DTESTS, "overflow_fail_closed")),
-]
-
-# Issue #62 (PR #53, Codex round 5): the _Bool follow-ups.
-MUTATIONS += [
-    dict(id="m4c-boolinit-typeof",
-         what="BoolInit.intInitBad: a type name spelled with typeof is accepted, so C23's "
-              "`int x = (typeof(true))((int *)0 + 1);` passes",
-         file=BINIT,
-         hunks=[("    | .kw .typeof | .kw .typeofUnqual => .inl t.pos\n", "")],
-         test=(DTESTS, "bool_init_typeof")),
-]
-
-# PR #43, Codex round 3: staging in a stable root, publication by bytes.
-MUTATIONS += [
-    dict(id="p43r3-root-unchecked",
-         what="stagingRoot: TMPDIR used though it is not stable",
-         file="Driver/Build.lean",
-         hunks=[("    | .ok r => return .ok r\n    | .error w => why := why ++ [w]\n",
-                 "    | .ok r => return .ok r\n    | .error _ => return .ok c\n")],
-         test=(DTESTS, "staging_stable")),
-    dict(id="p43r3-root-no-fallback",
-         what="stagingRoot: no /tmp fallback for an unstable TMPDIR",
-         file="Driver/Build.lean",
-         hunks=[("| none => []) ++ [\"/tmp\"]", "| none => []) ++ []")],
-         test=(DTESTS, "staging_stable")),
-    dict(id="p43r3-cleanup-recursive",
-         what="Staging.cleanup: the intact staging directory removed recursively",
-         file="Driver/Build.lean",
-         hunks=[("  try IO.FS.removeDir s.dir catch _ => pure ()\n", "  try IO.FS.removeDirAll s.dir catch _ => pure ()\n")],
-         test=(DTESTS, "staging_cleanup")),
-    dict(id="p43r3-scratch-root",
-         what="mkTempDir: the build's scratch directory made in TMPDIR whether or not it is stable",
-         file="Driver/Build.lean",
-         hunks=[("  let out ← IO.Process.output { cmd := \"mktemp\", args := #[\"-d\", \"-p\", root, \"lean-cc.XXXXXX\"] }\n",
-                 "  let out ← IO.Process.output { cmd := \"mktemp\", args := #[\"-d\", \"-p\", t.getD root, \"lean-cc.XXXXXX\"] }\n")],
-         test=(DTESTS, "scratch_root")),
-]
-
 # PR #43, Codex round 4: publication only into a stable output directory.
 MUTATIONS += [
-    dict(id="p43r4-outdir-unstable",
-         what="stagingPath: an output directory other users can change accepted",
-         file="Driver/Build.lean",
-         hunks=[("  match ← stableDir odir with\n    | .ok r => pure (r, base)\n", "  match (Except.ok odir : Except String String) with\n    | .ok r => pure (r, base)\n")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r4-outdir-lexical",
-         what="stagingPath: the output's directory used by its path as given, not the validated real path",
-         file="Driver/Build.lean",
-         hunks=[("    | .ok r => pure (r, base)\n", "    | .ok _ => pure (odir, base)\n")],
-         test=(DTESTS, "staging_publish")),
     dict(id="p43r4-dst-any-dollar",
          what="hasDst: every $ taken for a dynamic string token (a literal $debug refused)",
          file=ELF,
@@ -5838,49 +4055,6 @@ MUTATIONS += [
          test=(ELFTESTS, "dst_tokens")),
 ]
 
-
-# PR #43, Codex round 5: one publication path, through a private
-# directory made in the output's directory.
-MUTATIONS += [
-    dict(id="p43r5-rename-first",
-         what="Staging.publish: the staged file renamed onto the output first (its group and inode the staging's)",
-         file="Driver/Build.lean",
-         hunks=[("  let bytes ← IO.FS.readBinFile s.path\n  let euid ← effectiveUid\n",
-                 "  match ← (IO.FS.rename s.path s.out).toBaseIO with\n  | .ok _ => return\n  | .error _ => pure ()\n"
-                 "  let bytes ← IO.FS.readBinFile s.path\n  let euid ← effectiveUid\n")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-private-mode",
-         what="Staging.publish: the publication's directory made with mode 0755, not private",
-         file="Driver/Build.lean",
-         hunks=[('args := #["-m", "0700", "--", pd]', 'args := #["-m", "0755", "--", pd]')],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-publish-mode",
-         what="Staging.publish: the copy published with mode 0644, not the checked file's",
-         file="Driver/Build.lean",
-         hunks=[("setMode f (linkerMode c.mode (← currentUmask) (img.mode &&& 0o111 != 0))", "setMode f 0o644")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-publish-taken",
-         what="Staging.publish: a taken name (a link, a FIFO) fails the publication instead of trying another",
-         file="Driver/Build.lean",
-         hunks=[("      if (← info pd).isSome then continue\n", "")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-failed-copy-left",
-         what="Staging.publish: a failed publication's copy left in its private directory",
-         file="Driver/Build.lean",
-         hunks=[("    | some true =>\n      try IO.FS.removeFile f catch _ => pure ()\n", "    | some true =>\n")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-failed-dir-left",
-         what="Staging.publish: a failed publication's private directory left in the output's directory",
-         file="Driver/Build.lean",
-         hunks=[("      try IO.FS.removeFile f catch _ => pure ()\n      try IO.FS.removeDir pd catch _ => pure ()\n",
-                 "      try IO.FS.removeFile f catch _ => pure ()\n")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="p43r5-dir-left",
-         what="Staging.publish: the private directory left after a successful publication",
-         file="Driver/Build.lean",
-         hunks=[("  if ours == some true then\n    try IO.FS.removeDir pd catch _ => pure ()\n", "")],
-         test=(DTESTS, "staging_publish")),
-]
 
 # --- Milestone 4, lane B2b: switch, case and default in the first slice
 #     (Frontend/Slice.lean, Frontend/Typed.lean, Proof/Progress/Scope.lean,
@@ -5963,65 +4137,6 @@ MUTATIONS += [
          test=(JUMPTESTS, "switch_ptr_ub")),
 ]
 
-# PR #69, Codex round 1: every GNU case range is refused before
-# elaboration (kim-em/lean-c-frontend#92).
-MUTATIONS += [
-    dict(id="m4-case-range-off",
-         what="CaseRange.isRange: a '...' at depth 0 does not make a case label a range, so a GNU "
-              "range the frontend drops as empty before conversion is accepted",
-         file="Driver/CaseRange.lean",
-         hunks=[("    | .punct .ellipsis => if d = 0 then true else isRange ts d q",
-                 "    | .punct .ellipsis => if d = 0 then false else isRange ts d q")],
-         test=(DTESTS, "case_ranges")),
-    dict(id="m4-case-range-ternary",
-         what="CaseRange.isRange: the ':' of a conditional expression in a case label ends the label, "
-              "so a range after it is missed",
-         file="Driver/CaseRange.lean",
-         hunks=[("      if d = 0 then (if q = 0 then false else isRange ts d (q - 1)) else isRange ts d q",
-                 "      if d = 0 then false else isRange ts d q")],
-         test=(DTESTS, "case_ranges")),
-]
-
-# Issue #65: the output resolved once; the linker's mode in the output's
-# directory; cleanup when a tool cannot be started; empty dependency
-# variables count as set.
-MUTATIONS += [
-    dict(id="i65-resolved-ignored",
-         what="stagingPath: the output resolved again, not as build resolved it",
-         file="Driver/Build.lean",
-         hunks=[("    | some r => pure r\n    | none => resolveOutput out\n",
-                 "    | some _ => resolveOutput out\n    | none => resolveOutput out\n")],
-         test=(DTESTS, "staging_resolved")),
-    dict(id="i65-mode-staged",
-         what="Staging.publish: the staged file's mode, not the linker's in the output's directory",
-         file="Driver/Build.lean",
-         hunks=[("setMode f (linkerMode c.mode (← currentUmask) (img.mode &&& 0o111 != 0))",
-                 "setMode f (img.mode &&& 0o777)")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="i65-mode-umask",
-         what="linkerMode: every execute bit added, whatever the umask",
-         file="Driver/Build.lean",
-         hunks=[("  if exec then (created ||| (0o111 &&& (0o777 - (umask &&& 0o777)))) &&& 0o777 else created &&& 0o777",
-                 "  if exec then (created ||| 0o111) &&& 0o777 else created &&& 0o777")],
-         test=(DTESTS, "linker_mode")),
-    dict(id="i65-mode-noexec",
-         what="linkerMode: no execute bit added for an executable",
-         file="Driver/Build.lean",
-         hunks=[("  if exec then (created ||| (0o111 &&& (0o777 - (umask &&& 0o777)))) &&& 0o777 else created &&& 0o777",
-                 "  created &&& 0o777")],
-         test=(DTESTS, "linker_mode")),
-    dict(id="i65-publish-throw-left",
-         what="Staging.publish: a tool that cannot be started skips the cleanup",
-         file="Driver/Build.lean",
-         hunks=[("    catch e => pure (.error (toString e))\n", "    catch e => throw e\n")],
-         test=(DTESTS, "staging_publish")),
-    dict(id="i65-dep-env-empty",
-         what="depEnvSet: a dependency variable set empty does not count",
-         file="Driver/Frontend.lean",
-         hunks=[("    if (← getEnv v).isSome then return some v\n",
-                 "    if ((← getEnv v).getD \"\") != \"\" then return some v\n")],
-         test=(DTESTS, "dep_env_guard")),
-]
 
 # Milestone 4, lane B2b: labels and goto in the first slice (the intake's
 # checkGotos, Typed.labelsOk, and the scoping of a labelled statement).
@@ -6287,27 +4402,6 @@ MUTATIONS += [
          test=(VOL_TESTS, "vol_param_entry_trace")),
 ]
 
-# PR #74, Codex round 1 (issue #75): the output classified on the pinned
-# path; the time report checked against it; the cleanup's identity when
-# stat cannot be run.
-MUTATIONS += [
-    dict(id="i75-classify-spelled",
-         what="outputTarget: the output classified on its path as spelled, not as resolved",
-         file="Driver/Build.lean",
-         hunks=[("  return (r, target, ← publishMode target)\n", "  return (r, target, ← publishMode final)\n")],
-         test=(DTESTS, "output_target_pinned")),
-    dict(id="i75-report-ignored",
-         what="timeReportAllowed: the time report written over the resolved output",
-         file="Driver/Build.lean",
-         hunks=[("  | some o => try pure !(← samePath f o) catch _ => pure false\n", "  | some _ => pure true\n")],
-         test=(DTESTS, "time_report_aliases_resolved")),
-    dict(id="i75-identity-fallback",
-         what="Staging.publish: no in-process identity when stat cannot be run (the copy and its directory left)",
-         file="Driver/Build.lean",
-         hunks=[("    match ← (System.FilePath.symlinkMetadata pd).toBaseIO with\n    | .ok m => pure (some (m.type == .dir))\n    | .error _ => pure none\n",
-                 "    pure none\n")],
-         test=(DTESTS, "staging_publish")),
-]
 
 # Issue #78: checkGotos skips a body with no label and no goto.
 MUTATIONS += [
@@ -6329,215 +4423,6 @@ MUTATIONS += [
          test=(INTAKE_TESTS, "hasJumps_found")),
 ]
 
-# #57, separate links: the unit records lean-cc's objects carry, and the
-# link decision with records in a link's inputs.
-UREC = "Driver/UnitRecord.lean"
-MUTATIONS += [
-    dict(id="urec-decode-count",
-         what="UnitRecord.decode: a record whose argument count does not match is accepted",
-         file=UREC,
-         hunks=[("    if k != args.length then throw", "    if k != args.length && false then throw")],
-         test=(DTESTS, "unit_records")),
-    dict(id="urec-decode-version",
-         what="UnitRecord.decode: a record of another format is accepted",
-         file=UREC,
-         hunks=[("    if v != version then throw", "    if false then throw")],
-         test=(DTESTS, "unit_records")),
-    dict(id="urec-decode-empty",
-         what="UnitRecord.decode: a record with an empty tag is accepted",
-         file=UREC,
-         hunks=[("if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then", "if path.isEmpty || canonical.isEmpty || cwd.isEmpty then")],
-         test=(DTESTS, "unit_records")),
-    dict(id="urec-encode-nowarn",
-         what="UnitRecord.Record.encode: -w is not recorded (a replay would compile with warnings as errors otherwise decided)",
-         file=UREC,
-         hunks=[('r.std, if r.noWarnings then "w" else "",', 'r.std, "",')],
-         test=(DTESTS, "unit_records")),
-    dict(id="urec-asm-type",
-         what="UnitRecord.notesOfAsm: the pre-scan of assembly does not find noteAsm's notes",
-         file=UREC,
-         hunks=[('if bytes.size == n && ls[i+4]? == some s!".long {noteType}" then', 'if bytes.size == n + 1 && ls[i+4]? == some s!".long {noteType}" then')],
-         test=(DTESTS, "unit_records")),
-    dict(id="build-records-refused",
-         what="linkRefusal: a final link whose inputs carry unit records is refused under -fvcc-require-image-check",
-         file="Driver/Build.lean",
-         hunks=[("if o.requireImageCheck && uncheckedFinalLink o && !records then", "if o.requireImageCheck && uncheckedFinalLink o then")],
-         test=(DTESTS, "unit_records")),
-    dict(id="build-records-scope",
-         what="linkRefusal: a final link of recorded units is not held to the check's scope (-static, a freestanding -pie)",
-         file="Driver/Build.lean",
-         hunks=[("!(o.inputs.any (·.lang == .c) || records)", "!(o.inputs.any (·.lang == .c))")],
-         test=(DTESTS, "unit_records")),
-    dict(id="urec-cwd-joined",
-         what="CUnit.relativeIn: a relative joined -IDIR is not seen (the record would name no working directory)",
-         file="Driver/CUnit.lean",
-         hunks=[('then !(dropS a 2).startsWith "/" || relativeIn rest', 'then relativeIn rest')],
-         test=(DTESTS, "unit_records")),
-]
-
-# PR 61, Codex round 1: the readers of unit records.
-MUTATIONS += [
-    dict(id="urec-elf-xnum",
-         what="UnitRecord.notesOfElf: extended section numbering not read (e_shnum 0 taken for no sections)",
-         file=UREC,
-         hunks=[("  let shnum ← if shnum0 == 0 then", "  let shnum ← if false then")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-elf-xindex",
-         what="UnitRecord.notesOfElf: an e_shstrndx of SHN_XINDEX not read from section header 0",
-         file=UREC,
-         hunks=[("  let shstrndx ← if shstrndx0 == 0xffff then", "  let shstrndx ← if false then")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-thin-nested",
-         what="UnitRecord.members: a thin archive's /NAMEOFFSET:MEMBEROFFSET reference refused",
-         file=UREC,
-         hunks=[("            if thin then pure (longName k, some m)", "            if false then pure (longName k, some m)")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-map-section-name",
-         what="UnitRecord.mapOwners: an input section line with its section name first is not read",
-         file=UREC,
-         hunks=[("  if !addressAt16 || cs[0]! != ' ' then return none",
-                 "  if !addressAt16 || cs[0]! != ' ' || cs[1]! != ' ' then return none")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-map-spaces",
-         what="UnitRecord.mapOwners: a file name with a space is cut at it",
-         file=UREC,
-         hunks=[("  let owner := String.ofList (cs.toList.drop (k + 1))",
-                 "  let owner := ((String.ofList (cs.toList.drop (k + 1))).splitOn \" \").getLast?.getD \"\"")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-replay-env",
-         what="CUnit.replayCppScript: the dependency-output variables are not cleared for the replay",
-         file="Driver/CUnit.lean",
-         hunks=[('  "#!/bin/sh\\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\\n")) ++', '  "#!/bin/sh\\n" ++')],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-replay-cd",
-         what="CUnit.replayCppScript: the replay's preprocessor does not run in the recorded directory",
-         file="Driver/CUnit.lean",
-         hunks=[('    s!"cd -- {shQuote cwd} || exit 1\\nexec {shQuote cc} \\"$@\\"\\n"', '    s!"exec {shQuote cc} \\"$@\\"\\n"')],
-         test=(DTESTS, "unit_record_readers")),
-]
-# PR 61, Codex round 2
-MUTATIONS += [
-    dict(id="urec-elf-shnum-bound",
-         what="UnitRecord.notesOfElf: an extended section count not bounded by the file before the headers are read",
-         file=UREC,
-         hunks=[("  if shoff + shnum * shentsize > b.size then throw", "  if false then throw")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-elf-shstrndx-range",
-         what="UnitRecord.notesOfElf: the section name table's index not checked against the count",
-         file=UREC,
-         hunks=[("  if shstrndx ≥ shnum then throw", "  if false then throw")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-map-0x-owner",
-         what="UnitRecord.mapRowOwner: an owner whose path starts with 0x dropped",
-         file=UREC,
-         hunks=[("  return if owner.isEmpty then none else some owner", "  return if owner.isEmpty || owner.startsWith \"0x\" then none else some owner")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-map-columns",
-         what="UnitRecord.mapRowOwner: a size not in its column taken for a row",
-         file=UREC,
-         hunks=[("  unless (if j > 35 then k == 45 else k ≥ 45) do throw ()", "  unless true do throw ()")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-compat-machine",
-         what="UnitRecord.elfForTarget: the ELF machine not read (an i386 library taken for x86-64)",
-         file=UREC,
-         hunks=[("b.get! 5 == 1 && readLE b 18 2 == some 62", "b.get! 5 == 1")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-compat-mixed",
-         what="UnitRecord.archiveCompat: an archive of 32- and 64-bit members taken for one ld skips",
-         file=UREC,
-         hunks=[("else if flags.all (!·) then some false else none", "else some false")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-dup-members",
-         what="UnitRecord.memberRecords: two members of one name in an archive with records not refused",
-         file=UREC,
-         hunks=[("  if ms.size > 1 && idx.any (!·.2.isEmpty) then", "  if false && idx.any (!·.2.isEmpty) then")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-cpath-relative",
-         what="CUnit.relativeSearchPath: a relative include-path directory not seen (no working directory recorded)",
-         file="Driver/CUnit.lean",
-         hunks=[("  (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith \"/\")", "  (CFrontend.ExternalCpp.splitSearchPath v).any (fun _ => false)")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="cunit-checked-bytes",
-         what="CUnit.hasCheckedBytes: a unit of labels alone taken for one with code or data",
-         file="Driver/CUnit.lean",
-         hunks=[("  us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)", "  us.any fun u => u.pieces.any fun p => !p.dirs.isEmpty")],
-         test=(DTESTS, "unit_record_readers")),
-]
-
-# PR 61, Codex round 3 (docs/design/MUTATIONS.md): the include-path
-# variables in the record, and a map owner's archive found by its member.
-MUTATIONS += [
-    dict(id="urec-record-cpath",
-         what="UnitRecord.Record.encode: the compile's C_INCLUDE_PATH written as its CPATH (the replay searches other directories)",
-         file=UREC,
-         hunks=[("    r.cpath, r.cIncludePath, toString r.cppArgs.length]", "    r.cpath, r.cpath, toString r.cppArgs.length]")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-split-first",
-         what="UnitRecord.pickSplit: of several archives with the owner's member, the first taken",
-         file=UREC,
-         hunks=[("  | _ => .error s!\"lean-cc: the link's map names {owner}, which reads as a member of more than one",
-                 "  | _ => if true then .ok (hits.headD (\"\", [])).2 else .error s!\"lean-cc: the link's map names {owner}, which reads as a member of more than one")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-split-none",
-         what="UnitRecord.pickSplit: an owner no archive has a member for taken to have no records, though the link has some",
-         file=UREC,
-         hunks=[("  | [] => if !records then .ok [] else .error", "  | [] => if true then .ok [] else .error")],
-         test=(DTESTS, "unit_record_readers")),
-]
-
-# PR 61, Codex round 4 (docs/design/MUTATIONS.md): the files the map says
-# the link loaded, and GCC's dependency escaping read back exactly.
-MUTATIONS += [
-    dict(id="urec-map-loads-absolute",
-         what="UnitRecord.mapLoads: a LOAD row with a relative path not read (a linker script's DSO missed)",
-         file=UREC,
-         hunks=[('    if l.startsWith "LOAD " then some (dropS l 5) else none).toArray',
-                 '    if l.startsWith "LOAD /" then some (dropS l 5) else none).toArray')],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="build-make-even-escape",
-         what="makeWordsStep: an even run of backslashes before a space escapes it too",
-         file="Driver/Build.lean",
-         hunks=[("    else if k % 2 == 1 then { st with cur := st.cur ++ bs (k / 2) |>.push c, ne := true }",
-                 "    else if k > 0 then { st with cur := st.cur ++ bs (k / 2) |>.push c, ne := true }")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="build-make-undoubled",
-         what="makeWordsStep: the backslashes before an escaped space not halved (GCC's doubling not undone)",
-         file="Driver/Build.lean",
-         hunks=[("    else if k % 2 == 1 then { st with cur := st.cur ++ bs (k / 2) |>.push c, ne := true }",
-                 "    else if k % 2 == 1 then { st with cur := st.cur ++ bs (k - 1) |>.push c, ne := true }")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="build-make-hash",
-         what="makeWordsStep: the backslash before '#' kept",
-         file="Driver/Build.lean",
-         hunks=[("  else if c == '#' then { st with cur := st.cur ++ bs (k - 1) |>.push '#', ne := true }",
-                 "  else if c == '#' then { st with cur := st.cur ++ bs k |>.push '#', ne := true }")],
-         test=(DTESTS, "unit_record_readers")),
-]
-
-# PR 61, Codex round 5 (docs/design/MUTATIONS.md): GCC's LTO partition
-# objects, which the map loads and gcc removes.
-MUTATIONS += [
-    dict(id="urec-ltrans-any-dir",
-         what="UnitRecord.isLtransTemp: an ltrans name in any directory taken for gcc's temporary",
-         file=UREC,
-         hunks=[("  trim dir == trim tmp && tag.length == 8", "  tag.length == 8")],
-         test=(DTESTS, "unit_record_readers")),
-    dict(id="urec-ltrans-no-number",
-         what="UnitRecord.isLtransTemp: an ltrans name without its partition number accepted",
-         file=UREC,
-         hunks=[("     !n.isEmpty && n.all Char.isDigit)", "     n.all Char.isDigit)")],
-         test=(DTESTS, "unit_record_readers")),
-]
-
-# PR 61 rebased onto PR #43 (docs/design/MUTATIONS.md): the replay's
-# frontend sees the dependency variables its preprocessor unsets.
-MUTATIONS += [
-    dict(id="cunit-replay-env-guard",
-         what="CUnit.replayGetEnv: the dependency variables passed through (frontendSlice's guard refuses the replay)",
-         file="Driver/CUnit.lean",
-         hunks=[("  if replayClearedEnv.contains v then pure none else getEnv v", "  getEnv v")],
-         test=(DTESTS, "replay_env")),
-]
 
 # Milestone 4, builtins (B-1, ids m4-bi-*): GCC's byte swaps and bit counts
 # (C.bitBuiltin, Red.builtin), __builtin_unreachable (no rule, in the
@@ -6651,26 +4536,6 @@ MUTATIONS += [
          file="VerifiedCCSpec/Frontend/Scoped.lean",
          hunks=[("  | .builtin _ args => scArgs B args\n", "")],
          test=(SCOPE_TESTS, "scN_builtin")),
-    dict(id="m4-bi-lower-clz-le",
-         what="BitOps.clzE: counts the k with x <= 2^k, not x < 2^k",
-         file="VerifiedCC/Compile/BitOps.lean",
-         hunks=[("(.conv (.cmp .lt x (c64 (2 ^ n))))", "(.conv (.cmp .le x (c64 (2 ^ n))))")],
-         test=(LOWER_TESTS, "lower_bit_values")),
-    dict(id="m4-bi-lower-ctz-mask",
-         what="BitOps.ctzE: the mask of the j + 1 low bits is of j",
-         file="VerifiedCC/Compile/BitOps.lean",
-         hunks=[("(c64 (2 ^ (n + 1) - 1))", "(c64 (2 ^ n - 1))")],
-         test=(LOWER_TESTS, "lower_bit_values")),
-    dict(id="m4-bi-lower-bswap-shift",
-         what="BitOps.bswapE: a byte shifted by n bits, not 8n",
-         file="VerifiedCC/Compile/BitOps.lean",
-         hunks=[("(c64 (8 * n))", "(c64 n)")],
-         test=(LOWER_TESTS, "lower_bit_values")),
-    dict(id="m4-bi-lower-popcount-bit",
-         what="BitOps.bitAt: two bits at a position, not one",
-         file="VerifiedCC/Compile/BitOps.lean",
-         hunks=[("(.shift .shr x (c64 i)) (c64 1)", "(.shift .shr x (c64 i)) (c64 3)")],
-         test=(LOWER_TESTS, "lower_bit_values")),
 ]
 
 # --- Issue #70: `imageProblems` checks our branches in one pass
@@ -6705,7 +4570,6 @@ MUTATIONS += [
 # --- Issue #94: the image check, the relocation check and the read-back
 # in one pass (`Target/ImageFast.lean`; docs/design/MUTATIONS.md,
 # *Issue 94*).
-IMGFAST = "VerifiedCC/Target/ImageFast.lean"
 MUTATIONS += [
     dict(id="i94-check-slow",
          what="checkFile: the image check by the quadratic LinkCheck.check, not checkFast",
@@ -6722,24 +4586,11 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("++ readBackProblemsFast m L R listing ++", "++ readBackProblems L R listing ++")],
          test=(IMGTESTS, "check_fast")),
-    dict(id="i94-check-relayout",
-         what="checkFast: the model's own symbol values (a layout for each lookup), not the label map's",
-         file=IMGFAST,
-         hunks=[("  let M := modelOfMap m\n  sectionErrors L R",
-                 "  let M := L.model\n  sectionErrors L R")],
-         test=(IMGTESTS, "check_fast")),
-    dict(id="i94-decode-withaddrs",
-         what="decodeErrorsFast: the directives numbered by the quadratic Piece.withAddrs, not addrsOf",
-         file=IMGFAST,
-         hunks=[("decodeErrorsWith R (ourInstrsWith L fun p => addrsOf p.base p.dirs)",
-                 "decodeErrorsWith R (ourInstrsWith L Piece.withAddrs)")],
-         test=(IMGTESTS, "check_fast")),
 ]
 
 # Milestone 4, __builtin_trap (B-2, ids m4-trap-*): the trap state at every
 # level (C, Lc, Cfg, flat, Mx, the open target), its lowering, its
 # selection and emission (ud2), and the intake (Slice, Typed).
-SEQ = "VerifiedCC/Backend/X64/Seq.lean"
 MUTATIONS += [
     dict(id="m4-trap-c-step",
          what="C Step.trap: __builtin_trap() halts the program rather than trapping",
@@ -6777,50 +4628,6 @@ MUTATIONS += [
          file=OPEN,
          hunks=[("  trap := fun | .trap => True | _ => False\n", "")],
          test=(OPEN_TESTS, "ud2_traps")),
-    dict(id="m4-trap-lc",
-         what="Lc Step.trap: the statement trap halts",
-         file=LC_SEM,
-         hunks=[("  | trap {k a stk m} : Step (.stmt .trap k a stk m) none .trapped",
-                 "  | trap {k a stk m} : Step (.stmt .trap k a stk m) none .halted")],
-         test=(LC_TESTS, "lc_trap")),
-    dict(id="m4-trap-cfg",
-         what="Cfg Step.trap: the terminator trap halts",
-         file=CFG_SEM,
-         hunks=[("  | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped",
-                 "  | trap {a stk m} : Step (.run [] .trap a stk m) none .halted")],
-         test=(CFG_TESTS, "cfg_trap")),
-    dict(id="m4-trap-flat",
-         what="Flat FStep.trap: the terminator trap halts",
-         file=FLAT_CFG,
-         hunks=[("  | trap {a stk m} : FStep (.run a [] .trap stk m) none .trapped",
-                 "  | trap {a stk m} : FStep (.run a [] .trap stk m) none .halted")],
-         test=(FLAT_TESTS, "flat_trap")),
-    dict(id="m4-trap-mx",
-         what="Mx Step.trap: the terminator trap halts",
-         file=MX_SEM,
-         hunks=[("  | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped",
-                 "  | trap {a stk m} : Step (.run a [] .trap stk m) none .halted")],
-         test=(MX_TESTS, "mx_trap")),
-    dict(id="m4-trap-lin",
-         what="Linearise.go: trap ends its block with a return",
-         file=LIN,
-         hunks=[("  | .trap, _, _, s => (([], .trap), s)", "  | .trap, _, _, s => (([], .ret none), s)")],
-         test=(LIN_TESTS, "lin_trap")),
-    dict(id="m4-trap-sel",
-         what="Select.selTerm: trap is selected as a return",
-         file=SEL,
-         hunks=[("  | .trap => ([], .trap)", "  | .trap => ([], .ret none)")],
-         test=(SEL_TESTS, "sel_trap")),
-    dict(id="m4-trap-seq",
-         what="SCtx.term: trap is emitted as hlt, not ud2",
-         file=SEQ,
-         hunks=[("  | .trap => ([i64 (w := .W64) .ud2], [])", "  | .trap => ([i64 (w := .W64) .hlt], [])")],
-         test=(EMIT_TESTS, "term_trap_ud2")),
-    dict(id="m4-trap-lower",
-         what="Lower.rvalueNode: __builtin_trap() emits nothing",
-         file=LOWER,
-         hunks=[("    emit .trap\n", "")],
-         test=(LOWER_TESTS, "lower_trap")),
     dict(id="m4-trap-typed1",
          what="Typed: __builtin_trap() is not typed",
          file=TYPED,
@@ -6896,33 +4703,7 @@ MUTATIONS += [
 
 # Milestone 4, the overflow-checking builtins, lowered (B-3, add and sub):
 # the two-word sets (Compile/Overflow), the intake (Slice, Typed).
-OVF_LOWER = "VerifiedCC/Compile/Overflow.lean"
 MUTATIONS += [
-    dict(id="m4-ovf-lower-carry",
-         what="Overflow.sets: the carry of an addition compares the operands the wrong way round",
-         file=OVF_LOWER,
-         hunks=[("(.conv (.cmp .lt (u (n + 4)) (u n)) : U64)", "(.conv (.cmp .lt (u n) (u (n + 4))) : U64)")],
-         test=(LOWER_TESTS, "lower_ovf_values")),
-    dict(id="m4-ovf-lower-borrow",
-         what="Overflow.sets: a subtraction borrows when the low words are equal",
-         file=OVF_LOWER,
-         hunks=[("(.conv (.cmp .lt (u n) (u (n + 2))) : U64)", "(.conv (.cmp .le (u n) (u (n + 2))) : U64)")],
-         test=(LOWER_TESTS, "lower_ovf_values")),
-    dict(id="m4-ovf-lower-high",
-         what="Overflow.highOf: zero has the high word of a negative operand",
-         file=OVF_LOWER,
-         hunks=[("(.conv (.cmp .lt e (.const 0)))", "(.conv (.cmp .le e (.const 0)))")],
-         test=(LOWER_TESTS, "lower_ovf_values")),
-    dict(id="m4-ovf-lower-fit-hi",
-         what="Overflow.fit: only the low words are compared",
-         file=OVF_LOWER,
-         hunks=[("(.conv (.cmp .ne (u hi) (u (b + 2)))) : U64)", "(c64 0) : U64)")],
-         test=(LOWER_TESTS, "lower_ovf_values")),
-    dict(id="m4-ovf-lower-store-lo",
-         what="Overflow.rkOff: the store is of the unconverted low word's temporary",
-         file=OVF_LOWER,
-         hunks=[("  | _ => 7\n", "  | _ => 4\n")],
-         test=("VerifiedCC/Proof/Lower/ExprOverflow.lean", "ovf_tail")),
     dict(id="m4-ovf-slice-mul",
          what="Slice: __builtin_mul_overflow is accepted",
          file=SLICE,
@@ -6944,27 +4725,11 @@ MUTATIONS += [
 # image check and the read-back, the symbols in hash maps
 # (docs/design/MUTATIONS.md, *Issue 109*).
 MUTATIONS += [
-    dict(id="i109-labels-relayout",
-         what="labelMap: the labels of Linked.exe's withAddresses, which recurs for each directive",
-         file=IMGFAST,
-         hunks=[("ofFirst (labelsAt (addressed L))", "ofFirst (labelsAt L.exe.withAddresses)")],
-         test=(IMGTESTS, "layout_tail")),
     dict(id="i109-calltarget-relayout",
          what="callTargetProblemsFast: the program laid out by Linked.exe's withAddresses",
          file=IMGCHECK,
          hunks=[("    let ws := addressed L\n", "    let ws := L.exe.withAddresses\n")],
          test=(IMGTESTS, "layout_tail")),
-    dict(id="i109-sym-slow",
-         what="checkFast: the symbols by LinkCheck.symErrors, a search and a layout for each symbol",
-         file=IMGFAST,
-         hunks=[("    symErrorsFast m L R\n", "    symErrors L R\n")],
-         test=(IMGTESTS, "check_fast")),
-    dict(id="i109-sym-find",
-         what="symErrorsFast: the image's symbols searched for each symbol, not by symMap",
-         file=IMGFAST,
-         hunks=[("  let syms := symMap R\n", ""),
-                ("symErrorsWith L (fun n => syms[n]?)", "symErrorsWith L (fun n => R.symbols.find? (·.name == n))")],
-         test=(IMGTESTS, "check_fast")),
     dict(id="i109-readback-own-map",
          what="checkFile: the read-back builds its own labels' map, a second layout",
          file=IMGCHECK,
@@ -6975,30 +4740,7 @@ MUTATIONS += [
 # --- Issue #79: a designator in the initialiser of an automatic object
 # with a volatile part is refused (Driver/VolInit.lean;
 # docs/design/MUTATIONS.md, *Issue 79*).
-VOLINIT = "Driver/VolInit.lean"
 MUTATIONS += [
-    dict(id="i79-voldesig-any-type",
-         what="VolInit.volDesignators: every automatic object is checked, so a designator in one with no volatile part is refused",
-         file=VOLINIT,
-         hunks=[("      if !VerifiedCC.Frontend.Slice.QualType.volatileHeld v.type then none else\n",
-                 "      if false then none else\n")],
-         test=("tests/lean/DriverTests.lean", "vol_designators")),
-    dict(id="i79-voldesig-none",
-         what="VolInit.volDesignators: an initialiser found is never refused",
-         file=VOLINIT,
-         hunks=[("        | some (some ts) => designatorAt ts (.punct .semi)", "        | some (some _) => none")],
-         test=("tests/lean/DriverTests.lean", "vol_designators")),
-    dict(id="i79-voldesig-after-comma",
-         what="VolInit.designatorAt: only a designator right after a '{' is found, not one after a ','",
-         file=VOLINIT,
-         hunks=[("    let start := prev == .punct .lbrace || prev == .punct .comma\n",
-                 "    let start := prev == .punct .lbrace\n")],
-         test=("tests/lean/DriverTests.lean", "vol_designators")),
-    dict(id="i79-voldesig-compound",
-         what="VolInit.volDesignators: a compound literal's initialiser is looked for after an '='",
-         file=VOLINIT,
-         hunks=[("initTokens toks i v.source.isEmpty", "initTokens toks i false")],
-         test=("tests/lean/DriverTests.lean", "vol_designators")),
     dict(id="i79-store-silent",
          what="Red.assign: a volatile left operand is assigned silently, with no event",
          file=C_EXPR,
@@ -7038,6 +4780,28 @@ class CopyError(Exception):
     pass
 
 
+FICLONE = 0x40049409  # linux/fs.h: _IOW(0x94, 9, int)
+
+
+def copy_file(src, dst):
+    """Copy the file SRC to DST (following symlinks) and its metadata, as a
+    reflink where the filesystem has them (XFS, Btrfs: FICLONE shares the
+    blocks copy-on-write, so the copy is instant and takes no space until
+    written, and DST is still a file of its own), else as a plain copy.
+    Anything but a regular file (a named pipe, which open would block on,
+    a socket, a device) is refused (shutil.SpecialFileError, an OSError),
+    as shutil.copyfile refuses it."""
+    if not stat.S_ISREG(os.stat(src).st_mode):
+        raise shutil.SpecialFileError(f"{src} is not a regular file")
+    try:
+        with open(src, "rb") as fi, open(dst, "wb") as fo:
+            fcntl.ioctl(fo.fileno(), FICLONE, fi.fileno())
+    except OSError:
+        shutil.copyfile(src, dst)
+    shutil.copystat(src, dst)
+    return dst
+
+
 def copy_private(src, dst):
     """Copy the tree SRC to DST so that nothing in DST is shared with
     another tree: every symlink under SRC (or SRC itself, e.g. a
@@ -7047,9 +4811,10 @@ def copy_private(src, dst):
     outputs (.olean, .ilean, traces) through the symlink into the shared
     target, corrupting the baseline, the other mutants and the working
     tree's build. A dangling or cyclic symlink is refused (CopyError), and
-    DST is checked to contain no symlink at all."""
+    DST is checked to contain no symlink at all. Files are reflinked where
+    the filesystem allows it (copy_file)."""
     try:
-        shutil.copytree(src, dst, symlinks=False)
+        shutil.copytree(src, dst, symlinks=False, copy_function=copy_file)
     except (shutil.Error, OSError) as e:
         raise CopyError(f"cannot copy {src} as private files (a dangling or cyclic symlink?): "
                         + str(e)[:600])
@@ -7071,11 +4836,10 @@ def make_copy(dest):
             continue
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
-        shutil.copy2(os.path.join(ROOT, rel), os.path.join(dest, rel))
+        copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
         copy_private(lake, os.path.join(dest, ".lake"))
-
 
 
 # Declaration spans. Lean ignores indentation between commands, so a
@@ -7393,7 +5157,6 @@ def check(base, work, m, keep, full):
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-
 # PR 69, Codex round 2: the separate break and continue flags of
 # Typed.jumps.
 MUTATIONS += [
@@ -7410,8 +5173,25 @@ MUTATIONS += [
 ]
 
 
+def parse_shard(arg):
+    """`I/N` (1 <= I <= N) as (I, N); None if malformed."""
+    m = re.fullmatch(r"([0-9]+)/([0-9]+)", arg)
+    if not m:
+        return None
+    i, n = int(m.group(1)), int(m.group(2))
+    return (i, n) if 1 <= i <= n else None
+
+
+def shard_of(muts, shard):
+    """The mutations of shard I/N: those whose index in MUTS is I-1 modulo N."""
+    if shard is None:
+        return list(muts)
+    i, n = shard
+    return [m for k, m in enumerate(muts) if k % n == i - 1]
+
+
 def main(argv):
-    jobs, keep, full, ids = 4, False, False, []
+    jobs, keep, full, listing, shard, ids = 4, False, False, False, None, []
     it = iter(argv)
     for a in it:
         if a == "-j":
@@ -7421,15 +5201,27 @@ def main(argv):
         elif a == "--keep":
             keep = True
         elif a == "--list":
-            for m in MUTATIONS:
-                print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
-            return 0
+            listing = True
+        elif a == "--shard":
+            arg = next(it, "")
+            shard = parse_shard(arg)
+            if shard is None:
+                sys.exit(f"mutation-check: --shard takes I/N with 1 <= I <= N, not '{arg}'")
         else:
             ids.append(a)
-    muts = [m for m in MUTATIONS if not ids or m["id"] in ids]
     unknown = set(ids) - {m["id"] for m in MUTATIONS}
     if unknown:
         sys.exit("mutation-check: unknown mutation " + ", ".join(sorted(unknown)))
+    # The shard is taken of the whole list, so a mutation's shard does not
+    # depend on the identifiers selected with it.
+    muts = [m for m in shard_of(MUTATIONS, shard) if not ids or m["id"] in ids]
+    if listing:
+        for m in muts:
+            print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
+        return 0
+    if not muts:
+        print("mutation-check: no mutation selected")
+        return 0
     t0 = time.time()
     work = tempfile.mkdtemp(prefix="vcc-mutation-")
     status = 0
@@ -7495,23 +5287,6 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  | .array (.mk t _ _) _ => CType.boolHeld t\n", "")],
          test=(STRUCTS_TESTS, "comp_bool_member")),
-    dict(id="m4s-rb53-comp-init",
-         what="BoolInit.boolInitPtrs: a structure or union object's initialiser is not scanned",
-         file="Driver/BoolInit.lean",
-         hunks=[("    if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then",
-                 "    if g.init.isSome && cHasInt g.type.ty then")],
-         test=("tests/lean/DriverTests.lean", "bool_init_comp")),
-    dict(id="m4s-rb53-comp-typedef",
-         what="BoolInit.compInitBad: a typedef name of _Bool is not refused",
-         file="Driver/BoolInit.lean",
-         hunks=[("    | .ident n => bt.contains n\n    | _ => false).map (·.pos)", "    | _ => false).map (·.pos)")],
-         test=("tests/lean/DriverTests.lean", "bool_init_comp")),
-    dict(id="m4s-rb53-comp-typeof",
-         what="BoolInit.compInitBad: typeof is not refused",
-         file="Driver/BoolInit.lean",
-         hunks=[("    | .kw .bool | .kw .typeof | .kw .typeofUnqual => true\n    | .ident n => bt.contains n",
-                 "    | .kw .bool => true\n    | .ident n => bt.contains n")],
-         test=("tests/lean/DriverTests.lean", "bool_init_comp")),
 ]
 
 # Milestone 4, structures and unions: compStmt after PR #69 (switch).
@@ -7543,17 +5318,6 @@ MUTATIONS += [
 
 # Milestone 4, structures and unions: issue #59 (Codex round 4 on PR #51).
 MUTATIONS += [
-    dict(id="m4s-r4-align-brace",
-         what="Driver.alignGroupEnd: a brace in an attribute's arguments (a structure defined there) is not refused",
-         file="Driver/Frontend.lean",
-         hunks=[("      | .punct .lbrace => alignGroupEnd toks fuel (i + 1) depth a true",
-                 "      | .punct .lbrace => alignGroupEnd toks fuel (i + 1) depth a br")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
-    dict(id="m4s-r4-align-allow-user",
-         what="Driver.alignedMemberAt: max_align_t's shape is admitted from any file, not only a system header",
-         file="Driver/Frontend.lean",
-         hunks=[("if sys pos.file && alignedAllowed.contains text then none", "if alignedAllowed.contains text then none")],
-         test=("tests/lean/DriverTests.lean", "aligned_member_at")),
     dict(id="m4s-r4-member-nested-array",
          what="Slice.memberAlign: only one level of arrays (an array of arrays has no alignment checked)",
          file=SLICE,
@@ -7565,28 +5329,6 @@ MUTATIONS += [
          hunks=[("  let gs := p.globals.toList.filter fun g => g.status != .declaration || used g.symbol\n",
                  "  let gs := p.globals.toList\n")],
          test=(STRUCTS_TESTS, "enum_reach_unit")),
-    dict(id="m4s-r4-enum-link",
-         what="CLinkCheck.wfCheck: the declarations of a linked symbol are not checked for enumerated members",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  core && enumUnitsOK L\n", "  core && true\n")],
-         test=("tests/lean/DriverTests.lean", "link_enum_unused")),
-    dict(id="m4s-r4-enum-link-fun",
-         what="CLinkCheck.enumUnitsOK: a function's declarations are not checked for enumerated members",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("        (P.functions.toList.filter fun f => decide (symOf u f.symbol f.linkage ∈ syms)).flatMap",
-                 "        (([] : List FunctionDecl).filter fun f => decide (symOf u f.symbol f.linkage ∈ syms)).flatMap")],
-         test=("tests/lean/DriverTests.lean", "link_enum_unused")),
-    dict(id="m4s-r4-enum-link-obj",
-         what="CLinkCheck.enumUnitsOK: an object's declarations are not checked for enumerated members",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("      (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage ∈ syms)).flatMap",
-                 "      (([] : List GlobalVar).filter fun g => decide (symOf u g.symbol g.linkage ∈ syms)).flatMap")],
-         test=("tests/lean/DriverTests.lean", "link_enum_unused")),
-    dict(id="m4s-r4-decl-used",
-         what="CLinkCheck.declUsedB: every declaration counts as used (an unused incomplete one must have a size)",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  d.2.status != .declaration ||\n    match L.units[d.1]? with", "  true ||\n    match L.units[d.1]? with")],
-         test=("tests/lean/DriverTests.lean", "link_incomplete_unused")),
     dict(id="m4s-r4-enum-unused-fun",
          what="Slice.checkEnumReach: an unused function declaration's type is checked (the unit is refused, not left to the link check)",
          file=SLICE,
@@ -7600,73 +5342,6 @@ MUTATIONS += [
          test=("tests/lean/DriverTests.lean", "enum_reach_unused_fun")),
 ]
 
-
-# Issue #91 (Codex rounds on PR #90 and PR #102): wfCheck is the whole
-# link check (C.Linked.WF and the enumerated-type guard), the guard walks
-# each unit's table once, and the member-alignment scan names a brace.
-MUTATIONS += [
-    dict(id="i91-wfcheck-ast",
-         what="CLinkCheck.wfCheck: units whose structures hold different enumerated types at one index pass the link check an AST caller runs",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && enumUnitsOK L\n",
-                 "def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && (enumUnitsOK L || true)\n")],
-         test=(DTESTS, "link_check_ast")),
-    dict(id="i91-enum-per-decl",
-         what="CLinkCheck.enumWalks: one walk per root (declaration type), not one per unit",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  L.units.zipIdx.map fun (P, u) =>\n    (P.composites,\n",
-                 "  L.units.zipIdx.flatMap fun (P, u) => List.map (fun r => (P.composites, [r])) <|\n    (\n")],
-         test=(DTESTS, "enum_units_once")),
-    dict(id="i91-align-brace-reason",
-         what="Driver.alignGroupHit: a brace in an attribute's arguments is reported as a member's alignment specifier",
-         file="Driver/Frontend.lean",
-         hunks=[("  if br then some .brace else if inBody && a then some .member else rest ()",
-                 "  if br then some .member else if inBody && a then some .member else rest ()")],
-         test=(DTESTS, "aligned_brace_reason")),
-    dict(id="i91-align-brace-std",
-         what="Driver.alignedScan: a brace in a standard attribute's arguments ([[...]]) is not refused",
-         file="Driver/Frontend.lean",
-         hunks=[("          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a br",
-                 "          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a false")],
-         test=(DTESTS, "aligned_brace_reason")),
-]
-
-# Issue #111 (Codex round 2 on PR #102): problem runs wfCore once, and the
-# walks counted are the guard's own.
-MUTATIONS += [
-    dict(id="i111-problem-core-twice",
-         what="CLinkCheck.problem: when wfCore passes and the enumerated-type guard fails, symOK is searched over every symbol again",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  else if core then some (enumProblem L)\n",
-                 "  else if core then (match L.syms.find? (!symOK L ·) with\n"
-                 "      | some s => some s!\"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)\"\n"
-                 "      | none => some (enumProblem L))\n")],
-         test=(DTESTS, "problem_core_once")),
-    dict(id="i111-walks-bypass",
-         what="CLinkCheck.enumUnitsOK: walks enumWalks itself, not through enumUnitsOKBy, so the counted walks are not the guard's",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)",
-                 "  (enumWalks L).all fun (cs, roots) => enumWalk cs roots")],
-         test=(DTESTS, "enumUnitsOK_eq")),
-]
-
-
-# Issue #121 (Codex round 1 on PR #120): coreProblem names the link's
-# target, and the enumerated-type guard walks every unit, not the first.
-MUTATIONS += [
-    dict(id="i121-core-target-fixed",
-         what="CLinkCheck.coreProblem: names x86_64-linux whatever the link's target",
-         file="Driver/CLinkCheck.lean",
-         hunks=[('    some s!"a unit was not elaborated for {L.target.name}"\n',
-                 '    some "a unit was not elaborated for x86_64-linux"\n')],
-         test=(DTESTS, "core_problem_target")),
-    dict(id="i121-walk-first-unit",
-         what="CLinkCheck.enumWalks: only the first unit is walked",
-         file="Driver/CLinkCheck.lean",
-         hunks=[("  L.units.zipIdx.map fun (P, u) =>\n",
-                 "  (L.units.zipIdx.take 1).map fun (P, u) =>\n")],
-         test=(DTESTS, "enum_second_unit")),
-]
 
 # --- Issue #116: checkFile runs the link model with a merge sort and the
 # boundary's, exports' and dynamic loader's checks with the labels' map.

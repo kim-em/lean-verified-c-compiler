@@ -889,7 +889,7 @@ executable keeps the notes, outside its loaded image. This is accepted.
 because the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
 
-**Tests and mutations.** `tests/run.sh`, *Separate links*: separate
+**Tests.** `tests/run.sh`, *Separate links*: separate
 compiles in another directory with a relative `-I`, then a link that is
 checked, refused when the check cannot run, and runs. Also: an `-l`
 archive, a `-r` object and `lean-cc -S` assembly linked alone; a gcc
@@ -940,8 +940,7 @@ and `unit_record_readers` extended section numbering (and its bounds),
 the nested thin member, `mapOwners` on a map ld wrote, `replayCppScript`,
 `elfForTarget` and `archiveCompat`, `memberRecords`,
 `relativeSearchPath`, `hasCheckedBytes`, the include-path fields and
-`pickSplit`, `mapLoads`, `makeWords`'s escaping and `isLtransTemp`. Mutations: `urec-*` and
-`build-records-*` (`docs/design/MUTATIONS.md`).
+`pickSplit`, `mapLoads`, `makeWords`'s escaping and `isLtransTemp`.
 
 ## How each step is carried out
 

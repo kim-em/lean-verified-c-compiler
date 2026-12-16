@@ -843,7 +843,7 @@ The job sets `TMPDIR` to the runner's temporary directory in its first
 step (`$RUNNER_TEMP` into `$GITHUB_ENV`): the `runner` context is not
 available in job-level `env`, and a workflow that uses it there is
 rejected before any job starts. `tests/run.sh` runs
-`tests/workflow_check.py` on both workflows, which checks the contexts
+`tests/workflow_check.py` on every workflow (`.github/workflows/*.yml`), which checks the contexts
 of workflow- and job-level `env`, each scope with its own allowlist
 (workflow-level `env` has no `matrix`, `needs` or `strategy`), and runs
 `actionlint` (with `.github/actionlint.yaml`, which names the

@@ -671,8 +671,7 @@ produced image and the linked-image check rejects a misaligned one
 aligned in the linked program (`Proof.Emit.linked_global_aligned`).
 Tests: LinkTests `misaligned_section_rejected`, Proof/Emit/Tests
 `secAlign_cases`, `global_align_cases`; mutations `main-bases-aligned`,
-`linkcheck-align-unchecked`, `emit-secalign-one`,
-`emit-global-align-unchecked`.
+`linkcheck-align-unchecked`.
 
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
