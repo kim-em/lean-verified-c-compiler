@@ -492,8 +492,8 @@ def macroRemap (maps : List (String × String)) (f : String) : Option (String ×
   (maps.reverse.find? (f.startsWith ·.1)).map fun (o, n) => (o, n ++ dropS f o.length)
 
 /-- The file name of a line marker `# N "name" ...` of preprocessed text,
-as written (escaped), with the name its escapes (`\\`, `\"` and octal
-`\ooo`, as GCC writes them) decode to. -/
+as written (escaped), with the name its escapes (`\\`, `\"`, `\n` and
+octal `\ooo`, as GCC writes them) decode to. -/
 def lineMarkerName? (l : String) : Option (String × String) := do
   let cs := l.toList
   let cs ← match cs with | '#' :: ' ' :: r => some r | _ => none
@@ -503,6 +503,7 @@ def lineMarkerName? (l : String) : Option (String × String) := do
   let cs ← match cs with | ' ' :: '"' :: r => some r | _ => none
   let rec go : List Char → List Char → List Char → Option (List Char × List Char)
     | raw, acc, '"' :: _ => some (raw.reverse, acc.reverse)
+    | raw, acc, '\\' :: 'n' :: r => go ('n' :: '\\' :: raw) ('\n' :: acc) r
     | raw, acc, '\\' :: a :: b :: c :: r =>
       if a.isDigit && b.isDigit && c.isDigit then
         go (c :: b :: a :: '\\' :: raw) (Char.ofNat ((a.toNat - 48) * 64 + (b.toNat - 48) * 8 + (c.toNat - 48)) :: acc) r
@@ -516,30 +517,21 @@ def lineMarkerName? (l : String) : Option (String × String) := do
 def lineMarkerFile? (l : String) : Option String := (lineMarkerName? l).map (·.2)
 
 /-- Issue #19: the first file name of a line marker of the preprocessed
-`text` (the names `__FILE__` and `__BASE_FILE__` can expand to) that the
-maps `maps` (`macroPrefixMaps`) change (`macroRemap`), with the old
-prefix of the map that changes it, if the code outside the line markers
-may hold an expansion of that name. Every expansion holds the name's
-longest run of characters other than `\` and `"`, verbatim: as a string
-literal, and inside the string literals that stringifying one makes
-(`STR(__FILE__)`), which escape only those two characters. So the check
-is whether the code contains that run anywhere, and it refuses
-conservatively when the run occurs for any other reason. The frontend's
-preprocessor applies no file-name map, so the driver refuses a unit
-where a map would change an expanded name, and accepts one where it
-changes none. Examples: a map of the build directory with the sources
-named by relative paths; a map that leaves the name as it is; a unit
-whose code does not use the names (`assert` does). -/
+`text` that the maps `maps` (`macroPrefixMaps`) change (`macroRemap`),
+with the old prefix of the map that changes it. The frontend's
+preprocessor applies no file-name map, and every name `__FILE__`,
+`__BASE_FILE__` or `__builtin_FILE ()` can give is a line marker's: the
+file's own, or one set by `#line`. So the driver refuses a unit where a
+map changes any of them, whether or not the unit expands one. An
+expansion need not leave the name in the code: `#include __FILE__`
+selects a header by it (C17 6.10.2p4). A unit where the maps change no
+name is accepted. Examples: a map of the build directory with the
+sources named by relative paths; a map that leaves the name as it is;
+a later map that undoes an earlier one. -/
 def prefixMapHit? (maps : List (String × String)) (text : String) : Option (String × String) :=
   if maps.isEmpty then none else
-  let lines := text.splitOn "\n"
-  let code := lines.filter fun l => (lineMarkerName? l).isNone
-  lines.findSome? fun l => (lineMarkerFile? l).bind fun f =>
-    (macroRemap maps f).bind fun (o, g) =>
-      if g == f then none else
-      let runs := (f.splitOn "\\").flatMap (·.splitOn "\"")
-      let run := runs.foldl (fun r s => if s.length > r.length then s else r) ""
-      if run.isEmpty || code.any (fun c => (c.splitOn run).length > 1) then some (o, f) else none
+  (text.splitOn "\n").findSome? fun l => (lineMarkerFile? l).bind fun f =>
+    (macroRemap maps f).bind fun (o, g) => if g == f then none else some (o, f)
 
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/
@@ -586,7 +578,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- A file-name map the frontend's preprocessor would not apply
     -- (`prefixMapHit?`, issue #19).
     if let some (old, f) := prefixMapHit? macroMaps text then
-      return .error s!"lean-cc: {path}: -fmacro-prefix-map or -ffile-prefix-map with the prefix '{old}' would change the file name '{f}' that __FILE__ may expand to, and lean-c-frontend's preprocessor does not apply it; not supported with C input"
+      return .error s!"lean-cc: {path}: -fmacro-prefix-map or -ffile-prefix-map with the prefix '{old}' would change the file name '{f}', which __FILE__ may expand to, and lean-c-frontend's preprocessor does not apply it; not supported with C input"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

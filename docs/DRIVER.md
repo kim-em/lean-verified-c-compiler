@@ -144,9 +144,10 @@ compiling, do not.
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
-from the last `.` of its file name replaced; refused when that is the
-output itself, as `-MD x.c -o .d`, which GCC writes and then links
-over), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+from the last `.` of its file name replaced; when that is the output
+itself, as in `-MD x.c -o .d`, a checked link is refused, as GCC writes
+the file and then links over it; as GCC does, `-c` keeps the object
+and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -633,13 +634,12 @@ slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
 assembly inputs keep it, through the host preprocessor. The frontend's
 preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
 `-ffile-prefix-map=`) either, so C input is refused under them when
-they change a file name that `__FILE__` or `__BASE_FILE__` may expand to
-in the unit (issue #19). The maps are read as GCC reads them: split at
-the last `=`, and the last map on the command line whose old prefix
-starts the name applies. The names are those of the line markers. The
-name may be expanded when the preprocessed code contains the name's
-longest run of characters other than `\` and `"`, which every
-expansion, stringified or not (`STR(__FILE__)`), holds verbatim. A map
+they change the file name of any of the unit's line markers, the names
+`__FILE__` and `__BASE_FILE__` can expand to (the files' own, and those
+set by `#line`), whether or not the unit expands one: an expansion need
+not leave the name in the code (`#include __FILE__`; issue #19). The
+maps are read as GCC reads them: split at the last `=`, and the last
+map on the command line whose old prefix starts the name applies. A map
 that changes no name is accepted: of a build directory with the sources
 named by relative paths, an identity map, or a later map that undoes an
 earlier one. `-H` is refused under `-fsyntax-only`, which prints no

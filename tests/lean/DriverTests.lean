@@ -1764,12 +1764,17 @@ theorem link_enum_signature_gap : True := by
   -- type, so it refuses a link C allows (6.7.2.2p4: `enum e` is
   -- compatible with `int` here), a documented restriction.
   run_tac expectEq (links? ["enum e { M = -1 }; enum e f(void); int main(void) { return 0; }", "int f(void) { return 0; }"]) (some false)
+  -- A documented gap (docs/C-SEMANTICS.md, *Known imprecisions*): unused
+  -- declarations of a function no unit defines are not symbols of the
+  -- link, so incompatible ones (C17 6.2.7p2) are never compared.
+  run_tac expectEq (links? ["enum e { A }; enum e f(void); int main(void) { return 0; }", "enum q { B, C }; enum q f(void);"]) (some true)
   trivial
 
 /-- Issue #19: `-fmacro-prefix-map` and `-ffile-prefix-map` (not
 `-fdebug-prefix-map`) map the names `__FILE__` expands to, which the
 frontend's preprocessor would not; the driver refuses a unit only where
-an old prefix starts the file name of one of its line markers. -/
+the maps, read as GCC reads them, change the file name of one of its
+line markers. -/
 def prefixText : String :=
   "# 0 \"m.c\"\n# 0 \"<built-in>\"\n# 1 \"/usr/include/stdio.h\" 1 3 4\nchar *h = \"/usr/include/stdio.h\";\n# 2 \"m.c\" 2\nchar *f = \"m.c\";\n"
 /-- `prefixText` without the expansions of `__FILE__`. -/
@@ -1788,7 +1793,13 @@ theorem prefix_map_hits : True := by
   run_tac expectEq (prefixMapHit? [] prefixText) none
   run_tac expectEq (prefixMapHit? [("/build", "/b"), ("/usr/", "/u/")] prefixText) (some ("/usr/", "/usr/include/stdio.h"))
   run_tac expectEq (prefixMapHit? [("m", "longname")] prefixText) (some ("m", "m.c"))
-  run_tac expectEq (prefixMapHit? [("/usr/", "/u/"), ("m", "n")] prefixTextUnused) none
+  -- A unit that expands no name is refused too: `#include __FILE__`
+  -- leaves none in the code.
+  run_tac expectEq (prefixMapHit? [("/usr/", "/u/"), ("m", "n")] prefixTextUnused) (some ("m", "m.c"))
+  run_tac expectEq (prefixMapHit? [("unmapped", "mapped")] "# 1 \"m.c\"\n# 100 \"unmapped.h\"\nint x;\n") (some ("unmapped", "unmapped.h"))
+  -- GCC writes a newline in a name as `\n`.
+  run_tac expectEq (lineMarkerFile? "# 1 \"a\\nb.c\"") (some "a\nb.c")
+  run_tac expectEq (prefixMapHit? [("a\n", "x")] "# 1 \"a\\nb.c\"\nint x;\n") (some ("a\n", "a\nb.c"))
   -- An identity map, and the last of two maps undoing the first, change no name.
   run_tac expectEq (prefixMapHit? [("m.c", "m.c")] prefixText) none
   run_tac expectEq (prefixMapHit? [("m", "n"), ("m.", "m.")] prefixText) none

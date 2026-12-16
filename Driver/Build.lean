@@ -783,23 +783,31 @@ def asReadWords (o : Options) : Array String :=
     | .opt s _ _ => !s.writes && s.name != "-a"
     | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
 
+/-- Does the build run the linker? Linking mode, not `-fsyntax-only` nor
+dependency output only. -/
+def runsLinker (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.depsOnly
+
 /-- The linker's files ld may look for in its `-L` directories, and those
-directories, in the words of `o`: every file named by a relative path as
-the operand of an ld option that reads one (`Spec.reads`: the linker
-scripts, `-c`/`--mri-script`, the version, dynamic-list, symbol-list
-and section-ordering files, among others) or of the driver's `-T`; and
-every `-L` directory, the driver's (`-Ldir`) and the linker's (`-L`,
+directories, in the words of `o`, when the build links (`runsLinker`;
+none otherwise): every file named by a relative path as the operand of
+an ld option that reads one (`Spec.reads`: the linker scripts,
+`-c`/`--mri-script`, the version, dynamic-list, symbol-list and
+section-ordering files, among others) or of the driver's `-T`; and every
+`-L` directory, the driver's (`-Ldir`, read with `driverLinkArgs`, so
+that an option's operand is not taken for one) and the linker's (`-L`,
 `--library-path`). A superset of the files ld searches for (issue #19:
-`-Lscripts -T layout.ld`): some of these options never search. -/
+`-Lscripts -T layout.ld`): some of these options never search. The
+directories gcc adds and ld's default ones are added by
+`checkWritesNotInputs`. -/
 def ldSearched (o : Options) : List String × List String :=
+  if !runsLinker o then ([], []) else
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let after (flag : String) (l : List String) : List String :=
-    (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
-  let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
-  let files := after "-T" items ++ ldArgs.filterMap fun
+  let dl := driverLinkArgs o.items
+  let files := dl.filterMap (fun (a, v) => if a == "-T" then v else none) ++ ldArgs.filterMap fun
     | .opt s (some v) _ => if s.reads && !s.writes then some v else none
     | _ => none
-  let libDirs := items.filterMap (fun a => if a.startsWith "-L" && a.length > 2 then some (a.drop 2).toString else none) ++
+  let libDirs := dl.filterMap (fun (a, v) =>
+      if v.isNone && a.startsWith "-L" && a.length > 2 then some (dropS a 2) else none) ++
     ldArgs.filterMap fun
       | .opt s (some v) _ => if s.name == "-L" || s.name == "--library-path" then some v else none
       | _ => none
@@ -813,7 +821,8 @@ def sysrootDir (d : String) : Bool := d.startsWith "=" || d.startsWith "$SYSROOT
 `Spec.reads`, such as a linker script or a version script, but not a
 symbol: issue #19, `-Wl,-e,main -o main`), and by `-T`, `-include` and
 `-imacros`: all are files a host tool may read. Each file of
-`ldSearched` is also listed in each of its `-L` directories, where ld
+`ldSearched` (when the build links) is also listed in each of its `-L`
+directories, where ld
 may look for it, but those read against the sysroot (`sysrootDir`,
 which `checkWritesNotInputs` refuses). Every candidate is listed, not
 only the one ld selects (the file in the current directory, if there is
@@ -1073,6 +1082,15 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   let (files, libDirs) := ldSearched o
   if let (some f, some d) := (files.head?, libDirs.find? sysrootDir) then
     die s!"lean-cc: the linker may look for '{f}' in the -L directory '{d}', read against its sysroot, which lean-cc does not resolve, and this build replaces an existing file; not supported"
+  -- ld also looks in the directories gcc adds (`-B` prefixes,
+  -- `LIBRARY_PATH`, its own: `gcc -print-search-dirs`) and in its default
+  -- script's `SEARCH_DIR`s.
+  unless files.isEmpty do
+    let tools := UnitRecord.scanTools o
+    let gccDirs ← UnitRecord.gccLibraryDirs tools
+    let (ldDirs, _) ← UnitRecord.ldDefaultDirs tools (UnitRecord.linkSysroot (ldArgs o.items))
+    named := named ++ files.flatMap fun (f : String) =>
+      (gccDirs ++ ldDirs).map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
   named := named ++ forwardedReads o ++ (← extraReads)
   -- In the stable root, as every scratch directory (PR #43's fourth
   -- review: it is removed recursively).

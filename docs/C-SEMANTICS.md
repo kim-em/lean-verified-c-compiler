@@ -1889,7 +1889,8 @@ gap: two units whose unused declarations of the same function have
 incompatible enumerated types (`enum e { A }; enum e f(void);` in one,
 `enum q { B, C }; enum q f(void);` in the other) link, although C17
 6.2.7p2 makes declarations of one function with incompatible types
-undefined. No unit uses or defines the function, so the model's
+undefined. No unit uses or defines the function, so it is no symbol of
+the link and its declarations are never compared, and the model's
 behaviour of the program does not depend on them. The check can
 still make the link fail where C allows it (a restriction, issue #130):
 `tyCompatIn` relates an enumerated type to no integer type, so `enum e
@@ -2303,9 +2304,11 @@ checked for compatibility (*Type compatibility*).
 * Unused declarations of one function in two units with incompatible
   enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
   enum q f(void);`) are linked, although C17 6.2.7p2 makes the program
-  undefined: the link check compares enumerated types by index, and
-  the intake refuses them only in declarations a unit uses or defines
-  (*Type compatibility*).
+  undefined. A declaration that no unit uses or defines makes no symbol
+  of the link (`unitSyms`), and the link check (`wfCore`) compares the
+  types of the link's symbols only, so these two are never compared.
+  The intake refuses an enumerated type only in declarations a unit
+  uses or defines (*Type compatibility*; `link_enum_signature_gap`).
 
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer

@@ -758,8 +758,12 @@ refused_with "-ffile-prefix-map applying to the source" "__FILE__ may expand to"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src pm.c -o pm.o) && pass "-ffile-prefix-map changing no name: compiled" \
   || fail "-ffile-prefix-map changing no name"
-(cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src "$work/pu.c" -o pu.o) && pass "-ffile-prefix-map of a unit not using __FILE__: compiled" \
-  || fail "-ffile-prefix-map of a unit not using __FILE__"
+# A unit is refused when the map changes a name, even if it expands none
+# (an expansion need not leave the name in the code: #include __FILE__).
+refused_with "-ffile-prefix-map of a unit not using __FILE__" "__FILE__ may expand to" -c -ffile-prefix-map="$work"=/src "$work/pu.c" -o pu.o
+printf '#line 100 "unmapped.h"\n#include __FILE__\n' > "$tmpl/pi.c"; printf 'int u;\n' > "$tmpl/unmapped.h"
+refused_with "-fmacro-prefix-map with #include __FILE__" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map=unmapped.h=mapped.h pi.c
+rm -f "$tmpl/pi.c" "$tmpl/unmapped.h"
 # A stringified expansion is found too (GCC: sizeof 11 under the map).
 printf '#define S(x) #x\n#define STR(x) S(x)\nint f(void) { return sizeof STR(__FILE__); }\n' > "$tmpl/ps.c"
 refused_with "-fmacro-prefix-map with STR(__FILE__)" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map=ps.c=longname ps.c
@@ -783,6 +787,17 @@ mkdir "$tmpl/vs"; printf '{ global: *; };\n' > "$tmpl/vs/v.map"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-Lvs -Wl,--version-script,v.map -o vs/v.map" vs/v.map -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
 refused_with "-L=DIR with a relative version script, replacing a file" "read against its sysroot" -nostdlib "-L=$work/vs" -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+# The directories gcc adds count too: a -B prefix.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Bvs/ -Wl,--version-script,v.map -o vs/v.map" vs/v.map -nostdlib -Bvs/ -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+# Without a link the linker's options are ignored: -c is rebuilt.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c f.s -L=/any -T absent.ld -o f.o && "$cc" -c f.s -L=/any -T absent.ld -o f.o) \
+  && pass "-c with -L=DIR -T rebuilt" || fail "-c with -L=DIR -T rebuilt"
+# An operand of -Xlinker is no -L directory.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && touch f && "$cc" -nostdlib f.s -Xlinker --entry -Xlinker '-L=/any' -T layout.ld -o f 2>"$out/xl.err")
+grep -q "read against its sysroot" "$out/xl.err" && fail "-Xlinker --entry -Xlinker -L=/any taken for a -L directory" || pass "-Xlinker --entry -Xlinker -L=/any is an entry symbol"
 rm -rf "$tmpl/vs"
 # Files the host tools read count as inputs: a header, an assembler
 # source given with -Xassembler, a file an assembly input .includes.
