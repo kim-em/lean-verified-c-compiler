@@ -221,8 +221,8 @@ the target of its simulation).
   and `Names` and was an internal error); the startup memory needs it
   (`C.InitBlock.objEnv`, `Main/StartMem.lean`). The totality theorem
   against the frontend's judgement is stated as
-  `Main.TotalWTStatement`, unproved: it owes `WellTyped ∧ InSlice ∧
-  Bounds ∧ Names → Typed ∧ Scoped`.
+  `Main.TotalWTStatement`, proved (`Main.compile_total_wt`, from
+  `WellTyped ∧ InSlice → Typed ∧ Scoped`, issue #28).
 * **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
   slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed`'s
   slice types are `int` and pointers), so no `_Bool` load is emitted and
