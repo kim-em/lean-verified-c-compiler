@@ -180,7 +180,7 @@ def nanBytes : List (BitVec 8) := [1, 0, 0, 0, 0, 0, 0xF8, 0xFF]
 def nanD : Nat → AByte := fun i => .int (nanBytes.getD i 0)
 def dblTy : QualType := .mk (.float .double) {} none
 def vdblTy : QualType := .mk (.float .double) { volatile := true } none
-def vdload : RExpr := .op (.conv .lvalue (lv vdblTy)) dblTy [.loc (.blk 0 0) []]
+def vdload : RExpr := .op (.conv .lvalue (lv vdblTy) false false) dblTy [.loc (.blk 0 0) []]
 
 theorem vol_read_double :
     VolStep L vdload (mem 8 nanD) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false⟩])

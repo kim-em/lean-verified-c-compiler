@@ -227,11 +227,12 @@ never is, is recorded as offset 0 here. -/
 def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .zeros n => some (List.replicate n (.int 0))
   | .int w v => some ((bytesOfInt w v).map .int)
-  | .float32 bits => some ((bytesOfInt 4 bits).map .int)
-  | .float64 bits => some ((bytesOfInt 8 bits).map .int)
+  | .float32 bits => some ((bytesOfInt 4 bits.toNat).map .int)
+  | .float64 bits => some ((bytesOfInt 8 bits.toNat).map .int)
   | .addr sym off => match L.resolve u sym with
     | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
     | none => none
+  | .float80 _ | .float128 _ => none
 
 /-- The initial bytes of the object `g` defined in unit `u`: its
 initialiser, or zeros for a tentative definition (C11 6.9.2p2,

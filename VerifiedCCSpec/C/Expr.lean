@@ -266,9 +266,10 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   frontend computed, of type `size_t`. -/
   | alignofType {t v ty cat loc m} : Red X (.src (.mk (.alignofType t v) ty cat loc)) m (.val (.int v) []) m
   /-- A floating constant (C11 6.4.4.2): the bit pattern the frontend
-  gives it, in its type's format (`fltConst`). -/
-  | floatConst {n ty cat loc m fk f} : ty.ty = .float fk → fltFmt X.L.target fk = some f →
-      Red X (.src (.mk (.floatConst n) ty cat loc)) m (.val (fltConst f n) []) m
+  gives it, in its type's format (`fltConst`; a pattern of another
+format has no rule). -/
+  | floatConst {n ty cat loc m fk f v} : ty.ty = .float fk → fltFmt X.L.target fk = some f →
+      fltConst f n = some v → Red X (.src (.mk (.floatConst n) ty cat loc)) m (.val v []) m
   /-- Start evaluating a node: its operands become runtime expressions. -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m

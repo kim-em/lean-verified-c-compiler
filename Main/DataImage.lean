@@ -165,10 +165,10 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
     exact ⟨_, rfl, int_item_rel ta m w v⟩
   | float32 b =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
-    exact ⟨_, rfl, int_item_rel ta m 4 b⟩
+    exact ⟨_, rfl, int_item_rel ta m 4 b.toNat⟩
   | float64 b =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
-    exact ⟨_, rfl, int_item_rel ta m 8 b⟩
+    exact ⟨_, rfl, int_item_rel ta m 8 b.toNat⟩
   | float80 _ | float128 _ => simp [C.initItemBytes] at hcb
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
