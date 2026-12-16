@@ -688,3 +688,23 @@ theorem discarded_lvalue_rejected :
       idsOf (check (withP #[.expr pV, .for none (some pV) .break .none, .expr (ex (.comma pV i0) intQ)]))) =
       (["slice.discarded-lvalue"], ["slice.discarded-lvalue"], ["slice.discarded-lvalue"], []) := by
   decide +kernel
+
+private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
+private def addAssign (toC fromC : ConvKind) : Expr :=
+  ex (.compoundAssign .add (.signed 32) derefP i0 intQ toC fromC false) intQ
+
+/-- A compound assignment converts by the usual arithmetic conversions
+(or the integer promotions) and back as if by assignment, as C17
+6.5.16.2p3 makes it (`compoundConvOk`, issue #28: `WellTyped` admits any
+integer conversion kind); a byte swap has its operand's type
+(`checkBuiltinTy`); `return e` with a `void` `e` is refused
+(`[slice.return-void]`). -/
+theorem compound_bswap_return_restricted :
+    (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (addAssign .intPromotion .assign)])),
+      idsOf (check (withP #[.expr (addAssign .usualArith .cast)])),
+      idsOf (check (withP #[.expr (addAssign .assign .assign)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] ulQ)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] (.mk (.int .ullong) {} none))])),
+      idsOf (check (inBody #[.ret (some (bi .trap #[] voidQ))]))) =
+      ([], ["slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
+  decide +kernel

@@ -2260,8 +2260,17 @@ its lvalue conversion (`[slice.discarded-lvalue]`, issue #28). C17
 conversion), but the frontend's `WellTyped` admits an AST without it,
 which `Typed` and the lowering have no rule for; the totality theorem
 against `WellTyped` (`TotalWTStatement`) is stated over the slice, so
-the slice refuses it. TODO: the frontend's `WellTyped` asks an rvalue
-there, then a repin lifts it;
+the slice refuses it; and, for the same reason (the judgement admits
+them, `Typed` does not, and the frontend never emits them): a compound
+assignment whose conversions are not the usual arithmetic conversions
+(or, for a shift, the integer promotions) to the computation type and
+conversion as if by assignment back (C17 6.5.16.2p3, `compoundConvOk`),
+a byte swap whose result type is not its operand's (`checkBuiltinTy`;
+the judgement asks only an unsigned type of the width of each), and
+`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
+violation in a `void` function, C17 6.8.6.4p1, which the frontend
+refuses). TODO: lean-c-frontend#138 makes the judgement ask these,
+then a repin lifts them;
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but

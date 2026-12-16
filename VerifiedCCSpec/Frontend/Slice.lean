@@ -79,7 +79,7 @@ docs/design/SLICES.md).
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
   `default` labels, where no label is past the initialisation of an
   object in whose scope it is (`casePastInit`), `break`, `continue`,
-  `return`, the null statement, labels and `goto` (`checkGotos`: its
+  `return` (not of a `void` expression), the null statement, labels and `goto` (`checkGotos`: its
   label is defined, the jump enters no object's scope past its
   initialisation, a jump back stays out of no block with an object
   declared without an initialiser, and does not run the initialisation
@@ -99,11 +99,12 @@ docs/design/SLICES.md).
   comparison, pointer plus or minus an integer (scaled by the element
   size), `&&`, `||`, `?:`, the
   comma operator (its left operand an rvalue, as an expression statement
-  and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound assignment, `++` and
+  and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound
+  assignment (converting as C17 6.5.16.2p3 does, `compoundConvOk`), `++` and
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
   bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
-  the byte swap and bit-count builtins, `__builtin_unreachable`,
+  the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`.
@@ -360,11 +361,32 @@ def isIntTy (q : QualType) : Bool :=
 /-- Not `_Bool`. -/
 def notBoolTy (q : QualType) : Bool := QualType.slice? q != some (.int .bool)
 
-/-- The conversion kinds of a compound assignment on an integer (computed
-in a promoted integer type), all of which are then integer-to-integer. -/
-def convOk : ConvKind → Bool
-  | .intPromotion | .usualArith | .assign | .cast => true
-  | _ => false
+/-- The conversions of a compound assignment `E1 op= E2` on an integer
+(computed in a promoted integer type), as C17 6.5.16.2p3 makes them and
+the frontend emits them: `E1` to the computation type by the usual
+arithmetic conversions or, for a shift, the integer promotions, and the
+result back as if by assignment (`Typed.compoundConv`). The frontend's
+`WellTyped` admits any integer conversion kind for either (issue #28;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*). -/
+def compoundConvOk (toCompute fromCompute : ConvKind) : Bool :=
+  (match toCompute with
+    | .usualArith | .intPromotion => true
+    | _ => false) &&
+  (match fromCompute with
+    | .assign => true
+    | _ => false)
+
+/-- A byte swap has its operand's type (`Typed.bitBuiltinOk`), as the
+frontend gives it: it converts the operand to the builtin's parameter
+type, which is its result type. The frontend's `WellTyped` asks only an
+unsigned type of the width of each (issue #28; docs/C-SEMANTICS.md,
+*Restrictions of the supported domain*). -/
+def checkBuiltinTy (loc : SrcPos) (b : Builtin) (args : Array Expr) (ty : QualType) : Result :=
+  match b, args.toList with
+  | .bswap _, [e] =>
+    if QualType.slice? e.ty == QualType.slice? ty then ok else
+      reject "slice.builtin" loc "a byte swap whose result type is not its operand's is outside the slice"
+  | _, _ => ok
 
 /-- What an expression node is, for diagnostics. -/
 def ExprNode.what : ExprNode → String
@@ -539,7 +561,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   -- (`checkComps`).
   | .member e _ _ => checkExpr e
   | .compoundAssign _ k a b ct c₁ c₂ _ =>
-    (if intKind k && isIntTy ct && convOk c₁ && convOk c₂ then ok else
+    (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
@@ -558,7 +580,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed` checks
   -- their operand and result types. The name the builtin was called by
   -- (`__builtin_clzl` or `__builtin_clzll`) does not change what it does.
-  | .builtin _ args _ _ => checkArgs args
+  | .builtin b args _ _ => checkBuiltinTy loc b args ty ++ checkArgs args
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`).
   | .floatConst _ | .complexConst .. | .stringLit _ | .vlaSizeof .. | .ptrDiff _ _ _ | .vmPtrAdd ..
   | .vmPtrDiff .. | .bitField _ _ _ | .complexPart .. | .intPtrAddAssign .. | .vaArg _ | .compoundLit _ _
@@ -783,7 +805,14 @@ def checkStmt (loc : SrcPos) : Stmt → Result
   | .block _ body => checkStmts loc body
   | .ite c t e => checkExpr c ++ checkStmt c.loc t ++ checkStmt c.loc e
   | .while c b => checkExpr c ++ checkStmt c.loc b
-  | .ret (some e) => checkExpr e
+  | .ret (some e) =>
+    -- `return e` with a `void` `e` (in a `void` function, a GNU
+    -- extension; C17 6.8.6.4p1 makes it a constraint violation, which the
+    -- frontend refuses but its `WellTyped` admits: issue #28).
+    (match e.ty.ty with
+      | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"
+      | _ => ok) ++
+    checkExpr e
   | .ret none | .null => ok
   | .doWhile b c => checkStmt loc b ++ checkExpr c
   -- The record of the first clause (`ForInit`) does not change what the

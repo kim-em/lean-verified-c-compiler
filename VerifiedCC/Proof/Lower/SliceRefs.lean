@@ -113,7 +113,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .incDec _ _ a _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => list_rc args
+  | .builtin _ ⟨args⟩ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (list_rc args)
   | .vaArg _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -175,7 +175,7 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
-  | _, .ret (some e) => expr_rc e
+  | _, .ret (some e) => RC.skip (expr_rc e)
   | _, .ret none => RC.nil _
   | _, .null => RC.nil _
   | _, .doWhile b c => RC.app (stmt_rc _ b) (expr_rc c)
