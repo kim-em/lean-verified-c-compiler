@@ -86,9 +86,16 @@ theorem mem_insAll {xs s : List VReg} {v : VReg} : v ∈ insAll xs s ↔ v ∈ x
 def Func.paramsOf (f : Func) (l : IR.Label) : List VReg := ((f.block l).map (·.params)).getD []
 
 /-- The registers live at a terminator, before it reads its operands,
-with the live-in sets `L`. -/
+with the live-in sets `L`: a set, without repetitions (the successors'
+sets are merged by `insAll`, not concatenated: a register live through
+both arms of each of a chain of diamonds would otherwise appear
+exponentially often). -/
 def liveOut (f : Func) (L : IR.Label → List VReg) (t : Term) : List VReg :=
-  insAll t.uses (t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target))
+  insAll t.uses (insAll (t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target)) [])
+
+theorem mem_liveOut {f : Func} {L : IR.Label → List VReg} {t : Term} {v : VReg} :
+    v ∈ liveOut f L t ↔ v ∈ t.uses ∨ v ∈ t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target) := by
+  unfold liveOut; simp [mem_insAll]
 
 /-- The registers live before `is` and then `t`. -/
 def liveBefore (f : Func) (L : IR.Label → List VReg) : List Instr → Term → List VReg
@@ -114,8 +121,8 @@ theorem liveBefore_sub {f : Func} {L : IR.Label → List VReg} {U : List VReg} (
     {t : Term} (ht : ∀ v ∈ t.vregs, v ∈ U) :
     ∀ {is : List Instr}, (∀ i ∈ is, ∀ v ∈ i.vregs, v ∈ U) → ∀ v ∈ liveBefore f L is t, v ∈ U
   | [], _, v, hv => by
-    unfold liveBefore liveOut at hv
-    rcases mem_insAll.mp hv with h | h
+    unfold liveBefore at hv
+    rcases mem_liveOut.mp hv with h | h
     · exact ht v (Term.uses_sub h)
     · simp only [List.mem_flatMap, List.mem_filter] at h
       obtain ⟨e, _, h, _⟩ := h

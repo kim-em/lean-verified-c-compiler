@@ -28,7 +28,11 @@ is.
   after (`call_arg_live_differs`); a function's parameters, used or not,
   are distinct (`fparams_distinct`), as are a block's parameters and
   what is live into the block (`bparams_distinct`); an edge argument and
-  its parameter share a colour (`edge_coalesced`);
+  its parameter share a colour (`edge_coalesced`); a division's two
+  destinations differ even when one is dead (`divBoth`); a dead write in
+  a loop body does not take the colour of a register live around the
+  back edge (`loop`); the live-in sets of a chain of twenty diamonds have
+  no repetitions (`diamonds`);
 * the corpus (`checkCorpus`): every program of `tests/intake/accept`
   without a header selects to units whose allocation passes
   `Mx.Unit.check` and emits, uses no more registers than the selected
@@ -130,6 +134,47 @@ def edges : Mx.Func :=
 #guard σ edges (r 5) != σ edges (r 1)
 #guard σ edges (r 2) == σ edges (r 5)
 
+/-- `r3, r4 := r1 / r2, r1 % r2; ret r3`: the remainder is dead, but
+both destinations are written at once, so they must differ. -/
+def divBoth : Mx.Func :=
+  fn1 [.mov .b64 (r 1) (.imm 7), .mov .b64 (r 2) (.imm 3), .div true .b64 (some (r 3)) (some (r 4)) (r 1) (r 2)] (r 3)
+
+#guard σ divBoth (r 3) != σ divBoth (r 4)
+
+/-- A loop: `b0: r1 := 1; jmp b1`, `b1: if r1 = 0 then b2 else b3`,
+`b2: r5 := 9; jmp b1` (`r5` dead), `b3: ret r1`. `r1` is read only in the
+header, so it is live in the body only around the back edge, and the
+dead write in the body must not take its colour. -/
+def loop : Mx.Func :=
+  { name := { name := "l" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1)], term := .jmp ⟨1, []⟩ }),
+      (1, { params := [], body := [], term := .br .b64 .e (r 1) (.imm 0) ⟨2, []⟩ ⟨3, []⟩ }),
+      (2, { params := [], body := [.mov .b64 (r 5) (.imm 9)], term := .jmp ⟨1, []⟩ }),
+      (3, { params := [], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard σ loop (r 5) != σ loop (r 1)
+
+/-- A chain of `n` diamonds, `r1` and `r2` live through both arms of
+each: block `3k` branches on `r1` to `3k+1` and `3k+2`, both of which
+jump to `3k+3`, and the last block returns `r1 + r2`. -/
+def diamond (k : Nat) : List (IR.Label × Mx.Block) :=
+  [(3 * k, { params := [], body := [], term := .br .b64 .e (r 1) (.imm 0) ⟨3 * k + 1, []⟩ ⟨3 * k + 2, []⟩ }),
+   (3 * k + 1, { params := [], body := [], term := .jmp ⟨3 * k + 3, []⟩ }),
+   (3 * k + 2, { params := [], body := [], term := .jmp ⟨3 * k + 3, []⟩ })]
+
+def diamondsExit (n : Nat) : IR.Label × Mx.Block :=
+  (3 * n, { params := [], body := [.alu .add .b64 (r 3) (r 1) (.reg (r 2))], term := .ret (some (.b32, r 3)) })
+
+def diamonds (n : Nat) : Mx.Func :=
+  { name := { name := "d" }, sig := { params := [.cint, .cint], ret := some .cint }, slots := [],
+    params := [(.b64, r 1), (.b64, r 2)], entry := 0,
+    blocks := (List.range n).flatMap diamond ++ [diamondsExit n] }
+
+/- The live-in sets are sets: no repetitions however many diamonds (a
+concatenating merge would give `2^20` entries at the entry). -/
+#guard (List.range 61).all fun l => let s := liveIn (diamonds 20) l; s.length ≤ 2 && (s.map (·.id)).eraseDups.length == s.length
+
 /-! ## The corpus -/
 
 def checkCorpus : IO PUnit := do
@@ -152,9 +197,9 @@ def checkCorpus : IO PUnit := do
         unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
         unless (emit { unitTag := "u1" } m' spillAll).isOk do
           throw (IO.userError s!"{f.path}: the allocated unit does not emit")
-        for fn in m.funcs do
+        for (fn, fn') in m.funcs.zip m'.funcs do
           let n := regCount fn
-          let n' := regCount (Regalloc.func fn)
+          let n' := regCount fn'
           if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
           before := before + n
           after := after + n'

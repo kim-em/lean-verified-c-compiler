@@ -10,7 +10,8 @@ import Std.Data.HashMap.Lemmas
 /-!
 # The register allocator: interference, colouring, renaming
 
-docs/design/SSA.md, section 5. Per function:
+docs/design/SSA.md, section 5 (the milestone-7 design, PR #152; this
+docstring is self-contained). Per function:
 
 1. liveness of the virtual registers (`Mx.liveIn`, a post-fixpoint);
 2. the pairs that must get different colours (`funcPairs`): a register
@@ -22,7 +23,10 @@ docs/design/SSA.md, section 5. Per function:
    registers, each register taking a colour none of its coloured
    neighbours has, preferring the colour of a copy-related register (the
    other side of a 64-bit copy, an edge's argument and its parameter):
-   the coalescing;
+   the coalescing. It makes such a copy a move of a register to itself,
+   *eligible* for removal; this pass removes nothing (the move stays, and
+   emission still performs it, through the edge buffer for an edge),
+   and destruction (PR 4 of the design) drops them;
 4. the renaming of every register to its colour (`func`).
 
 Correctness needs only that the colouring separates every pair
