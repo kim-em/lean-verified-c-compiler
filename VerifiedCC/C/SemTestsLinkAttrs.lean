@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -502,6 +502,72 @@ theorem alias_shared :
       (LAl'.objDefs ⟨none, "t"⟩).map (·.1) = [0] ∧ (LAl'.objDecls ⟨none, "t"⟩).map (·.1) = [0, 0, 1] ∧
       ⟨none, "a"⟩ ∉ LAl'.syms := by
   decide
+
+theorem al_unit {P : Program} (h : P ∈ LAl.units) : P = unitOf #[aAlias, tDef] #[] ∨ P = unitOf #[aDecl] #[useA] := by
+  simpa [LAl, LOf] using h
+theorem al_unit' {u : Nat} {P : Program} (h : LAl.units[u]? = some P) :
+    P = unitOf #[aAlias, tDef] #[] ∨ P = unitOf #[aDecl] #[useA] :=
+  al_unit (List.mem_of_getElem? h)
+
+/-- **A valid cross-unit alias is admitted**: `LAl` meets every
+requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
+theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
+  refine ⟨noInl, ?_, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (intro _ P hP; rcases al_unit hP with rfl | rfl <;> decide; done)
+    | (intro P hP; rcases al_unit hP with rfl | rfl <;> decide; done)
+    | (intro u P hP; rcases al_unit' hP with rfl | rfl <;> decide; done)
+    | (intro u P hP; rcases u with _ | _ | u <;> simp only [LAl, LOf, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> decide; done)
+    | (intro P hP; rcases al_unit hP with rfl | rfl <;> intro g hg <;> simp [unitOf] at hg <;>
+        (try rcases hg with rfl | rfl) <;> (try subst hg) <;> decide; done)
+    | (intro s h; cases h; done)
+    | (intro s ⟨h, _⟩; cases h; done)
+    | skip
+  · intro u P hP g hg t ht
+    rcases u with _ | _ | u <;> simp only [LAl, LOf, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> simp [unitOf] at hg
+    · rcases hg with rfl | rfl <;> simp [aAlias, tDef, gv] at ht
+      subst ht; unfold Linked.aliasable; decide
+    · subst hg; simp [aDecl, gv] at ht
+  · intro u P hP f hf t ht
+    rcases u with _ | _ | u <;> simp only [LAl, LOf, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> simp [unitOf] at hf
+    subst hf; simp [useA, mainFd, fd] at ht
+  · intro P hP g hg i hi s off hs _ _
+    rcases al_unit hP with rfl | rfl <;> simp [unitOf] at hg
+    · rcases hg with rfl | rfl
+      · simp [aAlias, gv] at hi
+      · simp [tDef] at hi; subst hi; simp at hs
+    · subst hg; simp [aDecl, gv] at hi
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LAl.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LAl.syms, x.unit = none → x ∉ (LAl.resolveWith LinkEnv.plain noInl).syms →
+        LAl.objDecls x = [] ∨ LAl.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LAl.syms, x.unit = none → x ∉ (LAl.resolveWith LinkEnv.plain noInl).syms →
+        (∀ d ∈ LAl.objDecls x, ∀ d' ∈ LAl.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+          tyCompatIn (fun _ _ => false) (LAl.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+        LAl.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
+      refine ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩, ?_⟩
+      rw [hf]; intro d hd; cases hd
+    · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LAl.syms, x.unit = none → Linked.nullSym LinkEnv.plain LAl x.name = false →
+        Linked.aliasOf? LinkEnv.plain LAl x.name = none → x ∈ (LAl.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 _ hn ha; rcases h1 with h1 | h1
+    · exact key _ h1 rfl hn ha
+    · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
+  · intro P hP f hf hi
+    rcases al_unit hP with rfl | rfl <;> simp [unitOf] at hf
+    subst hf; cases hi
 
 /-- `long t = 1; int a __attribute__((alias("t")));`: the alias's
 type is not compatible with its target's. -/
@@ -1428,7 +1494,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, fun _ _ => rfl,
-    fun _ P hP => ⟨fun g h _ hc => by obtain rfl := hg hP h; exact absurd hc (by decide), fun f h => (hf hP h).elim⟩⟩
+    fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1916,7 +1982,42 @@ def LLdRef : Linked :=
 /-- `LLdRef` is refused (`ldRefs`). -/
 theorem ld_ref_refused : ¬ ∃ ch, LLdRef.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd ((h.ldRefs (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self rfl (by decide)) (by decide)
+  exact absurd ((h.ldRefs (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self rfl) (by decide)
+
+/-- **A reference to a section bound of a foreign object is refused**
+(`ldRefs`): with no unit's section `data_custom`, GNU ld makes
+`__start_data_custom` at a foreign object's data in that section, which
+the environment's blocks do not overlap. -/
+def LBoundForeign : Linked :=
+  LOf [unitOf #[gv "__start_data_custom" .external .declaration, aAlias, tDef] #[]]
+
+/-- `LBoundForeign` is refused (`ldRefs`). -/
+theorem bound_foreign_refused : ¬ ∃ ch, LBoundForeign.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.ldRefs (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self rfl) (by decide)
+
+/-- A `PROVIDE` name that the environment strongly defines (a foreign
+`int end = 7;`, which GNU ld uses instead of its own) may be referred
+to; one it does not may not, nor may an `ldAssigned` name either way. -/
+theorem ld_ref_foreign_def :
+    LLdRef.ldRefOK (overEnv "end") "end" = true ∧ LLdRef.ldRefOK LinkEnv.plain "end" = false ∧
+      LLdRef.ldRefOK (overEnv "_end") "_end" = false := by
+  decide
+
+/-- **An assembler name with a `.` on an entity with linkage is refused**
+(`symSpell`, `symLinkOK`): with `int a __asm__("x.0")
+__attribute__((alias("t")));` and a block-scope `static int x = 7;`, GCC
+names both `x.0` (`x + a` is 8 with `t` 4), where the frontend renames
+the `static` `x.0.1`, keeping two objects (11). -/
+def LDotLink : Linked :=
+  LOf [unitOf #[{ aAlias with symbol := "x.0" }, tDef, gv "x.0.1" .none .definition] #[]]
+
+/-- `LDotLink` is refused (`symSpell`); the block-scope `static`'s own
+`x.0.1` is not. -/
+theorem dot_link_refused : (¬ ∃ ch, LDotLink.ResolveOK LinkEnv.plain ch) ∧ symLinkOK .none "x.0.1" = true := by
+  refine ⟨?_, by decide⟩
+  rintro ⟨ch, h⟩
+  exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- `LSpaceSym` is refused (`symSpell`). -/
 theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by

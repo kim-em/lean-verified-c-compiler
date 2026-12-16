@@ -5086,20 +5086,31 @@ makes it undefined). The environment may not leave undefined a symbol
 GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
 symbols such as `end`, `etext` and `__init_array_start`, and
 `__ehdr_start`; `ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to
-`end` is not null with GNU ld. Nor, link-wide again, may a unit declare
-one of them with external linkage when no unit defines it
-(`ResolveOK.ldRefs`, `ld_ref_refused`): GNU ld's own is a section
+`end` is not null with GNU ld. Nor, link-wide again, may a unit
+declare with external linkage a symbol GNU ld may make unless the
+semantics has its definition (`ResolveOK.ldRefs`, `Linked.ldRefOK`):
+never an `ldAssigned` one; an `ldProvided` one only when a unit defines
+it or the environment strongly does (`LinkEnv.overrides`: a foreign `int
+end = 7;`, which ld uses instead of its `PROVIDE`, `ld_ref_foreign_def`);
+a section bound `__start_n` or `__stop_n` only then or when it is a
+bound of a section of the units (`bound_foreign_refused`: a foreign
+object's section `n` makes ld define it at that object's data, which
+the environment's blocks do not overlap). GNU ld's own is a section
 boundary, a zero-size `NOTYPE` symbol, so `extern int end(void)
 __attribute__((weak));` with a call `end()` would otherwise call a
-foreign function the environment does not have (**model restriction**;
-an ordinary input definition of a `PROVIDE` name such as `int end = 1;`
-is allowed, and prevails). Units with nothing to resolve keep the
+foreign function the environment does not have (`ld_ref_refused`;
+**model restriction**). Units with nothing to resolve keep the
 semantics without attributes, in which the environment defines every
-symbol the units do not. The link is taken to be GCC's default x86-64
-one, a dynamically linked executable, for which GCC passes
-`--eh-frame-hdr` (**model restriction**: a `-static` link has no
-`_DYNAMIC` and, with GCC 11, no `__GNU_EH_FRAME_HDR`, and may leave a
-weak reference to them undefined, which `ldEnv` refuses).
+symbol the units do not. The link is taken to be GCC 11's default
+x86-64 one here, a dynamically linked non-PIE executable (GNU ld's
+`elf_x86_64.x` script, whose symbols `ldProvided` lists), for which GCC
+passes `--eh-frame-hdr` (**model restriction**: a `-static` link has no
+`_DYNAMIC` and, with GCC 11, no `__GNU_EH_FRAME_HDR`, and a PIE link's
+script does not provide `__rela_iplt_start`, so each may leave a weak
+reference undefined, which `ldEnv` refuses). The semantics states this
+profile but does not check it; the queued driver follow-up closes the
+gap: lean-cc refuses `-static`, `-static-pie`, `-pie` and `-nostdlib`
+links that contain an attributed unit, or else checks them likewise.
 
 When any unit of the link has attributes or inline-only definitions
 (`L.plain = false`), every entity's symbol in every unit, attributed or
@@ -5109,7 +5120,12 @@ an ASCII letter or `_` (`symStart`; GNU as rejects an alias `9f`, a
 local label reference, and a call of `$f`, an immediate:
 `digit_sym_refused`) and continuing with ASCII letters, digits, `_`,
 `$` and `.` (`symChar`) only (`quote_sym_refused`,
-`space_sym_refused`, `frontend_asm_quoted`). GNU as reads
+`space_sym_refused`, `frontend_asm_quoted`), and, for an entity with
+linkage, no `.` (`symLinkOK`, `dot_link_refused`): the frontend names a
+block-scope `static int x` `x.0`, and renames it `x.0.1` when an
+assembler name `x.0` is taken, where GCC gives both the one symbol
+`x.0` (with `int a __asm__("x.0") __attribute__((alias("t")));`, `t`
+4 and `x` 7, GCC's `x + a` is 8, two objects' would be 11). GNU as reads
 `extern int a __asm__("\"x\"") __attribute__((alias("t")));`, and the
 same with `__asm__("x ")`, as an alias `x`, while the frontend keeps the
 symbol with its quotes or its space, so another unit's `int x = 4;`
@@ -5519,10 +5535,10 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
-| an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a link that is not plain (any unit) | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused` |
+| an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a link that is not plain (any unit) | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `dot_link_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, `__GNU_EH_FRAME_HDR`), in a link that is not plain (any unit) | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused`, `ld_eh_frame_refused` |
-| an external declaration of a symbol GNU ld defines that no unit defines, in a link that is not plain | `ldRefs` | `ld_ref_refused` |
+| an external declaration of a symbol GNU ld may make (`ldAssigned`; `ldProvided` or a section bound unless the units or the environment define it, or a bound of a unit's section), in a link that is not plain | `ldRefs` (`ldRefOK`) | `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |

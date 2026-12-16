@@ -836,15 +836,28 @@ def symSpellOK (s : String) : Bool :=
   | c :: cs => symStart c && cs.all symChar
   | [] => false
 
+/-- A symbol of an entity of linkage `l` is spelt as GNU as names it
+(`symSpellOK`), and has no `.` if the entity has linkage: the frontend
+names a block-scope `static` `x.0` (no linkage), renaming it when an
+assembler name `x.0` is taken, where GCC gives both the one symbol
+`x.0`, so such an assembler name could be a symbol GCC merges with a
+`static`. -/
+def symLinkOK (l : Linkage) (s : String) : Bool :=
+  symSpellOK s && (l == .none || !s.toList.contains '.')
+
 /-- The symbols GNU ld gives its own value over any definition in an
 object file: those its default x86-64 ELF script (`ld --verbose`)
 assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
 which it makes for a dynamically linked executable, and
 `__GNU_EH_FRAME_HDR`, which it makes with `--eh-frame-hdr`. The
-semantics takes the link to be GCC's default x86-64 one, a dynamically
-linked executable, for which GCC passes `--eh-frame-hdr` (**model
-restriction**: a `-static` link has neither `_DYNAMIC` nor, with GCC 11,
-the header, and may leave a weak reference to them undefined). -/
+semantics takes the link to be GCC 11's default x86-64 one here, a
+dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
+for which GCC passes `--eh-frame-hdr` (**model restriction**: a
+`-static` link has neither `_DYNAMIC` nor, with GCC 11, the header, and
+a PIE link's script does not provide `__rela_iplt_start`, so each may
+leave a weak reference undefined; the queued driver follow-up, lean-cc
+refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
+attributed unit or checking them likewise, enforces the profile). -/
 def ldAssigned : List String :=
   ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
 
@@ -855,6 +868,21 @@ def ldProvided : List String :=
   ["__ehdr_start", "__etext", "__executable_start", "__fini_array_end", "__fini_array_start",
     "__init_array_end", "__init_array_start", "__preinit_array_end", "__preinit_array_start",
     "__rela_iplt_end", "__rela_iplt_start", "__tdata_start", "_etext", "edata", "end", "etext"]
+
+/-- An external reference to `s` is to a definition the semantics has,
+not to a boundary GNU ld makes: never for `ldAssigned` (ld's value
+prevails); for an `ldProvided` name (`PROVIDE`), when a unit defines it
+or the environment strongly does (`LinkEnv.overrides`), which ld uses
+instead; for a section bound `__start_n` or `__stop_n`, also when it is
+a bound of a section of the units (`boundSyms`, `boundRef`), since a
+foreign object's section `n` would make ld define it at that object's
+data. -/
+def Linked.ldRefOK (L : Linked) (LE : LinkEnv) (s : String) : Bool :=
+  if ldAssigned.contains s then false
+  else if ldProvided.contains s then L.anyDef s || LE.overrides s
+  else if "__start_".toList.isPrefixOf s.toList || "__stop_".toList.isPrefixOf s.toList then
+    L.anyDef s || LE.overrides s || L.units.any fun Q => (boundSyms Q).contains s
+  else true
 
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
@@ -1086,8 +1114,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   not empty, beginning with a `symStart`, and of `symChar`s only
   (**model restriction**; units with nothing to resolve are as without
   attributes). -/
-  symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symSpellOK g.symbol = true) ∧
-    ∀ f ∈ P.functions.toList, symSpellOK f.symbol = true
+  symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symLinkOK g.linkage g.symbol = true) ∧
+    ∀ f ∈ P.functions.toList, symLinkOK f.linkage f.symbol = true
   /-- No entity has a symbol GNU ld's script assigns over any definition
   (`ldAssigned`): ld would give `_end` its own value, so the unit's
   references to it would not bind to the unit's entity, nor an alias's to
@@ -1098,17 +1126,15 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The environment does not leave undefined a symbol GNU ld defines
   (`ldAssigned`, `ldProvided`): a weak reference to `end` is not null. -/
   ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false
-  /-- No unit declares with external linkage a symbol GNU ld defines
-  (`ldAssigned`, `ldProvided`) unless a unit defines it: ld's own is a
-  section boundary (a zero-size `NOTYPE` symbol), neither an object nor
-  a function, which the environment's definitions do not model
-  (**model restriction**; units with nothing to resolve are as without
+  /-- Every external declaration of a symbol GNU ld may define is of a
+  definition the semantics has (`Linked.ldRefOK`): ld's own is a section
+  boundary (a zero-size `NOTYPE` symbol), neither an object nor a
+  function, which the environment's definitions do not model (**model
+  restriction**; units with nothing to resolve are as without
   attributes). -/
   ldRefs : L.plain = false → ∀ P ∈ L.units,
-    (∀ g ∈ P.globals.toList, g.linkage = .external → (ldAssigned ++ ldProvided).contains g.symbol = true →
-      L.anyDef g.symbol = true) ∧
-    ∀ f ∈ P.functions.toList, f.linkage = .external → (ldAssigned ++ ldProvided).contains f.symbol = true →
-      L.anyDef f.symbol = true
+    (∀ g ∈ P.globals.toList, g.linkage = .external → L.ldRefOK LE g.symbol = true) ∧
+    ∀ f ∈ P.functions.toList, f.linkage = .external → L.ldRefOK LE f.symbol = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
