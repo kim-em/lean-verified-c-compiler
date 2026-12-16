@@ -61,11 +61,16 @@ functions, `if`/`while` (and `do`, `for`, `break`, `continue`,
 globals, external calls and callbacks.
 
 Precisely, the expression nodes with rules are: variables, integer
-constants, the conversions `lvalue`, `arrayDecay`, `functionDecay`,
-`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`, `cast`
-(integer to integer), `toBool`, `nullToPointer`, `pointerToInt`,
-`intToPointer`, `pointerToPointer`, `toVoid`; `unary`, `logNot`, `arith`
-and `cmp` on integers, `cmp` on pointers, `ptrAdd`, `ptrDiff`, `logAnd`,
+constants and `float` and `double` constants, the conversions `lvalue`,
+`arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
+`defaultArgPromotion`, `assign`, `cast` (between integer types, and
+between `float`, `double` and the integer types of at most 64 bits), `toBool`,
+`nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
+`toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
+`float` and `double` (*Floating point*: of the `unary` operators only `-`,
+not `long double`, and no
+floating `%`, compound assignment or `++`/`--`), `cmp` on pointers,
+`ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec`, `member` (of an lvalue),
 and `call` (direct, through a function pointer, internal or external).

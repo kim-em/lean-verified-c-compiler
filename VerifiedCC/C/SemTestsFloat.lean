@@ -43,6 +43,11 @@ def inf32 : BitVec 32 := 0x7F800000
 def two24 : BitVec 32 := 0x4B800000             -- 16777216.0f
 def two64 : BitVec 64 := 0x43F0000000000000     -- 2^64
 def half64 : BitVec 64 := 0x3FE0000000000000    -- 0.5
+def negTwoPt5f : BitVec 32 := 0xC0200000         -- -2.5f
+def two31f : BitVec 32 := 0x4F000000             -- 2147483648.0f
+def qnan32 : BitVec 32 := 0x7FC00000
+def negQnan32 : BitVec 32 := 0xFFC00000
+def oneF : BitVec 32 := 0x3F800000               -- 1.0f
 
 /-! ### Types -/
 
@@ -83,6 +88,28 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
     have e' : fltToInt T .int .f64 (.f64 two31) = none := by decide +kernel
     rw [e'] at hr; cases hr
 
+/-- The binary32 branch: `(int)-2.5f` is `-2` (toward zero), `(int)2^31f`
+has no value (out of range) and `(unsigned)2^31f` is `2147483648`. -/
+theorem toInt_float_boundaries :
+    fltToInt T .int .f32 (.f32 negTwoPt5f) = some (-2) ∧ fltToInt T .int .f32 (.f32 two31f) = none ∧
+      fltToInt T .uint .f32 (.f32 two31f) = some 2147483648 := by
+  decide +kernel
+
+/-- So `(int)-2.5f` converts, to `-2`, and `(int)2147483648.0f` has no
+conversion: undefined (6.3.1.4p1). -/
+theorem conv_float_toInt (m m' : Mem) (v : Val) :
+    Conv T m .cast (.float .float) (.int .int) (.f32 negTwoPt5f) m (.int (-2)) ∧
+      ¬ Conv T m .cast (.float .float) (.int .int) (.f32 two31f) m' v := by
+  refine ⟨.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel), fun h => ?_⟩
+  cases h with
+  | fltToFlt _ _ _ hd => cases hd
+  | fltToInt _ hs hf hd _ _ hr =>
+    cases hs; cases hd
+    have e : fltFmt T .float = some .f32 := rfl
+    rw [e] at hf; cases hf
+    have e' : fltToInt T .int .f32 (.f32 two31f) = none := by decide +kernel
+    rw [e'] at hr; cases hr
+
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
     Conv T m .cast (.float .double) (.int .uint) (.f64 negPoint9) m (.int 0) :=
@@ -96,6 +123,16 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   cases h with
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
+
+/-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
+`SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
+`0.5` and a NaN are `1`, `-0.0` is `0`. -/
+theorem conv_toBool_values (m : Mem) :
+    Conv T m .toBool (.float .double) (.int .bool) (.f64 half64) m (.int 1) ∧
+      Conv T m .toBool (.float .double) (.int .bool) (.f64 qnan64) m (.int 1) ∧
+      Conv T m .toBool (.float .double) (.int .bool) (.f64 negZero64) m (.int 0) := by
+  refine ⟨.toBool (t := true) ?_, .toBool (t := true) ?_, .toBool (t := false) ?_⟩ <;>
+    simp only [truth] <;> decide +kernel
 
 /-- The usual arithmetic conversions never convert a floating operand to
 an integer type (6.3.1.8p1: the common real type of a floating operand is
@@ -459,6 +496,21 @@ theorem convert :
   | f64f64 hp =>
     simp only [IEEEFloat.C.ConvertPermitted, IEEEFloat.C.ConvertPermittedBy, ↓reduceDIte] at hp
     rw [hp]
+
+/-- A quiet NaN changing format may become a quiet NaN of either sign
+(the sign of a NaN is not specified, 6.2.6.1, F.3), but not a number:
+`(double)NaNf` and `(float)NaN`. -/
+theorem convert_nan :
+    FltConv .f32 .f64 (.f32 qnan32) (.f64 qnan64) ∧ FltConv .f32 .f64 (.f32 qnan32) (.f64 negQnan64) ∧
+      ¬ FltConv .f32 .f64 (.f32 qnan32) (.f64 one64) ∧
+      FltConv .f64 .f32 (.f64 qnan64) (.f32 qnan32) ∧ FltConv .f64 .f32 (.f64 qnan64) (.f32 negQnan32) ∧
+      ¬ FltConv .f64 .f32 (.f64 qnan64) (.f32 oneF) := by
+  refine ⟨.f32f64 (by decide +kernel), .f32f64 (by decide +kernel), fun h => ?_,
+    .f64f32 (by decide +kernel), .f64f32 (by decide +kernel), fun h => ?_⟩
+  · cases h with
+    | f32f64 hp => exact absurd hp (by decide +kernel)
+  · cases h with
+    | f64f32 hp => exact absurd hp (by decide +kernel)
 
 /-! ### Representation (6.2.6.1) -/
 

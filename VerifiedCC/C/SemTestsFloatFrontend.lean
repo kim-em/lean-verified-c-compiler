@@ -53,6 +53,7 @@ def tyName : CType → String
   | .float .float => "float"
   | .float .double => "double"
   | .int .int => "int"
+  | .int .bool => "_Bool"
   | _ => "?"
 
 /-- The last component of a qualified name. -/
@@ -113,6 +114,15 @@ theorem frontend_promote_float : True := by
   run_tac do
     expectShape "int g(); int f(void) { float x = 16777216.0f; return g(x); }"
       "call(defaultArgPromotion(lv(x)):double)"
+  trivial
+
+/-- `(_Bool)x` for a `double x` is a `.toBool` conversion (C11 6.3.1.2),
+(then converted to `int` for the `return`, as by assignment),
+which `SemTestsFloat.conv_toBool_values` evaluates. -/
+theorem frontend_toBool : True := by
+  run_tac do
+    expectShape "int f(void) { double x = 0.5; return (_Bool)x; }"
+      "assign(toBool(lv(x)):_Bool):int"
   trivial
 
 /-- The flat initialiser of the global `x`. -/
