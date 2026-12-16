@@ -520,6 +520,29 @@ try:
           rc == 0 and ids == [pick[0]])
     _, rc = listed("--shard", "4/3")
     check("--shard 4/3 is refused", rc != 0)
+    # --- Lake runs without the shared artifact cache: every lake command
+    #     goes through `run`, whose environment sets LAKE_ARTIFACT_CACHE=false.
+    seen = []
+    real_sub = mc.subprocess.run
+
+    class _P:
+        returncode, stdout = 0, ""
+    try:
+        mc.subprocess.run = lambda cmd, **kw: seen.append((cmd, kw.get("env"))) or _P()
+        mc.run(["lake", "build", "X"], work)
+        mc.run(["git", "status"], work)
+    finally:
+        mc.subprocess.run = real_sub
+    check("run: a lake command runs with LAKE_ARTIFACT_CACHE=false",
+          seen[0][1] is not None and seen[0][1].get("LAKE_ARTIFACT_CACHE") == "false"
+          and seen[0][1].get("PATH") == os.environ.get("PATH"))
+    check("run: another command keeps the caller's environment", seen[1][1] is None)
+    with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as f:
+        msrc = f.read()
+    import re  # noqa: E402
+    lake_calls = re.findall(r"(\w+)\(\[\"lake\"", msrc)
+    check("run: every lake command of mutation_check.py goes through run", lake_calls and set(lake_calls) == {"run"})
+
     # --- hunk_errors: every hunk applies, in turn, exactly once.
     hdir = os.path.join(work, "hunks")
     os.makedirs(os.path.join(hdir, "T"), exist_ok=True)

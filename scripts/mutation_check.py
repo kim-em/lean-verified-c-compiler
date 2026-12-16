@@ -5573,8 +5573,18 @@ def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
 
+def run_env(cmd):
+    """The environment of CMD. Lake runs without the shared artifact cache
+    (LAKE_ARTIFACT_CACHE=false): the baseline's and the mutants' outputs
+    stay in the scratch copy and go with it, instead of filling the
+    shared cache (~/.cache/lake) with outputs nothing else reuses."""
+    if cmd and os.path.basename(cmd[0]) == "lake":
+        return dict(os.environ, LAKE_ARTIFACT_CACHE="false")
+    return None
+
+
 def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
     return p.returncode, p.stdout
 
 
