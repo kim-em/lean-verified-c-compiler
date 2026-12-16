@@ -22,4 +22,15 @@ fi
 gcc -no-pie -o "$work/h" tests/emit/harness.c "$work/unit1.o"
 "$work/h" > "$work/out.txt"
 diff -u tests/emit/expected.txt "$work/out.txt"
+# The same unit in a PIE (docs/design/CODE-MODELS.md, section 1): its
+# read-only table of addresses is emitted in `.data`, so its
+# R_X86_64_RELATIVE relocations need no text relocation.
+gcc -fPIE -pie -Wl,-z,now -o "$work/h-pie" tests/emit/harness.c "$work/unit1.o" 2>"$work/pie.err"
+if [ -s "$work/pie.err" ]; then cat "$work/pie.err" >&2; exit 1; fi
+readelf -h "$work/h-pie" > "$work/pie.h"
+grep -q "Type: *DYN" "$work/pie.h" || { echo "emit smoke: the PIE is not ET_DYN" >&2; exit 1; }
+readelf -d "$work/h-pie" > "$work/pie.d"
+if grep -q TEXTREL "$work/pie.d"; then echo "emit smoke: the PIE has a text relocation" >&2; exit 1; fi
+"$work/h-pie" > "$work/out-pie.txt"
+diff -u tests/emit/expected.txt "$work/out-pie.txt"
 echo "emit smoke: ok ($(wc -l < "$work/unit1.offsets") instructions)"

@@ -62,8 +62,11 @@ for dir in "$root"/tests/fixtures/*/; do
   gcc -fPIE -O0 -c "$fx/b.c" -o "$o/gcc-pie-b.o" || fail "$name: gcc -fPIE -c"
   for combo in "lean-a.o lean-b.o" "lean-a.o gcc-pie-b.o"; do
     set -- $combo
+    # readelf's output goes to files first, so that readelf failing fails
+    # the test (a failing pipeline under `!` would pass it).
     if gcc -pie -Wl,-z,now "$o/$1" "$o/$2" -o "$o/pie-$1-$2" 2>"$o/pie.err" && [ ! -s "$o/pie.err" ] \
-       && readelf -h "$o/pie-$1-$2" | has "Type: *DYN" && ! (readelf -d "$o/pie-$1-$2" | has TEXTREL); then
+       && readelf -h "$o/pie-$1-$2" > "$o/pie.h" && has "Type: *DYN" < "$o/pie.h" \
+       && readelf -d "$o/pie-$1-$2" > "$o/pie.d" && ! has TEXTREL < "$o/pie.d"; then
       check_run "$name: a PIE of $1 and $2, linked by gcc" "$o/pie-$1-$2"
     else fail "$name: gcc -pie of $1 and $2: $(head -3 "$o/pie.err")"; fi
   done
