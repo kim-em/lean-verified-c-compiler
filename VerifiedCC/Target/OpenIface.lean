@@ -49,9 +49,9 @@ theorem abiSlot_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat 
     abiSlot T t = abiSlot T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void ↔ t' = .void := by
@@ -118,9 +118,9 @@ theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t
     (h : C.tyCompatIn R t t' = true) : abiSlot T t = abiSlot T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by
