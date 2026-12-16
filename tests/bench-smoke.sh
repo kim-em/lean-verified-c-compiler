@@ -663,14 +663,14 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
     && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
     || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
-  # A compiler that hangs on one source is killed, with its process group,
-  # and the run goes on to the others.
+  # A compiler that hangs on one source (the first, tests/a.c) is killed,
+  # with its process group, and the run goes on to the next.
   rm -f "$cb/hang.pid"
-  stub hang "case \$PWD in */sub) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/hang.pid' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub hang "case \$PWD in */tests) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/hang.pid' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; start=$SECONDS
   cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
-    && grep -q $'^tests/sub/b.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/a.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
+    && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
     && [ -s "$cb/hang.pid" ] && ! kill -0 "$(cat "$cb/hang.pid")" 2> /dev/null \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
@@ -887,6 +887,17 @@ tx="$cb/tabcorpus"; mkdir -p "$tx/tests"; echo 'int main(void) { return 0; }' > 
 rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$tx" --seeds 0 --reps 1 --out "$cb/tab.tsv" 2> "$cb/tab.err" || rc=$?
 [ $rc -eq 2 ] && has 'contains a tab' < "$cb/tab.err" \
   && pass "codegen-baseline: a corpus path with a tab is refused" || fail "codegen-baseline with a tab in a path (rc=$rc)"
+# `--corpus link/..`, where link points into another tree: the tree
+# checked and scanned is the physical parent, the other tree's, not the
+# directory holding the link.
+px="$cb/phys"; mkdir -p "$px/a/tests" "$px/b/inner" "$px/b/tests"
+echo 'int main(void) { return 0; }' > "$px/a/tests/a_only.c"
+echo 'int main(void) { return 0; }' > "$px/b/tests/b_only.c"
+ln -sfn "$px/b/inner" "$px/a/link"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$px/a/link/.." --seeds 0 --reps 1 --out "$cb/phys.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && grep -q '^tests/b_only.c' "$cb/phys.tsv" && ! grep -q 'a_only' "$cb/phys.tsv" \
+  && pass "codegen-baseline: --corpus is resolved physically, for the checks and the scan alike" \
+  || fail "codegen-baseline with --corpus link/.. (rc=$rc): $(cut -f1 "$cb/phys.tsv" 2> /dev/null | tr '\n' ' ')"
 # A corpus whose tests/ is a symbolic link (find would not follow it): refused.
 lx="$cb/linkcorpus"; mkdir -p "$lx" "$cb/linktarget/tests"; echo 'int main(void) { return 0; }' > "$cb/linktarget/tests/a.c"
 ln -sfn "$cb/linktarget/tests" "$lx/tests"

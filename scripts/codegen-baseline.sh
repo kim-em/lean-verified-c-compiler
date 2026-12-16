@@ -101,11 +101,15 @@ reps=$((10#$reps)); seeds=$((10#$seeds)); timeout=$((10#$timeout))
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
 command -v ld > /dev/null || { echo "ld: not found (each object is checked with ld -r)" >&2; exit 2; }
+# Resolved physically first (`cd -P`), so that the checks below and the
+# scan see the same tree: a logical `cd` would collapse `link/..` to the
+# directory holding the link, while the file system follows the link.
+corpus=$(cd -P "$corpus" 2> /dev/null && pwd -P) || { echo "--corpus: no such directory" >&2; exit 2; }
 [ -d "$corpus/tests" ] || { echo "$corpus/tests: no such directory" >&2; exit 2; }
 # find does not follow a starting point that is a symbolic link, so a
 # linked tests/ would give an empty corpus: refused.
 [ ! -L "$corpus/tests" ] || { echo "$corpus/tests: a symbolic link (not followed; give its target as --corpus's tests/)" >&2; exit 2; }
-corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source's directory
+# (absolute: each compilation runs in its source's directory)
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -167,16 +171,21 @@ cat > "$work/run.py" <<'PY'
 import os, signal, subprocess, sys, threading, time
 d, err, mark, secs, cmd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
 procs = []
+cancelled = []
 def killgrp():
     for p in procs:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-def on_signal(n, _):
-    killgrp()
+def die(n):
     signal.signal(n, signal.SIG_DFL)
     os.kill(os.getpid(), n)
+def on_signal(n, _):
+    cancelled.append(n)
+    if procs:  # else the launch below finishes, then kills and dies
+        killgrp()
+        die(n)
 for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(n, on_signal)
 timed = threading.Event()
@@ -187,6 +196,9 @@ with open(err, "w") as e:
     t = time.perf_counter_ns()
     procs.append(subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
                                   start_new_session=True))
+    if cancelled:  # interrupted during the launch, before `procs` held the compiler
+        killgrp()
+        die(cancelled[0])
     timer = threading.Timer(secs, expire)
     timer.daemon = True
     timer.start()

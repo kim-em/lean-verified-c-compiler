@@ -101,8 +101,13 @@ PR named in section 10.
 **Syntax** is `Cfg`'s (`VerifiedCC/IR/Cfg.lean`): a function is a list of
 labelled blocks, each with typed parameters (`List ATemp`), a body of
 `Inst`s and a terminator whose edges carry argument expressions
-(`List AExpr`). Construction only ever puts temporaries in edge
-arguments, as selection's `ShapeExtra` asks of branches.
+(`List AExpr`). The arguments construction **adds** (one per new
+parameter) are always temporaries. An existing argument is kept, only
+rewritten (C4), so it is a temporary wherever the input's was:
+selection's `ShapeExtra` asks for temporaries on a conditional
+branch's edges, while an unconditional jump may pass any expression,
+a constant say, to an existing block parameter, and still may after
+construction.
 
 **Semantics** is `Cfg.lts` (block memory) and `Cfg.flatLTS` (flat
 memory), unchanged. The points that matter here:
@@ -304,7 +309,13 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
 
 * **C1 (versions).** Every temporary the output mentions is a version of
   an original temporary of the same type: its index modulo `N` is an
-  original index (`Temp t` keeps the type by construction).
+  original index (`Temp t` keeps the type by construction). And the
+  certificate's environments own their entries: **`envIn l x` is a
+  version of `x`**, for every block `l` and temporary `x`. (Without
+  this, a block with no predecessor, whose `envIn` no edge constrains,
+  could map a live-through `y` to the version its own assignment to `x`
+  writes; C4 checks no incoming edge there, and the assignment would
+  then overwrite `y`'s value.)
 * **C2 (bodies and terminators).** The output has the input's labels
   and entry, and output block `l` is input block `l` rewritten from
   `envIn l`: each use `x` replaced by the current version of `x`, each
@@ -374,8 +385,10 @@ Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 as a `BSim` with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, the output's remaining code is
-the rewriting of the input's from `σ`, and **for every temporary `x` live
-at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
+the rewriting of the input's from `σ`, **`σ` maps every temporary `x`
+to a version of `x`** (true of `envIn l` by C1, and kept by each
+definition, which C2 makes a version of the temporary it defines), and
+**for every temporary `x` live at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
 way at the point after their call, for every temporary live there other
 than the call's destination (the frame is saved before the result is
 written, so its destination's version may still hold anything; the
@@ -385,8 +398,9 @@ equality for it). The step cases:
 * an instruction defining `x` as version `x_k`: its operands are live
   before it, so they evaluate to equal values; afterwards `x` maps to
   `x_k`, which holds the new value, and every other live `y` maps to a
-  version of `y`, which `x_k` is not (C1: versions of different
-  temporaries are different), so its value is untouched;
+  version of `y` (the relation's ownership invariant), which `x_k` is
+  not (versions of different temporaries are different), so its value
+  is untouched;
 * an edge from `l` to `c`: the version of an original parameter `x`
   receives the rewritten argument, which evaluates to the input's
   argument value (its operands are live at the end of `l`), so it holds
