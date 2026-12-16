@@ -219,9 +219,10 @@ theorem frontend_weak_null : True := by
     check "&w: nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
       (staticScalars i.typed).all fun e => nullInitOK r e)
     -- Pointer conversions of `&w` keep the null pointer: allowed.
-    let a ← parseOk (kE ++ " int w __attribute__((weak)); int *p = (int *)&w; void *q = &w; int *r = &*&w;")
+    let a ← parseOk (kE ++
+      " int w __attribute__((weak)); int *p = (int *)&w; void *q = &w; int *r = &*&w; long l = (long)&w;")
     let r := (linked [a]).refMap ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl 0 a
-    for v in ["p", "q", "r"] do
+    for v in ["p", "q", "r", "l"] do
       check s!"converted &w ({v}): nullInitOK" ((glob? a v).any fun g => g.init.any fun i =>
         !(staticScalars i.typed).isEmpty && (staticScalars i.typed).all fun e => nullInitOK r e)
     -- `*f` decays to the same null pointer.

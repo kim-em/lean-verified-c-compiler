@@ -4615,7 +4615,9 @@ meets.
   `void *q = &w;`, `pointerToPointer`), which keeps the null pointer
   (6.3.2.3p4), or as `&*` of one of those (`int *p = &*&w;`, which is
   `&w`, 6.5.3.2p3), or as the decay of `*` of one of those
-  (`int (*p)(void) = *f;`). The last is not defined by C: 6.5.3.2p4
+  (`int (*p)(void) = *f;`), or as a conversion of one of those to an
+  integer (`long l = (long)&w;`, zero on x86-64, 6.3.2.3p6,
+  `Conv.ptrToInt`). The decay of `*f` is not defined by C: 6.5.3.2p4
   makes indirection through the null pointer undefined, and the `&*`
   cancellation of p3 does not apply. GCC folds it to the null address,
   and so does the semantics: `Red.deref` and function decay of a null
@@ -5065,7 +5067,8 @@ would resume its caller instead.
 An inline-only definition that its unit calls directly, in a body that
 resolution keeps (`Linked.directlyCalled`: not a call through a pointer,
 `addr_only_not_called`, nor one in a dropped weak body,
-`dropped_caller_not_called`), needs an external
+`dropped_caller_not_called`, nor one in a variadic inline-only body,
+which no call uses, `variadic_inline_not_caller`), needs an external
 definition in the units that the environment does not override
 (`ResolveOK.inlineExt`, `inline_foreign_refused`): a call of the
 environment's function checks its definition (its type against the
@@ -5080,10 +5083,14 @@ is such a declaration that the link refers to (`inline
 __attribute__((weak)) int f(void);`, which the frontend accepts in a
 system header; `ResolveOK.weakInline`, `weak_inline_refused`,
 `weak_inline_decl_refused`, `frontend_weak_inline`): GCC ignores `weak` on an inline function
-("inline function declared weak") and emits a strong symbol, while the
-frontend records the attribute, so resolution would drop a definition
-that the linker keeps, and accept a duplicate definition the linker
-rejects. The refusal is conservative: with `weak` on a separate
+("inline function declared weak"), while the frontend records the
+attribute. Where GCC emits the function (an external definition,
+`extern inline` or a later non-inline declaration), the symbol is
+strong, so resolution would drop a definition that the linker keeps,
+and accept a duplicate definition the linker rejects. An inline-only
+definition emits no symbol at all (GCC 11 leaves `f` undefined at
+`-O0`, and may inline every call at `-O2`): `weak` does not supply the
+external definition 6.7.4p7 requires. The refusal is conservative: with `weak` on a separate
 declaration that is not `inline` (`int f(void) __attribute__((weak));
 inline int f(void) { ... }`), GCC does emit a weak `f`, but the frontend
 merges the two declarations' flags, so the AST cannot tell the cases
@@ -5138,7 +5145,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
-| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, a pointer conversion, `&*`, or the decay of `*` of one of them | `nullTyped` | `null_typed_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, a pointer conversion, `&*`, the decay of `*`, or a conversion to an integer of one of them | `nullTyped` | `null_typed_refused` |
 | an inline-only definition declared `_Noreturn`, or whose function (directly, through its alias target, or through another alias of that target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused` |
 | a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |

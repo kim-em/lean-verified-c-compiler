@@ -68,6 +68,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
+  `variadic_inline_not_caller`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
   `section_sym_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
@@ -634,7 +635,8 @@ theorem weak_fun_decay_typed_ok :
   decide
 
 /-- `int *p = (int *)&w;`, `void *q = &w;` and `int *r = &*&w;` for an
-undefined weak `w`, and `int (*p)(void) = *f;` for an undefined weak `f`:
+undefined weak `w`, `long q = (long)&w;` (6.3.2.3p6: zero on x86-64),
+and `int (*p)(void) = *f;` for an undefined weak `f`:
 a conversion to a pointer type keeps the null pointer (6.3.2.3p4), `&*E`
 is `E` (6.5.3.2p3), and `*f` decays to the null address as GCC folds it
 (an extension: 6.5.3.2p4 makes the indirection undefined), so all are
@@ -652,7 +654,9 @@ theorem weak_conv_typed_ok :
           (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
           (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false)
         (.mk (.function mainTy) {} none) .lvalue default) false false)
-        (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
+        (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true ∧
+    nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
+      (.mk (.conv .pointerToInt addrW false false) (.mk (.int .long) {} none) .rvalue default) = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1990,6 +1994,22 @@ theorem addr_only_not_called :
       (LOf [unitOf #[] #[sqInl, mainNamesSq]]).directlyCalled LinkEnv.plain 0 (unitOf #[] #[sqInl, mainNamesSq]) "sq" =
         false ∧
       (usedSyms (unitOf #[] #[sqInl, mainNamesSq])).contains "sq" = true := by
+  decide
+
+/-- `inline int v(int n, ...) { return sq(); }`, variadic and inline-only,
+the only caller of the inline-only `sq`. -/
+def vInl (variadic : Bool) : FunctionDecl :=
+  { sqInl (.ret (some callSq)) with symbol := "v", name := "v", type := .mk intTy [] variadic true }
+
+def UVar (variadic : Bool) : Program := unitOf #[] #[sqInl, vInl variadic]
+
+/-- **The body of a variadic inline-only definition calls nothing**
+(`directlyCalled`): no call uses it (`inlineUsable`), so `inlineExt`
+does not refuse a foreign `sq` that only it calls; a non-variadic one
+does call `sq`. -/
+theorem variadic_inline_not_caller :
+    (LOf [UVar true]).directlyCalled LinkEnv.plain 0 (UVar true) "sq" = false ∧
+      (LOf [UVar false]).directlyCalled LinkEnv.plain 0 (UVar false) "sq" = true := by
   decide
 
 /-- `int *p = &a;` in a unit declaring the alias `a` of `t`. -/

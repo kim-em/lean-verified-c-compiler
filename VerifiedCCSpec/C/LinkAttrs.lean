@@ -368,9 +368,10 @@ symbol: `&w`, the decay of an undefined weak function or array
 (`nullArr`), a conversion of one of those to a pointer type
 (`(int *)&w`, the frontend's same-type `.cast`; `void *q = &w`,
 `pointerToPointer`), which keeps the null pointer (6.3.2.3p4), `&*` of one of those (`&*&w`, which is `&w`,
-6.5.3.2p3), or the decay of `*` of one of those (`*f`, which GCC folds
+6.5.3.2p3), the decay of `*` of one of those (`*f`, which GCC folds
 to the null address, as the semantics does, an extension: 6.5.3.2p4
-makes the indirection undefined). -/
+makes the indirection undefined), or a conversion of one of those to an
+integer (`(long)&w`, 6.3.2.3p6, zero on x86-64; `Conv.ptrToInt`). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
   | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
@@ -379,6 +380,7 @@ def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => nullInitOK r p
   | .mk (.conv .functionDecay (.mk (.deref p _) _ _ _) _ _) _ _ _ => nullInitOK r p
+  | .mk (.conv .pointerToInt p _ _) _ _ _ => nullInitOK r p
   | _ => false
 
 /-- The declaration `g` is of the function that resolution makes of the
@@ -422,9 +424,12 @@ def callMark : RefMap := ⟨id, fun _ => false, fun _ f => some (f ++ "()")⟩
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
 definition's) calls `f` directly (`directCallee`, the calls whose callee
 a resolution may make a copy, `Linked.refMap`), not through a pointer: a
-reference to `f` that is no direct call (`p = f`) is not one. -/
+reference to `f` that is no direct call (`p = f`) is not one. The body
+of a variadic inline-only definition is not counted: no call uses it
+(`inlineUsable`), so its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && match g.body with
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs &&
+    !(g.definition == .inlineOnly && g.type.variadic) && match g.body with
     | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
     | none => false
 
@@ -917,9 +922,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     inlineUsable P f.symbol = true → L.directlyCalled LE u P f.symbol = true →
     L.anyDef f.symbol = true ∧ LE.overrides f.symbol = false
   /-- A function definition declared `inline` is not weak: GCC ignores
-  `weak` on an inline function ("inline function declared weak") and
-  emits a strong symbol, so resolution would drop a definition that the
-  linker keeps, and accept a duplicate it rejects. -/
+  `weak` on an inline function ("inline function declared weak"); where
+  it emits the function the symbol is strong, so resolution would drop a
+  definition that the linker keeps, and accept a duplicate it rejects
+  (an inline-only definition emits no symbol, weak or not). -/
   weakInline : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.inertFun u P f = false →
     f.isInline = true → f.attrs.weak = false
   /-- A weak function definition that is dropped has a prototype and is
