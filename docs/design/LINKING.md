@@ -486,11 +486,11 @@ return site is `__vcc_env_ret`, the process exits with `main`'s result),
 so the image is in the reader's scope and the check is mandatory. It
 also runs, mandatory, on **links with the host C library**, which the
 driver links against the shared library with eager binding, keeping the
-relocations, a PIE or not as the host gcc's default is (`-pie` or
-`-no-pie`, then `-Wl,-z,now -Wl,--emit-relocs`: `Driver.hostLinkArgs`,
-`CheckImage.dynLinkFlags`; *Dynamically linked executables* and
-docs/design/CODE-MODELS.md, section 6; a user's `-pie` or `-no-pie`
-gives the other kind, also checked; the environment's return label is then `_start`,
+relocations, a PIE or not as gcc links by default (`-Wl,-z,now
+-Wl,--emit-relocs` and no `-pie` or `-no-pie` of the driver's:
+`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`; *Dynamically linked
+executables* and docs/design/CODE-MODELS.md, section 6; a user's `-pie`
+or `-no-pie` selects the kind, also checked; the environment's return label is then `_start`,
 `CheckImage.envRetFor`). Only what the user asks for explicitly stays
 outside its scope (`Driver.uncheckedReason`): a static glibc
 (`-static`) and lazy binding (`-z lazy`). For those the driver

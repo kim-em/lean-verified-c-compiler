@@ -536,12 +536,14 @@ Each implementation PR links with GCC's toolchain and runs the result:
   by the kernel rather than evaluated;
 * `tests/run.sh`: the two-unit fixtures linked by the driver by default
   (the host gcc's kind) and with the opposite flag, both checked, and
-  run. A gcc wrapper first on `PATH` fakes each default in the plan the
-  driver reads (`gcc -###`), and the macros, the host preprocessor's and
-  the frontend's, and the checked link follow it both ways. The
+  run. A gcc wrapper first on `PATH` fakes each default: the compile
+  default for the `gcc -E -dM` probe and every compiling run, the link
+  default for every run that links. The macros, the host
+  preprocessor's and the frontend's, and the checked link follow it
+  both ways; the two defaults set apart give the cases of section 6. The
   driver links each fixture's lean-cc unit with the other unit's gcc
   `-fPIE` object, both ways round, under `-fvcc-require-image-check`,
-  as the host's kind; `gcc -pie` links the three combinations of
+  as the host's kind and with `-pie` and `-no-pie`; `gcc -pie` links the three combinations of
   lean-cc and gcc `-fPIE` objects, unchecked, and checks that none has a
   text relocation.
   The all-gcc executable is the output reference: it has no unit for

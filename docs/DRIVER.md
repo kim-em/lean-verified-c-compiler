@@ -655,16 +655,24 @@ are the host gcc's compile default: its preprocessor's own `__PIE__`
 no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
 given the host preprocessing step's own flags, as a `specs` file may
 select the code model by any of them, `-pthread` say, but none that
-reads a file or writes dependencies, and no `-fuse-ld=` or `-m64`;
-`Driver.hostPieLevel`, `Driver.pieLevelArgs`), once per invocation
+reads a file or writes dependencies, no `-D` or `-U` of a PIE macro
+itself (the user's apply over gcc's level, in the frontend as in gcc),
+and no `-fuse-ld=` or `-m64`; if gcc refuses a code-generation, warning
+or machine flag that lean-cc accepts as having no effect, `-mno-ibt` on
+GCC 11 say, it is read again without those, as an invocation with no
+host preprocessing step gives gcc none of them;
+`Driver.hostPieLevel`, `Driver.pieLevelArgs`, `Driver.pieLevelOf`), once per invocation
 whose frontend compiles or checks C without a code-model flag: not for
 `-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's fourth
 and fifth reviews). The link's kind is not read: gcc's link default,
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
-ELF type (code compiled for a non-PIE executable and linked into a PIE
-either fails the link or fails the check: `docs/design/CODE-MODELS.md`,
-section 6). A default of
+ELF type. Our own code compiled at level 0 links into a PIE and is
+checked under the PIE rules: the level selects only the macros. What
+can prevent a PIE link is a foreign object's relocation a PIE cannot
+hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
+or one that reaches the image, which fails the check
+(`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). A default of
 `-fpic` without PIE is refused. The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
 they have gcc's own default, the one the probe read, and both passes
@@ -776,8 +784,8 @@ taken for foreign code. The message names the source and says to
 rebuild the object.
 
 **The pre-scan** (`UnitRecord.prescan`). The check needs its link flags
-(`-pie` or `-no-pie`, then `-Wl,-z,now -Wl,--emit-relocs`, or the freestanding ones;
-`hostLinkArgs`). So before a final link, the driver reads the records in
+(`-Wl,-z,now -Wl,--emit-relocs`, `hostLinkArgs`, or the freestanding
+ones). So before a final link, the driver reads the records in
 the link's inputs, in the linker's order: each explicit object, archive
 (its members; thin archives too, including GNU `ar -T`'s references into
 a regular archive, `/NAMEOFFSET:MEMBEROFFSET`) and shared library, each
@@ -1093,7 +1101,7 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
-| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-pie` or `-no-pie` (the host gcc's default) and `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
+| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
 Every host preprocessing and assembly step gets `-march=x86-64

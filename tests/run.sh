@@ -117,14 +117,17 @@ for dir in "$root"/tests/fixtures/*/; do
   else grep -q "fvcc-require-image-check: -z lazy" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -z lazy link" \
     || fail "$name: -fvcc-require-image-check -z lazy: $(head -3 "$o/req.err")"; fi
   # A lean-cc unit with a gcc -fPIE object, either way round, linked by
-  # the driver as the host's default kind and checked (#187's second
-  # review).
+  # the driver as the host's default kind and with -pie and -no-pie, and
+  # checked (#187's second and seventh reviews).
   for side in a b; do
     if [ "$side" = a ]; then first="$fx/a.c" second="$o/gcc-pie-b.o"; else first="$o/gcc-pie-a.o" second="$fx/b.c"; fi
-    if "$cc" -fvcc-require-image-check "$first" "$second" -o "$o/driver-mixed" 2>"$o/mixed.err" && [ ! -s "$o/mixed.err" ] \
-       && LC_ALL=C readelf -h "$o/driver-mixed" > "$o/mixed.h" && has "Type: *$host_kind" < "$o/mixed.h"; then
-      check_run "$name: lean-cc links $(basename "$first") with $(basename "$second"), checked ($host_kind)" "$o/driver-mixed"
-    else fail "$name: the driver's checked mixed link of $(basename "$first") and $(basename "$second"): $(head -3 "$o/mixed.err")"; fi
+    for mk in "":$host_kind -pie:DYN -no-pie:EXEC; do
+      mf=${mk%%:*} mkind=${mk#*:}
+      if "$cc" -fvcc-require-image-check $mf "$first" "$second" -o "$o/driver-mixed" 2>"$o/mixed.err" && [ ! -s "$o/mixed.err" ] \
+         && LC_ALL=C readelf -h "$o/driver-mixed" > "$o/mixed.h" && has "Type: *$mkind" < "$o/mixed.h"; then
+        check_run "$name: lean-cc links $(basename "$first") with $(basename "$second") ${mf:-by default}, checked ($mkind)" "$o/driver-mixed"
+      else fail "$name: the driver's checked mixed link ${mf:-by default} of $(basename "$first") and $(basename "$second"): $(head -3 "$o/mixed.err")"; fi
+    done
   done
   # Freestanding, by the driver: the check runs and must pass.
   rm -f "$o/time.jsonl"
@@ -161,10 +164,11 @@ mkdir -p "$out/fakepie"
 #     FAKE_PIE to every other run (a link), first, so that the user's
 #     flags come later and win, as a host's own default is. FAKE_LEVEL
 #     sets the compile default apart from the link's (#187's fourth and
-#     sixth reviews), and FAKE_PTHREAD_PIE makes it -fpie under -pthread,
-#     as a specs file may (#187's fifth review); FAKE_LOG, if set, logs
+#     sixth reviews), and FAKE_SEL_PIE=WORD makes it -fpie under the
+#     argument WORD (-pthread, -DSELECT_PIE), as a specs file may (#187's
+#     fifth and seventh reviews); FAKE_LOG, if set, logs
 #     each probe.
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase " $* " in *" -pthread "*) [ -n "$FAKE_PTHREAD_PIE" ] && m=-fpie ;; esac\ncase "$*" in\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\n[ -n "$FAKE_SEL_PIE" ] && case " $* " in *" $FAKE_SEL_PIE "*) m=-fpie ;; esac\ncase "$*" in\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -296,19 +300,45 @@ else fail "code model: the probes run ('$pl', want '$want')"; fi
 mkdir -p "$out/fakepie/pt"
 printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pt/pt.c"
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
-if FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pt.o" -MD -MF "$out/fakepie/pt/pt.d" 2>"$out/fakepie/err" \
-   && FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread "$out/fakepie/pt/pt.o" -o "$out/fakepie/pt/pt" 2>>"$out/fakepie/err" \
-   && FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>>"$out/fakepie/err" \
-   && ! FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" 2>/dev/null \
+if FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -pthread -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pt.o" -MD -MF "$out/fakepie/pt/pt.d" 2>"$out/fakepie/err" \
+   && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -pthread "$out/fakepie/pt/pt.o" -o "$out/fakepie/pt/pt" 2>>"$out/fakepie/err" \
+   && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>>"$out/fakepie/err" \
+   && ! FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" 2>/dev/null \
    && { "$out/fakepie/pt/pt"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pt.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pt.d"; then
   pass "code model: the compile-default probe takes the preprocessing flags (-pthread), so the branch compiled, the dependency file and the --c-unit replay agree"
 else fail "code model: the compile-default probe and the preprocessing flags: $(head -3 "$out/fakepie/err")"; fi
+#     The same with a -D the faked specs select by (#187's seventh
+#     review): the probe gets every -D and -U but those of the PIE macros.
+#     A -D__PIE__ of the user's is not read as gcc's level: under a
+#     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc.
+if FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" -std=c17 -DSELECT_PIE -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/ps.o" -MMD -MF "$out/fakepie/pt/ps.d" 2>"$out/fakepie/err" \
+   && FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" "$out/fakepie/pt/ps.o" -o "$out/fakepie/pt/ps" 2>>"$out/fakepie/err" \
+   && { "$out/fakepie/pt/ps"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/ps.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/ps.d" \
+   && printf '#if __PIE__ != 2 || defined __PIC__ || defined __pic__\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dp.c" \
+   && fp -no-pie "$cc" -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
+   && fp -no-pie gcc -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err"; then
+  pass "code model: the probe takes a -D the specs select by (branch and dependency file agree), and not the user's -D__PIE__"
+else fail "code model: the probe and -D: $(head -3 "$out/fakepie/err")"; fi
+#     A flag lean-cc accepts as having no effect that the host gcc may
+#     not know (-mno-ibt, unknown to GCC 11) does not fail an invocation
+#     with no host preprocessing step through the probe (#187's seventh
+#     review).
+if "$cc" -fsyntax-only -mno-ibt "$out/fakepie/s.c" 2>"$out/fakepie/err" \
+   && "$cc" -c -mno-ibt "$out/fakepie/s.c" -o "$out/fakepie/ibt.o" 2>>"$out/fakepie/err"; then
+  pass "code model: -mno-ibt with no host preprocessing step compiles, whatever the host gcc knows of it"
+else fail "code model: -mno-ibt and the probe: $(head -3 "$out/fakepie/err")"; fi
 mkdir -p "$out/fakepie/inc"
 printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
 if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \
    && CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
    && C_INCLUDE_PATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err"; then
   pass "code model: the compile-default probe takes no -fuse-ld= and no header from CPATH or C_INCLUDE_PATH"
+  mkdir -p "$out/fakepie/-Dinc"
+  #   -I -Dinc is a directory (#187's seventh review): kept with its
+  #   option, so no -I is left to take the probe's -nostdinc.
+  (cd "$out/fakepie" && CPATH="$out/fakepie/inc" "$cc" -fsyntax-only -I -Dinc s.c) 2>>"$out/fakepie/err" \
+    && pass "code model: -I with a directory named -Dinc reaches the probe whole" \
+    || fail "code model: -I -Dinc and the probe: $(head -3 "$out/fakepie/err")"
 else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err")"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"

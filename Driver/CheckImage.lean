@@ -273,7 +273,7 @@ def valueOf (pre a : String) : Option String :=
 
 /-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.hostPieLevel`, given the unit's options as
+(`hostPieLevel`, `Driver.pieLevelOf`, given the unit's options as
 the driver gives them, `Driver.pieLevelArgs`; #187's first and sixth
 reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
 third review). -/
@@ -317,7 +317,7 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
 host gcc's compile default for the frontend options given
-(`Driver.hostPieLevel` of `Driver.pieLevelArgs`, as the driver reads it
+(`Driver.pieLevelOf`, as the driver reads it
 for a compile; #187's sixth review), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its

@@ -1327,10 +1327,11 @@ which the driver links static and non-PIE with its own startup code
 (`Driver.startupAsm`: `_start` calls `main`, whose return site is
 `__vcc_env_ret`, and exits with its result), and a **link with the host
 C library** (the default), which the driver links against the shared C
-library with eager binding and the relocations kept, a PIE or not as the
-host gcc's default is (`Driver.hostLinkArgs`: `-pie` or `-no-pie`, then
-`CheckImage.dynLinkFlags`, `-Wl,-z,now -Wl,--emit-relocs`; a user's
-later `-pie` or `-no-pie` gives the other kind, also checked; the environment's
+library with eager binding and the relocations kept, a PIE or not as
+gcc links by default or as the user's `-pie` or `-no-pie` asks
+(`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
+-Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
+check reads the kind from the image's ELF type, either checked; the environment's
 return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
 loader* and *Position-independent executables* above).
 

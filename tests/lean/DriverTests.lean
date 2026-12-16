@@ -1097,17 +1097,22 @@ theorem pie_macros : True := by
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
-objects. Its arguments are the preprocessing step's, without `-D`/`-U`,
-file-reading or forwarded words, and with `-std=` as the frontend's
-host preprocessor spells it (#187's sixth review). -/
+objects. Its arguments are the preprocessing step's, without a `-D` or
+`-U` of a PIE macro, file-reading or forwarded words, each option with
+its operand, and with `-std=` as the frontend's host preprocessor spells
+it (#187's sixth and seventh reviews); without the code-generation flags
+for `pieLevelOf`'s second try. -/
 theorem pie_probes : True := by
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
       (ok a).map (·.needsPieLevel))
     [some true, some false, some false, some false, some false, some false, some true, some false, some false])
   run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
-      "-std=c23", "x.c"]).map pieLevelArgs)
-    (some #["-march=x86-64", "-mtune=generic", "-pthread", "-Iinc", "-std=c2x"]))
+      "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
+    (some #["-march=x86-64", "-mtune=generic", "-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-Iinc", "-I", "-Dinc",
+      "-std=c2x"]))
+  run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
+    (some #["-march=x86-64", "-mtune=generic", "-DA"]))
   run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some #["-march=x86-64", "-mtune=generic", "-std=gnu17"])
   trivial
 

@@ -626,19 +626,25 @@ read: it is gcc's own link default, which a `specs` file may set apart
 from this one (`hostLinkArgs`; #187's third and sixth reviews). With `-nostdinc`, so that no header is included (GCC otherwise
 includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
 only gcc's own predefined macros are read (#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
-(`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
-def hostPieLevel (args : Array String := #[]) : IO Nat := do
+(`__PIC__` without `__PIE__`), which no supported host has, is refused.
+If gcc fails, its first diagnostic (`pieLevelOf`). -/
+def hostPieLevel? (args : Array String := #[]) : IO (Except String Nat) := do
   let args := args ++ #["-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
-  if out.exitCode != 0 then
-    die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {(out.stderr.splitOn "\n").head!})"
+  if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
   let val (m : String) : Option String :=
     (out.stdout.splitOn "\n").findSome? fun l => (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
   match val "__PIE__", val "__PIC__" with
-  | some "1", _ => return 1
-  | some "2", _ => return 2
-  | none, none => return 0
+  | some "1", _ => return .ok 1
+  | some "2", _ => return .ok 2
+  | none, none => return .ok 0
   | _, _ => die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
+
+/-- `hostPieLevel?`, a failure of gcc's this driver's. -/
+def hostPieLevel (args : Array String := #[]) : IO Nat := do
+  match ← hostPieLevel? args with
+  | .ok n => return n
+  | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
 
 /-- The plans `gccWrites` found in this invocation, by the arguments of
 the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
@@ -2009,32 +2015,65 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
+/-- Whether a `-D` or `-U` operand (`NAME`, `NAME=VALUE` or
+`NAME(PARAMS)=VALUE`) names one of the macros the PIE level predefines
+(`__pie__`, `__PIE__`, `__pic__`, `__PIC__`). -/
+def pieMacroName (v : String) : Bool :=
+  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains
+    ((v.splitOn "=").head!.splitOn "(").head!
+
 /-- The arguments of the compile-default probe (`hostPieLevel`): those
 of the invocation's host preprocessing step (`hostCpp`: `hostBaseline`,
 the user's preprocessing flags and arguments, `-std=`), so that a
 `specs` file selecting the code model by one of them selects it for the
 probe too (#187's fifth review), but no dependency output, none that
 reads a file (`-include`, `-imacros`) or forwards words unread
-(`-Wp,`, `-Xpreprocessor`), and no `-D` or `-U`: the probe reads gcc's
-built-in level, and the user's definitions apply over it, in the
-frontend as in gcc (#187's sixth review). `-std=` as the frontend's
+(`-Wp,`, `-Xpreprocessor`), and no `-D` or `-U` of a PIE macro
+(`pieMacroName`): the probe reads gcc's built-in level, and the user's
+definitions of those apply over it, in the frontend as in gcc (#187's
+sixth review), while any other `-D` or `-U` reaches it, as a `specs`
+file may select by one (#187's seventh review). Each option is read
+with its separate operand (`-I -Dinc` is a directory, kept), as the
+parser stored them. With `flags := false`, without the code-generation,
+warning and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the frontend's
 host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`, its last,
 most widely accepted spelling: GCC 11 and 13 take `c2x`, not `c23`). No
 `-fuse-ld=` and no `-m64` the step does not get (#187's fourth and fifth
 reviews). -/
-def pieLevelArgs (o : Options) : Array String := Id.run do
+def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run do
   let mut out : Array String := #[]
-  let mut skip := false
-  for a in o.cppArgs do
-    if skip then skip := false
-    else if ["-include", "-imacros", "-Xpreprocessor", "-D", "-U"].contains a then skip := true
-    else if a.startsWith "-Wp," || a.startsWith "-D" || a.startsWith "-U" then pure ()
-    else out := out.push a
-  return hostBaseline o ++ o.cppFlags ++ out ++ (match o.std with
+  let mut i := 0
+  let ws := o.cppArgs
+  while h : i < ws.size do
+    let a := ws[i]
+    if (cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor") && i + 1 < ws.size then
+      let v := ws[i + 1]!
+      unless ["-include", "-imacros", "-Xpreprocessor"].contains a || ((a == "-D" || a == "-U") && pieMacroName v) do
+        out := out ++ #[a, v]
+      i := i + 2
+    else
+      unless a.startsWith "-Wp," || ((a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString) do
+        out := out.push a
+      i := i + 1
+  return hostBaseline o ++ (if flags then o.cppFlags else #[]) ++ out ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with
       | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
       | none => #[s!"-std={s}"]
     | none => #[])
+
+/-- **The compile default of an invocation**: `hostPieLevel` of
+`pieLevelArgs o`, or, if gcc refuses those, of them without the
+code-generation, warning and machine flags (`pieLevelArgs o false`):
+lean-cc accepts some of those as having no effect that an older gcc
+does not know (`-mno-ibt` on GCC 11), and an invocation with no host
+preprocessing step (`-c` without dependency output, `-fsyntax-only`)
+gives gcc none of them, so that the probe must not either (#187's
+seventh review). An invocation whose host preprocessing step does get
+them fails there as before. -/
+def pieLevelOf (o : Options) : IO Nat := do
+  match ← hostPieLevel? (pieLevelArgs o) with
+  | .ok n => return n
+  | .error _ => hostPieLevel (pieLevelArgs o false)
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error
