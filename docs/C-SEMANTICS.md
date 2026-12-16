@@ -4598,18 +4598,20 @@ meets.
   `Step.callUB`; `weak_call_resolved_ub`: the call `w()` of a resolved
   unit goes wrong). `&w + 1` in a static initialiser is pointer
   arithmetic on a null pointer (6.5.6p8). The typed initialiser does
-  not always reach that undefinedness (a cast in between has no
-  pointer rule), so such an initialiser is refused instead
+  not always reach that undefinedness, so such an initialiser is refused instead
   (`ResolveOK.nullItems`: an external reference to a null symbol only
   with offset 0, a unit's own `static` of that name being another
   entity; `weak_null_offset_refused`). For the same reason a typed
-  initialiser's scalar may refer to a null symbol only as `&w` itself
-  or as the decay of the weak array or function (`int (*p)(void) = f;`)
-  (`ResolveOK.nullTyped`, `nullInitOK`; `null_typed_refused`,
-  `weak_fun_decay_typed_ok`). `int *p = ((int *)&w) + 0;`,
-  whose same-type cast the frontend gives as `.cast`, outside the
-  slice's conversions, is refused (**model restriction**: GCC folds
-  it to the null address). `_Bool b = &w;` with `w` already declared
+  initialiser's scalar may refer to a null symbol only as `&w` itself,
+  as the decay of the weak array or function (`int (*p)(void) = f;`),
+  or as a pointer conversion of one of those (`int *p = (int *)&w;`,
+  whose same-type cast the frontend gives as `.cast`, `Conv.castPtr`;
+  `void *q = &w;`, `pointerToPointer`), which keeps the null pointer
+  (6.3.2.3p4) (`ResolveOK.nullTyped`, `nullInitOK`; `null_typed_refused`,
+  `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
+  `frontend_weak_null`). `int *p = ((int *)&w) + 0;`, arithmetic on
+  the null pointer, is refused (**model restriction**: GCC folds it to
+  the null address). `_Bool b = &w;` with `w` already declared
   weak and undefined in the unit is no constant initialiser for GCC or
   the frontend (its value is known only at link time), so
   no AST reaches `ResolveOK`. Declared weak only after the initialiser,
@@ -4965,12 +4967,19 @@ kim-em/lean-c-frontend#153). `frontend_asm_inline_merge` records the
 merge, and the intake refuses inline-only definitions.
 
 An inline-only definition declared `_Noreturn` is refused, and so is
-one whose external function any unit declares `_Noreturn`
+one whose external function any unit declares `_Noreturn`, directly or
+as the target of the alias that defines it (`int sq(void)
+__attribute__((alias("g")))` with `_Noreturn int g(void)`; the target's
+declarations of any linkage count, conservatively)
 (`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`,
-`inline_noreturn_other_refused`): the copy is an alternative definition
-of that function (6.7.4p7), and a call of it that returned would resume
-its caller, where 6.7.4p8 makes the return undefined, which the
-semantics models for no function.
+`inline_noreturn_other_refused`, `inline_noreturn_alias_refused`): the
+copy is an alternative definition of that function (6.7.4p7) under a
+fresh internal symbol, which no `_Noreturn` declaration names. A
+return from a `_Noreturn` function is undefined in the semantics
+(6.7.4p8; `Step.retNoreturnUB`, `Step.extRetNoreturnUB`, *Returning
+from a `_Noreturn` function*, under *Small constructs*), but only through a `_Noreturn`
+declaration of the function called, so a call of the copy that returned
+would resume its caller instead.
 
 An inline-only definition that its unit calls directly, in a body that
 resolution keeps (`Linked.directlyCalled`: not a call through a pointer,
@@ -5044,8 +5053,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
-| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay or the weak function's decay | `nullTyped` | `null_typed_refused` |
-| an inline-only definition declared `_Noreturn`, or whose function a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, or a pointer conversion of one of them | `nullTyped` | `null_typed_refused` |
+| an inline-only definition declared `_Noreturn`, or whose function (or that function's alias target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused` |
 | a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
@@ -5053,10 +5062,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 
 Also outside the semantics: GCC's other symbol-related attributes, which
 the frontend keeps as hints and the semantics ignores (`always_inline`,
-`noinline`: no effect on C's meaning); `noreturn` and `_Noreturn`, whose
-6.7.4p8 rule (a `_Noreturn` function shall not return to its caller) is
-not modelled here (**limitation**: returning from one is undefined, and
-the semantics does not say so; the intake refuses `_Noreturn`); `weakref`, `ifunc` and
+`noinline`: no effect on C's meaning); `weakref`, `ifunc` and
 the `symver` attribute, which the frontend does not accept; a `.symver`
 directive in a file-scope `asm`, which the frontend accepts and keeps
 verbatim (`Program.fileAsms`), but which the semantics does not look at

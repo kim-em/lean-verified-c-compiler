@@ -65,7 +65,8 @@ reject their mutations. The frontend-parsed tests are in
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
-  `weak_fun_decay_typed_ok`, `inline_noreturn_refused`, `inline_unused_not_kept`,
+  `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
+  `inline_noreturn_alias_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -425,12 +426,15 @@ theorem weak_static_refused :
   rintro ⟨ch, h⟩
   exact absurd ((h.weakExt 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
 
-/-- `int *p = (int *)&w;` with the frontend's same-type `.cast`: refused
-(only `&w` itself, or a weak array's decay, may refer to a null symbol
-in a typed initialiser). -/
+/-- `(int *)&w`, with the frontend's same-type `.cast`. -/
+def castAddrW : Ast.Expr := .mk (.conv .cast addrW false false) ptrTy .rvalue default
+
+/-- `int *p = ((int *)&w) + 0;`: refused (arithmetic on the null pointer;
+only `&w`, a weak array's decay, or a pointer conversion of one of them
+may refer to a null symbol in a typed initialiser). -/
 theorem null_typed_refused :
     ¬ ∃ ch, (LOf [unitOf #[wDecl, { pW with init := some { pInitW with
-      typed := .scalar (.mk (.conv .cast addrW false false) ptrTy .rvalue default) } }] #[]]).ResolveOK
+      typed := .scalar (.mk (.ptrAdd castAddrW (ex (.intConst 0)) 4 false) ptrTy .rvalue default) } }] #[]]).ResolveOK
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.nullTyped 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) _ rfl _ List.mem_cons_self
@@ -619,6 +623,16 @@ theorem weak_fun_decay_typed_ok :
       (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
       (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
+  decide
+
+/-- `int *p = (int *)&w;` and `void *q = &w;` for an undefined weak `w`:
+a conversion to a pointer type keeps the null pointer (6.3.2.3p4), so
+both are allowed (`nullInitOK`), as `&w` is. -/
+theorem weak_conv_typed_ok :
+    nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
+    nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
+      (.mk (.conv .pointerToPointer addrW false false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
+      = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1016,10 +1030,8 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     · first | (rw [funAliasDef_false (L := LMix) (by decide) s] at h1; cases h1) | exact h1.elim
   · intro P hP f hf hi; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;>
       first
-        | (exact ⟨rfl, fun Q hQ g hg _ _ => (by rcases mix_fun (mix_unit hQ) hg with rfl | rfl | rfl <;> rfl)⟩)
+        | (exact fun Q hQ g hg _ => (by rcases mix_fun (mix_unit hQ) hg with rfl | rfl | rfl <;> rfl))
         | cases hi
-        | exact ⟨rfl, fun _ _ _ _ _ _ => trivial⟩
-        | trivial
   · intro u P hP f hf hi _ _
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> first | exact ⟨by decide, rfl⟩ | cases hi | trivial
   · intro u P hP f hf _ _; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
@@ -1064,9 +1076,10 @@ theorem inline_env_weak_refused :
 /-- `inline _Noreturn int sq(void)` is refused: a call of its copy that
 returned would resume the caller (6.7.4p8 makes it undefined). -/
 theorem inline_noreturn_refused :
-    ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with noreturn := true }, mainSq]]).ResolveOK LinkEnv.plain ch := by
+    ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with noreturn := true }, mainSq], U1]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl).1 (by decide)
+  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _ List.mem_cons_self _
+    List.mem_cons_self (.inl ⟨rfl, rfl⟩)) (by decide)
 
 /-- An unused inline-only `sq` with no external definition anywhere
 (6.9p5 asks for none) does not fall under `extKept`: `sq` has no
@@ -1559,8 +1572,24 @@ of that function (6.7.4p7), returns. -/
 theorem inline_noreturn_other_refused :
     ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with noreturn := true }]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd ((h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl).2 _
-    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self rfl rfl) (by decide)
+  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self (.inl ⟨rfl, rfl⟩)) (by decide)
+
+/-- `int sq(void) __attribute__((alias("g")));` with `_Noreturn int g(void)`
+in unit 1, against unit 0's inline-only `sq`. -/
+def UAliasNoret : Program :=
+  unitOf #[] #[{ fd "sq" .external .external none with type := mainTy, attrs := { aliasOf := some "g" } },
+    { sqExt with symbol := "g", name := "g", noreturn := true }]
+
+/-- **An inline-only definition whose external function is an alias of a
+`_Noreturn` function is refused**: resolution makes `sq` the target `g`,
+whose `_Noreturn` the copy would not have. -/
+theorem inline_noreturn_alias_refused :
+    ¬ ∃ ch, (LOf [U0, UAliasNoret]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    (.inr (of_decide_eq_true rfl))) (by decide)
 
 /-- `int c __attribute__((section("my_sec")));` and an object named
 `__start_my_sec` by an assembler name, `static` or not. -/
