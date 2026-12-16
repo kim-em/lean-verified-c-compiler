@@ -298,16 +298,17 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       Step L2 E log (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) none
         (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) ∧
       Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) none .wrong := by
-  refine ⟨_, _, .exprStep (nc_wrap nc_inc) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+  refine ⟨_, _, .exprStep (nc_wrap nc_inc)
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
         (kc := .int) rfl rfl rfl rfl rfl
         (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
         (by simp [WriteClash])),
-    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) ?_),
-    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref, ?_⟩
+    .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref, ?_⟩
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here
       ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
@@ -343,23 +344,26 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (.expr (.val (.int 1) fp) c k actA stk m₃) := by
   refine ⟨_, _, _, _,
     .exprStep (nc_wrap (nc_one nc_inc))
-      (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here))))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here)))))
       (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
         (kc := .int) rfl rfl rfl rfl rfl
         (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
         (by simp [WriteClash])),
-    .exprStep (nc_wrap (nc_one nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+    .exprStep (nc_wrap (nc_one nc_val))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.commaL rfl),
-    .exprStep (nc_wrap (nc_seqd nc_src)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.seqd .here))))
+    .exprStep (nc_wrap (nc_seqd nc_src))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.seqd .here)))))
       .intConst,
-    .exprStep (nc_wrap (nc_seqd nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+    .exprStep (nc_wrap (nc_seqd nc_val))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.valR (.inr ⟨_, _, rfl⟩)),
-    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
-    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref,
-    .exprStep (nc_one nc_loc) .here
+    .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
+    .exprStep (nc_one nc_loc) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) rfl rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
           (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl))
