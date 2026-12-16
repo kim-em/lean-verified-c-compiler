@@ -2521,16 +2521,21 @@ floating rules of `Mem.lean`, `Value.lean`, `Program.lean` and
 `Expr.lean`; docs/C-SEMANTICS.md, *Floating point*). One mutation per
 rule or premise, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsFloat.lean`; the C view's arithmetic is over
-`Rat`, so the tests evaluate it with `decide +kernel`. No proof uses the
-floating rules (the intake refuses floating point), so nothing else
-rejects them. Run once each (`-j 8`): all 28 killed in their named
-tests (`flt-decode-sign` survived the first run, when `nan_bytes` read
-back only a NaN with the sign bit clear; it now reads a negative NaN
-too). The nine after Codex round 1 on PR #146 cover the restored width
-premise of `Conv.fltToInt`, the decoding rule itself, the volatile event
-value, the scope of `Step.callUB`/`Step.retOutUB` (`isFltTy` and the three
-premises that use it) and
-binary32 arithmetic and comparison through the expression rules. Two
+`Rat`, so the tests evaluate it with `decide +kernel`. The runs measured
+only the named definitions-only test; the compiler's proofs were not
+run against the mutants, so whether they also reject them is not
+measured (some do use these rules: `Bridge/Access.lean` builds
+`Decode.flt` and so depends on its result, and the progress proofs build
+`Step.callUB`, `Step.retOutUB` and `CallStep.external`). Run once each
+(`-j 8`): all 34 killed in their named tests (`flt-decode-sign` survived
+the first run, when `nan_bytes` read back only a NaN with the sign bit
+clear; it now reads a negative NaN too). The fifteen after Codex rounds
+1 and 2 on PR #146 cover the restored width premise of `Conv.fltToInt`,
+the decoding rule itself, the volatile event value and the width of a
+volatile zero write, the calls and returns outside the domain
+(`isFltTy`, each part of `FltCallOut`, its use in `Step.callUB`, the
+result premise of `CallStep.external`, `Step.retOutUB`) and binary32
+arithmetic and comparison through the expression rules. Two
 premises have no mutation: `Red.fneg`'s `arithFltOf` (without it,
 `fltNeg` of a mismatched format is `none`, so the mutant is equivalent)
 and `Decode.flt`'s byte premises (shared with `Decode.int`, whose
@@ -2563,6 +2568,12 @@ mutations cover them).
 | `flt-isflt-double` | C/Float | isFltTy: `double` is not floating | C/SemTestsFloat `isFltTy_cases` | not measured |
 | `flt-f32-arith-ref` | C/Float | FltArith.f32: a fixed result | C/SemTestsFloat `farith_float_rounds` | not measured |
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
-| `flt-callub-args` | C/Step | Step.callUB: a floating argument is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
-| `flt-callub-ret` | C/Step | Step.callUB: a floating result is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
+| `flt-fltout-args` | C/Step | FltCallOut: a floating argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
+| `flt-fltout-ret` | C/Step | FltCallOut: a floating result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
+| `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
+| `flt-fltout-knr` | C/Step | FltCallOut: an old-style `float` parameter is undefined | C/SemTestsFloat `fltCallOut_knr` | not measured |
+| `flt-fltout-proto` | C/Step | FltCallOut: a prototyped `float` parameter is out | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
+| `flt-callub-out` | C/Step | Step.callUB: a call outside the domain is undefined | C/SemTestsFloat `callUB_notFlt` | not measured |
+| `flt-ext-ret` | C/Step | CallStep.external: a floating result is called | C/SemTestsFloat `external_notFlt` | not measured |
+| `flt-initzero-width` | C/Step | Step.initZeroVol: `abiWidth`, none for a `double` | C/SemTestsFloat `initZeroVol_double` | not measured |
 | `flt-retoutub` | C/Step | Step.retOutUB: a floating return is undefined | C/SemTestsFloat `retOutUB_notFlt` | not measured |

@@ -49,7 +49,8 @@ no floating argument or result (whose rules are `CallStep` and
 (`Step.trap`). -/
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
-    (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧ isFltTy ty.ty = false) ∨
+    (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
+      isFltTy fty.ret.ty = false) ∨
     n = .builtin .trap ⟨[]⟩
 
 /-- The operands a sequenced operator evaluates after its first. -/

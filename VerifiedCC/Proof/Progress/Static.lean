@@ -93,17 +93,6 @@ theorem funType_notFlt {f : FunType} (hf : Typed.funTypeOk f = true) : isFltTy f
     obtain ⟨t, _, _⟩ := q
     cases t <;> first | rfl | simp [Slice.isVoidTy] at h
 
-/-- The result type of a typed call is a slice type or `void`, not
-floating. -/
-theorem ret_notFlt {f : FunType} {ty : QualType} (hf : Typed.funTypeOk f = true) (hr : Typed.retMatches f ty = true) :
-    isFltTy ty.ty = false := by
-  simp only [Typed.funTypeOk, Typed.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hf hr
-  rcases hf.2 with h | h
-  · exact slice_notFlt (hr.1 ▸ h)
-  · obtain ⟨t, q, w⟩ := ty
-    rw [h] at hr
-    cases t <;> first | rfl | simp [Slice.isVoidTy] at hr
-
 theorem int_ty {q : QualType} (h : Typed.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
@@ -398,7 +387,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, ret_notFlt hft hrm⟩)) (fun e he => ?_)
+    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, funType_notFlt hft⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1

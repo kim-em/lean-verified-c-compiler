@@ -57,7 +57,7 @@ def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
 
 /-- A floating type (`float`, `double`, `long double`). The calls and
 returns that pass one to or from the environment have no ABI value yet,
-so they are outside the domain (`Step.callUB`, `Step.retOutUB`). -/
+so they are outside the domain (`FltCallOut`, `Step.retOutUB`). -/
 def isFltTy : CType → Bool
   | .float _ => true
   | _ => false

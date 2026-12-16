@@ -876,12 +876,16 @@ undefined:
 Restrictions (later PRs of the slice): the intake refuses floating point
 (no program of the theorems' domain has a floating value yet); floating
 types have no ABI value yet (`abiWidth` is `none` for them), so a call
-with a floating argument or result, and a return of a floating value to
-the environment, are outside the domain: they have no undefined
-behaviour rule (`Step.callUB` and `Step.retOutUB` require no floating
-type, `isFltTy`), and such a call that cannot be made is stuck, not
-undefined (an external call's floating arguments, or a K&R definition's
-promoted `float` parameter, which `entryVal` does not convert yet); compound assignment
+of a function of the environment with a floating argument or result, and
+a return of a floating value to the environment, are outside the domain,
+as is a call of a K&R definition with a `float` parameter, whose promoted
+`double` argument `entryVal` does not convert yet (6.9.1p10). They have
+no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
+`Step.retOutUB` a floating result; `CallStep.external` makes no call
+with a floating result), so they are stuck, not undefined. A call of a
+definition of the units through an incompatible type stays undefined
+whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
+6.5.2.2p9; `not_fltCallOut_internal`); compound assignment
 and `++`/`--` with a floating computation type have no rule, and are
 outside the slice; `<fenv.h>` is outside the dialect (no `FENV_ACCESS`).
 The pinned frontend still predefines `__STDC_IEC_559__`, although the

@@ -292,6 +292,28 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
       simp only [hs, hz, hx, Bool.false_eq_true, ↓reduceIte, forall_const] at hp
       rw [hp.1, href]; rfl
 
+/-- ... and the addition takes that step. -/
+theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
+    Red X (.op (.arith .add .float a b) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m
+      (.val (.f32 two24) []) m := by
+  have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
+    BitVec.eq_of_toNat_eq (by decide +kernel)
+  have e : arithFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
+  have hnc : NoConflict [[], []] := by
+    intro i j f g _ hi _ hc
+    obtain ⟨x, hx, -⟩ := hc
+    have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
+    subst this; cases hx
+  refine .farith (f₁ := []) (f₂ := []) e hnc (.f32 rfl ?_)
+  simp only [X86Float.C.Single.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
+    IEEEFloat.C.QuietRel]
+  have hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) two24 ||
+      IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) one32) = false := by decide +kernel
+  have hz : IEEEFloat.C.BinOp.zeroTie (f := IEEEFloat.Format.binary32) .add two24 one32 = false := by decide
+  have hn : IEEEFloat.Bits.isNaN (f := IEEEFloat.Format.binary32) two24 = false := by decide +kernel
+  simp only [hs, hz, Bool.false_eq_true, ↓reduceIte, href, hn]
+  exact ⟨fun _ => rfl, fun h => by cases h⟩
+
 theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
     Red X (.op (.cmp .eq .float a b) intQT [.val (.f32 two24) [], .val (.f32 two24) []]) m
       (.val (.int 1) []) m := by
@@ -356,20 +378,96 @@ theorem vol_double_bits (m m' : Mem) (av : AbiVal) (h : VolAbi T m (.float .doub
     av = .mk 64 negQnan64 := by
   cases h; rfl
 
+/-- The implicit zero of a volatile `double` element (the second of
+`volatile double a[2] = {1.0};`) is a volatile write of 64 zero bits at
+the element's address (`Step.initZeroVol`, 6.7.9p10). -/
+theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
+    {b ty steps i path k a stk m off sty n blk m₁ base} (hs : steps[i]? = some (.zero path))
+    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) (hd : sty.ty = .float .double)
+    (hv : sty.quals.volatile = true) (hall : ∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false)
+    (hn : objSize L.target (L.comps a.unit) sty.ty = some n) (hb : m.blocks b = some blk) (ha : blk.alive)
+    (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
+    Step L E log (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
+      (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
+  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr
+
 /-- The calls and returns outside the domain are those with a floating
 type (`Step.callUB`, `Step.retOutUB`). -/
 theorem isFltTy_cases :
     isFltTy (.float .double) = true ∧ isFltTy (.float .float) = true ∧ isFltTy (.int .int) = false ∧
       isFltTy .void = false := ⟨rfl, rfl, rfl, rfl⟩
 
-/-- `Step.callUB` makes a call undefined only when no argument and not
-the result is floating: a call with a `double` argument or result is
-outside the domain (docs/C-SEMANTICS.md, *Floating point*). -/
+/-- `Step.callUB` makes a call undefined only when it is not outside
+the domain (`FltCallOut`; docs/C-SEMANTICS.md, *Floating point*). -/
 theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
-    (ht : isFltTy ty.ty = false) (hk : ∀ k ∈ kids, k.done.isSome)
-    (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) : Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ha ht hk hc
+    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L m args fty kids)
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    Step L E log (.expr e c k a stk m) none .wrong :=
+  .callUB hp ho hk hc
+
+/-- A call to a function of the environment with a `double` argument is
+outside the domain. -/
+theorem fltCallOut_ext_arg (L : Linked) (m : Mem) (x : Ast.Expr) (hx : isFltTy x.ty.ty = true) (fty : FunType)
+    {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) (hkd : blk.kind = .function none "f") :
+    FltCallOut L m #[x] fty kids :=
+  ⟨p, vs, fps, b, blk, hk, hn, hb, ha, .inl ⟨⟨"f", hkd⟩, .inl ⟨x, by simp, hx⟩⟩⟩
+
+/-- So is one with a `double` result. -/
+theorem fltCallOut_ext_ret (L : Linked) (m : Mem) (fty : FunType) (hr : isFltTy fty.ret.ty = true)
+    {kids p vs fps b blk} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) (hkd : blk.kind = .function none "f") :
+    FltCallOut L m #[] fty kids :=
+  ⟨p, vs, fps, b, blk, hk, hn, hb, ha, .inl ⟨⟨"f", hkd⟩, .inr hr⟩⟩
+
+/-- So is a call to a definition of the units with an old-style `float`
+parameter (incoming `double`). -/
+theorem fltCallOut_knr (L : Linked) (m : Mem) (args : Array Ast.Expr) (fty : FunType)
+    {kids p vs fps b blk u sym d body} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) (hkd : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body)) (q : Param) (hq : q ∈ body.params.toList)
+    (hf : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double) :
+    FltCallOut L m args fty kids :=
+  ⟨p, vs, fps, b, blk, hk, hn, hb, ha, .inr ⟨u, sym, d, body, hkd, hd, q, hq, by rw [hf]; rfl, by
+    rw [hf, hi]; exact fun h => by cases h⟩⟩
+
+/-- A call to a definition of the units with no old-style `float`
+parameter is not outside the domain, even with a `double` argument: so
+`((int (*)(double))g)(1.0)`, for `int g(int)`, which has no call step
+(6.5.2.2p9), is undefined (`Step.callUB`). -/
+theorem not_fltCallOut_internal (L : Linked) (m : Mem) (args : Array Ast.Expr) (fty : FunType)
+    (_hx : ∃ x ∈ args.toList, isFltTy x.ty.ty = true)
+    {kids p vs fps b blk u sym d body} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (hkd : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body))
+    (hpar : ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = true → q.incoming.ty = q.var.type.ty) :
+    ¬ FltCallOut L m args fty kids := by
+  rintro ⟨p', vs', fps', b', blk', hk', hn', hb', -, ⟨⟨sym', hs⟩, -⟩ | ⟨u', sym', d', body', hs, hd', q, hq, hf, hi⟩⟩
+  all_goals
+    rw [hk] at hk'
+    simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
+    obtain ⟨⟨rfl, -⟩, -⟩ := hk'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+  · rw [hkd] at hs; cases hs
+  · rw [hkd] at hs; cases hs
+    rw [hd] at hd'; cases hd'
+    exact hi (hpar q hq hf)
+
+/-- `CallStep.external` calls the environment only for a result that is
+not floating. -/
+theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
+    {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂}
+    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
+    (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr) (hr : isFltTy fty.ret.ty = false)
+    (hpre : (E.contract sym).pre log vs m.envView)
+    (hta : ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
+    (hcl : m₁.ExposeClosure vs m₂) :
+    CallStep L E log e c k a stk m (some (.extCall sym abis))
+      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr)) :=
+  .external hp hv hnc hn hb ha hkd hx hr hpre hta hl hcl
 
 /-- `Step.retOutUB` makes a return to the environment undefined only
 when the function's result is not floating. -/

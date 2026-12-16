@@ -536,6 +536,23 @@ def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty
     (vs : List Val) (t : FunType) (knr : Bool) : Prop :=
   ExtDefOK L E sym t knr ∧ ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr
 
+/-- The calls outside the domain because they pass a floating value
+where no rule can yet, so they have no undefined behaviour rule
+(`Step.callUB`): the callee is a function of the environment and an
+argument or the result is floating (floating values have no ABI value
+yet), or it is a definition of the units with an old-style `float`
+parameter, whose promoted `double` argument `entryVal` does not convert
+yet (C11 6.9.1p10). A call to a definition of the units through an
+incompatible type is not one of them: `((int (*)(double))g)(1.0)`, for
+`int g(int)`, is undefined (6.5.2.2p9). -/
+def FltCallOut (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
+    blk.alive = true ∧
+    (((∃ sym, blk.kind = .function none sym) ∧
+        ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ isFltTy fty.ret.ty = true)) ∨
+      ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+        ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true ∧ q.incoming.ty ≠ q.var.type.ty)
+
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
 or an external call. -/
@@ -583,12 +600,13 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`), and the
-  environment has control. -/
+  environment has control. The result must not be floating: it would
+  have no ABI value to return (`FltCallOut`). -/
   | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr → isFltTy fty.ret.ty = false →
       (E.contract sym).pre log vs m.envView →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
@@ -876,11 +894,11 @@ inductive Step : State → Option Event → State → Prop
   agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
   or a dangling pointer (explicit restriction), the contract's
   precondition fails (the library's clause), or the parameters cannot be
-  placed (explicit restriction). A call with a floating argument or
-  result is outside the domain (no rule: floating values have no ABI
-  value yet, `isFltTy`), not undefined. -/
+  placed (explicit restriction). A call that passes a floating value to
+  or from the environment, or to an old-style `float` parameter, is
+  outside the domain (`FltCallOut`: no rule), not undefined. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      (∀ x ∈ args.toList, isFltTy x.ty.ty = false) → isFltTy ty.ty = false →
+      ¬ FltCallOut L m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.

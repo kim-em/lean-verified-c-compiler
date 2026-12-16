@@ -173,11 +173,25 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
 
 /-! ### Progress -/
 
+/-- No definition of the units has a floating parameter. -/
+def ParamsNotFlt (L : Linked) : Prop :=
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = false
+
+/-- A call with no floating argument or result, in units with no
+floating parameter, is not outside the domain. -/
+theorem not_fltCallOut {L : Linked} (hP : ParamsNotFlt L) {m : Mem} {args : Array Ast.Expr} {fty : FunType}
+    {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false) (hr : isFltTy fty.ret.ty = false) :
+    ¬ FltCallOut L m args fty kids := by
+  rintro ⟨-, -, -, -, -, -, -, -, -, ⟨-, ⟨x, hx, h⟩ | h⟩ | ⟨u, sym, d, body, -, hd, q, hq, h, -⟩⟩
+  · rw [ha x hx] at h; cases h
+  · rw [hr] at h; cases h
+  · rw [hP u sym d body hd q hq] at h; cases h
+
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
     (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      isFltTy ty.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      isFltTy fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
     ∃ ty, r = .op (.builtin .trap ⟨[]⟩) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
@@ -232,7 +246,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    {m : Mem} (hP : ParamsNotFlt L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
@@ -251,7 +265,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp ha hty hall hc⟩
+      exact ⟨_, _, .callUB hp (not_fltCallOut hP ha hty) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

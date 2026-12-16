@@ -379,7 +379,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
-    | external _ _ _ _ _ _ _ _ _ ht _ hx =>
+    | external _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
