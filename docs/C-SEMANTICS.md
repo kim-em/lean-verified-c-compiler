@@ -2256,8 +2256,10 @@ by template operand number.
   the block starts (`asmKill`, after every operand is prepared,
   `asm_mem_out_dead`): a read before the block writes them may see
   anything, and a byte the block leaves unwritten stays indeterminate
-  after it. A byte that another memory operand of the block also covers
-  keeps its value: with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
+  after it. A byte that a memory input or a read-write (`"+m"`) memory
+  output of the block also covers keeps its value (a second write-only
+  `"=m"` output over it does not: its bytes are dead for both, also in
+  the memory the precondition sees): with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
   initialiser for the input (`asm_kill_spares_inputs`). The bytes are
   killed only after every operand is prepared, so a later `"+r"` or
   `"r"` operand of the same object reads its value too, and before what
@@ -2307,7 +2309,11 @@ These kinds of block are refused, that is, stuck rather than undefined
   which the frontend accepts), complex, enumerated or atomic. Such a
   value has no ABI value in the semantics yet (`ToAbi`, `OfAbi`), and a
   floating operand would need its bit pattern (TODO with the floating
-  ABI; `asm_float_out_stuck`);
+  ABI; `asm_float_out_stuck`). A register output of one of GCC's
+  exact-width `bits` types (the type of a wide bit-field's value,
+  `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
+  (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
+  so every end of the block would be a violation;
 * a memory operand of a type without a layout in the semantics
   (`objSize`, `objAlign`): an incomplete type, which has no extent the
   block may access, and also complete types the layout functions do not
@@ -2394,7 +2400,12 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   address). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
-  (in a callback) is recorded in that call's history.
+  (in a callback) is recorded in that call's history. Only the nearest
+  pending frame records an event: if an external call's callback starts
+  block A, and A's callback starts block B, B's events are in A's
+  history, not the external call's. A contract that needs the events
+  hidden by a nearer pending frame finds them in the global trace
+  (`log`).
 
 **Memory permissions** (`Mem.AsmAccess`, `Mem.AsmOps`,
 `Mem.AsmBadOps`, `asmMemory`). Without a `"memory"` clobber, a block may access only

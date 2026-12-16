@@ -1336,4 +1336,40 @@ theorem asm_amb_mem_out_commits (log : List Event) (k : Cont) (a : Act) :
     (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
 
+/-- `x` of GCC's 40-bit integer type (`__typeof__((0, s.a))` for a
+40-bit field `a`). -/
+def bitsTy : QualType := .mk (.int (.bits true 40)) {} none
+
+/-- **A register output of a `bits` type is refused**: the block could
+never give back its value (`OfAbi` reads no `bits` type), so every end
+would be a violation; the block has no meaning instead (stuck). -/
+theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] [.loc (.blk 0 0) []]) := by
+  intro h
+  have := (h _ (List.mem_singleton_self _)).1 (by decide)
+  exact absurd this.2.2 (by decide)
+
+/-- A block whose contract allows no response at all. -/
+def silentSpec : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
+
+/-- **The contract decides alone**: an end with a well-typed output and
+no operations, or operations within the block's permissions, that the
+contract does not allow can only be the environment's violation
+(`AsmViolation`'s `allowed` cases). -/
+theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : State) :
+    (Step L silentSpec log (.wait [.asm addInfo [] [] [] [(.blk 0 0, intTy)] k a] mem)
+        (some (.asmRet [.mk 32 1] [] none)) s' → s' = .envWrong) ∧
+      Step L silentSpec log (.wait [.asm addInfo [] [] [] [(.blk 0 0, intTy)] k a] mem)
+        (some (.asmRet [.mk 32 1] [] none)) .envWrong ∧
+    (Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) s' →
+        s' = .envWrong) ∧
+      Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) .envWrong := by
+  refine ⟨fun h => ?_, .asmBad (.inr ⟨_, .nil, .inl id⟩), fun h => ?_, .asmBad (.inr ⟨_, .output .nil, id⟩)⟩
+  · cases h with
+    | asmRet h => exact h.elim
+    | asmStoreUB h => exact h.elim
+    | asmBad | envBad => rfl
+  · cases h with
+    | asmStep h => exact h.elim
+    | asmBad | envBad => rfl
+
 end VerifiedCC.C.SemTestsAsm

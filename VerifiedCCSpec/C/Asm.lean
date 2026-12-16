@@ -213,8 +213,18 @@ def asmAbiType : CType → Bool
   | .int _ | .pointer _ => true
   | _ => false
 
+/-- A type of a register output, whose value the block gives back as an
+ABI value (`OfAbi`): an integer type other than GCC's exact-width
+`bits` types (the type of a value of a wide bit-field, `__typeof__((0,
+s.a))`), which `OfAbi` does not read, or a pointer type. -/
+def asmOutType : CType → Bool
+  | .int k => !k.isBits
+  | .pointer _ => true
+  | _ => false
+
 /-- The operands can be given a meaning: a register output is of a
-non-volatile integer or pointer type with an access, a register or
+non-volatile integer type other than a `bits` one, or pointer type, with
+an access (`asmOutType`), a register or
 immediate input (an rvalue) is of an integer or pointer type, and a
 memory operand (a memory output, or an input that is an lvalue) is of a
 type with a size and alignment. A block with another operand is outside
@@ -228,7 +238,7 @@ zero-length array) would be one past an object as readily as an object
 so it is refused until it is modelled. -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
-    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmAbiType it.ty.ty = true) ∧
+    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType it.ty.ty = true) ∧
     ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType it.ty.ty = true) ∧
     ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
       (∃ n, objSize T cs it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs it.ty.ty).isSome)
