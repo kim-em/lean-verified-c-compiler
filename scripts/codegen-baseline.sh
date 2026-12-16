@@ -9,12 +9,14 @@
 # `lake build lean-cc`: the script measures whatever binary is there.
 #
 # The corpus is every C source under DIR/tests (DIR is the repository by
-# default; `--corpus` is for the smoke tests) that is not generated output
+# default; `--corpus` names another checkout: the smoke tests' fixture, or
+# the baseline's commit for a same-input comparison) that is not generated output
 # (tests/out), not an intake rejection test (tests/intake/reject) and not
 # a build-system fixture (tests/build-systems, whose `config.h` the build
 # systems generate), plus the difftest generator's programs at seeds 1..N
 # (default 50, at most 100000; 0 for none) with the default features and
-# with `+loops,+switch,+goto`. Each file is compiled with `lean-cc -c` N
+# with `+loops,+switch,+goto`, by DIR's own generator
+# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -c` N
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
 # size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the
@@ -90,12 +92,26 @@ export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's 
 # The corpus.
 list="$work/list"
 # The excluded trees are pruned at their roots: find never enters them.
+# NUL-separated, so that no name is split; a name with a tab, a carriage
+# return or a new line, which would corrupt the TSV, is refused.
 (cd "$corpus" && find tests \( -path tests/out -o -path tests/intake/reject -o -path tests/build-systems \) -prune \
-  -o -name '*.c' -print | sort) > "$list"
+  -o -name '*.c' -print0) > "$work/list0"
+python3 -I -c '
+import sys
+names = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+bad = [n for n in names if any(c in n for c in b"\t\r\n")]
+if bad:
+    sys.exit("codegen-baseline: a corpus path contains a tab, a carriage return or a new line: %r" % bad[0])
+sys.stdout.buffer.write(b"".join(n + b"\n" for n in sorted(names)))
+' "$work/list0" > "$list" || exit 2
+# The generator of the corpus measured, not of this checkout: a
+# same-input comparison (docs/BENCHMARKS.md) needs the same programs.
+gen="$corpus/tests/difftest/gen_slice.py"
+if [ "$seeds" -gt 0 ] && [ ! -f "$gen" ]; then echo "$gen: no such file (needed for --seeds $seeds)" >&2; exit 2; fi
 s=1
 while [ "$s" -le "$seeds" ]; do
-  python3 -I "$root/tests/difftest/gen_slice.py" --seed "$s" > "$work/gen/slice-$s.c"
-  python3 -I "$root/tests/difftest/gen_slice.py" --seed "$s" --features +loops,+switch,+goto > "$work/gen/ctl-$s.c"
+  python3 -I "$gen" --seed "$s" > "$work/gen/slice-$s.c"
+  python3 -I "$gen" --seed "$s" --features +loops,+switch,+goto > "$work/gen/ctl-$s.c"
   printf 'gen/slice-%s.c\ngen/ctl-%s.c\n' "$s" "$s" >> "$list"
   s=$((s + 1))
 done
@@ -141,7 +157,9 @@ for k in range(shnum):
     if typ != 8 and off + size > len(b):  # SHT_NOBITS has no file data
         sys.exit("section %d extends past the end of the object" % k)
     secs.append((name, typ, off, size))
-_, _, stroff, strsize = secs[shstrndx]
+_, strtype, stroff, strsize = secs[shstrndx]
+if strtype != 3:  # SHT_STRTAB
+    sys.exit("the object's section-name table is not a string table (SHT_STRTAB)")
 def name(n):
     if n >= strsize:
         sys.exit("a section name is outside the section-name table")

@@ -147,12 +147,18 @@ iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
 Compiler*, chapter 9; Appel, chapter 19), on the subgraph reachable
 from the entry (computed first; an unreachable block is dominated by
 everything and its uses are not checked, since no path reaches them).
-An unreachable predecessor must not take part: with `entry → live` and
-`dead → live`, `dead` unreachable (C17 allows it: a label reached only
-by a `goto` in dead code), the equations over all predecessors give
-`Dom(live) = {live}` and would refuse a definition in `entry` used in
-`live`, though it dominates that use on every path; `SsaTests` has this
-case. The iteration starts from the set of all
+Restricting to the reachable subgraph is a simplification, not a
+correction: every predecessor of an unreachable block is unreachable,
+so at the greatest solution each unreachable block keeps every label
+and never shrinks a reachable block's intersection. With `entry → live`
+and `dead → live`, `dead` unreachable (C17 allows it: a label reached
+only by a `goto` in dead code), the greatest solution over all
+predecessors gives `Dom(live) = {entry, live}` too. What would go wrong
+is seeding an unreachable block with `{dead}` (a least-style start, or
+an implementation that treats a block without predecessors as the
+entry): then `Dom(live) = {live}`, and a definition in `entry` used in
+`live` would be refused though it dominates the use on every path.
+`SsaTests` has the case. The iteration starts from the set of all
 labels and shrinking, so it terminates on lattice height (PLAN.md, *No
 fuel*) at the **greatest** solution of the equations. Soundness needs
 only that the result satisfies `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b}
@@ -438,9 +444,15 @@ spilled operand through its own scratch registers (`rax`, `rcx`, `rdx`,
 `r11`), which are never allocatable (`allocatable` is the callee-saved
 registers).
 
-**Proof** `Destruct.correct` *(to prove, PR 4)*: `Refines (Mx.lts
+**Proof** `Destruct.correct` *(to prove, PR 4)*: for `ms` with
+`Mx.Ok` (in particular `Mx.Func.Ok.blockParams`: each block's
+parameters distinct, and each edge's argument count its target's
+parameter count), `Refines (Mx.lts
 (destruct ms) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)` for
-every `FL`, as a `BSim` with an index. Outside an edge, the relation is
+every `FL`, as a `BSim` with an index. The premise is needed:
+`Mx.takeEdge` lets a later duplicate parameter win, so for parameters
+`[p, p]` and arguments `[q, p]` the edge keeps `p`, while the copy
+sequence, dropping the self-move `p ← p`, would write `q` into `p`. Outside an edge, the relation is
 "registers equal except `t`, same code modulo the inserted moves and
 blocks". **During an edge** the output executes moves that the source
 does in one atomic step (its edge transfer), so there is a second case:
@@ -778,8 +790,10 @@ a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
 as the matched instruction does, and leaves the flags dead (D4).
 
 The destination **may be a hole's register**. Before SSA, `Cfg` is not
-in SSA form, and `i := i + 1` (lowered from `i++`, `Compile/Lower.lean`)
-reads the old `i` and writes the new one in `i`'s own register;
+in SSA form, and an instruction such as `i := i + 1` (legal `Cfg`,
+though today's lowering of C's `i++` computes into fresh temporaries and
+stores through the lvalue, `Compile/Lower.lean`; the test is a
+hand-built `Cfg` instruction) reads the old `i` and writes the new one in `i`'s own register;
 `Select.correct` covers such programs, so the baseline rules must. The
 state premise therefore lets the destination be among the holes'
 registers (only scratch is excluded), and the code reads the old value
@@ -918,14 +932,25 @@ milestone-8 cross-instruction rules.
 Both construction (on `Cfg` temporaries) and allocation (on `Mx`
 registers) need liveness, and both proofs need only that it is a
 **post-fixpoint**: for every block `b`,
-`liveIn b ⊇ uses b ∪ (liveOut b \ defs b)`, with `liveOut b` the union
-over `b`'s edges of what the edge contributes (5.2). The solver
+one equation, for both the solver and the per-point sets: `liveIn b`
+contains what is live at the start of `b`'s body by the backward walk
+over the body from `liveOut b`, and `liveOut b` is **the terminator's
+own operands** (`Term.uses`: a `ret`'s value, a branch's operands, the
+edges' arguments) together with the union over `b`'s edges of what the
+edge contributes (5.2). There is no separate `uses b` from the body
+alone: so in `r := 7; dead := 8; jmp next` with `next: ret r`, `r` is
+in `liveIn next` (from `ret r`'s operand), hence in `liveOut` of the
+first block, and interferes with `dead` (PR 2 tests this cross-block
+case as well as the same-block `ret`). The solver
 (`IR/Live.lean`, new) is generic over a flow graph (blocks with use and
 definition lists per instruction, successor edges with their
 contribution):
 
-* round-robin iteration: each round recomputes every block's `liveIn` as
-  `old ∪ transfer`, and stops after a round that changes nothing;
+* Gauss–Seidel rounds: each round visits the blocks in postorder of a
+  depth-first walk (successors before predecessors, so a chain
+  converges in one round whatever its storage order), adds to each
+  block's `liveIn` what its transfer gives from the sets as updated so
+  far, and stops after a round that adds nothing;
 * termination: the sets grow and stay inside the function's finite set
   of registers `U`, so `Σ_b (|U| − |liveIn b|)` decreases on every round
   that changes something (PLAN.md, *No fuel*: a dataflow solver on

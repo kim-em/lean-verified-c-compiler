@@ -560,6 +560,13 @@ mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/bu
 for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do
   echo 'int main(void) { return 0; }' > "$fx/$p"
 done
+# The fixture's own generator, which marks its programs: the script must
+# use the corpus's generator, not this checkout's.
+mkdir -p "$fx/tests/difftest"
+cat > "$fx/tests/difftest/gen_slice.py" <<'PY'
+import sys
+print("/* FIXTURE_GEN %s */ int main(void) { return 0; }" % " ".join(sys.argv[1:]))
+PY
 cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
   local s=$1; shift
   # A relative path, on purpose, and CDPATH set: `cd` must not print.
@@ -629,6 +636,26 @@ for k in range(shnum):
         b[h + 24:h + 32] = (len(b) + 4096).to_bytes(8, "little")
 open(sys.argv[2], "wb").write(b)
 PY
+  # genmark: accepts a generated program only if the fixture's generator wrote it.
+  stub genmark "case \"\$*\" in *gen/*) grep -q FIXTURE_GEN \"\$(for a; do case \$a in *.c) echo \$a;; esac; done)\" || exit 3;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
+    && pass "codegen-baseline: the generated programs come from the corpus's own generator" \
+    || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
+  # sizes: valid objects whose .text sizes differ between calls.
+  stub sizes "n=\$(cat '$cb/scount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/scount'
+if [ \$((n % 2)) -eq 0 ]; then cp '$cb/tiny.o' \"\$o\"; else cp '$cb/two.o' \"\$o\"; fi
+echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # badstr: tiny.o with its section-name table's type changed to SHT_PROGBITS.
+  python3 -I - "$cb/tiny.o" "$cb/badstr.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+h = u(40, 8) + 64 * u(62, 2)
+b[h + 4:h + 8] = (1).to_bytes(4, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  stub badstr "cp '$cb/badstr.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   # evnone: tiny.o with both ELF version fields EV_NONE.
   python3 -I - "$cb/tiny.o" "$cb/evnone.o" <<'PY'
@@ -673,7 +700,7 @@ PY
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky nopass badjson boolns panic0 pasteof evnone"
+  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
@@ -692,6 +719,11 @@ for k in crash other noinclude panicrej cppfail ice checker corrupt $fstubs; do
     && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
     || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
 done
+# A corpus path with a tab would corrupt the table: refused.
+tx="$cb/tabcorpus"; mkdir -p "$tx/tests"; echo 'int main(void) { return 0; }' > "$tx/tests/a	b.c"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$tx" --seeds 0 --reps 1 --out "$cb/tab.tsv" 2> "$cb/tab.err" || rc=$?
+[ $rc -eq 2 ] && has 'contains a tab' < "$cb/tab.err" \
+  && pass "codegen-baseline: a corpus path with a tab is refused" || fail "codegen-baseline with a tab in a path (rc=$rc)"
 for a in "--seeds x" "--seeds -1" "--seeds 9223372036854775808" "--seeds 100001" "--reps 0" "--reps 1001" "--reps" "--bogus 1"; do
   rc=0; cbrun reject $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
   [ $rc -eq 2 ] && pass "codegen-baseline: '$a' is refused" || fail "codegen-baseline accepted '$a' (rc=$rc)"
