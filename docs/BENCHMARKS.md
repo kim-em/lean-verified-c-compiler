@@ -419,6 +419,18 @@ development measurement, not protocol-grade: it runs on whatever host it
 is run on, with no pinning and no idle rule, so its code sizes are exact
 and its times are indicative only.
 
+The status classification has a deliberate scope. The script is
+untrusted and outside every proof, and its table is a baseline for
+later optimisation PRs, not a check of the compiler. It assumes the
+lean-cc built from this tree (or a wrapper that only adds options),
+run on the checked-in corpus and the generator's programs, whose paths
+and `#line` names do not imitate the driver's messages. It does not try
+to classify correctly a compiler or wrapper that misreports its own
+outcome, a source crafted so that a diagnostic's text or file name
+reads like one of the driver's bug, panic or rejection lines, or a
+malformed object that `ld -r` accepts. The cases listed above that go
+beyond that assumption are kept, but no more are sought.
+
 The baseline, at the base of the milestone-7 series (origin/main
 `8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the
 shared development host (192 CPUs, load average about 100 during the

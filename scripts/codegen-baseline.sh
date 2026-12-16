@@ -54,6 +54,17 @@
 # table, so a failure cannot pass for a rejection. Without `--out` the
 # table goes to the inherited standard output, which is not reopened
 # (so `>>` appends).
+#
+# Scope. The status column is a development aid, untrusted and outside
+# every proof: it assumes the lean-cc built from this tree (or a wrapper
+# that only adds its own options), run on the checked-in corpus and the
+# generator's programs, whose paths and `#line` names do not imitate the
+# driver's messages. It does not try to classify correctly a compiler or
+# wrapper that misreports its own outcome, a source crafted so that a
+# diagnostic's text or file name reads like one of the driver's bug,
+# panic or rejection lines, or a malformed object that `ld -r` accepts;
+# the cases above that go beyond that assumption are kept, but more are
+# not sought.
 set -euo pipefail
 unset CDPATH   # `cd` would print the directory it found through CDPATH
 
@@ -129,32 +140,50 @@ while [ "$s" -le "$seeds" ]; do
   s=$((s + 1))
 done
 
-# run.py DIR ERR SECS CMD...: runs CMD in DIR with stdin empty (not the
-# corpus list the loop reads), stdout discarded and stderr to ERR, prints
-# its wall time in ns on a monotonic clock, exits with its status (128 +
-# the signal if killed). After SECS seconds it kills CMD's process group
-# (CMD and the assembler or preprocessor it started), appends a line
-# `codegen-baseline: timed out after SECS s` to ERR and exits 124.
+# run.py DIR ERR MARK SECS CMD...: runs CMD in DIR with stdin empty (not
+# the corpus list the loop reads), stdout discarded and stderr to ERR,
+# prints its wall time in ns on a monotonic clock (a blocking wait, so the
+# time has no polling delay), exits with its status (128 + the signal if
+# killed). CMD runs in a process group of its own; after SECS seconds a
+# timer kills that group (CMD and the assembler or preprocessor it
+# started), creates the file MARK and exits 124. Interrupted (SIGINT,
+# SIGTERM, SIGHUP: Ctrl-C reaches this script's group, not CMD's), it
+# kills CMD's group too before dying of the signal, so nothing is left
+# running.
 cat > "$work/run.py" <<'PY'
-import os, signal, subprocess, sys, time
-d, err, secs, cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4:]
-with open(err, "w") as e:
-    t = time.perf_counter_ns()
-    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
-                         start_new_session=True)
-    try:
-        r = p.wait(timeout=secs)
-    except subprocess.TimeoutExpired:
+import os, signal, subprocess, sys, threading, time
+d, err, mark, secs, cmd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
+procs = []
+def killgrp():
+    for p in procs:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        p.wait()
-        e.flush()
-        e.write("codegen-baseline: timed out after %d s\n" % secs)
-        print(time.perf_counter_ns() - t)
-        sys.exit(124)
-    print(time.perf_counter_ns() - t)
+def on_signal(n, _):
+    killgrp()
+    signal.signal(n, signal.SIG_DFL)
+    os.kill(os.getpid(), n)
+for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(n, on_signal)
+timed = threading.Event()
+def expire():
+    timed.set()
+    killgrp()
+with open(err, "w") as e:
+    t = time.perf_counter_ns()
+    procs.append(subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
+                                  start_new_session=True))
+    timer = threading.Timer(secs, expire)
+    timer.daemon = True
+    timer.start()
+    r = procs[0].wait()
+    ns = time.perf_counter_ns() - t
+    timer.cancel()
+print(ns)
+if timed.is_set():
+    open(mark, "w").close()
+    sys.exit(124)
 sys.exit(r if r >= 0 else 128 - r)
 PY
 # elf.py OBJ: OBJ is one ELF64 relocatable object (not an archive, not an
@@ -265,7 +294,8 @@ while IFS= read -r f; do
     r=$((r + 1))
     rm -f "$obj" "$rep"
     rc=0
-    python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
+    rm -f "$work/timedout"
+    python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$work/timedout" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
@@ -278,7 +308,7 @@ while IFS= read -r f; do
       # reports a rejection.
       fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; grep -E -m 5 "$bug" "$work/err" >> "$work/failures"; break
     fi
-    if grep -q '^codegen-baseline: timed out after ' "$work/err"; then
+    if [ -e "$work/timedout" ]; then
       fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
     fi
     if grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err"; then

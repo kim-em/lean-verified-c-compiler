@@ -672,6 +672,44 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && grep -q $'^tests/sub/b.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/a.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
+  # compilation runs: the compiler, in a group of its own, is killed too.
+  stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
+  rm -f "$cb/sleeper.pid"
+  rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/corpus" "$cb/sleeper.pid" "$cb/int.tsv" <<'PY' || rc=$?
+import os, signal, subprocess, sys, time
+root, cc, corpus, pidf, out = sys.argv[1:]
+s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "0",
+                      "--reps", "1", "--out", out], cwd=root, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + 20
+while not (os.path.exists(pidf) and open(pidf).read().strip()):
+    if time.monotonic() > deadline:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the stub never started")
+    time.sleep(0.05)
+pid = int(open(pidf).read())
+os.killpg(s.pid, signal.SIGINT)
+try:
+    s.wait(timeout=20)
+except subprocess.TimeoutExpired:
+    os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
+for _ in range(100):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit(0)
+    time.sleep(0.05)
+os.kill(pid, signal.SIGKILL)
+sys.exit("the compiler outlived the interrupted run")
+PY
+  [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run leaves no compiler running" \
+    || fail "codegen-baseline left a compiler running after an interrupt (rc=$rc)"
+  # A diagnostic whose file name reads like the timeout note is not a timeout.
+  stub warntime "echo 'codegen-baseline: timed out after 1 s.c:1:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warntime --seeds 0 --reps 1 --out "$cb/warnt.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnt.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like the timeout note is not a timeout" \
+    || fail "codegen-baseline took a diagnostic for a timeout (rc=$rc)"
   # A compiler that reads its standard input must not consume the corpus list.
   stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?

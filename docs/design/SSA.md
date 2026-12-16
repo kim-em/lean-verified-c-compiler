@@ -668,7 +668,7 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   its only definition. The solver computes the least solution (it
   starts from empty sets and adds only what the transfer gives), and
   PR 6 proves it (`solve_least`: the result is contained in every
-  post-fixpoint, by induction on the rounds) and tests it on such a
+  post-fixpoint, by induction on the worklist loop) and tests it on such a
   function. This closes
   COMPILER-ARCH.md's open point *Entry zeroing of temporaries*.
 
@@ -992,8 +992,12 @@ subexpressions recursively, and otherwise uses the baseline rule.
   and shared uses): flags are never live across an `Mx` instruction
   (D4); a rule writes only its destination and fresh scratch registers,
   so values computed for an enclosing rule survive (the scratch index is
-  threaded as today); memory is touched only by the load, store,
-  initialisation and call rules, at the matched instruction's access;
+  threaded as today); among the rules, memory is touched only by the
+  load, store, initialisation and copy rules, each at the matched
+  instruction's accesses (a copy's, chunk by chunk, in the flat
+  semantics' order, 6.1), with the permissions of `RuleSound`'s state
+  premise; calls, outside the rule table, keep the fixed lowering and
+  its existing proof (6.2);
   traps (division) carry the instruction's undefined cases as
   `RuleSound`'s "goes wrong only where `Cfg` does"; and `Cfg`
   expressions are trees, so no subexpression is shared within a tile
@@ -1035,17 +1039,25 @@ case as well as the same-block `ret`). The solver
 definition lists per instruction, successor edges with their
 contribution):
 
-* Gauss–Seidel rounds: each round visits the blocks in postorder of a
-  depth-first walk (successors before predecessors, so a chain
-  converges in one round whatever its storage order), adds to each
-  block's `liveIn` what its transfer gives from the sets as updated so
-  far, and stops after a round that adds nothing;
+* a worklist, initially every block in postorder of a depth-first walk
+  (successors before predecessors, so a chain converges in one pass
+  whatever its storage order): the first block adds to its `liveIn`
+  what its transfer gives from the current sets, and if that added
+  something, its **predecessors** go to the front of the worklist (the
+  blocks whose transfer reads its set, the solver's `Local` premise,
+  which the caller proves); a block that adds nothing is dropped; the
+  solver stops when the worklist is empty. Re-scanning every block
+  until nothing changes would cost a full scan for every block a
+  register travels against the order: in a ladder of blocks each of
+  which can also jump back, a register read only in the first rung
+  takes one scan per rung (PR 2 tests 8 000 rungs);
 * termination: the sets grow and stay inside the function's finite set
-  of registers `U`, so `Σ_b (|U| − |liveIn b|)` decreases on every round
-  that changes something (PLAN.md, *No fuel*: a dataflow solver on
-  lattice height, over a finite domain);
-* soundness: a round that changes nothing means every block satisfies its
-  inequality, which is the post-fixpoint *(to prove, PR 2)*.
+  of registers `U`, so each visit either lowers `Σ_b (|U| − |liveIn b|)`
+  or, adding nothing, shortens the worklist (PLAN.md, *No fuel*: a
+  dataflow solver on lattice height, over a finite domain);
+* soundness: every block off the worklist satisfies its inequality (a
+  set that grows puts back every block that reads it), so the empty
+  worklist is the post-fixpoint.
 
 The per-point sets inside a block are computed backwards from `liveOut`,
 the set live at the terminator **before it reads its operands**: the
@@ -1057,9 +1069,8 @@ per-point sets are post-fixpoints by construction. Neither correctness proof nee
 the *least* fixpoint; a larger set is still sound, only it interferes
 more. One quality property does: entry zeroing preserves SSA only with
 the least solution (5.4), which the solver computes and PR 6 proves
-(`solve_least`). A
-worklist and bit sets are compile-time improvements behind the same
-theorem.
+(`solve_least`). Bit sets are a compile-time improvement behind the
+same theorem.
 
 ## 8. How the existing proofs compose with the new passes
 
