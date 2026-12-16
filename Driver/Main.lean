@@ -546,8 +546,9 @@ def main (args : List String) : IO UInt32 := do
       -- third and fourth reviews), not for the informational queries,
       -- which lean-cc answers itself (#187's first review). The link
       -- default is gcc's own: the driver adds no `-pie` or `-no-pie`
-      -- (`hostLink`; #187's sixth review).
-      let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← pieLevelOf o } else pure o
+      -- (`hostLink`; #187's sixth review). Read in the build's `try`, so
+      -- that its failure is reported in the time report too (#187's
+      -- eighth review).
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:
@@ -557,7 +558,9 @@ def main (args : List String) : IO UInt32 := do
         if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
-      try driver ref o
+      try
+        let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← pieLevelOf o } else pure o
+        driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then

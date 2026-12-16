@@ -316,9 +316,28 @@ if FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" -std=c17 -DSELECT_PIE -c "$out/fak
    && { "$out/fakepie/pt/ps"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/ps.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/ps.d" \
    && printf '#if __PIE__ != 2 || defined __PIC__ || defined __pic__\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dp.c" \
    && fp -no-pie "$cc" -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
-   && fp -no-pie gcc -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err"; then
-  pass "code model: the probe takes a -D the specs select by (branch and dependency file agree), and not the user's -D__PIE__"
+   && fp -no-pie gcc -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
+   && fp -no-pie "$cc" -D ' __PIE__ =2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
+   && fp -no-pie gcc -D ' __PIE__ =2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err"; then
+  pass "code model: the probe takes a -D the specs select by (branch and dependency file agree), and not the user's -D__PIE__ (nor -D ' __PIE__ =2')"
 else fail "code model: the probe and -D: $(head -3 "$out/fakepie/err")"; fi
+#     -include, which the faked specs select by (#187's eighth review):
+#     the probe gets it, with /dev/null for its file, so the branch
+#     compiled and the dependency file agree on level 1.
+: > "$out/fakepie/pt/empty.h"
+if FAKE_SEL_PIE=-include fp -no-pie "$cc" -std=c17 -include "$out/fakepie/pt/empty.h" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pi.o" -MD -MF "$out/fakepie/pt/pi.d" 2>"$out/fakepie/err" \
+   && fp -no-pie "$cc" "$out/fakepie/pt/pi.o" -o "$out/fakepie/pt/pi" 2>>"$out/fakepie/err" \
+   && { "$out/fakepie/pt/pi"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pi.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pi.d"; then
+  pass "code model: the probe sees -include (its file /dev/null), so the branch compiled and the dependency file agree"
+else fail "code model: the probe and -include: $(head -3 "$out/fakepie/err")"; fi
+#     A probe that fails is the build's failure, reported in the time
+#     report too (#187's eighth review).
+rm -f "$out/fakepie/pt/fail.json"
+if FAKE_LEVEL=-fvcc-no-such-flag fp -no-pie "$cc" -fsyntax-only --time-report="$out/fakepie/pt/fail.json" "$out/fakepie/s.c" 2>"$out/fakepie/err"; then
+  fail "code model: a failing compile-default probe must fail the build"
+elif grep -q "cannot read the host gcc's compile default" "$out/fakepie/err" && [ -s "$out/fakepie/pt/fail.json" ]; then
+  pass "code model: a failing compile-default probe fails the build, and the time report is written"
+else fail "code model: the failing probe: $(head -3 "$out/fakepie/err")"; fi
 #     A flag lean-cc accepts as having no effect that the host gcc may
 #     not know (-mno-ibt, unknown to GCC 11) does not fail an invocation
 #     with no host preprocessing step through the probe (#187's seventh

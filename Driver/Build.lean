@@ -2015,19 +2015,23 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
-/-- Whether a `-D` or `-U` operand (`NAME`, `NAME=VALUE` or
-`NAME(PARAMS)=VALUE`) names one of the macros the PIE level predefines
-(`__pie__`, `__PIE__`, `__pic__`, `__PIC__`). -/
+/-- Whether a `-D` or `-U` operand (`NAME`, `NAME=VALUE`,
+`NAME(PARAMS)=VALUE`, with any blanks around the name, as GCC's
+`#define` line reads it: `-D '__PIE__ =1'`; #187's eighth review) names
+one of the macros the PIE level predefines (`__pie__`, `__PIE__`,
+`__pic__`, `__PIC__`): the identifier characters after leading blanks. -/
 def pieMacroName (v : String) : Bool :=
-  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains
-    ((v.splitOn "=").head!.splitOn "(").head!
+  let cs := (v.toList.dropWhile fun c => c == ' ' || c == '\t').takeWhile fun c => c.isAlphanum || c == '_' || c == '$'
+  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains (String.ofList cs)
 
 /-- The arguments of the compile-default probe (`hostPieLevel`): those
 of the invocation's host preprocessing step (`hostCpp`: `hostBaseline`,
 the user's preprocessing flags and arguments, `-std=`), so that a
 `specs` file selecting the code model by one of them selects it for the
-probe too (#187's fifth review), but no dependency output, none that
-reads a file (`-include`, `-imacros`) or forwards words unread
+probe too (#187's fifth review), but no dependency output, the files
+of `-include` and `-imacros` replaced by `/dev/null`, so that a `specs`
+file selecting by those options sees them but no file is read (#187's
+eighth review), and none that forwards words unread
 (`-Wp,`, `-Xpreprocessor`), and no `-D` or `-U` of a PIE macro
 (`pieMacroName`): the probe reads gcc's built-in level, and the user's
 definitions of those apply over it, in the frontend as in gcc (#187's
@@ -2048,7 +2052,8 @@ def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run d
     let a := ws[i]
     if (cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor") && i + 1 < ws.size then
       let v := ws[i + 1]!
-      unless ["-include", "-imacros", "-Xpreprocessor"].contains a || ((a == "-D" || a == "-U") && pieMacroName v) do
+      if a == "-include" || a == "-imacros" then out := out ++ #[a, "/dev/null"]
+      else unless a == "-Xpreprocessor" || ((a == "-D" || a == "-U") && pieMacroName v) do
         out := out ++ #[a, v]
       i := i + 2
     else

@@ -1109,8 +1109,11 @@ theorem pie_probes : True := by
     [some true, some false, some false, some false, some false, some false, some true, some false, some false])
   run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
       "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
-    (some #["-march=x86-64", "-mtune=generic", "-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-Iinc", "-I", "-Dinc",
-      "-std=c2x"]))
+    (some #["-march=x86-64", "-mtune=generic", "-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
+      "-Iinc", "-I", "-Dinc", "-std=c2x"]))
+  run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
+      "x.c"]).map pieLevelArgs)
+    (some #["-march=x86-64", "-mtune=generic", "-D", "__PIE__X", "-imacros", "/dev/null"]))
   run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
     (some #["-march=x86-64", "-mtune=generic", "-DA"]))
   run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some #["-march=x86-64", "-mtune=generic", "-std=gnu17"])

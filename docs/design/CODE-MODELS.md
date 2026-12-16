@@ -462,10 +462,16 @@ may set the two defaults apart (#187's third and sixth reviews):
     and is checked under the PIE rules. A foreign `-fno-pie` object with
     an absolute reference that a PIE cannot hold (`R_X86_64_32S`, say)
     fails the link (ld: "relocation ... can not be used when making a
-    PIE object"), and ld leaves no output; any absolute or text
-    relocation that did reach a PIE is refused by the check
-    (sections 2 and 3). `tests/run.sh` fakes this mismatch through a
-    `gcc` wrapper first on `PATH`.
+    PIE object"), and ld leaves no output. What reaches a PIE is held
+    to the PIE rules (sections 2 and 3): a text relocation
+    (`DT_TEXTREL`) or a dynamic relocation of a type the reader does not
+    accept is refused, and our code may have only PC-relative
+    relocations. An 8-byte absolute
+    address in foreign data (`int *p = &x;` in a `-fno-pie` object, an
+    `R_X86_64_64`) is supported: ld turns it into an
+    `R_X86_64_RELATIVE` or symbolic dynamic relocation, which the
+    loader applies (#187's eighth review). `tests/run.sh` fakes this
+    mismatch through a `gcc` wrapper first on `PATH`.
 
 Then:
 
