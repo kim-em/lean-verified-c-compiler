@@ -586,6 +586,7 @@ stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
 stub cppfail 'echo "x.c: error: the external preprocessor exited with status 139 [cpp.failed]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ice 'echo "x.c:1:1: error: unexpected elaborator state [internal.elab]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub checker 'echo "lean-cc: x.c: the frontend'"'"'s checker rejects the elaborated program (bad); this is a bug in lean-c-frontend" >&2; exit 1'
@@ -636,11 +637,18 @@ for k in range(shnum):
         b[h + 24:h + 32] = (len(b) + 4096).to_bytes(8, "little")
 open(sys.argv[2], "wb").write(b)
 PY
-  # genmark: accepts a generated program only if the fixture's generator wrote it.
-  stub genmark "case \"\$*\" in *gen/*) grep -q FIXTURE_GEN \"\$(for a; do case \$a in *.c) echo \$a;; esac; done)\" || exit 3;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # genmark: accepts a generated program only if the fixture's generator
+  # wrote it with the variant's own arguments.
+  stub genmark "src=\$(for a; do case \$a in *.c) echo \"\$a\";; esac; done)
+case \"\$src\" in
+  */gen/slice-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
+  */gen/ctl-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 --features +loops,+switch,+goto \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
+  */gen/*) exit 3 ;;
+esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
-    && pass "codegen-baseline: the generated programs come from the corpus's own generator" \
+    && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments" \
     || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
   # sizes: valid objects whose .text sizes differ between calls.
   stub sizes "n=\$(cat '$cb/scount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/scount'
@@ -655,6 +663,21 @@ h = u(40, 8) + 64 * u(62, 2)
 b[h + 4:h + 8] = (1).to_bytes(4, "little")
 open(sys.argv[2], "wb").write(b)
 PY
+  # nobits: tiny.o with its .text section made SHT_NOBITS (no file data).
+  python3 -I - "$cb/tiny.o" "$cb/nobits.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum, shstrndx = u(40, 8), u(60, 2), u(62, 2)
+stroff = u(shoff + 64 * shstrndx + 24, 8)
+for k in range(shnum):
+    h = shoff + 64 * k
+    if b[stroff + u(h, 4):stroff + u(h, 4) + 6] == b".text\0":
+        b[h + 4:h + 8] = (8).to_bytes(4, "little")
+        b[h + 32:h + 40] = (4096).to_bytes(8, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  stub nobits "cp '$cb/nobits.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub badstr "cp '$cb/badstr.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   # evnone: tiny.o with both ELF version fields EV_NONE.
@@ -700,7 +723,7 @@ PY
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr"
+  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
@@ -712,13 +735,24 @@ for k in reject refusal forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej cppfail ice checker corrupt $fstubs; do
+for k in crash other noinclude panicrej cppfail ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \
     && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
     || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
 done
+# Only regular files are sources (not a directory named `sample.c`), and
+# a source path that reads like a bug report is not one: the driver's
+# own rejection naming it is a rejection.
+dx="$cb/oddcorpus"; mkdir -p "$dx/tests/sample.c"
+echo 'int main(void) { return 0; }' > "$dx/tests/sample.c/ok.c"
+echo 'int main(void) { return 0; }' > "$dx/tests/old internal compiler error (a bug in lean-cc: x).c"
+stub rejpath 'for a; do case $a in *.c) s=$a;; esac; done; echo "lean-cc: $s: outside the slice (1 reason above)" >&2; exit 1'
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-rejpath" --corpus "$dx" --seeds 0 --reps 1 --out "$cb/odd.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/odd.tsv" | wc -l)" -eq 2 ] && [ "$(cut -f2 "$cb/odd.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
+  && pass "codegen-baseline: regular files only, and a path that reads like a bug report is still a rejection" \
+  || fail "codegen-baseline with odd paths (rc=$rc): $(cut -f1,2 "$cb/odd.tsv" | tr '\n' ' ')"
 # A corpus path with a tab would corrupt the table: refused.
 tx="$cb/tabcorpus"; mkdir -p "$tx/tests"; echo 'int main(void) { return 0; }' > "$tx/tests/a	b.c"
 rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$tx" --seeds 0 --reps 1 --out "$cb/tab.tsv" 2> "$cb/tab.err" || rc=$?

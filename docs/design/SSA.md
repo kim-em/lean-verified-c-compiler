@@ -458,8 +458,12 @@ blocks". **During an edge** the output executes moves that the source
 does in one atomic step (its edge transfer), so there is a second case:
 the source is still at the edge, before its transfer, with registers
 `ρ`; the output is `k` moves into the edge's sequence `ms`, with
-registers equal, except at `t`, to the first `k` moves of `ms` run on
-`ρ'`, where `ρ'` agrees with `ρ` except at `t`. Halfway through a swap
+registers equal to the first `k` moves of `ms` run on `ρ'`, where `ρ'`
+agrees with `ρ` except at `t`. Only `t`'s **initial** value is
+unconstrained (`ρ'` may hold anything there); `t` itself is compared
+like every other register against the replayed prefix, so once a move
+has saved a value into `t` the relation fixes it, and in `t ← a;
+a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
 its after, which is why the relation names the prefix. The index is the
 number of moves left plus one if the output has still to take a split
@@ -810,6 +814,14 @@ result as incoming value, and removing it as trivial rewrites the
 assignment to `x₁ := x₁ + 1`. So every rule supports the aliased case
 on every path, and the selection tests keep such a case (an aliased
 destination before SSA, and the unreachable self-loop after it).
+
+Today's lowering of `IR.Instr.copy` (`__builtin_memcpy`, C17 7.24.2.1;
+`Select.selCopy` and `selPieces` on main) moves every chunk through one
+scratch register, so a 16-byte copy writes it twice. Its baseline rule
+numbers a **fresh scratch register per chunk** (`k`, `k + 1`, ...,
+returning the index past the last), which `Rule.ScratchSsa` below
+requires, and the selection tests include a multi-chunk copy (16 bytes:
+two 8-byte chunks) and an odd-sized one (chunks of 8, 4, 2 and 1).
 
 A separate property, `Rule.ScratchSsa`, says that in the code of every
 instance each register it writes is written exactly once: the

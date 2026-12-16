@@ -95,7 +95,7 @@ list="$work/list"
 # NUL-separated, so that no name is split; a name with a tab, a carriage
 # return or a new line, which would corrupt the TSV, is refused.
 (cd "$corpus" && find tests \( -path tests/out -o -path tests/intake/reject -o -path tests/build-systems \) -prune \
-  -o -name '*.c' -print0) > "$work/list0"
+  -o -type f -name '*.c' -print0) > "$work/list0"   # regular files only, symlinks not followed
 python3 -I -c '
 import sys
 names = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
@@ -167,7 +167,10 @@ def name(n):
     if e < 0:
         sys.exit("a section name is not terminated")
     return b[stroff + n:e]
-print(sum(size for (n, _, _, size) in secs if name(n) == b".text"))
+texts = [(typ, size) for (n, typ, _, size) in secs if name(n) == b".text"]
+if any(typ == 8 for (typ, _) in texts):
+    sys.exit("a .text section has no file data (SHT_NOBITS)")
+print(sum(size for (_, size) in texts))
 PY
 # report.py REPORT: the sum of the `compileUnit:` passes' ns.
 cat > "$work/report.py" <<'PY'
@@ -193,9 +196,12 @@ rows="$work/rows"
 # own formats count, since warning text is the source's to choose (a
 # `#pragma GCC warning "this is a bug"` is not one): an error whose
 # identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
-# bug identifiers; a `lean-cc:` line reporting a bug or an infrastructure
-# failure; Lean's uncaught exception. (A Lean panic: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(a bug (in|of) lean-cc|this is a bug|internal compiler error|preprocessor probe failed|the host gcc failed to answer|terminated (by|with) signal)|^uncaught exception'
+# bug identifiers; a `lean-cc:` line ending in one of the driver's bug
+# reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
+# or reporting a failed preprocessor probe or host gcc query, matched at
+# the line's end so that a source path cannot match; Lean's uncaught
+# exception. (A Lean panic: below.)
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer|^uncaught exception'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
