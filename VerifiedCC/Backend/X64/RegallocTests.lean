@@ -450,13 +450,44 @@ def brArgs : Mx.Func where
     | _ => false
   | none => false
 
+/-- Memory operands whose base and index are computed, under ids
+(`r 20` up) the colouring is sure to change: `ldIdx(p, i)` with
+`q = p + 8` and `j = i + 1` loads `v = [q + 8j]`, stores `v + 3` to
+`[q + 8j - 8]`, and returns `v` (C: `v = p[i + 2]; p[i + 1] = v + 3`). -/
+def ldIdxBody : List Mx.Instr :=
+  [.alu .add .b64 (r 20) (r 0) (.imm 8), .alu .add .b64 (r 21) (r 1) (.imm 1),
+   .mov .b64 (r 22) (.mem { base := .reg (r 20), index := some (r 21, .s8) }),
+   .alu .add .b64 (r 23) (r 22) (.imm 3),
+   .store .b64 { base := .reg (r 20), index := some (r 21, .s8), disp := -8 } (.reg (r 23))]
+
+def ldIdx : Mx.Func where
+  name := { name := "ldIdx" }
+  sig := { params := [.ptr, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, r 0), (.b64, r 1)]
+  entry := 0
+  blocks := [(0, { params := [], body := ldIdxBody, term := .ret (some (.b64, r 22)) })]
+
+/- The load's and the store's base and index are renamed, consistently,
+away from the source ids. -/
+#guard let g := Regalloc.func ldIdx
+  match g.block 0 with
+  | some b => match b.body with
+    | [.alu _ _ q _ _, .alu _ _ j _ _,
+       .mov _ _ (.mem { base := .reg q', index := some (j', _), .. }), _,
+       .store _ { base := .reg q'', index := some (j'', _), .. } _] =>
+      q == q' && q == q'' && j == j' && j == j'' && q != j &&
+        q.id < 20 && j.id < 20
+    | _ => false
+  | none => false
+
 /-- The hand-built functions, for tests/regalloc-corpus.sh, which runs
 them allocated. -/
 def mxUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
   decls := [{ name := { name := "ext" }, sig := { params := [.cint], ret := some .cint } }]
-  funcs := [swapper, indy, brArgs]
+  funcs := [swapper, indy, brArgs, ldIdx]
 
 /-! ## The corpus -/
 

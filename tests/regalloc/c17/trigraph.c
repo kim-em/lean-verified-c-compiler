@@ -6,9 +6,9 @@
    the // comment below ends in a backslash-newline and continues on the
    next line (phase 2): the first definition of g is part of the
    comment, and g() returns 2. In GNU mode trigraphs are ignored and the
-   source would define g twice. The run checks g() and the __LINE__ of
-   line 15, which the splice does not shift (C17 6.10.8.1: the physical
-   line). */
+   source would define g twice. The run checks g() and __LINE__ on
+   line 15, the presumed line number (C17 6.10.8.1), which counts the
+   spliced line (there is no #line directive, 6.10.4). */
 // the next line is part of this comment ??/
 int g(void) { return 1; }
 int g(void) { return 2; }

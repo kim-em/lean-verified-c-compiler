@@ -40,10 +40,14 @@ def main (args : List String) : IO Unit := do
   match VerifiedCC.Backend.X64.RegallocTests.mxAsm with
   | .error e => throw (IO.userError s!"RegallocTests.mxUnit: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/mx.s" s
-  -- Mode-sensitive: in C17 mode the trigraph `??/` splices the comment.
-  match (← c17 "tests/regalloc/c17/trigraph.c").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
-  | .error e => throw (IO.userError s!"tests/regalloc/c17/trigraph.c: {e}")
-  | .ok s => IO.FS.writeFile s!"{dir}/tri.s" s
+  -- The preprocessing cases, each compiled in its mode (run below).
+  for (name, mode, path) in [("pp-gnu", load, "tests/regalloc/pp-gnu.c"),
+      ("pp-iso", load, "tests/regalloc/iso/pp-iso.c"), ("pp-iso-c17", c17, "tests/regalloc/iso/pp-iso.c"),
+      ("tri", c17, "tests/regalloc/c17/trigraph.c"),
+      ("tri2-gnu", load, "tests/regalloc/tri2.c"), ("tri2-c17", c17, "tests/regalloc/tri2.c")] do
+    match (← mode path).bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
+    | .error e => throw (IO.userError s!"{path} ({name}): {e}")
+    | .ok s => IO.FS.writeFile s!"{dir}/{name}.s" s
 EOF
 TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 # Allocated code from C, run: values live across external calls, the
@@ -56,13 +60,23 @@ gcc -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.
 timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the allocated program failed or timed out (exit $?)" >&2; exit 1; }
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"
-# The trigraph program, in C17 mode, against GCC in C17 mode (trigraphs
-# on): the result shows which line the splice joined and __LINE__.
-as --fatal-warnings "$work/tri.s" -o "$work/tri.o"
-gcc -no-pie -o "$work/tri" tests/regalloc/host/tri-main.c "$work/tri.o"
-gcc -std=c17 -O0 -o "$work/tri-ref" tests/regalloc/host/tri-main.c tests/regalloc/c17/trigraph.c
-timeout 10 "$work/tri" > "$work/tri.out" || { echo "regalloc corpus: the trigraph program failed or timed out" >&2; exit 1; }
-timeout 10 "$work/tri-ref" > "$work/tri-ref.out"
-diff -u "$work/tri-ref.out" "$work/tri.out"
-grep -qx '2 15' "$work/tri.out" || { echo "regalloc corpus: trigraph.c: expected g() = 2 and __LINE__ = 15, got $(cat "$work/tri.out")" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, c17/trigraph.c and RegallocTests.mxUnit, allocated, run as the host builds do"
+# The preprocessing cases, each in its mode, run against GCC in the same
+# mode (gnu17 by default: trigraphs ignored; -std=c17: trigraphs on),
+# and against the expected g() and __LINE__ (the presumed line number).
+while IFS='|' read -r name std src want; do
+  as --fatal-warnings "$work/$name.s" -o "$work/$name.o"
+  gcc -no-pie -o "$work/$name" tests/regalloc/host/tri-main.c "$work/$name.o"
+  gcc $std -O0 -w -o "$work/$name-ref" tests/regalloc/host/tri-main.c "$src"
+  timeout 10 "$work/$name" > "$work/$name.out" || { echo "regalloc corpus: $name failed or timed out" >&2; exit 1; }
+  timeout 10 "$work/$name-ref" > "$work/$name-ref.out"
+  diff -u "$work/$name-ref.out" "$work/$name.out"
+  [ "$(cat "$work/$name.out")" = "$want" ] || { echo "regalloc corpus: $name: expected '$want', got '$(cat "$work/$name.out")'" >&2; exit 1; }
+done <<'CASES'
+pp-gnu||tests/regalloc/pp-gnu.c|2 16
+pp-iso||tests/regalloc/iso/pp-iso.c|2 15
+pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15
+tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15
+tri2-gnu||tests/regalloc/tri2.c|2 17
+tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17
+CASES
+echo "regalloc corpus: tests/regalloc/call.c, the six preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

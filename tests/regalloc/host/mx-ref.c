@@ -26,3 +26,12 @@ int indy(int x) {
   int r = ext(x + a);
   return r - a;
 }
+
+/* ldIdx: a load and a store through computed base and index registers. */
+long ldIdx(long *p, long i) {
+  long *q = p + 1;
+  long j = i + 1;
+  long v = q[j];
+  q[j - 1] = v + 3;
+  return v;
+}
