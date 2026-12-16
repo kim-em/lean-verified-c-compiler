@@ -773,20 +773,23 @@ elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/res/sa/libf.
   pass "separate link: a time report naming a -l script the search skipped is refused, the script unchanged"
 else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
 #     A plain -c asks gcc for its plan once per host step (one assembly),
-#     as before the alias checks grew.
-mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo x >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+#     as before the alias checks grew, besides the code-model probe
+#     (Driver.hostPieDefault), once per invocation.
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo "$*" >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+plans() { grep -vc -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probe
+probes() { grep -c -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
 #     Each must also succeed and write what it was asked to (Codex round 6
 #     on PR 61), so that a count of one is not a build that stopped early.
 rm -f "$sl/cnt/foo.o" "$sl/cnt/u.map" "$sl/cnt/t.json" "$sl/cnt/app"
-PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; rc=$?; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
-[ "$rc" -eq 0 ] && [ -s "$sl/cnt/foo.o" ] && [ "$n" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once" \
-  || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times: $(head -3 "$out/stage.err")"
+PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)
+[ "$rc" -eq 0 ] && [ -s "$sl/cnt/foo.o" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once (and its code model once)" \
+  || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 rm -f "$sl/cnt/log"
-PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 1 ] \
-  && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once" \
-  || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times: $(head -3 "$out/stage.err")"
+PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 1 ] && [ "$probes" -eq 1 ] \
+  && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once (and its code model once)" \
+  || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 #     A recorded unit's replay makes its private directory in the stable
 #     root, as every scratch directory (PR #43's fourth review): with
 #     TMPDIR a directory other users can write (not sticky), nothing of
