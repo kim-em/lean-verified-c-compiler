@@ -452,8 +452,20 @@ if [ -x "$cc" ]; then
   if json_has "$t/perpass.json" 'len(d["compile_time"]["'$k'"]["per_pass"]["reps"]) == 2 and all(any(p["name"].startswith("compileUnit:") and p["name"].endswith("/'$k'") and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["'$k'"]["per_pass"]["reps"]) and any(n.startswith("compileUnit:") for n in d["compile_time"]["'$k'"]["per_pass"]["median_ns"])'; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
+  # codegen-baseline's classification against the real driver's wording
+  # and time report: one compiled, one outside the slice (the first
+  # intake rejection fixture), one with a missing include.
+  rc_=$t/codegen-real; mkdir -p "$rc_/tests"
+  echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
+  cp "$(ls tests/intake/reject/*.c | head -n 1)" "$rc_/tests/rej.c"
+  printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
+  rc=0; bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
+    && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), exit 1" \
+    || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
-  echo "SKIP bench: per-pass compile time (lean-cc not built)"
+  echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
 fi
 
 # --- compare.py.
@@ -598,6 +610,7 @@ stub expdepth 'echo "x.c:3:1: error: macro arguments nested more than 1000 deep 
 stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens [cpp.expansion-limit]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub reprej 'echo "lean-cc: $r: the time report is not written: permission denied" >&2; echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub parsedepth 'echo "x.c:1:1600: error: expression nested too deeply [parse.too-deeply-nested]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
 stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
@@ -677,6 +690,29 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
       && pass "codegen-baseline: --out naming a measured source is refused ($o)" \
       || fail "codegen-baseline with --out a measured source ($o, rc=$rc)"
   done
+  # --seeds: --out naming the generator, directly or through a link.
+  cp "$fx/tests/difftest/gen_slice.py" "$cb/gen.orig"
+  ln -sf "$fx/tests/difftest/gen_slice.py" "$cb/genalias.tsv"
+  for o in "$fx/tests/difftest/gen_slice.py" "$cb/genalias.tsv"; do
+    rc=0; cbrun warnhost --seeds 1 --reps 1 --out "$o" 2> "$cb/outgen.err" || rc=$?
+    [ $rc -eq 2 ] && cmp -s "$cb/gen.orig" "$fx/tests/difftest/gen_slice.py" && has 'is the corpus generator' < "$cb/outgen.err" \
+      && pass "codegen-baseline: --out naming the generator is refused ($o)" \
+      || fail "codegen-baseline with --out the generator ($o, rc=$rc)"
+  done
+  # An empty corpus (only excluded files) with --seeds 0 is refused.
+  mkdir -p "$cb/empty/tests/out"; echo 'int main(void) { return 0; }' > "$cb/empty/tests/out/x.c"
+  rc=0; CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-warnhost" --corpus "$cb/empty" --seeds 0 --reps 1 --out "$cb/empty.tsv" 2> "$cb/empty.err" || rc=$?
+  [ $rc -eq 2 ] && [ ! -e "$cb/empty.tsv" ] && has 'no sources to measure' < "$cb/empty.err" \
+    && pass "codegen-baseline: an empty corpus is refused" || fail "codegen-baseline with an empty corpus (rc=$rc)"
+  # A failure while rendering the table leaves the previous --out as it was.
+  mkdir -p "$cb/badsort2"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */rows) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort2/sort"
+  chmod +x "$cb/badsort2/sort"
+  echo PREVIOUS > "$cb/keep.tsv"
+  rc=0; PATH="$cb/badsort2:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/keep.tsv" 2> /dev/null || rc=$?
+  [ $rc -ne 0 ] && [ "$(cat "$cb/keep.tsv")" = PREVIOUS ] \
+    && pass "codegen-baseline: a failed rendering keeps the previous table" \
+    || fail "codegen-baseline replaced the table despite a failed rendering (rc=$rc)"
   # A compiler that exits 0 with a valid object but says it could not
   # write the time report: the row fails and keeps the driver's reason.
   stub norep "echo \"lean-cc: \$r: the time report is not written: permission denied\" >&2; cp '$cb/tiny.o' \"\$o\""
@@ -890,7 +926,7 @@ for k in reject refusal overflow forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

@@ -167,6 +167,9 @@ fi
 # same-input comparison (docs/BENCHMARKS.md) needs the same programs.
 gen="$corpus/tests/difftest/gen_slice.py"
 if [ "$seeds" -gt 0 ] && [ ! -f "$gen" ]; then echo "$gen: no such file (needed for --seeds $seeds)" >&2; exit 2; fi
+if [ "$seeds" -gt 0 ] && [ -n "$out" ] && [ -e "$out" ] && [ "$out" -ef "$gen" ]; then
+  echo "--out $out: is the corpus generator $gen" >&2; exit 2
+fi
 s=1
 while [ "$s" -le "$seeds" ]; do
   python3 -I "$gen" --seed "$s" > "$work/gen/slice-$s.c"
@@ -174,6 +177,8 @@ while [ "$s" -le "$seeds" ]; do
   printf 'gen/slice-%s.c\ngen/ctl-%s.c\n' "$s" "$s" >> "$list"
   s=$((s + 1))
 done
+# An empty corpus (a wrong --corpus, say) is not a measurement.
+[ -s "$list" ] || { echo "codegen-baseline: no sources to measure in $corpus/tests (and --seeds 0)" >&2; exit 2; }
 
 # run.py DIR ERR MARK SECS CMD...: runs CMD in DIR with stdin empty (not
 # the corpus list the loop reads), stdout discarded and stderr to ERR,
@@ -360,6 +365,10 @@ while IFS= read -r f; do
     if [ -e "$work/timedout" ]; then
       fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
     fi
+    # The driver's own line, naming the report path this script chose.
+    if grep -Fq "lean-cc: $rep: the time report is not written: " "$work/err"; then
+      fail "lean-cc could not write the time report (exit $rc)"; grep -F -m 3 "lean-cc: $rep: the time report is not written: " "$work/err" >> "$work/failures"; break
+    fi
     if grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err"; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even
@@ -413,13 +422,13 @@ while IFS= read -r f; do
   esac
 done < "$list"
 
-if [ -n "$out" ]; then exec 3> "$out"; else exec 3>&1; fi
+# Rendered in full first: a failure here leaves an existing --out as it was.
 {
   printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n'
   sort "$rows"
   awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t-\t%.0f\t%.0f\t%.0f\n", n, t, c, w}' "$rows"
-} >&3
-exec 3>&-
+} > "$work/table"
+if [ -n "$out" ]; then cat "$work/table" > "$out"; else cat "$work/table"; fi
 if [ -s "$work/failures" ]; then
   echo "codegen-baseline: $(grep -c '^== ' "$work/failures") file(s) failed:" >&2
   cat "$work/failures" >&2

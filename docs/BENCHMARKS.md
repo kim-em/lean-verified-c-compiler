@@ -380,10 +380,11 @@ systems generate) and the difftest generator's programs at seeds 1 to 50
 `lean-cc -c`, three times each, and writes one row per file: its status,
 the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
 (`--time-report`: the verified pipeline from the elaborated program to
-the emitted object **including the rendering of its assembly text**,
-which `CUnit.emitText` does inside the timed interval, so a pass that
-changes code size changes rendering time too; the frontend and the
-external assembler are outside it) and of the whole invocation's wall time on a monotonic
+the object's rendered assembly text. The interval ends when
+`CUnit.emitText` returns, so it **includes rendering the text**, and a
+pass that changes code size changes rendering time too. The frontend,
+the unit record and the external assembler that writes the ELF object
+measured for `.text` are outside it) and of the whole invocation's wall time on a monotonic
 clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice*, *rejected by lean-c-frontend*, a
@@ -401,7 +402,8 @@ limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 `[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`, or the
 parser's `[parse.too-deeply-nested]`: a translation limit, not the slice) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
-follows it; a missing include; an object that is not a single ELF64
+follows it; the driver's report that it could not write the time
+report, whatever follows; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
 its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
@@ -410,7 +412,11 @@ running after `--timeout` seconds (default 600; the compiler's process
 group is killed and the run goes on; an interrupted run, by Ctrl-C or a
 signal to the script alone, kills it too); repetitions that disagree). A
 missing include fails a file whatever the exit status. A corpus whose
-`tests/` is a symbolic link is refused (exit 2). An object must also have the ELF64 header size, 64. The compiler runs with an empty
+`tests/` is a symbolic link is refused (exit 2), as are an empty corpus
+(no source and `--seeds 0`) and an `--out` that is a measured source
+or, with `--seeds`, the generator (directly or through a link). The table
+is rendered in full before `--out` is written, so a failure while
+rendering it leaves an existing table as it was. An object must also have the ELF64 header size, 64. The compiler runs with an empty
 standard input, so a compiler wrapper that reads it cannot consume the
 corpus list. A
 run with a failed file prints its diagnostics and exits 1, so a crash
