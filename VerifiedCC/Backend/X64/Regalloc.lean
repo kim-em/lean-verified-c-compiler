@@ -10,9 +10,8 @@ import Std.Data.HashMap.Lemmas
 /-!
 # The register allocator: interference, colouring, renaming
 
-The milestone-7 design, section 5 of docs/design/SSA.md, which lands
-with PR #152 (until then it is on that PR's branch; this docstring is
-self-contained). Per function:
+docs/design/SSA.md, section 5 (the milestone-7 design; this docstring
+is self-contained). Per function:
 
 1. liveness of the virtual registers (`Mx.liveIn`, a post-fixpoint);
 2. the pairs that must get different colours (`funcPairs`): a register
