@@ -712,11 +712,14 @@ the same PR (`docs/design/HYGIENE.md`).
 ### How they compose
 
 With `lcs = lower <$> units`, `gs = linearise <$> lcs`, `ms = select <$>
-gs`, `objs = emit …` (the components of `hc`; `compileWith` unfolds to
-them), `FL = Emit.layout L objs st` and `f₀ = flatOf s₀`:
+gs`, the allocated units `as = Regalloc.unit <$> ms`, `objs = emit …` of
+`as` (the components of `hc`; `compileWith` unfolds to them, the back
+end's `emit` allocating first), `FL = Emit.layout L objs st` and
+`f₀ = flatOf s₀`:
 
 ```
-Open.lts (L.toImage st)         ⊑  Mx.lts ms FL             Emit.correct     (E)
+Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (E)
+Mx.lts as FL                    ⊑  Mx.lts ms FL             Alloc.correct    (milestone 7)
 Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct   (D)
 Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
                                                             InitRel and m₀ from Bridge.init
@@ -727,7 +730,8 @@ Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (
 each a `Refines` from the related initial states, chained by
 `Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`,
-`Select.ok` and `Emit.total`. The composition lives in `Main/Compose.lean`
+`Select.ok` and `Emit.total` (of the allocated unit: allocation keeps
+`Mx.Ok`, the names and emission's checks, `Proof/Alloc/Keep.lean`). The composition lives in `Main/Compose.lean`
 (lane G); each lemma's exact statement is fixed by the owning lane's
 first PR and agreed with lane G before its proof starts.
 

@@ -745,22 +745,29 @@ emission's frames for the selected unit itself (`spillAll` gives every
 register its own slot), which is what `compileUnit` would give if the
 back end did not allocate. -/
 
-/-- The frame sizes of a source's functions: `compileUnit`'s, and those
-emission gives the selected unit without the allocator. -/
-def frameSizes (src : String) : Except String (List Nat × List Nat) := do
+/-- The frame sizes of a source's functions: `compileUnit`'s, those
+emission gives the allocated selected unit, and those it gives the
+selected unit without the allocator; and whether `compileUnit`'s
+assembly is the allocated unit's. -/
+def frameSizes (src : String) : Except String (List Nat × List Nat × List Nat × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
   let o : Compile.Opts := { unitTag := "fs" }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let b ← (emit o (select (Compile.linearise lc)) spillAll).mapError reprStr
-  return (a.frames.map (·.2.size), b.frames.map (·.2.size))
+  let m := select (Compile.linearise lc)
+  let r ← (emit o (Regalloc.unit m) spillAll).mapError reprStr
+  let b ← (emit o m spillAll).mapError reprStr
+  return (a.frames.map (·.2.size), r.frames.map (·.2.size), b.frames.map (·.2.size),
+    a.asm.print == r.asm.print)
 
 /-- A function with more temporaries than are live at once. -/
 def manyTemps : String :=
   "int f(int a, int b) { int x = a + b; int y = x * a; int z = y - b; int w = z + x; return w * y + z; }"
 
+-- `compileUnit`'s frame table and assembly are the allocated unit's
+-- emission, and its frame is smaller than the unallocated unit's.
 #guard match frameSizes manyTemps with
-  | .ok ([a], [b]) => a < b
+  | .ok ([a], [r], [b], same) => a == r && a < b && same
   | _ => false
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
