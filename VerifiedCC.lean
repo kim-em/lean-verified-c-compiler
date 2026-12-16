@@ -338,3 +338,4 @@ import VerifiedCC.Proof.Alloc.Steps
 import VerifiedCC.Proof.Alloc.Back
 import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
+import VerifiedCC.Proof.Alloc.Keep
