@@ -5642,20 +5642,21 @@ def copied_files(root, env=None):
     `git ls-files` lists (tracked, and untracked but not ignored) that are
     regular files, links to them followed (a tracked link to a directory
     is one entry, not its files, so none is copied). The list is read as
-    bytes and each path decoded as the file system does. None if ROOT is
-    not itself the top of a Git checkout (no .git there: an extracted
-    archive, also one inside another checkout); a checkout whose files Git
-    cannot list (a corrupt index, a malformed configuration, an owner Git
-    distrusts) exits with Git's message."""
-    if not os.path.lexists(os.path.join(root, ".git")):
-        return None
-    # Git must be listing this checkout, not an enclosing one it falls back
-    # to past a broken .git (an empty directory, a dangling link).
+    bytes and each path decoded as the file system does. ROOT is a
+    checkout when Git names it as the top of its worktree (a .git there, or
+    GIT_DIR and GIT_WORK_TREE set to it). None if it is not and has no .git
+    (an extracted archive, also one inside another checkout). A .git that
+    Git does not take for ROOT's (an empty directory, a dangling link: Git
+    would list an enclosing checkout instead), and a checkout whose files
+    Git cannot list (a corrupt index, a malformed configuration, an owner
+    Git distrusts), exit with Git's message."""
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
     out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
     if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
-        sys.exit(f"mutation-check: {root} has a .git but is not a working Git checkout:\n"
-                 + top.stderr.decode("utf-8", "replace") + (f"(Git lists {os.fsdecode(out)})" if out else ""))
+        if not os.path.lexists(os.path.join(root, ".git")):
+            return None
+        sys.exit(f"mutation-check: {root} has a .git but Git does not take it for that checkout:\n"
+                 + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
     if r.returncode != 0:

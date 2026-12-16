@@ -781,26 +781,38 @@ try:
     except SystemExit:
         badcfg_stops = True
     check("copied_files: a checkout Git cannot inspect (malformed configuration) stops the check", badcfg_stops)
-    # A nested tree whose .git is broken (an empty directory): Git would
-    # list the enclosing checkout; the check stops instead.
-    nested = os.path.join(trepo, "nested")
+    # A nested tree whose .git is broken (an empty directory, a dangling
+    # link) inside a healthy checkout: Git would list the enclosing
+    # checkout; the check stops instead.
+    outer = os.path.join(work, "outer")
+    subprocess.run(["git", "init", "-q", outer], check=True, env=genv)
+    with open(os.path.join(outer, "O.lean"), "w", encoding="utf-8") as f:
+        f.write("-- outer\n")
+    nested_stops = mc.copied_files(outer, env=genv) == ["O.lean"]
+    nested = os.path.join(outer, "nested")
     os.makedirs(os.path.join(nested, ".git"))
-    try:
-        mc.copied_files(nested, env=genv)
-        nested_stops = False
-    except SystemExit:
-        nested_stops = True
-    nested2 = os.path.join(trepo, "nested2")
+    nested2 = os.path.join(outer, "nested2")
     os.makedirs(nested2)
-    os.symlink(os.path.join(trepo, "missing-gitdir"), os.path.join(nested2, ".git"))
-    try:
-        mc.copied_files(nested2, env=genv)
-    except SystemExit:
-        pass
-    else:
-        nested_stops = False
+    os.symlink(os.path.join(outer, "missing-gitdir"), os.path.join(nested2, ".git"))
+    for n in (nested, nested2):
+        try:
+            mc.copied_files(n, env=genv)
+            nested_stops = False
+        except SystemExit:
+            pass
     check("copied_files: a nested tree with a broken .git (empty directory, dangling link) stops the check",
           nested_stops)
+    # A worktree set by GIT_DIR and GIT_WORK_TREE, with no .git of its own,
+    # is a checkout, listed by Git.
+    ext_wt = os.path.join(work, "extwt")
+    os.makedirs(ext_wt)
+    with open(os.path.join(ext_wt, "W.lean"), "w", encoding="utf-8") as f:
+        f.write("-- w\n")
+    ext_gd = os.path.join(work, "ext.git")
+    subprocess.run(["git", "init", "-q", "--bare", ext_gd], check=True, env=genv)
+    xenv = dict(genv, GIT_DIR=ext_gd, GIT_WORK_TREE=ext_wt)
+    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE is listed",
+          mc.copied_files(ext_wt, env=xenv) == ["W.lean"])
     # A checkout whose directory name ends in a newline is a checkout.
     nl = os.path.join(work, "nl\n")
     subprocess.run(["git", "init", "-q", nl], check=True, env=genv)
