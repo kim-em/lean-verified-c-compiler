@@ -479,12 +479,6 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
 
-/-- Every parameter has a size and an access, as `BindParams` needs to
-place it: none is a `long double` one, whose format no rule has yet
-(`sizeOf`, `accessOf`). -/
-def ParamsLaidOut (T : Target) (ps : List Param) : Prop :=
-  ∀ q ∈ ps, (sizeOf T q.var.type.ty).isSome ∧ (accessOf T q.var.type).isSome
-
 /-- The activation of a definition, before its parameters are bound. -/
 def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
   { unit := u, fn := d, body, locals := fun _ => none, va := none }
@@ -499,6 +493,10 @@ inductive ToAbiRet : Mem → CType → Val → Mem → Option AbiVal → Prop
   | val {m t v m' a} : ToAbi L.target m t v m' a → ToAbiRet m t v m' (some a)
   | missing {m t w} {a : BitVec w} : isVoid t = false → abiWidth L.target t = some w →
       ToAbiRet m t .void m (some (.mk w a))
+  /-- As `missing`, for a `float` or `double` function: any bits of the
+  SSE class. -/
+  | missingFlt {m k f} {a : BitVec (8 * f.bytes)} : abiFmt L.target k = some f →
+      ToAbiRet m (.float k) .void m (some (.sse (8 * f.bytes) a))
 
 /-- The value an external function returns, as a unit value. -/
 inductive OfAbiRet : Mem → CType → Option AbiVal → Mem → Val → Prop
@@ -561,8 +559,8 @@ def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty
 /-- The calls outside the domain because they pass a floating value
 where no rule can yet, so they have no undefined behaviour rule
 (`Step.callUB`): the callee is a function of the environment and an
-argument or the result is floating (floating values have no ABI value
-yet), or it is a definition of the units with an old-style `float`
+argument or the result is a `long double` (`noAbiTy`: it has no ABI
+value), or it is a definition of the units with an old-style `float`
 parameter, whose promoted `double` argument `entryVal` does not convert
 yet (C11 6.9.1p10); in both cases, called from unit `u₀` as
 `CallStep.external` or `CallStep.internal` would call it but for the
@@ -573,14 +571,16 @@ function its contract's precondition, and for a definition parameters
 that can be placed, for some arguments). A call that is undefined for one
 of those reasons is not one of them: `((int (*)(double))g)(1.0)` is
 undefined for `int g(int)` whoever defines `g` (6.5.2.2p9), and so is
-`((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. -/
+`((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. A `float` or
+`double` argument or result of the environment's function has an ABI
+value (`ToAbi`, `OfAbi`): such a call is `CallStep.external`'s. -/
 def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
     ((∃ sym t knr, blk.kind = .function none sym ∧
         ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
-        ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ isFltTy fty.ret.ty = true)) ∨
+        ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
@@ -702,13 +702,13 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   (otherwise undefined); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`), and the
-  environment has control. The result must not be floating: it would
-  have no ABI value to return (`FltCallOut`). -/
+  environment has control. The result must not be a `long double`: it
+  would have no ABI value to return (`FltCallOut`). -/
   | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr → isFltTy fty.ret.ty = false →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr → noAbiTy L.target fty.ret.ty = false →
       (E.contract sym).pre log vs m.envView →
       ToAbiList L.target m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
@@ -731,23 +731,22 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
     blk.kind = .function (some u) f ∧ L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
 
 /-- The arguments `as` of a call by the environment, for parameters of
-types `ts`, can be read as `OfAbiList` reads them, but for the floating
-ones, which have no ABI value yet: as many as the parameters, each
-non-floating one an ABI value of its type. -/
+types `ts`, can be read as `OfAbiList` reads them, but for the `long
+double` ones, which have no ABI value (`noAbiTy`): as many as the
+parameters, each other one an ABI value of its type. -/
 def ArgsReadable (T : Target) : Mem → List CType → List AbiVal → Prop
   | _, [], [] => True
   | m, t :: ts, a :: as =>
-    if isFltTy t then ArgsReadable T m ts as else ∃ m₁ v, OfAbi T m t a m₁ v ∧ ArgsReadable T m₁ ts as
+    if noAbiTy T t then ArgsReadable T m ts as else ∃ m₁ v, OfAbi T m t a m₁ v ∧ ArgsReadable T m₁ ts as
   | _, _, _ => False
 
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
 it, an ill-formed value, no such function to call). A call of a function
-with a floating parameter is outside the domain (floating values have
-no ABI value yet), so only what can be checked without reading a
-floating argument is (`ArgsReadable`: the number of arguments, and the
-others). A response whose
+with a `long double` parameter is outside the domain (it has no ABI
+value), so only what can be checked without reading such an argument is
+(`ArgsReadable`: the number of arguments, and the others). A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
@@ -1049,11 +1048,11 @@ inductive Step : State → Option Event → State → Prop
   agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
   or a dangling pointer (explicit restriction), the contract's
   precondition fails (the library's clause), or the parameters cannot be
-  placed (explicit restriction). A call that passes a floating value to
-  or from the environment, or to an old-style `float` parameter, is
-  outside the domain (`FltCallOut`: no rule), not undefined, and so is a
-  call that passes a floating argument to a variadic definition of the
-  units (`VaCallOut`). -/
+  placed (explicit restriction). A call that passes a `long double` to
+  or from the environment, or a value to an old-style `float` parameter,
+  is outside the domain (`FltCallOut`: no rule), not undefined, and so is
+  a call to a variadic definition of the units with a floating argument
+  or parameter, or a structure or union result (`VaCallOut`). -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
@@ -1158,10 +1157,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
-  floating value to it is outside the domain (no ABI value yet, as for
+  `long double` to it is outside the domain (no ABI value, as for
   `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      (isFltTy a.fn.type.ret.ty = false ∨ ¬ Passable m v) →
+      (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) →
       (¬ ∃ m₁ r, ToAbiRet L m a.fn.type.ret.ty v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
@@ -1190,24 +1189,20 @@ inductive Step : State → Option Event → State → Prop
   The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
-  prefix that a source execution reaching undefined behaviour has). -/
+  prefix that a source execution reaching undefined behaviour has). A
+  callback into a definition with an old-style `float` parameter whose
+  parameters some values could be placed in is outside the domain, not
+  undefined, as `FltCallOut` has it for a call from the units: its
+  promoted `double` argument does not convert yet (`entryVal`), so the
+  missing conversion, not the placement, may be what fails. When no
+  values can be placed (a parameter with no size, say), the callback is
+  undefined as for any other definition. -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
+      ((∃ vs' a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs' a' m₃ bs) →
+        ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = true → q.incoming.ty = q.var.type.ty) →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
-      Step (.wait stk m) (some (.callIn f args ops)) .wrong
-  /-- So is a callback into a function with a floating parameter, whose
-  arguments are otherwise readable (`ArgsReadable`; the call itself is
-  outside the domain, floating values having no ABI value yet), when its
-  parameters, each with a size and an access (`ParamsLaidOut`), cannot be
-  placed for any arguments: the placement fails whatever the floating
-  arguments are. A callback into `int f(long double x)` is outside the
-  domain, not undefined: no rule places a `long double` parameter. -/
-  | callInFltUB {stk m f args ops u d body m₁} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args →
-      (∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true) → ParamsLaidOut L.target body.params.toList →
-      (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
   operations, as the contract of the pending call (if any) allows. -/

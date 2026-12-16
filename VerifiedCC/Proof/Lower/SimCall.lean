@@ -249,7 +249,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       have hta' := (toAbiList_lc habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-        (Progress.funType_notFlt hft) hpre hta' hlen (hx.ext m₁.extDefs))
+        (CStep.noAbiTy_false (Progress.funType_notFlt hft)) hpre hta' hlen (hx.ext m₁.extDefs))
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _)⟩
 

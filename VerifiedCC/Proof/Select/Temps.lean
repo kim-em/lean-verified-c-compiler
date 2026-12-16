@@ -182,7 +182,7 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
     simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])),
       eval_congr hA (e := e) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hx,
       Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | ptrAdd x p n sc =>
+  | ptrAdd x p n sc _ =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨v, hv, c, hc, rfl, rfl⟩ := h

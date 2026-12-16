@@ -107,7 +107,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | load h1 h2 => exact .load h1 (h2.ext d)
   | store h1 h2 h3 => exact .store h1 h2 (h3.ext d)
   | init h1 h2 h3 h4 => exact .init h1 h2 (h3.ext d) h4
-  | ptrAdd h1 h2 h3 => rw [commitAdd_ext]; exact .ptrAdd h1 h2 (h3.ext d)
+  | ptrAdd h1 h2 hw h3 =>
+    rw [commitAdd_ext]
+    exact .ptrAdd h1 h2 (fun sz h => ⟨(hw sz h).1, (hw sz h).2.1.imp fun _ h => h.ext d, (hw sz h).2.2⟩) (h3.ext d)
   | ptrEq h1 h2 h3 h4 => rw [observe_ext]; exact .ptrEq h1 h2 h3 (h4.ext d)
   | ptrRel h1 h2 h3 h4 => exact .ptrRel h1 h2 h3 (h4.ext d)
   | ptrDiff h1 h2 h3 h4 h5 h6 => exact .ptrDiff h1 h2 (h3.ext d) h4 h5 h6

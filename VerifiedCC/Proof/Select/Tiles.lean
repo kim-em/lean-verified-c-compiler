@@ -184,8 +184,8 @@ theorem selIntToPtr {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {w : Bits} {s : 
       simp [BitVec.signExtend]
 
 theorem selPtrAdd {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .ptr) (p : Expr .ptr) (n : Expr .offset)
-    (scale : Nat) {v : BitVec 64} {c : BitVec 64} (hv : fa.eval FL p = some v) (hc : fa.eval FL n = some c) :
-    ∃ ρ', execs P FL R a m (selInstr (.ptrAdd x p n scale)) = .ok (ρ', m) ∧
+    (scale : Nat) (w : Option Nat) {v : BitVec 64} {c : BitVec 64} (hv : fa.eval FL p = some v) (hc : fa.eval FL n = some c) :
+    ∃ ρ', execs P FL R a m (selInstr (.ptrAdd x p n scale w)) = .ok (ρ', m) ∧
       RegsHold (ofFTemps (fa.temps.set x (v + c * BitVec.ofNat 64 scale))) ρ' := by
   have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
   obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr p 0) = x := ⟨_, rfl⟩
@@ -641,11 +641,11 @@ theorem selInstr_flat {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, xv, hx, m₁, hm, rfl, rfl⟩ := hi
     exact selStore h p e al hv hx hm
-  | ptrAdd x p n scale =>
+  | ptrAdd x p n scale w =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, c, hc, rfl, rfl⟩ := hi
-    exact selPtrAdd h x p n scale hv hc
+    exact selPtrAdd h x p n scale w hv hc
   | ptrCmp x op p q =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi

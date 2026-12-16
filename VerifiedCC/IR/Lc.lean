@@ -341,7 +341,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .set _ e => e.slotRefs
   | .load _ p _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
-  | .ptrAdd _ p k _ => p.slotRefs ++ k.slotRefs
+  | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => p.slotRefs ++ q.slotRefs
   | .intToPtr _ e => e.slotRefs
   | .call _ f _ args => f.slotRefs ++ args.flatMap (·.2.slotRefs)
@@ -351,7 +351,7 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .set (t := t) x e => (x.idx, t) :: e.temps
   | .load (t := t) x p _ => (x.idx, t) :: p.temps
   | .store p v _ | .init p v _ => p.temps ++ v.temps
-  | .ptrAdd x p k _ => (x.idx, .ptr) :: p.temps ++ k.temps
+  | .ptrAdd x p k _ _ => (x.idx, .ptr) :: p.temps ++ k.temps
   | .ptrCmp x _ p q => (x.idx, .cint) :: p.temps ++ q.temps
   | .ptrDiff x p q _ => (x.idx, .offset) :: p.temps ++ q.temps
   | .ptrToInt (w := w) (s := s) x p => (x.idx, .int w s) :: p.temps

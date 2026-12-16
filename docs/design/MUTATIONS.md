@@ -2664,11 +2664,11 @@ mutations cover them).
 | `flt-toint-width` | C/Value | Conv.fltToInt: to `__int128` | C/SemTestsFloat `toInt128_none` | not measured |
 | `flt-decode-canon` | C/Mem | Decode.flt: a NaN read back canonical | C/SemTestsFloat `decode_nan` | not measured |
 | `flt-vol-bits` | C/Value | VolAbi.f64: the event value is not the bits | C/SemTestsFloat `vol_double_bits` | not measured |
-| `flt-isflt-double` | C/Float | isFltTy: `double` is not floating | C/SemTestsFloat `isFltTy_cases` | not measured |
+| `flt-isflt-double` | C/Float | noAbiTy: a `double` has no ABI value | C/SemTestsFloat `noAbiTy_cases` | not measured |
 | `flt-f32-arith-ref` | C/Float | FltArith.f32: the reference result only | C/SemTestsFloat `zero_div_zero_float` | not measured |
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
-| `flt-fltout-args` | C/Step | FltCallOut: a floating argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
-| `flt-fltout-ret` | C/Step | FltCallOut: a floating result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
+| `flt-fltout-args` | C/Step | FltCallOut: a `long double` argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
+| `flt-fltout-ret` | C/Step | FltCallOut: a `long double` result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
 | `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
 | `flt-fltout-knr` | C/Step | FltCallOut: an old-style `float` parameter is undefined | C/SemTestsFloat `fltCallOut_knr` | not measured |
 | `flt-fltout-proto` | C/Step | FltCallOut: a prototyped `float` parameter is out | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
@@ -2677,24 +2677,20 @@ mutations cover them).
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
 | `flt-fltout-nc` | C/Step | FltCallOut: conflicting operands are out | C/SemTestsFloat `not_fltCallOut_conflict` | not measured |
 | `flt-fneg-fmt` | C/Expr | Red.fneg: always binary64 | C/SemTestsFloat `fneg_zero` | not measured |
-| `flt-callinflt-place` | C/Step | Step.callInFltUB: placeable parameters undefined | C/SemTestsFloat `callIn_flt_no_ub` | not measured |
-| `flt-callinflt-event` | C/Step | Step.callInFltUB: undefined before the event | C/SemTestsR2 `callIn_ub_has_event` | not measured |
-| `flt-callinflt-read` | C/Step | Step.callInFltUB: unreadable arguments undefined | C/SemTestsFloat `callIn_unreadable_no_ub` | not measured |
 | `flt-fltout-compat` | C/Step | FltCallOut: an incompatible K&R `float` call is out | C/SemTestsFloat `not_fltCallOut_knr_incompat` | not measured |
 | `flt-fltout-argsok` | C/Step | FltCallOut: a K&R `float` call with disagreeing arguments is out | C/SemTestsFloat `not_fltCallOut_knr_args` | not measured |
 | `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
-| `flt-readable-flt` | C/Step | ArgsReadable: floating arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
+| `flt-readable-flt` | C/Step | ArgsReadable: `long double` arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-readable-len` | C/Step | ArgsReadable: the argument count unchecked | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-fltout-void` | C/Step | FltCallOut: a missing return value as an argument is out | C/SemTestsFloat `not_fltCallOut_void` | not measured |
 | `flt-fltout-place` | C/Step | FltCallOut: unplaceable parameters are out | C/SemTestsFloat `not_fltCallOut_knr_place` | not measured |
 | `flt-decode-off` | C/Mem | Decode.flt: no decoding | C/SemTestsFloat `nan_round_trip` | not measured |
-| `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate floating return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
+| `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate `long double` return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
 | `flt-mul-add` | C/Float | fltBinOp: `*` is addition | C/SemTestsFloat `farith_float_mul` | not measured |
 | `flt-callub-out` | C/Step | Step.callUB: a call outside the domain is undefined | C/SemTestsFloat `fltCallOut_no_ub` | not measured |
-| `flt-ext-ret` | C/Step | CallStep.external: a floating result is called | C/SemTestsFloat `external_flt_no_call` | not measured |
+| `flt-ext-ret` | C/Step | CallStep.external: a `long double` result is called | C/SemTestsFloat `external_flt_no_call` | not measured |
 | `flt-initzero-width` | C/Step | Step.initZeroVol: `abiWidth`, none for a `double` | C/SemTestsFloat `initZeroVol_double` | not measured |
-| `flt-retoutub` | C/Step | Step.retOutUB: a floating return is undefined | C/SemTestsFloat `retOut_flt_no_ub` | not measured |
-| `flt-callinflt-layout` | C/Step | Step.callInFltUB: a `long double` parameter's callback undefined | C/SemTestsFloat `callIn_ldouble_no_ub` | not measured |
+| `flt-retoutub` | C/Step | Step.retOutUB: a `long double` return is undefined | C/SemTestsFloat `retOut_flt_no_ub` | not measured |
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
@@ -2899,7 +2895,8 @@ proof now rejects too, since it reads the registers by name
 and the fourth five more (the SSE widths of `AbiSlot.ok`, a binary64
 `long double`, the boundary's per-class bound through the satisfiable
 loader assumption `full_loaded`, and the `float` slot through the
-interface), all killed; with the `AbiSlot.ok` and `long double` rewrites
+interface, `fabi-slot-f32-widen`, later dropped as `fabi-slot-width`'s
+change again), all killed; with the `AbiSlot.ok` and `long double` rewrites
 `fabi-fits-width` and `fabi-slot-ldouble` got new hunks and were run
 again, killed. The fifth added `fabi-entries-total` (an eight-argument
 total cap on entries, through `iface_entries_mixed`), killed. `retVal`'s choice of `%xmm0` has two mutations,
@@ -2936,11 +2933,53 @@ add.
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
 | `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
-| `fabi-slot-ldbl64` | Target/X64/Open | abiSlot: a binary64 `long double` is an SSE slot | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
+| `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 `long double` has an ABI format (so an SSE slot) | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
 | `fabi-arity-total` | Target/X64/Open | Boundary.arity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
 | `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
-| `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
 | `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |
+
+### Milestone 4, the floats slice: the ABI on the C side
+
+`float` and `double` values at the boundary (`VerifiedCCSpec/C/Value.lean`:
+`ToAbi.f32`, `ToAbi.f64`, `OfAbi.f32`, `OfAbi.f64`; `Step.lean`:
+`ToAbiRet.missingFlt`, the K&R `float` premise of `Step.callInUB`;
+docs/C-SEMANTICS.md, *Floating point*). PR 1's interim rules for
+floating values at the boundary now concern `long double` only
+(`noAbiTy`), so the mutations `flt-isflt-double`, `flt-fltout-args`,
+`flt-fltout-ret`, `flt-readable-flt`, `flt-ext-ret`, `flt-retoutub` and
+`flt-retoutub-indet` above mutate the narrowed rules and their tests use
+`long double`; the four `flt-callinflt-*` mutations went with
+`Step.callInFltUB`, and the test `callIn_unreadable_no_ub` with them
+(`callIn_flt_no_ub` now covers every unreadable callback). Each new mutation is killed by a definitions-only
+test in `VerifiedCC/C/SemTestsFloat.lean`; run once (`-j 8`, with the
+ten older ones whose hunks or tests changed, and `flt-callin-bad`,
+`flt-readable-len`, `flt-callub-out`): all killed in their named tests
+(`fcabi-missingflt` first removed only the constructor, leaving its
+docstring dangling, and was rewritten to remove both). Codex's first
+review of PR #177 moved `long double`'s exclusion into the shared
+`abiFmt` (`VerifiedCCSpec/C/Float.lean`), used by `ToAbi`, `OfAbi`,
+`ToAbiRet.missingFlt`, `noAbiTy` and the target's `abiSlot`, so
+`fabi-slot-ldbl64` now mutates `abiFmt` and the `abiSlot` mutations
+and `flt-isflt-double`, `fcabi-ofabi-f32-fmt` and `fcabi-missingflt`
+got new hunks; it narrowed the K&R premise of `Step.callInUB` to
+callbacks whose parameters some values can be placed in, and added
+`fcabi-callinub-knr-place`. All were run again: killed. The second
+review added `fcabi-readable-flt` and `fcabi-missingflt-f64`, killed
+(with `fcabi-missingflt`, `fcabi-callinub-knr` and `flt-readable-flt`,
+whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fcabi-toabi-f64-int` | C/Value | ToAbi.f64: a `double` crosses as an INTEGER value | C/SemTestsFloat `toAbi_flt` | not measured |
+| `fcabi-toabi-f32-bits` | C/Value | ToAbi.f32: the sign bit dropped | C/SemTestsFloat `toAbi_flt` | not measured |
+| `fcabi-ofabi-f64-int` | C/Value | OfAbi.f64: a `double` read from an INTEGER value | C/SemTestsFloat `ofAbi_flt` | not measured |
+| `fcabi-ofabi-f32-fmt` | C/Value | OfAbi.f32: any floating type reads 32 SSE bits | C/SemTestsFloat `ofAbi_class_mismatch` | not measured |
+| `fcabi-missingflt` | C/Step | ToAbiRet: no value for a `double` function that fell off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
+| `fcabi-callinub-knr` | C/Step | Step.callInUB: a callback into a K&R `float` parameter undefined | C/SemTestsFloat `callIn_knr_float_no_ub` | not measured |
+| `fcabi-callinub-knr-place` | C/Step | Step.callInUB: a callback into a K&R `float` parameter never undefined, even when no values can be placed | C/SemTestsFloat `callIn_knr_float_unplaceable_ub` | not measured |
+| `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
+| `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
 
 ## Multi-event steps and volatile read-modify-write: the semantics
 
@@ -3047,3 +3086,15 @@ literals into the intake, so it has no mutations here.
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
 the mutation renames the rejection instead.
+
+## Member access commits an ambiguous pointer
+
+`Red.member` (`C/Expr.lean`) commits an ambiguous base pointer by the
+size of the structure or union, as the member's object is the one after
+it (C17 6.5.2.3p4), checked by `C/SemTestsStructs.lean`. The compiler's
+member `ptrAdd` commits the same way (`Instr.ptrAdd`'s `whole`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mc-red-member-commit` | C/Expr | Red.member: an ambiguous base committed by the member's offset (nothing at offset 0) | C/SemTestsStructs `member_amb_sub_ub` | the Lower proofs (not measured) |
+| `mc-red-member-within` | C/Expr | Red.member: a member need not lie within its structure | C/SemTestsStructs `member_outside_struct_ub` | not measured |

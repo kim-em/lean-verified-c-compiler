@@ -457,14 +457,14 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
     rfl
-  | @ptrAdd x p k _ q n q' scale hp hk hA =>
+  | @ptrAdd x p k _ q n q' whole scale hp hk hW hA =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     obtain ⟨xk, hxk, hrk⟩ := ev k hk
     have hxk' : xk = BitVec.ofInt 64 n := hrk.1
     obtain ⟨t', ht', he⟩ := hI.ptrAdd_tgt htt.norm hA
-    have hm : (m.commitAdd q (n * scale)).blocks = m.blocks := by simp
-    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hA, hI.commitAdd _ _,
+    have hm : (m.commitAdd q (ptrAddCommit whole (n * scale))).blocks = m.blocks := by simp
+    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hW hA, hI.commitAdd _ _,
       MemExt.ofBlocks hm, Keeps.ofBlocks hm,
       (hρ.ext (MemExt.ofBlocks hm)).set x (trel_ptr (PtrTgt.congr hm ht'))⟩
     have e2 : BitVec.ofNat 64 tt + (show BitVec 64 from xk) * BitVec.ofNat 64 scale = BitVec.ofNat 64 t' := by
