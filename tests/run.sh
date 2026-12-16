@@ -1229,7 +1229,7 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); asse
   "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
 rm -f "$out/time.jsonl"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" 2>/dev/null
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit+print:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
 # --- Driver behaviour.
@@ -1378,8 +1378,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "38 39 40 41 " ] && pass "#84: a wrapper, a command named by an expansion, sh -c and env with options are reported as unsupported" \
-  || fail "#84: the lint reports unsupported at lines '$got', not '38 39 40 41 '"
+[ "$got" = "38 39 40 41 60 61 62 " ] && pass "#84, #104: a wrapper, a command named by an expansion, sh -c and env with options, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 41 60 61 62 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -1397,6 +1397,9 @@ if plt=$(mktemp -d); then
   lint_cannot --repo "$plt/nogit"
   lint_cannot --repo "$plt/empty"
   lint_cannot "$plt/open.sh"
+  # #104: no synthetic last line closes a here-document.
+  printf "cat <<''\n" > "$plt/openhd.sh"
+  lint_cannot "$plt/openhd.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
@@ -1414,6 +1417,12 @@ if plt=$(mktemp -d); then
   got=$(cd "$plt/work" && CDPATH="$plt/cd" "$root/scripts/pipefail-lint.sh" --repo r 2>&1); r=$?
   [ "$r" -eq 0 ] && [ -z "$got" ] && pass "#84: --repo DIR scans DIR, not a namesake on CDPATH" \
     || fail "#84: --repo r under CDPATH exits $r, printing '$got'"
+  # #104: --repo - is the directory ./-, not $OLDPWD (cd's -).
+  mkdir -p "$plt/work/-"; printf 'true\n' > "$plt/work/-/clean.sh"
+  git -C "$plt/work/-" init -q && git -C "$plt/work/-" add -A
+  got=$(cd "$plt/cd/r" && cd "$plt/work" && "$root/scripts/pipefail-lint.sh" --repo - 2>&1); r=$?
+  [ "$r" -eq 0 ] && [ -z "$got" ] && pass "#104: --repo - scans ./-, not \$OLDPWD" \
+    || fail "#104: --repo - exits $r, printing '$got'"
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
@@ -1685,6 +1694,17 @@ else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: 
   || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+# Issue #110: -S writes the text the driver's emission returns (`emitText`),
+# which --emit-c-unit prints too: the -S assembly is --emit-c-unit's text
+# followed by the unit's record note, and nothing else.
+if "$cc" -S "$s1/accept/control.c" -o "$out/emitS.s" && "$cc" --emit-c-unit="$s1/accept/control.c" -o "$out/emitU.s"; then
+  n=$(wc -c < "$out/emitU.s")
+  if [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" \
+     && [ "$(tail -c +$((n + 1)) "$out/emitS.s" | sed -n 2p)" = $'\t.section .note.vcc.unit,"",@note' ] \
+     && [ "$(tail -c +$((n + 1)) "$out/emitS.s" | grep -c '^\s*\.section')" -eq 1 ]; then
+    pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
+  else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
+else fail "-S / --emit-c-unit of control.c"; fi
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \

@@ -267,7 +267,7 @@ def emitC (path : String) (args : List String) : IO UInt32 := do
     | ["-o", f] => pure (some f)
     | _ => return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT"
   match ← CUnit.compileC path with
-  | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
+  | .ok (_, s) => (match out with | some f => IO.FS.writeFile f s | none => IO.print s); return 0
   | .error e => fail e
 
 /-- The foreign functions a `--check-image` run declares: the explicit

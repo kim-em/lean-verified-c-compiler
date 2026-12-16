@@ -446,7 +446,7 @@ if [ -x "$cc" ]; then
   bench/run.sh --cc .lake/build/bin/lean-cc -O1 --compile-time-only --compile-reps 2 --cpu -1 \
       --compile-input=tests/fixtures/two-unit/a.c --out "$rel/perpass.json" > "$t/perpass.log" 2>&1
   k=tests/fixtures/two-unit/a.c
-  if json_has "$t/perpass.json" 'len(d["compile_time"]["'$k'"]["per_pass"]["reps"]) == 2 and all(any(p["name"].startswith("compileUnit:") and p["name"].endswith("/'$k'") and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["'$k'"]["per_pass"]["reps"]) and any(n.startswith("compileUnit:") for n in d["compile_time"]["'$k'"]["per_pass"]["median_ns"])'; then
+  if json_has "$t/perpass.json" 'len(d["compile_time"]["'$k'"]["per_pass"]["reps"]) == 2 and all(any(p["name"].startswith("compileUnit+print:") and p["name"].endswith("/'$k'") and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["'$k'"]["per_pass"]["reps"]) and any(n.startswith("compileUnit+print:") for n in d["compile_time"]["'$k'"]["per_pass"]["median_ns"])'; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
 else

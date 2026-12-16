@@ -26,3 +26,26 @@ producer | command -v grep
 producer | grep -c 'a | grep -q b'
 x=$(producer | has pat) || producer2 | has pat
 y=$(case $x in a|b) echo;; esac) && producer | has pat   # a case inside $(...) (#84)
+producer | grep --reg -q                 # -q is the value of an abbreviated --regexp (#104)
+producer | { grep -q -- - other; }       # - is the pattern, other the input (#104)
+producer | grep "\-q"                    # the pattern \-q, not -q (#104)
+'{' x                                    # a command named {, not a group (#104)
+x=$(case x in esac)                      # an empty case (#104)
+case x in case) echo ;; esac             # a pattern spelled like a reserved word (#104)
+n=$(( $(echo '(' > /dev/null; echo 1) + 1 ))   # a quoted ( in a substitution in arithmetic (#104)
+cat <<END "$(printf x
+)"
+producer | grep -q pat (a body read after the substitution's line, #104)
+END
+cat <<${END}
+producer | grep -q pat (an expansion-shaped delimiter, #104)
+${END}
+cat <<END
+a continued line \
+END
+producer | grep -q pat (the line above joined the one before, #104)
+END
+producer | # pipefail-ok: the producer writes one short line (#104: exempts the group below)
+  {
+    grep -q pat
+  }

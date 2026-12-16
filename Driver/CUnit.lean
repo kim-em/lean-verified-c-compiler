@@ -122,9 +122,15 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, or say why it cannot be. -/
-def compileC (path : String) : IO (Except String Backend.X64.Obj) :=
-  return (← compileCSrc path).map (·.2)
+pipeline, with the text the driver prints for it (`emitText`, as `-S`
+and `-c` print it; issue #110), or say why it cannot be. -/
+def compileC (path : String) : IO (Except String (Backend.X64.Obj × String)) := do
+  let fo ← match frontendOptions {} with
+    | .ok fo => pure fo
+    | .error e => return .error e
+  match ← frontendSlice fo path with
+  | .error e => return .error e
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 

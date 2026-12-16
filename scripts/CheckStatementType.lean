@@ -41,11 +41,15 @@ about*):
   values of the definitions it uses (and their `implemented_by` and
   `_unsafe_rec` implementations), no constant of the compiler's code
   modules (`--pipeline=`, module prefixes, comma-separated, except the
-  data modules `--data=`) is reached other than through `D` or a listed
+  data modules `--data=`), nor `E` or `C` wherever they are defined, is
+  reached other than through `D` or a listed
   check that produces no object (`--allow=`), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
-  That the emission path's IO writes what `T` returns is not checked (a
-  reference check cannot see data flow; docs/TRUST.md).
+  The same holds from every module initialiser outside Lean's own
+  (`initRoots`), which runs before `main`. That the emission path's IO
+  writes what `T` returns is not checked (a reference check cannot see
+  data flow; docs/TRUST.md), nor are `@[csimp]` replacements followed
+  (each is a theorem `f = g`, so `g` computes what `f` does).
 
 Usage: `lake env lean --run scripts/CheckStatementType.lean MODULES
 [--compiler=C --entry=E --forget=F --driver=D --driver-eq=T --driver-stmt=TEXT
@@ -165,6 +169,21 @@ def reach (env : Environment) (root : Name) (stop : Name → Bool) (bad : Name �
         seen := seen.insert r; parent := parent.insert r c; work := work.push r
   return (none, found)
 
+/-- The module initialisers of the environment's modules outside Lean's
+own (`Init`, `Std`, `Lean`, `Lake`, which cannot reach this repository's
+code): the functions an `initialize` or `builtin_initialize` declaration
+runs when the executable starts, before `main` (issue #110: a native
+edge `main`'s code does not show). -/
+def initRoots (env : Environment) : Array Name := Id.run do
+  let mut out := #[]
+  for attr in [regularInitAttr, builtinInitAttr] do
+    for h : i in [0:env.header.moduleNames.size] do
+      let m := env.header.moduleNames[i]
+      if [`Init, `Std, `Lean, `Lake].contains m.getRoot then continue
+      for (decl, fn) in attr.ext.getModuleEntries env i do
+        out := out.push (if fn.isAnonymous then decl else fn)
+  return out
+
 unsafe def main (args : List String) : IO UInt32 := do
   let usage := "usage: CheckStatementType MODULES [--compiler=C --entry=E --forget=F --driver=D --driver-eq=T --driver-stmt=TEXT --emit=T --emit-eq=T --emit-stmt=TEXT --emit-path=P --exe-module=M --pipeline=P,... --data=P,... --allow=N,...] NAME STATEMENT..."
   let mod :: rest := args | IO.eprintln usage; return 2
@@ -234,7 +253,10 @@ unsafe def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"check-statement-type: the pipeline names no module (--pipeline={pipe})"; ok := false
     let allowed := prefixes allow
     let modOf (n : Name) : Option Name := (env.getModuleIdxFor? n).map (env.header.moduleNames[·.toNat]!)
-    let inPipe (n : Name) : Bool := match modOf n with
+    -- The entry point and the compiler are forbidden wherever they live
+    -- (issue #110: moved out of the pipeline's modules, a direct call of
+    -- the entry point would otherwise pass).
+    let inPipe (n : Name) : Bool := n == e.toName || n == c.toName || match modOf n with
       | some m => pipeMods.any (·.isPrefixOf m) && !dataMods.any (·.isPrefixOf m)
       | none => false
     let stop (n : Name) : Bool := n == d.toName || allowed.contains n
@@ -253,6 +275,10 @@ unsafe def main (args : List String) : IO UInt32 := do
       | (none, false) =>
         IO.eprintln s!"check-statement-type: the executable's {exe} does not reach {d}"; ok := false
       | (none, true) => IO.println s!"'{exe}' reaches the compiler only through '{d}'{if allowed.isEmpty then "" else s!" (and the checks {allowed})"}"
+      -- The module initialisers run too, before `main` (issue #110).
+      for r in initRoots env do
+        if let (some path, _) := reach env r stop inPipe d.toName then
+          IO.eprintln s!"check-statement-type: a module initialiser reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false
       match reach env exe.toName (fun _ => false) (fun _ => false) tpath.toName with
       | (_, false) => IO.eprintln s!"check-statement-type: the executable's {exe} does not reach the emission path {tpath}"; ok := false
       | _ => pure ()

@@ -3,7 +3,7 @@
 # of the expect: line (those marked R, a continued command at its first
 # line, and the one whose exemption gives no reason). Not a script: the
 # lint is given this file by name.
-# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43
+# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 57 58 59 60 61 62 63 64 65 66
 producer | grep -q pat                  # R: -q
 producer | grep -F -q pat               # R: -q after another option
 producer | grep -Fxq pat                # R: q in an option group
@@ -41,3 +41,26 @@ producer | sh -c 'grep -q pat'          # R: unsupported, a grep in a string run
 producer | env -i grep -q pat           # R: unsupported, env with options (#84)
 producer | grep --qui pat               # R: an abbreviated --quiet (#84)
 y=$(case $x in a) producer | grep -q pat;; esac)   # R: a quiet grep in a case inside $(...) (#84)
+producer | { grep -q pat 2>/dev/null; }   # R: a descriptor prefix is no file operand (#104)
+producer | { grep -q pat 3<input; }      # R: input on descriptor 3 leaves stdin on the pipe (#104)
+producer | { grep -q pat - other; }      # R: an explicit - reads the pipe (#104)
+producer | { result=$(grep -q pat); }   # R: a substitution inherits the pipe (#104)
+producer |                              # R: the pipeline's first line (#104)
+  {
+    grep -q pat
+  }
+if true                                 # R: a compound producer, from its first line (#104)
+then producer
+fi | grep -q pat
+producer | grep -q "$(other | grep -q pat  # pipefail-ok: exempts the inner pipeline only
+)"                                      # R: (the line above) the outer pipeline is not exempted (#104)
+producer | grep --q pat                 # R: the shortest abbreviation of --quiet (#104)
+producer | grep --s pat                 # R: the shortest abbreviation of --silent (#104)
+producer | /usr/bin/env grep -q pat     # R: a path-qualified env (#104)
+producer | /usr/bin/timeout 5 grep -q pat   # R: unsupported, a path-qualified wrapper (#104)
+producer | /bin/sh -c 'grep -q pat'     # R: unsupported, a path-qualified shell (#104)
+producer | env -S 'grep -q pat'         # R: unsupported, env -S (#104)
+producer | time -p grep -q pat          # R: time -p (#104)
+producer | grep $'\x2dq' pat           # R: an ANSI-C quoted -q (#104)
+n=$(( $(producer | grep -q pat) + 1 ))  # R: a substitution in arithmetic (#104)
+echo ok > >(grep -q pat)                # R: an output process substitution reads a pipe (#104, by policy)

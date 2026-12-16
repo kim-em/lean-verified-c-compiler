@@ -85,11 +85,24 @@ first review):
   beside it, which Lake would read instead, is refused), and the `main`
   checked is Lean's unqualified `main` of that module.
 The equations committed in `main-compiler.txt` are checked for their
-shape only: that their right sides say what is meant is reviewed by
-hand, like the statements. The reachability check follows the Lean
-definitions' values, not native implementations (the runtime's
-primitives, compiled code): issue #110 tracks both, and the other
-round-3 items.
+shape only: that their right sides say what is meant (the error map
+`errorMessage path`, that the options are forwarded, that the object is
+paired with its own print) is reviewed by hand, like the statements
+(issue #110: kept so, as the two equations are one line each). They are
+also replayed by the independent kernels (`kernel-check.sh`, with the
+main theorems). The reachability check follows the Lean definitions'
+values, from `main` and from every module initialiser outside Lean's
+own (`initialize`, `builtin_initialize`, which run before `main`), and
+counts a use of `compileUnit` or `compileObj` as forbidden wherever they
+are defined, not only in the pipeline's modules (issue #110). It does
+not follow native implementations (the runtime's primitives, compiled
+code) or `@[csimp]` replacements, which are theorems `f = g` (`g`
+computes what `f` does); both are in the trusted native code below.
+`check-axioms.sh` builds the modules as modules (`lake build +M`, not a
+target of the same name), reads `lean-cc`'s root from `lakefile.toml`
+itself (not a path from the environment), and refuses another
+executable writing the binary `lean-cc` (issue #110). That Lake builds
+`lean-cc` from that root, as the lakefile says, is trusted.
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated

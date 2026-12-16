@@ -19,14 +19,23 @@
 # ; & and newlines; a pipe goes on past newlines, blank lines and
 # comments. The command after a pipe is reported if it is a quiet grep:
 # `grep`, `egrep` or `fgrep`, after assignments, `command` or `env
-# NAME=VALUE...`, given `-q` in any short-option group (anywhere among its
-# words, as GNU grep reads options after operands too; not as the value
-# of `-e` and the like), or `--quiet`/`--silent` or an abbreviation of
-# either. Inside a compound command that reads a pipe (a loop, an `if`, a
-# group or a subshell after `|`), a quiet grep is reported unless it reads
-# a file operand or its own redirected input. Every file is scanned,
-# whether or not it sets pipefail itself, because a sourced helper
-# inherits pipefail from its caller.
+# NAME=VALUE...` (also by path, `/usr/bin/env`), given `-q` in any
+# short-option group (anywhere among its words, as GNU grep reads options
+# after operands too; not as the value of `-e` and the like), or
+# `--quiet`/`--silent` or any abbreviation GNU grep resolves to either
+# (`--q`; and `--reg` is --regexp, taking the next word). Words are read
+# as Bash reads them: a descriptor prefix (`2>`) is no word, `"\-q"` keeps
+# its backslash, `$'\x2dq'` is `-q`, and a quoted word is no reserved
+# word. Inside a compound command that reads a pipe (a loop, an `if`, a
+# group or a subshell after `|`, and a command substitution in one, or in
+# the piped command itself), a quiet grep is reported unless it reads a
+# file operand other than `-` or its own redirected standard input. An
+# output process substitution, `>(...)`, reads a pipe too, so a quiet grep
+# in one is reported (by policy). A finding is reported, and exempted, from
+# the first line of its pipeline, a compound command's first line
+# included; an exemption inside a substitution exempts only the pipelines
+# inside it. Every file is scanned, whether or not it sets pipefail
+# itself, because a sourced helper inherits pipefail from its caller.
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
@@ -37,7 +46,10 @@
 # --quiet or --silent. It does not see through
 # functions or aliases (a function that runs `grep -q`, piped into, is
 # missed), nested backquotes, or the text of strings run by eval or a
-# shell elsewhere.
+# shell elsewhere. Two false reports are kept, each to be exempted: a
+# group whose standard input is redirected after its `}` (`{ grep -q p;
+# } < f` after a pipe), and a wrapper whose operand is named grep
+# (`timeout 5 cat grep`).
 #
 # Usage: scripts/pipefail-lint.sh FILE...
 #        scripts/pipefail-lint.sh --repo DIR   every tracked *.sh of DIR
@@ -52,7 +64,9 @@ set -uo pipefail
 if [ "${1-}" = "--repo" ]; then
   [ "$#" -eq 2 ] || { echo "usage: pipefail-lint.sh --repo DIR" >&2; exit 2; }
   # Not through CDPATH: DIR is the directory named (#84).
-  CDPATH='' cd -- "$2" || { echo "pipefail-lint: cannot enter $2" >&2; exit 2; }
+  # Not `cd -- -` either, which is $OLDPWD (#104): a relative DIR as ./DIR.
+  case $2 in /*) dir=$2 ;; *) dir=./$2 ;; esac
+  CDPATH='' cd -- "$dir" || { echo "pipefail-lint: cannot enter $2" >&2; exit 2; }
   # NUL-separated, so that every name is read as it is (#84).
   lst=$(mktemp) || { echo "pipefail-lint: mktemp failed" >&2; exit 2; }
   if ! git ls-files -z -- '*.sh' > "$lst"; then
@@ -85,25 +99,39 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0 }
+  KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KST[k] = 0; PST[k] = 0 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
-function pushcode(t, piped) { push(t); PF[d] = piped }
+# A frame reading its owner pipe starts at that pipeline (PST), so that a
+# finding inside it is reported, and exempted, from the pipeline start (#104).
+function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
+  if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (CL[o] ? CL[o] : FNR)) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
-function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind }
+function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner() }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
+function base(w) { sub(/.*\//, "", w); return w }
+# GNU grep 3 long option a word names, resolving an unambiguous
+# abbreviation as grep does (`--q` is --quiet, `--reg` --regexp), or "".
+function longopt(x,   n, i, m, hit) {
+  if (x in GL) return x
+  n = 0; for (i = 1; i in GLS; i++) if (index(GLS[i], x) == 1) { n++; hit = GLS[i] }
+  return n == 1 ? hit : ""
+}
 # Whether the words of grep from j on make it quiet (QUIET) and give it a
-# file to read rather than standard input (FILEOP).
-function greparg(k, j,    w, c, x, pat, nonop, endop, rec) {
-  QUIET = 0; pat = 0; nonop = 0; endop = 0; rec = 0
+# file to read rather than standard input (FILEOP): an input operand,
+# other than `-` (standard input; #104), the first operand being the
+# pattern unless -e or -f gave one.
+function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
+  QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
-    if (endop || w == "-" || w !~ /^-/) { if (w != "-") nonop++; continue }
+    if (endop || w == "-" || w !~ /^-/) { OPS[++nops] = w; continue }
     if (w == "--") { endop = 1; continue }
     if (w ~ /^--/) {
-      x = w; sub(/=.*/, "", x)
-      if (x == "--quiet" || x == "--silent" || (length(x) >= 4 && (index("--quiet", x) == 1 || index("--silent", x) == 1))) QUIET = 1
+      x = w; sub(/=.*/, "", x); x = longopt(x)
+      if (x == "--quiet" || x == "--silent") QUIET = 1
       if (x == "--regexp" || x == "--file") pat = 1
       if (x == "--recursive" || x == "--dereference-recursive") rec = 1
       # A long option that requires a value takes the next word unless
@@ -120,20 +148,24 @@ function greparg(k, j,    w, c, x, pat, nonop, endop, rec) {
       if (index("efmABCdD", c)) { if (c == "e" || c == "f") pat = 1; if (x == length(w)) j++; break }
     }
   }
-  FILEOP = rec || nonop - (pat ? 0 : 1) > 0
+  std = 0
+  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-") std = 1
+  FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
-function check(k, direct,    i, w, n, j, l, e, wrap) {
-  l = direct ? PS[k] : CL[k]; e = FNR; n = NW[k]; i = 1
+function check(k, direct,    i, w, n, j, l, e, wrap, b) {
+  l = direct ? PS[k] : (PST[k] ? PST[k] : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
-  if (WD[k, i] == "command") {
+  if (base(WD[k, i]) == "command") {
     i++
     while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break } if (WD[k, i] ~ /[vV]/) return; i++ }
   }
-  if (WD[k, i] == "env") {
+  if (base(WD[k, i]) == "env") {
     i++
     while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*=/) i++
-    if (WD[k, i] ~ /^-/) { for (j = i; j <= n; j++) if (isgrep(WD[k, j])) { finding(l, e, "unsupported (grep under env with options)"); return } return }
+    # With options (`env -S "grep -q pat"` splits its string), any word
+    # naming grep (#104).
+    if (WD[k, i] ~ /^-/) { for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep under env with options)"); return } return }
   }
   w = WD[k, i]
   if (isgrep(w)) {
@@ -141,46 +173,61 @@ function check(k, direct,    i, w, n, j, l, e, wrap) {
       finding(l, e, direct ? "" : "a quiet grep in a compound command that reads a pipe")
     return
   }
-  wrap = w ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
+  b = base(w)
+  wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
   for (j = i + 1; j <= n; j++) {
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")"); return }
-    if (w ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")"); return }
-    if (w ~ /\$/ && WD[k, j] ~ /^(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")"); return }
+    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")"); return }
+    if (w ~ /\001/ && WD[k, j] ~ /^(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent|--q[a-z]*|--s[a-z]*)$/) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")"); return }
   }
 }
 function endcmd(k) {
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   NW[k] = 0; SIN[k] = 0; RED[k] = ""
 }
-function endword(   k, w, r) {
+# Close a compound command (fi, done, esac): at the outermost, the
+# first line of the command is that of the compound (KST), so that a pipe after it
+# starts its pipeline there (#104).
+function closekw(k) {
+  if (KPL[k] && KW[k] <= KPL[k]) KPL[k] = 0
+  if (KW[k] > 0) KW[k]--
+  CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
+  if (KW[k] == 0) KST[k] = 0
+}
+function endword(   k, w, r, q, st) {
   k = owner(); if (!INW[k]) return
-  w = W[k]; W[k] = ""; INW[k] = 0
-  if (RED[k] != "") {
-    r = RED[k]; RED[k] = ""
-    if (r == "hd" || r == "hdt") { nh++; HD[nh] = w; HDT[nh] = (r == "hdt") }
-    return
-  }
+  w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
+  if (RED[k] != "") { RED[k] = ""; return }
   CONT[k] = 0
-  if (NW[k] == 0) {
+  # A case command (#104): the words of its header up to `in`, then patterns
+  # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
+  # and the patterns are not commands.
+  if (CASE[k] > 0) {
+    st = CS[k, CASE[k]]
+    if (st == "hdr") { if (w == "in" && !q) CS[k, CASE[k]] = "pat"; return }
+    if (st == "pat") { if (w == "esac" && !q) { CASE[k]--; closekw(k) } return }
+    if (w == "esac" && !q && NW[k] == 0) { CASE[k]--; closekw(k); return }
+  }
+  # A quoted or escaped word is no reserved word (`\047{\047` is a command; #104).
+  if (NW[k] == 0 && !q) {
+    if (TK[k] && w ~ /^-/) return                # time -p (#104)
+    TK[k] = 0
     if (w ~ /^(if|while|until|for|select|case)$/) {
-      KW[k]++; if (w == "case") CASE[k]++
+      KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr" }
       if (PIPED[k] && !KPL[k]) KPL[k] = KW[k]
       if (!CL[k]) CL[k] = FNR
+      if (KW[k] == 1) KST[k] = CL[k]
       if (PIPED[k] && !PS[k]) PS[k] = CL[k]
       PIPED[k] = 0; CL[k] = 0; return
     }
-    if (w ~ /^(fi|done|esac)$/) {
-      if (w == "esac" && CASE[k] > 0) CASE[k]--
-      if (KPL[k] && KW[k] <= KPL[k]) KPL[k] = 0
-      if (KW[k] > 0) KW[k]--
-      if (!CL[k]) CL[k] = FNR
-      return
-    }
-    if (w ~ /^(then|do|else|elif|in|!|time)$/) { CL[k] = 0; return }
+    if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
+    if (w == "time") { TK[k] = 1; CL[k] = 0; return }
+    if (w ~ /^(then|do|else|elif|in|!)$/) { CL[k] = 0; return }
     if (w == "{") { if (!CL[k]) CL[k] = FNR; pushcode("brace", inpiped(k)); return }
     if (w == "}" && T[k] == "brace") { endcmd(k); d--; return }
-    if (!CL[k]) CL[k] = FNR
   }
+  TK[k] = 0
+  if (NW[k] == 0 && !CL[k]) CL[k] = FNR
   NW[k]++; WD[k, NW[k]] = w
 }
 function pipe(   k) {
@@ -192,11 +239,37 @@ function sep(op,   k) {
   endword(); k = owner(); endcmd(k)
   PIPED[k] = 0; PS[k] = 0; CL[k] = 0; CONT[k] = (op == "&&" || op == "||")
 }
-function comment(s) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) EX[FNR] = 1 }
-function scanline(line,    n, i, c, t, k, two, three, join) {
+# An exemption, with the depth of the frame it is in: it exempts the
+# findings of that frame and of the frames inside it, not of the
+# pipelines around it (a comment inside a substitution; #104).
+function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) EX[FNR] = k } }
+function addq() { addc(""); QW[owner()] = 1 }
+function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
+function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+# The here-document delimiter word at i of line, as Bash reads it: quote
+# removal only, no expansion (`<<${END}` ends at the line ${END}; #104).
+# Sets HDW, HDQW (whether it was quoted) and returns the index after it.
+function hdword(line, i,   n, c, q) {
+  n = length(line); HDW = ""; HDQW = 0; q = ""
+  while (i <= n && index(" \t", substr(line, i, 1))) i++
+  while (i <= n) {
+    c = substr(line, i, 1)
+    if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW substr(line, i, 1) } else HDW = HDW c; i++; continue }
+    if (c == "\047" || c == "\"") { q = c; HDQW = 1; i++; continue }
+    if (c == "\\" && i < n) { HDQW = 1; HDW = HDW substr(line, i + 1, 1); i += 2; continue }
+    if (index(" \t;|&<>()", c)) break
+    HDW = HDW c; i++
+  }
+  return i
+}
+function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
   if (inhd) {
+    # In an unquoted body, a line ending in an odd number of backslashes
+    # joins the next before the delimiter is looked for (#104).
+    if (HJ) { HJ = !HDQ[hi] && oddbs(line); return }
     if (HDT[hi]) sub(/^\t+/, "", line)
-    if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } }
+    if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } return }
+    HJ = !HDQ[hi] && oddbs(line)
     return
   }
   n = length(line); i = 1; join = 0
@@ -204,37 +277,63 @@ function scanline(line,    n, i, c, t, k, two, three, join) {
     c = substr(line, i, 1); t = T[d]; two = substr(line, i, 2); three = substr(line, i, 3)
     if (t == "sq") { if (c == "\047") d--; else addc(c); i++; continue }
     if (t == "ansi") {
-      if (c == "\\") { if (i == n) { join = 1; i++; continue } addc(substr(line, i + 1, 1)); i += 2; continue }
+      # ANSI-C escapes decoded as Bash does: $\047\\x2dq\047 is -q (#104).
+      if (c == "\\") {
+        if (i == n) { join = 1; i++; continue }
+        x = substr(line, i + 1, 1); i += 2
+        if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } addc(m ? sprintf("%c", v) : "\\x"); continue }
+        if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } addc(sprintf("%c", v)); continue }
+        if (x == "n") addc("\n"); else if (x == "t") addc("\t"); else if (x == "e" || x == "E") addc("\033")
+        else if (index("\\\047\"?", x)) addc(x); else addc("\\" x)
+        continue
+      }
       if (c == "\047") d--; else addc(c); i++; continue
     }
-    if (t == "arith") { if (c == "(") AP[d]++; else if (c == ")" && --AP[d] == 0) d--; i++; continue }
+    if (t == "arith") {
+      # Substitutions and quotes inside arithmetic (#104).
+      if (three == "$((") { push("arith"); AP[d] = 2; i += 3; continue }
+      if (two == "$(") { pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${") { push("param"); i += 2; continue }
+      if (c == "`") { pushcode("bt", inpiped(owner())); i++; continue }
+      if (c == "\047") { push("sq"); i++; continue }
+      if (c == "\"") { push("dq"); i++; continue }
+      if (c == "(") AP[d]++; else if (c == ")" && --AP[d] == 0) d--; i++; continue
+    }
     if (t == "dq" || t == "param") {
-      if (c == "\\") { if (i == n) { join = 1; i++; continue } addc(substr(line, i + 1, 1)); i += 2; continue }
+      # In double quotes a backslash escapes only $ ` " \\ and newline:
+      # "\\-q" is the word \\-q (#104).
+      if (c == "\\") { if (i == n) { join = 1; i++; continue }
+        if (t == "dq" && !index("$`\"\\", substr(line, i + 1, 1))) addc("\\")
+        addc(substr(line, i + 1, 1)); i += 2; continue }
       if (t == "dq" && c == "\"") { d--; i++; continue }
       if (t == "param" && c == "}") { d--; i++; continue }
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
       if (t == "param" && c == "\"") { push("dq"); i++; continue }
-      if (three == "$((") { addc("$"); push("arith"); AP[d] = 2; i += 3; continue }
-      if (two == "$(") { addc("$"); pushcode("cmd", 0); i += 2; continue }
-      if (two == "${") { addc("$"); push("param"); i += 2; continue }
-      if (c == "`") { addc("$"); pushcode("bt", 0); i++; continue }
+      if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
+      if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${") { addc("\001"); push("param"); i += 2; continue }
+      if (c == "`") { addc("\001"); pushcode("bt", inpiped(owner())); i++; continue }
+      if (c == "$" && substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\001"); i++; continue }
       addc(c); i++; continue
     }
     # A code frame.
     k = d
-    if (c == "\\") { if (i == n) { join = 1; i++; continue } addc(substr(line, i + 1, 1)); i += 2; continue }
-    if (c == "\047") { addc(""); push("sq"); i++; continue }
-    if (c == "\"") { addc(""); push("dq"); i++; continue }
+    if (c == "\\") { if (i == n) { join = 1; i++; continue } addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
+    if (c == "\047") { addq(); push("sq"); i++; continue }
+    if (c == "\"") { addq(); push("dq"); i++; continue }
     if (c == "$") {
-      if (three == "$((") { addc("$"); push("arith"); AP[d] = 2; i += 3; continue }
-      if (two == "$(") { addc("$"); pushcode("cmd", 0); i += 2; continue }
-      if (two == "${") { addc("$"); push("param"); i += 2; continue }
-      if (two == "$\047") { addc(""); push("ansi"); i += 2; continue }
+      if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
+      if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${") { addc("\001"); push("param"); i += 2; continue }
+      if (two == "$\047") { addq(); push("ansi"); i += 2; continue }
+      # A parameter expansion is marked, not a literal $ (#104).
+      if (substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\001"); i++; continue }
       addc(c); i++; continue
     }
-    if (c == "`") { if (t == "bt") pop(); else { addc("$"); pushcode("bt", 0) } i++; continue }
+    if (c == "`") { if (t == "bt") pop(); else { addc("\001"); pushcode("bt", inpiped(owner())) } i++; continue }
     if (c == "#" && !INW[k]) { comment(substr(line, i)); i = n + 1; continue }
     if (c == " " || c == "\t") { endword(); i++; continue }
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); i++; continue }
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
       pipe(); i += (two == "|&") ? 2 : 1; continue
@@ -244,7 +343,9 @@ function scanline(line,    n, i, c, t, k, two, three, join) {
       if (two == "&>") { endword(); RED[k] = "skip"; i += 2; if (substr(line, i, 1) == ">") i++; continue }
       sep("&"); i++; continue
     }
-    if (c == ";") { sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) i++; continue }
+    if (c == ";") {
+      if (CASE[k] > 0 && (two == ";;" || two == ";&")) { sep(";;"); CS[k, CASE[k]] = "pat"; i += 2; if (substr(line, i, 1) == "&") i++; continue }
+      sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) i++; continue }
     if (c == "(") {
       if (!INW[k] && NW[k] == 0 && two == "((") { push("arith"); AP[d] = 2; i += 2; continue }
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
@@ -253,17 +354,26 @@ function scanline(line,    n, i, c, t, k, two, three, join) {
     }
     if (c == ")") {
       endword(); k = owner()                                 # so that a closing esac is seen
-      if (CASE[k] > 0) { sep(")"); i++; continue }           # a case pattern
+      if (CASE[k] > 0 && CS[k, CASE[k]] == "pat") { sep(")"); CS[k, CASE[k]] = "body"; i++; continue }   # a case pattern
       if (t == "cmd" || t == "par" || t == "pst") { pop(); i++; continue }
       sep(")"); i++; continue
     }
     if (c == "<" || c == ">") {
-      if (two == "<(" || two == ">(") { addc("$"); pushcode("pst", c == ">"); i += 2; continue }
+      if (two == "<(" || two == ">(") { addc("\001"); pushcode("pst", c == ">"); i += 2; continue }
+      # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
+      # input to another descriptor than 0 leaves stdin on the pipe (#104).
+      fd = ""
+      if (INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
-      if (three == "<<<") { RED[k] = "skip"; SIN[k] = 1; i += 3; continue }
-      if (three == "<<-") { RED[k] = "hdt"; SIN[k] = 1; i += 3; continue }
-      if (two == "<<") { RED[k] = "hd"; SIN[k] = 1; i += 2; continue }
-      if (c == "<") SIN[k] = 1
+      toin = (fd == "" || fd == "0")
+      if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
+      if (two == "<<") {
+        i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
+        if (toin) SIN[k] = 1
+        continue
+      }
+      if (c == "<" && toin) SIN[k] = 1
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
@@ -276,7 +386,9 @@ function scanline(line,    n, i, c, t, k, two, three, join) {
   if (t == "arith") return
   endword(); k = owner()
   if (!CONT[k]) sep("\n")
-  if (nh > 0) { inhd = 1; hi = 1 }
+  # Pending here-documents are read after a newline of the frame that
+  # opened them, not one inside a substitution still open (#104).
+  if (nh > 0 && d <= HDD[1]) { inhd = 1; hi = 1; HJ = 0 }
 }
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)
@@ -285,14 +397,20 @@ function beginfile() {
 }
 function endfile(   i, l, ex) {
   if (fname == "") return
-  scanline(""); if (d == 0) { endword(); sep("\n") }
+  # No synthetic last line closes a here-document (#104: `cat <<\047\047`).
+  if (!inhd) scanline(""); if (d == 0 && !inhd) { endword(); sep("\n") }
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
     ex = 0
-    for (l = FL[i]; l <= FE[i]; l++) if (l in EX) ex = 1
+    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && EX[l] <= FD[i]) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""
+}
+BEGIN {
+  # GNU grep 3 long options, for abbreviations (#104).
+  ng = split("after-context basic-regexp before-context binary binary-files byte-offset color colour context count dereference-recursive devices directories exclude exclude-dir exclude-from extended-regexp file files-with-matches files-without-match fixed-strings group-separator help ignore-case include initial-tab invert-match label line-buffered line-number line-regexp max-count no-filename no-group-separator no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text version with-filename word-regexp", GLN, " ")
+  for (i = 1; i <= ng; i++) { GLS[i] = "--" GLN[i]; GL["--" GLN[i]] = 1 }
 }
 FNR == 1 { endfile(); beginfile() }
 { src[FNR] = $0; scanline($0) }

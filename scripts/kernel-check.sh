@@ -2,7 +2,8 @@
 # Independent-kernel check (PLAN.md, *Proofs*, "Independent kernel";
 # *Testing*, item 11; docs/design/HYGIENE.md). Exports the full declaration
 # closure of the main theorems in scripts/main-theorems.txt and
-# scripts/main-proved.txt with the
+# scripts/main-proved.txt, and of the driver's equations of
+# scripts/main-compiler.txt (`compileProgram_eq`, `emitText_eq`), with the
 # toolchain's `leanexport` and checks the export with
 #   - nanoda (`nanoda_bin`, an independent kernel in Rust), which also
 #     refuses any axiom beyond propext, Classical.choice and Quot.sound and
@@ -38,7 +39,15 @@ v=$("$bin/nanoda_bin" --help 2>&1 | head -1)
 th_names=("${mt_names[@]}"); th_mods=("${mt_mods[@]}")
 mt_list=scripts/main-proved.txt mt_stmt=1; . scripts/main-theorems.sh
 for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=("$m") ;; esac; done
-mt_names=("${th_names[@]}" "${mt_names[@]}"); mt_mods=("${th_mods[@]}")
+# With the driver's equations of scripts/main-compiler.txt (issue #110):
+# `driver-eq` and `emit-eq` name them, in the `driver` line's module.
+drv_names=(); drv_mod=
+while read -r k a _; do
+  case "$k" in driver) drv_mod=$a ;; driver-eq|emit-eq) drv_names+=("$a") ;; esac
+done < scripts/main-compiler.txt
+[ -n "$drv_mod" ] && [ "${#drv_names[@]}" -eq 2 ] || { echo "kernel-check: scripts/main-compiler.txt names no driver module or not both equations" >&2; exit 2; }
+case " ${th_mods[*]} " in *" $drv_mod "*) ;; *) th_mods+=("$drv_mod") ;; esac
+mt_names=("${th_names[@]}" "${mt_names[@]}" "${drv_names[@]}"); mt_mods=("${th_mods[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 scratch=$(mktemp -d)
 probe=VerifiedCC/KernelProbe.lean
