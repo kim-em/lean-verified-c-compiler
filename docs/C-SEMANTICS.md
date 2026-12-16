@@ -2606,7 +2606,9 @@ numbers here are C17's (unchanged from C11).
     may read or write them whenever it has control, as its contracts
     allow, and an integer-to-pointer conversion of their addresses finds
     them;
-  * an object of its own, exactly as large as its string with the null
+  * an object of its own (disjoint from the others: a host whose
+    argument strings share storage is outside the guarantee,
+    *Restrictions*, 13), exactly as large as its string with the null
     character (a model choice). The null character ends the string, not
     necessarily the array that holds it (7.1.1p1): the standard does not
     say how large the host's arrays are, or how they are laid out. Here, reading past a string's null
@@ -2881,6 +2883,11 @@ justified*):
    reading of an extent that 5.1.2.2.1p2 leaves to the host. The
    guarantee is for programs that access only `argv[0]` to `argv[argc]`
    and the strings up to their null characters.
+   The model's strings are also distinct objects: 5.1.2.2.1p2 does not
+   require `argv[1]` and `argv[2]` to point to different strings, but
+   `ArgStrs` gives each its own block, so `argv[1] == argv[2]` is false
+   in every start. The guarantee is for hosts that supply disjoint
+   argument strings, as Linux's `execve` does.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -3022,12 +3029,16 @@ checked for compatibility (*Type compatibility*).
   `T *a` (an inner bound is not erased: *The program's arguments*) and keeps
   `e` only as an entry statement `(void)e;` when it has side effects, so
   the value is never checked: a bound that is not positive is defined in
-  the semantics where C makes it undefined. More defined than C, the
-  safe direction. This includes `int main(int argc, char *argv[argc -
+  the semantics where C makes it undefined, and so is a bound without
+  side effects whose evaluation is undefined (`char *argv[1 / argc]`
+  started with no arguments, 6.5.5p5), since the frontend drops it. More
+  defined than C, the safe direction. This includes `int main(int argc, char *argv[argc -
   1])` started with no arguments (*The program's arguments*). The
   compiler's intake refuses such parameters (`profile.vla`). TODO: the
   frontend to keep the bound on the elaborated parameter
-  (kim-em/lean-c-frontend#148), then the semantics to check it on entry.
+  (kim-em/lean-c-frontend#148), then the semantics to evaluate it on
+  entry, undefined behaviour of the evaluation included, and check its
+  value.
 
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined
