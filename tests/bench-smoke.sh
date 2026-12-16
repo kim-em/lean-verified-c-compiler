@@ -611,6 +611,7 @@ stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub reprej 'echo "lean-cc: $r: the time report is not written: permission denied" >&2; echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub initdepth 'echo "x.c:1:9000: error: initializer nested too deeply [init.too-deep]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub parsedepth 'echo "x.c:1:1600: error: expression nested too deeply [parse.too-deeply-nested]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
 stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
@@ -732,6 +733,18 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ -s "$cb/hang.pid" ] && ! running "$(cat "$cb/hang.pid")" \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # A compiler that crashes while a child of its own still runs: the
+  # child, in the compiler's group, is killed when the compiler exits.
+  rm -f "$cb/orphan.pid"
+  stub orphan "bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/orphan.pid' < /dev/null > /dev/null 2>&1 & while [ ! -s '$cb/orphan.pid' ]; do sleep 0.05; done; exit 134"
+  rc=0; cbrun orphan --seeds 0 --reps 1 --out "$cb/orphan.tsv" 2> /dev/null || rc=$?
+  gone=1
+  if [ -s "$cb/orphan.pid" ]; then
+    for _ in $(seq 100); do running "$(cat "$cb/orphan.pid")" || { gone=0; break; }; sleep 0.05; done
+  fi
+  [ $rc -eq 1 ] && [ -s "$cb/orphan.pid" ] && [ $gone -eq 0 ] \
+    && pass "codegen-baseline: a crashed compiler's remaining child is killed" \
+    || { [ -s "$cb/orphan.pid" ] && kill -KILL "$(cat "$cb/orphan.pid")" 2> /dev/null; fail "codegen-baseline left a crashed compiler's child running (rc=$rc)"; }
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
   # compilation runs: the compiler, in a group of its own, is killed too.
   stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
@@ -926,7 +939,7 @@ for k in reject refusal overflow forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

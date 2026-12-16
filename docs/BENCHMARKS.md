@@ -400,7 +400,8 @@ exception, but not a rendered diagnostic whose file name, set by
 like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
 limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 `[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`, or the
-parser's `[parse.too-deeply-nested]`: a translation limit, not the slice) or an unreadable source
+parser's `[parse.too-deeply-nested]` or the elaborator's
+`[init.too-deep]`: a translation limit, not the slice) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
@@ -409,7 +410,8 @@ its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
 running after `--timeout` seconds (default 600; the compiler's process
-group is killed and the run goes on; an interrupted run, by Ctrl-C or a
+group is killed and the run goes on; the group is killed too when the
+compiler exits, so a child it left running cannot outlive it; an interrupted run, by Ctrl-C or a
 signal to the script alone, kills it too); repetitions that disagree). A
 missing include fails a file whatever the exit status. A corpus whose
 `tests/` is a symbolic link is refused (exit 2), as are an empty corpus
