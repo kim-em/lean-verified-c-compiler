@@ -2839,6 +2839,8 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
 | `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
 | `cx-div-real` | C/Complex | CplxOpOk: a double _Complex quotient by a real value is outside the slice off x86-64 | C/SemTestsComplex `cplx_div_target` | not measured |
+| `cx-bf-from-cplx` | C/BitField | bfFromFloat: an implicit complex-to-bit-field conversion reduces the real part modulo 2 ^ width | C/SemTestsComplex `bf_from_cplx` | not measured |
+| `cx-carith-target` | C/Expr | Red.carith: a double _Complex quotient by a complex value reduces off x86-64 | C/SemTestsComplex `carith_div_aarch64` | not measured |
 | `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
 | `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
 | `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_toCplx_not_low64` | not measured |
@@ -3792,6 +3794,92 @@ still refuses them. The named tests are in
 | `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
+
+## Byte accesses through a member
+
+`Touch.repr`, `lvRepr`, `elemRepr`, `arrRepr` and `qualOnlyPtrConv` (`C/Expr.lean`), with `AsmItem.repr` (`C/Asm.lean`), recorded by every
+access rule and used by `Touch.Same`; checked by
+`C/SemTestsCharMember.lean` (docs/C-SEMANTICS.md, *Byte accesses through
+a member*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cm-same-repr` | C/Expr | Touch.Same: any byte access overlapping a wider one is to the same scalar, so ((g.i = 2) != 0) + g.c is undefined | C/SemTestsCharMember `member_byte_read_step` | not measured |
+| `cm-same-repr-left` | C/Expr | Touch.Same: a byte write through a member conflicts with an overlapping wider read | C/SemTestsCharMember `member_byte_write_step` | not measured |
+| `cm-lvrepr-member` | C/Expr | lvRepr: a member access may be to a representation | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-lvrepr-var` | C/Expr | lvRepr: a variable may be accessed as a representation | C/SemTestsVolatile `vol_read_stored_value` | not measured |
+| `cm-lvrepr-deref` | C/Expr | lvRepr: no dereference is a representation access, so *(unsigned char *)&g.i is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-elemrepr-addrof` | C/Expr | elemRepr: *&g.c may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-assign-clash-repr` | C/Expr | Red.assign: the store's clash check treats a byte member as a possible representation access | C/SemTestsCharMember `assign_member_over_wide_ok` | not measured |
+| `cm-elemrepr-cond` | C/Expr | elemRepr: an element through a conditional of member arrays may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-elemrepr-cond-both` | C/Expr | elemRepr: a conditional is a member access if one of its arms is | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-incdec-repr` | C/Expr | Red.incDec: the read and write are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `incdec_deref_touch` | not measured |
+| `cm-elemrepr-decay` | C/Expr | elemRepr: *g.b, the first element of a member array, may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-elemrepr-index` | C/Expr | elemRepr: an indexed element of a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-elemrepr-default` | C/Expr | elemRepr: a dereferenced pointer that is not into a declared object is a member access | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-arrrepr-decay` | C/Expr | arrRepr: an element at an index into a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-index` | C/Expr | arrRepr: an element at two indices into a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-cond` | C/Expr | arrRepr: an index added to a conditional of member arrays may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-cond-both` | C/Expr | arrRepr: a conditional is into a member array if one of its arms is | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-arrrepr-default` | C/Expr | arrRepr: an index added to the address of a scalar member (&g.c + 1) stays a member access | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-compound-repr` | C/Expr | Red.compound: the implicit read is checked as a member access whatever the lvalue | C/SemTestsCharMember `compound_repr_over_wide_ub` | not measured |
+| `cm-elemrepr-qualconv` | C/Expr | elemRepr: a qualifier-only pointer conversion of &g.b[1] may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-elemrepr-anyconv` | C/Expr | elemRepr: any pointer conversion of a member's address keeps it a member access | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-arrrepr-qualconv` | C/Expr | arrRepr: an index added to a qualifier-only conversion of a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-anyconv` | C/Expr | arrRepr: an index added to any pointer conversion of a member array keeps it a member access | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-arrrepr-addrof` | C/Expr | arrRepr: an index added to &g.b[0] may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-qualonly-any` | C/Expr | qualOnlyPtrConv: every conversion between pointers to integer types changes only qualifiers | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-volrmw-compound-repr` | C/VolRMW | VolRMW.compound: the implicit read is checked as a member access whatever the lvalue | C/SemTestsCharMember `vol_compound_repr_over_wide_ub` | not measured |
+| `cm-elemrepr-zero` | C/Expr | elemRepr: *(&g.c + 0) may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-compound-result-repr` | C/Expr | Red.compound: the read and write in the result are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `compound_deref_touch` | not measured |
+| `cm-volstep-load-repr` | C/Step | VolStep.load: the volatile read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_load_touch` | not measured |
+| `cm-volstep-store-repr` | C/Step | VolStep.store: the volatile store is recorded as a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_store_touch` | not measured |
+| `cm-fcompound-result-repr` | C/Expr | Red.fcompound: the read and write in the result are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `fcompound_deref_touch` | not measured |
+| `cm-asm-repr` | C/Asm | asmItems: every output operand is recorded as a possible representation access | C/SemTestsAsm `asm_rw_read_conflict_ub` | not measured |
+| `cm-elemrepr-comma` | C/Expr | elemRepr: a byte member reached through a comma expression may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-comma` | C/Expr | arrRepr: an index added to a comma expression yielding a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-asm-repr-false` | C/Asm | asmItems: no output operand is recorded as a possible representation access | C/SemTestsCharMember `asm_rw_byte_repr_conflict_ub` | not measured |
+| `cm-compound-read-flagged` | C/Expr | Red.compound: the implicit read is checked as a possible representation access whatever the lvalue | C/SemTestsCharMember `compound_member_over_wide_step` | not measured |
+| `cm-load-repr` | C/Expr | Red.load: the read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `load_deref_touch` | not measured |
+| `cm-load-clash-repr` | C/Expr | Red.load: the read checked against the designator's side effects is a member access whatever its lvalue, so ((unsigned char *)&x)[x++] is defined | C/SemTestsLoadClash `load_byte_clash_ub` | not measured |
+| `cm-volrmw-result-repr` | C/VolRMW | VolRMW.compound: the update's read and write are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `vol_compound_deref_touch` | not measured |
+| `cm-load-clash-member` | C/Expr | Red.load: the read checked against the designator's side effects is a representation access whatever its lvalue, so g.b[g.i++] is undefined | C/SemTestsCharMember `load_member_pending_wide_ok` | not measured |
+| `cm-volstep-load-clash-repr` | C/Step | VolStep.load: the read checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
+| `cm-volstep-store-clash-repr` | C/Step | VolStep.store: the store checked against the operands' side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
+| `cm-assign-result-member` | C/Expr | Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined | C/SemTestsCharMember `assign_deref_conflicts` | not measured |
+| `cm-volrmw-incdec-result-repr` | C/VolRMW | VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined | C/SemTestsCharMember `vol_incdec_deref_touch` | not measured |
+| `cm-member-cast-none` | C/Expr | lvRepr: a member access is never a representation access, so ((union u *)&g.i)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-memberbase-deref` | C/Expr | memberBaseCast: a member through a dereference is never through a converted pointer | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-memberbase-member` | C/Expr | memberBaseCast: a member of a member is not looked through, so ((struct s *)&g)->m.c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-conv` | C/Expr | ptrCast: a pointer conversion to another type is not a cast | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-cond` | C/Expr | ptrCast: a conditional's second operand is not looked at | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-comma` | C/Expr | ptrCast: a comma expression is not looked through | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-add` | C/Expr | ptrCast: pointer arithmetic is not looked through | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-volstep-load-clash-member` | C/Step | VolStep.load: the read checked against the designator's side effects is a representation access whatever its lvalue | C/SemTestsCharMember `vol_member_pending_wide_ok` | not measured |
+| `cm-volstep-store-clash-member` | C/Step | VolStep.store: the store checked against the operands' side effects is a representation access whatever its lvalue | C/SemTestsCharMember `vol_member_pending_wide_ok` | not measured |
+| `cm-lvrepr-complit` | C/Expr | lvRepr: a compound literal may be accessed as a representation | C/SemTestsCompLit `lit_incr_defined` | not measured |
+| `cm-bytewrites-repr` | C/Expr | byteWrites: a compound literal's zero or string writes are member accesses, so they do not meet a wider scalar | C/SemTestsCompLit `lit_zero_array_alias` | not measured |
+| `cm-ptrcast-addrof` | C/Expr | ptrCast: an address is not looked through, so (&*(union u *)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-qualonly-composite` | C/Expr | qualOnlyPtrConv: a qualifier-only conversion of a union pointer changes the type, so ((const union u *)&g)->c is flagged | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-ptrcast-decay` | C/Expr | ptrCast: a decayed member array is not looked through, so ((struct t *)&x)->a[0].c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-aggtouches-repr` | C/Expr | aggTouches: a whole structure or union access's bytes are member accesses, so a copy does not meet a wider member | C/SemTestsStructAbi `load_agg_touches` | not measured |
+| `cm-aggbits-repr` | C/Expr | aggBits: a whole read's bits are not marked, so it does not meet a bit-field write | C/SemTestsCharMember `agg_bits_wide_field_conflict` | not measured |
+| `cm-incdec-clash-member` | C/Expr | Red.incDec: the store checked against the designator's side effects is a representation access whatever its lvalue | C/SemTestsCharMember `incdec_member_pending_wide_ok` | not measured |
+| `cm-incdec-clash-repr` | C/Expr | Red.incDec: the store checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `incdec_repr_pending_wide_ub` | not measured |
+| `cm-ptrcast-assign` | C/Expr | ptrCast: an assignment's value is not looked through, so (p = (union u *)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-ptrcast-idcast` | C/Expr | ptrCast: an identity cast hides the conversion under it | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-elemrepr-idcast` | C/Expr | elemRepr: an identity cast of a member pointer may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-arrrepr-idcast` | C/Expr | arrRepr: an identity cast of a member array pointer may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `cm-volrmw-incdec-clash-repr` | C/VolRMW | VolRMW.incDec: the store checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_incdec_repr_pending_wide_ub` | not measured |
+| `cm-ptrcast-inttoptr` | C/Expr | ptrCast: a pointer made from an integer is not a cast, so ((union u *)(unsigned long)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-fcompound-read-member` | C/Expr | Red.fcompound: the implicit read is checked as a member access whatever the lvalue | C/SemTestsCharMember `fcompound_repr_pending_wide_ub` | not measured |
+| `cm-fcompound-store-member` | C/Expr | Red.fcompound: the store is checked as a member access whatever the lvalue | C/SemTestsCharMember `fcompound_repr_pending_wide_ub` | not measured |
+| `cm-volrmw-compound-read-flagged` | C/VolRMW | VolRMW.compound: the implicit read is checked as a representation access whatever the lvalue | C/SemTestsVolRMW `vol_add_events` | not measured |
+| `cm-volrmw-incdec-clash-member` | C/VolRMW | VolRMW.incDec: the store is checked as a representation access whatever the lvalue | C/SemTestsCharMember `vol_member_update_pending_wide_ok` | not measured |
+| `cm-bfinitfoot-repr` | C/Expr | bfInitFoot: a bit-field initialisation's byte writes are member accesses, so a wider member does not meet them | C/SemTestsCharMember `bf_init_wide_conflict` | not measured |
+| `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
+| `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
+| `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 
 ## Floats PR 3b-1 (the floats slice's flag on the intake)
 

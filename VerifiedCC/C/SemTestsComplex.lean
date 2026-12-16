@@ -627,7 +627,7 @@ theorem builtinComplex_pair (X : Ctx) (args : Array Ast.Expr) (nm : String) (m :
 undefined (6.5p2). -/
 theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.builtin .complex args nm false) cdTy
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, .plain⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | builtinComplex hnc _ =>
@@ -641,8 +641,8 @@ argument's write of `x` comes back settled by the call (`byCall`), so
 the compound assignment's read of `x` is after it. -/
 theorem builtinComplex_args_settled (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
     Red X (.op (.builtin .complex args nm false) cdTy
-        [.val (.f64 three64) [⟨true, 0, 0, 8, false, false, .plain⟩], .val (.f64 z64) []]) m
-      (.val (.c64 three64 z64) [⟨true, 0, 0, 8, true, true, .plain⟩]) m :=
+        [.val (.f64 three64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 z64) []]) m
+      (.val (.c64 three64 z64) [⟨true, 0, 0, 8, true, true, false, .plain⟩]) m :=
   .builtinComplex (fun i j f g hij hi hj hc => by
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
       simp [Conflict] at hc) rfl
@@ -654,9 +654,9 @@ operand, the constructor's value settles the write of `x` as a call's
 return does (`PlugRet`, `byCall`), as `__builtin_popcount`'s does. -/
 theorem builtinComplex_settles (L : Linked) (E : EnvSpec) (log : List Event) (args : Array Ast.Expr)
     (nm : String) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step L E log (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, false, .plain⟩]
+    Step L E log (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, false, false, .plain⟩]
         (.op (.builtin .complex args nm false) cdTy [.val (.f64 one64) [], .val (.f64 qnan64) []])) c k a stk m) none
-      (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, true, .plain⟩]
+      (.expr (.seqd (.comma (ex (.intConst 0) cdTy) (ex (.intConst 0) cdTy)) cdTy [⟨true, 0, 0, 8, true, true, false, .plain⟩]
         (.val (.c64 one64 qnan64) [])) c k a stk m) := by
   refine .exprStep ?_ (by simp only [PlugRed, RExpr.isBuiltin]; exact .seqd .here) (builtinComplex_pair _ _ _ _)
   rintro ⟨n', ty', kids', r', e', hp, hk⟩
@@ -750,7 +750,7 @@ theorem carith_mismatch (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
 complex `*` are undefined (6.5p2). -/
 theorem carith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .mul .complexDouble a b false) cdTy
-      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, .whole⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, .whole⟩]]) m r' m' := by
+      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, false, .whole⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, false, .whole⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ _ =>
@@ -1002,6 +1002,21 @@ theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
   simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt, hz, hd,
     CFrontend.Target.aarch64_linux, CFrontend.Target.x86_64_linux]
 
+/-- At reduction: on AArch64, `(1 + 2i) / (3 + 4i)` in `double _Complex`
+has no step (`Red.carith` asks `CplxOpOk`), while the quotient by a real
+`double` is not excluded by it. -/
+theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+    (m : Mem) (r' : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.arith .div .complexDouble a zLv false) cdTy
+        [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m r' m' ∧
+      CplxOpOk X.L.target .div .complexDouble (.float .double) := by
+  refine ⟨fun h => ?_, fun _ _ ⟨_, h⟩ => nomatch h⟩
+  cases h with
+  | carith _ _ hok _ =>
+    rw [hX] at hok
+    exact absurd (hok rfl rfl ⟨_, rfl⟩) (by decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithIntOf, arithFltOf]
+
 /-- The operands of a part and of `__builtin_complex` are evaluated first
 (`Plug` unfolds them). -/
 theorem kids (a b : Ast.Expr) : kidsOf (.complexPart true a) = some [a] ∧
@@ -1027,10 +1042,10 @@ write of its real part (8 bytes at its start), as in `z + (__real__ z =
 so do a write of the whole and a read of the imaginary part; the two
 parts do not conflict with each other. -/
 theorem part_conflicts :
-    Conflict [⟨false, 0, 0, 16, false, false, .whole⟩] [⟨true, 0, 0, 8, false, false, .part⟩] ∧
-      Conflict [⟨true, 0, 0, 16, false, false, .whole⟩] [⟨false, 0, 8, 8, false, false, .part⟩] ∧
-      Conflict [⟨true, 0, 8, 8, false, false, .part⟩] [⟨false, 0, 0, 16, false, false, .whole⟩] ∧
-      ¬ Conflict [⟨true, 0, 0, 8, false, false, .part⟩] [⟨true, 0, 8, 8, false, false, .part⟩] := by
+    Conflict [⟨false, 0, 0, 16, false, false, false, .whole⟩] [⟨true, 0, 0, 8, false, false, true, .part⟩] ∧
+      Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩] [⟨false, 0, 8, 8, false, false, true, .part⟩] ∧
+      Conflict [⟨true, 0, 8, 8, false, false, true, .part⟩] [⟨false, 0, 0, 16, false, false, false, .whole⟩] ∧
+      ¬ Conflict [⟨true, 0, 0, 8, false, false, true, .part⟩] [⟨true, 0, 8, 8, false, false, true, .part⟩] := by
   refine ⟨⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩, ?_⟩
@@ -1042,7 +1057,7 @@ theorem part_conflicts :
 conflict. -/
 theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .complexDouble a b false) cdTy
-      [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, .whole⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false, false, .part⟩]]) m r' m' := by
+      [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, false, .whole⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false, false, true, .part⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
@@ -1052,7 +1067,7 @@ theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
 the read of its real part conflict (`whole` and `part`). -/
 theorem carith_whole_part_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .complexDouble a b false) cdTy
-      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, .whole⟩], .val (.f64 three64) [⟨false, 0, 0, 8, false, false, .part⟩]]) m r' m' := by
+      [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, false, .whole⟩], .val (.f64 three64) [⟨false, 0, 0, 8, false, false, true, .part⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ _ =>
@@ -1072,17 +1087,17 @@ conflict, nor do it and a read of a `double d` member. A write of a
 whole `float _Complex` object with the bytes of `u.l` and a read of its
 imaginary part, `__imag__` (`part`), do conflict. -/
 theorem union_members_defined (m : Mem) :
-    ¬ Conflict [⟨true, 0, 0, 8, false, false, .plain⟩] [⟨false, 0, 4, 4, false, false, .plain⟩] ∧
+    ¬ Conflict [⟨true, 0, 0, 8, false, false, false, .plain⟩] [⟨false, 0, 4, 4, false, false, false, .plain⟩] ∧
       Red SemTests.ctxA (.op SemTests.plusNode SemTests.intTy
-          [.val (.int 1) [⟨true, 0, 0, 8, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 4, 4, false, false, .plain⟩]]) m
-        (.val (.int 3) [⟨true, 0, 0, 8, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, .plain⟩]) m ∧
-      ¬ Conflict [⟨true, 0, 0, 16, false, false, .whole⟩] [⟨false, 0, 0, 8, false, false, .plain⟩] ∧
-      Conflict [⟨true, 0, 0, 8, false, false, .whole⟩] [⟨false, 0, 4, 4, false, false, .part⟩] := by
-  have hn : ¬ Conflict [⟨true, 0, 0, 8, false, false, .plain⟩] [⟨false, 0, 4, 4, false, false, .plain⟩] := by
+          [.val (.int 1) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) m
+        (.val (.int 3) [⟨true, 0, 0, 8, false, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, false, .plain⟩]) m ∧
+      ¬ Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩] [⟨false, 0, 0, 8, false, false, false, .plain⟩] ∧
+      Conflict [⟨true, 0, 0, 8, false, false, false, .whole⟩] [⟨false, 0, 4, 4, false, false, true, .part⟩] := by
+  have hn : ¬ Conflict [⟨true, 0, 0, 8, false, false, false, .plain⟩] [⟨false, 0, 4, 4, false, false, false, .plain⟩] := by
     rintro ⟨x, hx, y, hy, hs, -⟩
     simp only [List.mem_singleton] at hx hy; subst hx; subst hy
     exact absurd hs (by unfold Touch.Same; decide)
-  have hz : ¬ Conflict [⟨true, 0, 0, 16, false, false, .whole⟩] [⟨false, 0, 0, 8, false, false, .plain⟩] := by
+  have hz : ¬ Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩] [⟨false, 0, 0, 8, false, false, false, .plain⟩] := by
     rintro ⟨x, hx, y, hy, hs, -⟩
     simp only [List.mem_singleton] at hx hy; subst hx; subst hy
     exact absurd hs (by unfold Touch.Same; decide)
@@ -1107,18 +1122,18 @@ _Complex z; unsigned long bits; }`, does `((u.z = 2.0f) != 0.0f) +
 bytes, and a part and a plain access of the same bytes, are to the same
 object (identity by bytes, as for plain members). -/
 theorem union_cplx_members_defined :
-    (¬ Touch.Same ⟨true, 0, 0, 16, false, false, .whole⟩ ⟨false, 0, 4, 4, false, false, .part⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 4, 4, false, false, .part⟩ ⟨true, 0, 0, 16, false, false, .whole⟩ ∧
-      ¬ Touch.Same ⟨true, 0, 0, 16, false, false, .whole⟩ ⟨false, 0, 0, 4, false, false, .part⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 0, 4, false, false, .part⟩ ⟨true, 0, 0, 16, false, false, .whole⟩ ∧
-      ¬ Touch.Same ⟨true, 0, 0, 8, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, .part⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 0, 8, false, false, .part⟩ ⟨true, 0, 0, 8, false, false, .whole⟩ ∧
-      ¬ Touch.Same ⟨true, 0, 0, 8, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, .plain⟩ ∧
-      ¬ Touch.Same ⟨false, 0, 0, 8, false, false, .plain⟩ ⟨true, 0, 0, 8, false, false, .whole⟩ ∧
-      Touch.Same ⟨true, 0, 0, 8, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, .whole⟩ ∧
-      Touch.Same ⟨true, 0, 0, 8, false, false, .part⟩ ⟨false, 0, 0, 8, false, false, .plain⟩) ∧
-      ¬ Conflict [⟨true, 0, 0, 16, false, false, .whole⟩] [⟨false, 0, 4, 4, false, false, .part⟩] ∧
-      Conflict [⟨true, 0, 0, 16, false, false, .whole⟩] [⟨false, 0, 8, 8, false, false, .part⟩] := by
+    (¬ Touch.Same ⟨true, 0, 0, 16, false, false, false, .whole⟩ ⟨false, 0, 4, 4, false, false, true, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 4, 4, false, false, true, .part⟩ ⟨true, 0, 0, 16, false, false, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 16, false, false, false, .whole⟩ ⟨false, 0, 0, 4, false, false, true, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 4, false, false, true, .part⟩ ⟨true, 0, 0, 16, false, false, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 8, false, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, true, .part⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 8, false, false, true, .part⟩ ⟨true, 0, 0, 8, false, false, false, .whole⟩ ∧
+      ¬ Touch.Same ⟨true, 0, 0, 8, false, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, false, .plain⟩ ∧
+      ¬ Touch.Same ⟨false, 0, 0, 8, false, false, false, .plain⟩ ⟨true, 0, 0, 8, false, false, false, .whole⟩ ∧
+      Touch.Same ⟨true, 0, 0, 8, false, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, false, .whole⟩ ∧
+      Touch.Same ⟨true, 0, 0, 8, false, false, true, .part⟩ ⟨false, 0, 0, 8, false, false, false, .plain⟩) ∧
+      ¬ Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩] [⟨false, 0, 4, 4, false, false, true, .part⟩] ∧
+      Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩] [⟨false, 0, 8, 8, false, false, true, .part⟩] := by
   refine ⟨by simp [Touch.Same], ?_,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩⟩
   rintro ⟨x, hx, y, hy, hs, -⟩
@@ -1198,7 +1213,7 @@ has an unsettled write of it (C17 6.5p2, as for `Red.load`) is
 undefined (`RedUB.volCplxLoad`), though the object is valid. -/
 theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
     RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false) cdTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, .whole⟩]]) (cObj 16) := by
+      [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, false, .whole⟩]]) (cObj 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine .volCplxLoad rfl hc hacc .refl ?_
@@ -1452,7 +1467,7 @@ whole object (`TouchKind.whole`), which conflicts with an access of a part
 (`part_conflicts`). -/
 theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue zLv false false) cdTy [.loc (.blk 0 0) []]) (cObj 16)
-      (.val v [⟨false, 0, 0, 16, false, false, .whole⟩]) m' := by
+      (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   obtain ⟨m', v, hl, -⟩ := (cplx_access_one none).1
   exact ⟨v, m', .load rfl ha hl (fun ⟨_, h, _⟩ => by cases h)⟩
@@ -1462,7 +1477,7 @@ conflicts with an access of the whole object (`part_conflicts`) and not
 with one of another union member (`union_members_defined`). -/
 theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue (ex (.complexPart false zLv) dblTy) false false) dblTy
-      [.loc (.blk 0 0) []]) (cObj 16) (.val v [⟨false, 0, 0, 8, false, false, .part⟩]) m' := by
+      [.loc (.blk 0 0) []]) (cObj 16) (.val v [⟨false, 0, 0, 8, false, false, true, .part⟩]) m' := by
   have ha : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have hres : Mem.Resolve (cObj 16) ((cObj 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
@@ -1483,9 +1498,9 @@ assignments' own, so `(z = w) + __real__ z` and `z + (__real__ z = 3.0)`
 are undefined. -/
 theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
     (∃ m', Red X (.op (.assign zLv r) cdTy [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) (cObj 16)
-      (.val (.c64 one64 two64) ([] ++ [] ++ [⟨true, 0, 0, 16, false, false, .whole⟩])) m') ∧
+      (.val (.c64 one64 two64) ([] ++ [] ++ [⟨true, 0, 0, 16, false, false, false, .whole⟩])) m') ∧
     ∃ m', Red X (.op (.assign (ex (.complexPart false zLv) dblTy) r) dblTy [.loc (.blk 0 0) [], .val (.f64 three64) []])
-      (cObj 16) (.val (.f64 three64) ([] ++ [] ++ [⟨true, 0, 0, 8, false, false, .part⟩])) m' := by
+      (cObj 16) (.val (.f64 three64) ([] ++ [] ++ [⟨true, 0, 0, 8, false, false, true, .part⟩])) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   have hp : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have nc : ∀ t : Touch, ¬ WriteClash ([] ++ []) t := by rintro t ⟨x, hx, -⟩; simp at hx
@@ -1508,10 +1523,10 @@ theorem cplx_part_update_touches :
         (SemTestsFltCompound.rvy dblTy) dblTy .usualArith .assign false) dblTy
         [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) []]) SemTestsFltCompound.dObj
       (.val (.f64 SemTestsFltCompound.onePt5d)
-        ([] ++ [] ++ [⟨false, 0, 0, 8, false, false, .part⟩, ⟨true, 0, 0, 8, false, false, .part⟩])) m') ∧
+        ([] ++ [] ++ [⟨false, 0, 0, 8, false, false, true, .part⟩, ⟨true, 0, 0, 8, false, false, true, .part⟩])) m') ∧
     ∃ m', Red SemTests.ctxA (.op (.incDec false true (ex (.complexPart true zLv) dblTy) .double dblTy false) dblTy
         [.loc (.blk 0 0) []]) SemTestsFltCompound.dObj
-      (.val (.f64 0) ([] ++ [⟨false, 0, 0, 8, false, false, .part⟩, ⟨true, 0, 0, 8, false, false, .part⟩])) m' := by
+      (.val (.f64 0) ([] ++ [⟨false, 0, 0, 8, false, false, true, .part⟩, ⟨true, 0, 0, 8, false, false, true, .part⟩])) m' := by
   have nc : ∀ (f : Footprint) (t : Touch), f = [] → ¬ WriteClash f t := by
     rintro f t rfl ⟨x, hx, -⟩; cases hx
   obtain ⟨m', hs⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.onePt5d
@@ -1980,7 +1995,7 @@ unsequenced access of a part of the object (`Touch.Same`). -/
 theorem lit_cplx_store_whole :
     ∃ m', Red (SemTestsCompLit.XL cdTy)
       (.seqd (SemTestsCompLit.litN ⟨[.store #[] SemTestsCompLit.seven]⟩) cdTy [] (.val (.c64 three64 z64) []))
-      (SemTestsCompLit.litMem) (.val .void [⟨true, 0, 0, 16, true, false, .whole⟩]) m' :=
+      (SemTestsCompLit.litMem) (.val .void [⟨true, 0, 0, 16, true, false, false, .whole⟩]) m' :=
   ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
 
@@ -1995,10 +2010,10 @@ as `(u.z = 0) + u.bits` is not. -/
 theorem lit_cplx_zero_whole :
     Red (SemTestsCompLit.XL cfTy) (.op (SemTestsCompLit.litN #[.zero #[]]) cfTy [.val .void []])
         (SemTestsCompLit.litMem)
-        (.op (SemTestsCompLit.litN ⟨[]⟩) cfTy [.val .void [⟨true, 0, 0, 8, true, false, .whole⟩]])
+        (.op (SemTestsCompLit.litN ⟨[]⟩) cfTy [.val .void [⟨true, 0, 0, 8, true, false, false, .whole⟩]])
         ((SemTestsCompLit.litMem).update 0
           (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .undef)) 0 (List.replicate 8 (.int 0)))) ∧
-      ¬ Touch.Same ⟨true, 0, 0, 8, true, false, .whole⟩ ⟨false, 0, 0, 8, false, false, .plain⟩ :=
+      ¬ Touch.Same ⟨true, 0, 0, 8, true, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, false, .plain⟩ :=
   ⟨.litZero (n := 8) (off := 0) (sty := cfTy) (fp := []) (b := 0) (blk := SemTestsMemcpy.obj16 (fun _ => .undef))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
       ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩,
@@ -2010,8 +2025,8 @@ complex objects whole, at their 8-byte stride (`zeroWrites`,
 `cplxElemSize`). -/
 theorem lit_cplx_zero_nested :
     zeroWrites T (.array (.mk (.array cfTy (.fixed 2)) {} none) (.fixed 2)) 0 8 32 =
-      [⟨true, 0, 8, 8, true, false, .whole⟩, ⟨true, 0, 16, 8, true, false, .whole⟩,
-        ⟨true, 0, 24, 8, true, false, .whole⟩, ⟨true, 0, 32, 8, true, false, .whole⟩] := by
+      [⟨true, 0, 8, 8, true, false, false, .whole⟩, ⟨true, 0, 16, 8, true, false, false, .whole⟩,
+        ⟨true, 0, 24, 8, true, false, false, .whole⟩, ⟨true, 0, 32, 8, true, false, false, .whole⟩] := by
   decide
 
 /-- An lvalue statement expression whose value is `__real__ z` is an
@@ -2021,5 +2036,29 @@ is. -/
 theorem stmtExpr_part_touch (loc : CFrontend.SrcPos) :
     touchKind (.flt .f64) (.mk (.stmtExpr #[] #[] (some (ex (.complexPart false zLv) dblTy))) dblTy .lvalue loc)
       = .part := rfl
+
+/-- The implicit conversion of a complex value to a bit-field's declared
+type (the frontend's `.assign` conversion, of `u.a = z` or an
+initialiser, for `unsigned a : 3`) converts its real part as a real
+floating value would be (C17 6.3.1.7p2), to the field itself (6.7.2.1p10):
+it is undefined unless the truncated real part fits (6.3.1.4p1;
+`bfFromFloat`, so `Red.bfAssign` and `Step.initBFV` check it). An explicit
+cast (`(unsigned)z`) converts to its own type first, and then reduces
+modulo `2 ^ width`. -/
+theorem bf_from_cplx :
+    bfFromFloat (ex (.conv .assign zLv false false) (.mk (.int .uint) {} none)) = true ∧
+      bfFromFloat (ex (.conv .cast zLv false false) (.mk (.int .uint) {} none)) = false := ⟨rfl, rfl⟩
+
+/-- A byte access through a declared `char` member over a complex member
+of a union is to another object (`repr` false: `Touch.Same` does not
+relate it to the complex object's whole access), while a byte access
+through a `char` pointer to the complex object is to its representation
+(`repr` true), the same object: for `union { double _Complex z; char c;
+} u`, `(u.z = w) + u.c` is defined and `(u.z = w) + *(char *)&u.z` is
+not. -/
+theorem cplx_char_member_vs_repr :
+    ¬ Touch.Same ⟨true, 0, 0, 16, false, false, false, .whole⟩ ⟨false, 0, 0, 1, false, false, false, .plain⟩ ∧
+      Touch.Same ⟨true, 0, 0, 16, false, false, false, .whole⟩ ⟨false, 0, 0, 1, false, false, true, .plain⟩ := by
+  unfold Touch.Same; decide
 
 end VerifiedCC.C.SemTestsComplex

@@ -545,7 +545,7 @@ a member of the object (`s[s[0].x++]`, the store to `x`, offset 4,
 pending) has no step (`WriteClash`, C17 6.5p2, as `Red.load`):
 undefined (`Step.exprAggUB`). -/
 theorem load_agg_clash (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, .plain⟩]])
+    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (mObj 24) r m' := by
   intro h
   cases h with
@@ -560,14 +560,14 @@ theorem load_agg_clash (r : RExpr) (m' : Mem) :
     | mk hr _ =>
       cases hr with
       | blk =>
-        exact hc ⟨false, 0, 4, 1, false, false, .plain⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
-          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, by decide, by decide⟩))⟩
+        exact hc ⟨false, 0, 4, 1, false, false, true, .plain⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
+          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- A whole access touches every byte: it conflicts (C17 6.5p2) with an
 unsequenced store to a member, `x` at offset 4. -/
-theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, .plain⟩] :=
-  ⟨⟨false, 0, 4, 1, false, false, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, .plain⟩, by simp,
-    ⟨rfl, .inr (.inl ⟨rfl, by decide, by decide⟩)⟩, .inr rfl⟩
+theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] :=
+  ⟨⟨false, 0, 4, 1, false, false, true, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp,
+    ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
 
 def wTy : QualType := .mk (.composite 12) {} none
 
@@ -593,7 +593,7 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     | mk hr _ =>
       cases hr with
       | blk =>
-        refine ⟨⟨false, 0, bfTouchBase, 1, false, false, .plain⟩, ?_, bfTouch wBf true 0 0, ?_, ?_, .inr rfl⟩
+        refine ⟨⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩, ?_, bfTouch wBf true 0 0, ?_, ?_, .inr rfl⟩
         · simp only [List.nil_append, List.mem_append, aggBits]
           exact .inl (List.mem_map.2 ⟨0, by simp, rfl⟩)
         · simp [bfFoot]
@@ -801,14 +801,14 @@ theorem assign_agg_exact_ok : ¬ AggSrcOverlap (aggTouches false 0 0 16) 0 0 16 
 the comma's settled left operand first, is undefined when `u.b` overlaps
 `u.a` inexactly. -/
 theorem assign_agg_overlap_comma :
-    AggSrcOverlap ([⟨false, 0, 20, 4, true, false, .plain⟩] ++ aggTouches false 0 8 16) 0 0 16 :=
+    AggSrcOverlap ([⟨false, 0, 20, 4, true, false, false, .plain⟩] ++ aggTouches false 0 8 16) 0 0 16 :=
   ⟨8, rfl, by decide, by decide, by decide⟩
 
 /-- `s = e` where `e` has an unsettled store to `s.x` (bytes 4 to 7):
 the assignment's store to every byte of `s` is unsequenced with it
 (C17 6.5p2, 6.5.16p3), undefined (`WriteClash`). -/
 theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) [⟨true, 0, 4, 4, false, false, .plain⟩]])
+    ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (mObj 24) r m' := by
   intro h
   cases h with
@@ -822,8 +822,8 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
     cases hs with
     | mk hr _ _ _ =>
       cases hr
-      exact hcl ⟨true, 0, 4, 1, false, false, .plain⟩ (by decide)
-        ⟨⟨true, 0, 4, 4, false, false, .plain⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, by decide, by decide⟩))⟩
+      exact hcl ⟨true, 0, 4, 1, false, false, true, .plain⟩ (by decide)
+        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
@@ -844,7 +844,7 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     cases hs with
     | mk hr _ _ _ =>
       cases hr
-      exact hcl ⟨false, 0, bfTouchBase, 1, false, false, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
+      exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
         ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- The operands of `=` conflict (an unsettled store in one, a read of
@@ -853,7 +853,7 @@ the same object in the other, both at offset 20 of the block, outside
 neither. -/
 theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy
-      [.loc (.blk 0 0) [⟨false, 0, 20, 4, false, false, .plain⟩], .val (.agg ones) [⟨true, 0, 20, 4, false, false, .plain⟩]]) (mObj 24) r m' := by
+      [.loc (.blk 0 0) [⟨false, 0, 20, 4, false, false, false, .plain⟩], .val (.agg ones) [⟨true, 0, 20, 4, false, false, false, .plain⟩]]) (mObj 24) r m' := by
   intro h
   cases h with
   | assign _ hacc =>
@@ -862,7 +862,7 @@ theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨⟨false, 0, 20, 4, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, .plain⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
+      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
 
 /-! ### Members of values that are not lvalues -/
 

@@ -64,7 +64,7 @@ def loadAt (p : Ptr) (fp : Footprint) : RExpr := .op (.conv .lvalue aE false fal
 
 /-- The footprint of `a[0]++` (block 0, offset 0): its read and its
 pending update. -/
-def incA0 : Footprint := [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, .plain⟩]
+def incA0 : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- `a[0]` holding 2 (after `a[0]++` from 1 stored) and `a[1]` 0. -/
 def a21 : Mem := mem1 { blk0 8 4 (.object true) .unit none false with
@@ -152,9 +152,17 @@ theorem load_clash_ub :
 
 /-- **A character read of a byte of `x` with `x`'s increment pending is
 undefined** (`((unsigned char *)&x)[x++]` with `x` zero; `Touch.Same`:
-a byte access to a byte of the scalar). -/
+a byte access to a byte of the scalar, which the cast's subscript may be:
+`lvRepr`). -/
+def xByteE : Ast.Expr :=
+  let pc : QualType := .mk (.pointer ucharTy) {} none
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .pointerToPointer
+      (.mk (.addrOf (.mk (.var (.local "x")) intTy .lvalue default)) (.mk (.pointer intTy) {} none) .rvalue default)
+      true false) pc .rvalue default)
+    (.mk (.intConst 0) intTy .rvalue default) 1 false) pc .rvalue default) true) ucharTy .lvalue default
+
 theorem load_byte_clash_ub :
-    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue (.mk (.var (.local "c")) ucharTy .lvalue default) false false) intTy
+    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false) intTy
       [.loc (.blk 0 0) incA0]) intObj r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
@@ -171,7 +179,7 @@ theorem load_byte_clash_ub :
 is 0; `RedUB.nullptrAccess`). -/
 theorem nullptr_load_clash_ub :
     RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj := by
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
   rintro ⟨r', m', h⟩
   cases h with
@@ -187,8 +195,8 @@ theorem nullptr_load_clash_ub :
 of `v[1]`, at offset 4, against the pending update of `v[1]` in the
 footprint; `Step.volUB`). -/
 theorem vol_load_clash_ub :
-    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false, .plain⟩]) ∧
-      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false, .plain⟩]) v7 ev r' m' := by
+    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) ∧
+      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false, false, .plain⟩]) v7 ev r' m' := by
   refine ⟨⟨rfl, rfl, id⟩, ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
@@ -390,7 +398,7 @@ theorem bfClash_read (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : N
 one, the index is 1 and the load reads `a[1]` (offset 4), which the
 increment of `a[0]` does not touch. -/
 theorem load_other_elem_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false, .plain⟩])) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false, false, .plain⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -399,8 +407,8 @@ theorem load_other_elem_ok :
 /-- **`a[i++]` is defined**: the increment is to `i` (block 1), the load
 of `a[0]` (block 0). -/
 theorem load_other_object_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, .plain⟩]) intObj
-      (.val (.int 0) [⟨false, 1, 0, 4, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, .plain⟩]) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]) intObj
+      (.val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -411,7 +419,7 @@ theorem load_other_object_ok :
 index's value, hence before the load. -/
 theorem load_settled_ok :
     ∃ m', Red ctxA (loadAt (.blk 0 0) incA0.settle) intObj
-      (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false, .plain⟩])) m' :=
+      (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false, false, .plain⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -424,8 +432,8 @@ comma's value), so the load's designator `a[a[0]]` has only the read of
 `a[0]` in its footprint, and the load of `a[1]` (after the increment
 from 0) steps. -/
 theorem load_after_comma_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false, .plain⟩]) intObj
-      (.val (.int 0) [⟨false, 0, 0, 4, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, .plain⟩]) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) intObj
+      (.val (.int 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -435,8 +443,8 @@ theorem load_after_comma_ok :
 (`n[((n[0] = nullptr), 0)]`). -/
 theorem nullptr_load_settled_ok :
     Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
-      (.val (.int 0) [⟨true, 0, 0, 8, true, false, .plain⟩, ⟨false, 0, 0, 8, false, false, .plain⟩])
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) SemTestsSmallGaps.ptrObj
+      (.val (.int 0) [⟨true, 0, 0, 8, true, false, false, .plain⟩, ⟨false, 0, 0, 8, false, false, false, .plain⟩])
       (SemTestsSmallGaps.ptrObj.commit (.blk 0 0) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
@@ -447,8 +455,8 @@ theorem nullptr_load_settled_ok :
 1)]`, the update of `v[1]` settled): it reads 7, the value `v[1]` holds
 in the fixture. -/
 theorem vol_load_settled_ok :
-    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false, .plain⟩]) v7 (.vol false 20 (.mk 32 7))
-      (.val (.int 7) [⟨true, 0, 4, 4, true, false, .plain⟩, ⟨false, 0, 4, 4, false, false, .plain⟩]) v7 :=
+    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false, false, .plain⟩]) v7 (.vol false 20 (.mk 32 7))
+      (.val (.int 7) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 4, false, false, false, .plain⟩]) v7 :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7)
     (by simp [WriteClash]) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)

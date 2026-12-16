@@ -373,8 +373,8 @@ store of `(struct bfs){.a = i++}` ends with the footprint before it
 (here a settled read of `i`), the value's (the write of `i++`, which
 stays unsettled, so it still conflicts with an unsequenced read of `i`
 beside the literal, 6.5p2), and the field's write. -/
-def fpI : Footprint := [⟨false, 1, 0, 4, true, false, .plain⟩]
-def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, .plain⟩]
+def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false, .plain⟩]
+def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]
 
 theorem lit_bf_store_keeps_fp :
     ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
@@ -611,8 +611,8 @@ reads byte 0 unsequenced with the store of `a`, which writes all of it
 (`bfInitFoot`). Not so for `struct bfs`'s `a`, which shares its byte
 with padding: a store's byte entries are reads (*Known imprecisions*). -/
 theorem lit_bf_full_byte_conflict :
-    Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, .plain⟩] ∧
-      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, .plain⟩] := by
+    Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] := by
   decide
 
 /-! ### Floating initialisers at the frontend boundary -/
@@ -752,9 +752,9 @@ byte 1 conflicts with it and one of byte 0 does not. -/
 theorem lit_bf_mixed_bytes :
     (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
-      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, .plain⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, .plain⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, .plain⟩] := by
+      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true, .plain⟩] := by
   decide
 
 /-- **On a re-evaluation, a character read of the field's byte through the
@@ -767,7 +767,7 @@ operands conflict, so the step is to undefined behaviour
 theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
     (m : Mem) :
     Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
-        .val (.int 0) [⟨false, 0, 0, 1, false, false, .plain⟩]]) c k XF.act stk m) none .wrong :=
+        .val (.int 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩]]) c k XF.act stk m) none .wrong :=
   .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF
