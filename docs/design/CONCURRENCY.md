@@ -324,7 +324,14 @@ anyway; section 5.3 and 7.2 give the argument.
    strengthening, and it restricts only the compiler: it must not widen
    a character store into its neighbours, which x86-64's byte stores
    make easy and 7.3 already forbids (no invented stores). Bit-fields
-   are the exception the machine does handle, by R9. **This is the
+   are the exception the machine does handle, by R9, **for bit-field
+   accesses**: two writes through `unsigned char *` to different bytes
+   of one run of adjacent bit-fields (two adjacent 8-bit fields) are in
+   one C17 memory location (3.14) and conflict there, but the journal
+   sees two byte accesses and finds no race. That is the same
+   strengthening as for the bytes of one scalar, and the C17 corollary
+   (3.1) uses the same byte-level locations for representation
+   accesses; a regression runs that case and expects no race. **This is the
    concurrency model's own notion of conflict, not the sequential
    `Touch.Same`**: two accesses conflict when their byte ranges overlap
    in one block. `Touch.Same` (unsequenced accesses, 6.5p2) is narrower:
@@ -468,6 +475,17 @@ anyway; section 5.3 and 7.2 give the argument.
    corollary (3.1) is stated for executions without one. A test writes
    through a `malloc(0)` result and checks that the source does not go
    `wrong`, so a change shows.
+20. **A static `atomic_flag` without `ATOMIC_FLAG_INIT` starts clear
+   (strengthening).** C17 7.17.8p4 makes the state of an `atomic_flag`
+   that is not explicitly initialised with `ATOMIC_FLAG_INIT`
+   indeterminate. The initial history entry of a static or
+   thread-local one holds its zero-initialised bytes (3.4), which
+   GCC's representation reads as clear, so the semantics starts it
+   clear, defining what C17 leaves indeterminate. An automatic one
+   without an initialiser holds indeterminate bytes, and its first
+   `atomic_flag_test_and_set` may return either state. Tests: a static
+   flag without `ATOMIC_FLAG_INIT` tests clear, as one with it does, and
+   an automatic one allows both results.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -514,12 +532,23 @@ call into the units at `start` with argument `arg`. So:
   been terminated", as if `exit(EXIT_SUCCESS)` were called at that time
   (7.26.5.5p5; returning from a thread's start function is `thrd_exit`,
   7.26.5.1p3). The semantics keeps the phases apart:
-  1. the contract of `thrd_exit` (and of a start routine's return) lets
-     the environment call in the TSS destructors on the thread, as
-     ordinary `callIn`s, while its objects live. **The keys are contract
-     state**: `tss_create` adds a live key with its destructor and, on
-     success, writes the key to `*key` (7.26.6.1p6), an ordinary write
-     with origin `prog`; `tss_set` sets the calling thread's value for a
+  1. **`thrd_exit` first unwinds the thread's activations**: the
+     lifetimes of all its automatic objects end there (each a
+     `MemAccess.kill`, 4.1), before any destructor runs, as on the
+     pinned glibc, which unwinds the stack first and runs the
+     destructors on the freed stack. A return from the start function
+     has already ended them. Then the contract lets the environment
+     call in the TSS destructors on the thread, as ordinary `callIn`s,
+     while its **thread-local** objects live. A destructor that uses a
+     pointer to one of the thread's former locals uses a dead object,
+     which is undefined (6.2.4p2); a test passes such a pointer through
+     TSS and expects `wrong`. **The keys are contract
+     state**: `tss_create` adds a live key with its destructor, whose
+     value is null in every existing and future thread (7.26.6.1p3),
+     and, on success, writes the key to `*key` (7.26.6.1p6), an ordinary
+     write with origin `prog`; on failure C17 makes `*key` indeterminate
+     and the pinned glibc leaves the caller's bytes untouched, which the
+     contract follows (no write: one instance of "indeterminate"); `tss_set` sets the calling thread's value for a
      live key, `tss_get` reads it, and `tss_delete` removes the key.
      Using a deleted key is undefined. **Destructor-phase rules**: each
      thread records when it began its destructor passes; `tss_create`
@@ -539,8 +568,13 @@ call into the units at `start` with argument `arg`. So:
      non-null destructor and a non-null value, it first sets the value
      to null and then calls the destructor with the old value
      (7.26.5.5p2), in an unspecified order. If keys with non-null
-     destructors and values remain, it repeats the pass, up to
-     `TSS_DTOR_ITERATIONS` times (7.26.5.5p3). A test's destructor reads
+     destructors and values remain, it repeats the pass, **at most
+     `TSS_DTOR_ITERATIONS` passes in all, the first one counted**
+     (7.26.5.5p3, 7.26.1p3: the maximum number of invocations; 4 on the
+     pinned glibc). A test's destructor re-arms itself every time and is
+     called exactly `TSS_DTOR_ITERATIONS` times; another calls `tss_get`
+     before any `tss_set`, on an existing thread and on a newly spawned
+     one, and expects null. A test's destructor reads
      its key, which must be null, and sets it again, and the second call
      of the destructor must come before `threadEnd`;
   2. `Event.threadEnd ops` then ends the thread. Its automatic and
@@ -622,7 +656,14 @@ call into the units at `start` with argument `arg`. So:
   worker and from an `atexit` handler while an implicit exit's
   handlers run, call `quick_exit` from a worker while normal exit
   handlers run, and call `exit` from an `at_quick_exit` handler, and
-  expect `wrong` each time;
+  expect `wrong` each time. **A valid `quick_exit(s)`** runs the
+  `at_quick_exit` handlers, a list of its own, in reverse order of
+  registration, runs no `atexit` handler, and then ends the process as
+  `_Exit(s)` does (7.22.4.7p2–4); the other threads keep running until
+  that terminal event, as for `exit`. A test registers two
+  `at_quick_exit` handlers and one `atexit` handler, calls
+  `quick_exit(3)`, and checks the order, that the `atexit` handler did
+  not run, and status 3;
 - **a thread the environment runs on its own** (a foreign worker, or any
   thread with nothing pending, between call-ins) can act on shared
   memory without a pending call. The sequential `envStep` needs a
@@ -875,7 +916,11 @@ The contracts use them like this:
   depth are contract state** of the generation: its owner (a `TId`, or none) and, for an
   `mtx_recursive` mutex, its depth. A lock succeeds only when the mutex
   has no owner, or is recursive and owned by the caller (depth + 1);
-  otherwise it blocks, and `mtx_trylock` returns `thrd_busy`. An unlock
+  otherwise it blocks, and `mtx_trylock` returns `thrd_busy`.
+  `mtx_trylock` may also return `thrd_busy` **spuriously** on a free
+  mutex (7.26.4.5p3), with no channel acquire and no change of owner;
+  the contract allows it, and a test checks that a busy result on a
+  free mutex is permitted and acquires nothing. An unlock
   by a thread that is not the owner is the program's undefined
   behaviour (7.26.4.6p2: the mutex "shall be locked by the calling
   thread"); an unlock decrements the depth, and only the one that
@@ -1312,8 +1357,16 @@ its whole location:
   the whole object, a read or an update;
 - **copy-register forms for the `libatomic` helpers**:
   `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
-  `EnvOp.armwR a n rOld rNew o`, whose labels carry the address, the
-  length, the register numbers and the order, and no bytes. The atomic
+  `EnvOp.armwR a n rOld rNew o (ret : Option Addr)`, whose labels carry
+  the address, the length, the register numbers, the order and the
+  result buffer, and no bytes. With `ret = some r` the RMW writes the old
+  value to `*r` (an ordinary write, origin `prog`) **inside the
+  operation, before its release snapshot is taken**, as the pinned
+  24-byte lock-path `__atomic_exchange` copies the old object into
+  `*ret` before it reads `*val` and installs the replacement: a peer
+  that acquires the replacement then reads `*ret` without a race. A test
+  makes a release exchange on the lock path with a caller's result
+  buffer, and has a peer acquire the new value and read `*ret`. The atomic
   part of a helper reads into or writes from a copy register, as its
   buffer accesses do (`readRep`, `writeRep`), so the label exposes
   nothing and a pointer stored through the helper keeps its fragments.
@@ -1426,7 +1479,16 @@ coherence view, and keeps the entry's bytes in a copy register for
 the comparison; on the target it is the plain load of the containing
 word through the thread's buffer, and the call stays pending between
 the steps as `cnd_wait` does. On a mismatch that observation is the failing `acas`'s read,
-with no `*pd` read, and the call ends. On a match the call continues,
+with no `*pd` read, and the call ends. **It is then the acquiring
+read**: the failure order's acquire, if any, takes effect at the
+snapshot (its synchronisation joins the thread's clock and enters
+`acqPend` there, 3.5), and the `*pe` read after it is checked with the
+joined clock (3.2). So a producer that writes `*pe` and then
+release-stores the value that makes the compare-exchange fail does not
+race with the comparison's read of `*pe` under an acquire failure
+order. When the snapshot matches and a later attempt fails, the
+acquire takes effect at that failed attempt instead. Tests cover both
+cases. On a match the call continues,
 other threads may step, and the second `envStep` reads `*pd` and
 performs the `acas` against the history as it then is: a success, or
 a failure that reads an entry differing from `*pe` and
@@ -2607,7 +2669,13 @@ Steps:
     A fixed-schedule test for each helper changes a neighbouring byte
     after the first snapshot and before the first locked attempt, and
     checks the access list (`*val`, failed attempt, `*val`, successful
-    attempt) and the result. So they drain, unlike
+    attempt) and the result. **The partial-word exchange's success
+    then drains and writes the result**: the pinned helper executes a
+    `lock or` (at `0x2d7a`), a `drain`, and then copies the saved old
+    bytes to `*ret` (at `0x2d8a`), an ordinary write through the buffer
+    that can still be pending when the helper returns; so its list
+    ends `armwR` (with `ret = none`), `drain`, `writeRep ret`, and a test
+    checks that the result write can be buffered after the drain. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -3224,8 +3292,13 @@ once, which the per-thread proofs plug into:
 
 1. **Thread-local semantics with sync events.** On both sides, define the
    semantics of one thread, in which every atomic operation, fence,
-   `spawn` and `threadEnd` is a *sync event* carrying its location,
-   values and order. At each sync event, shared memory may have changed
+   `spawn` and `threadEnd`, **every external call boundary** (`extCall`,
+   `extRet`, `callIn`, `retOut`) and every channel operation
+   (`syncRel`, `syncAcq`) is a *sync event* carrying its location,
+   values and order. So the footprint obligation below is checked
+   between consecutive such events, and moving a shared read from after
+   a successful `mtx_lock` to before it changes the interval it falls
+   in, which the obligation rejects, as 7.3 requires of calls. At each sync event, shared memory may have changed
    arbitrarily (rely), within what the thread has not got private. This
    is how the open semantics already treats an external call (the
    environment's `EnvOps`). So the sequential simulation proofs, with
@@ -3507,8 +3580,9 @@ each one costs, the recommendation, and where the document argues it.
   races are found per byte; `atomic_init` is a relaxed store; runtime
   orders that the frontend makes `seq_cst`, the read of a runtime
   order variable that it drops, and a non-lock-free RMW lowered to a
-  helper load and a compare-exchange loop, and accesses through a
-  zero-size allocation's result. The implementation choice is that
+  helper load and a compare-exchange loop, accesses through a
+  zero-size allocation's result, and a static `atomic_flag` without
+  `ATOMIC_FLAG_INIT` starting clear. The implementation choice is that
   `atomic_fetch_add` on an atomic pointer adds bytes, as GCC does. The
   restrictions are:
   mixed-size atomics are undefined, compare-exchange on a read-only
@@ -3526,7 +3600,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–19).
+  *Recommended: (a).* Section 1.2 (items 1–20).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
