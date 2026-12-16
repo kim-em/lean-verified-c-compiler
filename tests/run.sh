@@ -836,7 +836,7 @@ else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res
 #     A plain -c asks gcc for its plan once per host step (one assembly),
 #     as before the alias checks grew, besides the code-model probe
 #     (Driver.hostPieDefault), once per invocation.
-mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo "$*" >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*) echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -vc -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probe
 probes() { grep -c -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
