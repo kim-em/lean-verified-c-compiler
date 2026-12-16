@@ -81,18 +81,17 @@ inductive ConstPart (cs : Array Composite) : QualType → Prop
   | member {c q w i mb} : memberOf cs c i = some mb → ConstPart cs mb.type → ConstPart cs (.mk (.composite c) q w)
 
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
-of the initialisation steps `steps`, a store or a zero step (a string
-step's array is not counted: the start zeroes it, and the step then
-writes all of it). The other bytes are padding, or bytes of the members
+of the initialisation steps `steps` (a store, a zero step, or a string
+step, which writes its whole array). The other bytes are padding, or
+bytes of the members
 of a union other than the one initialised. -/
 def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
   steps.any fun
-    | .store path _ | .zero path => match subobject T cs ty path.toList with
+    | .store path _ | .zero path | .string path _ _ => match subobject T cs ty path.toList with
       | some (off, sty) => match objSize T cs sty.ty with
         | some n => decide (off ≤ j ∧ j < off + n)
         | none => false
       | none => false
-    | _ => false
 
 
 /-- An array of unknown size: a flexible array member (C17 6.7.2.1p18),
@@ -123,18 +122,18 @@ def zeroParts (cs : Array Composite) (path : Array SubobjectStep) : CType → Li
   | _ => []
 
 /-- The steps `steps` of a literal of type `ty` and size `n` are one
-store, or one zero step over a scalar or an array of them, that covers
+store, one string step, or one zero step over a scalar or an array of
+them, that covers
 every byte of the object (`stepsCover`): the initialisation is then one
 step, whose order with others cannot be seen, so the literal may be
 evaluated again in its object's lifetime (`Red.litStart`). -/
 def oneStep (T : Target) (cs : Array Composite) (ty : QualType) (n : Nat) : List InitStep → Bool
   | [st] =>
     (match st with
-      | .store _ _ => true
+      | .store _ _ | .string _ _ _ => true
       | .zero path => match subobject T cs ty path.toList with
         | some (_, sty) => !holdsComp sty.ty
-        | none => false
-      | _ => false) && (List.range n).all (stepsCover T cs ty [st])
+        | none => false) && (List.range n).all (stepsCover T cs ty [st])
   | _ => false
 
 end VerifiedCC.C

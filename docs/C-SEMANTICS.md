@@ -1510,7 +1510,9 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   evaluation no pointer to the unnamed object exists before
   `Red.litDone`, so nothing can see the order. *Refused:* a literal
   evaluated again starts only if it has a single step that covers the
-  whole object (`oneStep`: one store, or one zero step over a scalar or
+  whole object (`oneStep`: one store, one string step
+  (`lit_reeval_string_runs`: `while (((char[2]){"a"})[0] && n < 2)`), or
+  one zero step over a scalar or
   an array of them), which is taken at once. Otherwise it is stuck, not
   undefined (`Red.litStart`, `Red.litStartAgg`;
   `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
@@ -1553,7 +1555,9 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   any scalar they cover. `lit_zero_conflicts_alias` and
   `lit_zero_array_alias` start from the footprint after a zero step and
   check that it conflicts with an unsequenced read of a covered member or
-  element. The second is reachable: `(int[2]){}` is the single covering
+  element. The second is reachable in GNU C (and C23; strict C17
+  requires a non-empty initializer list, 6.5.2.5p1, 6.7.9p1):
+  `(int[2]){}` is the single covering
   zero step `.zero #[]`, which `oneStep` lets start again, so a backward
   `goto` to `p = (int[2]){} + (p ? p[1] : 0)`, with `p` still pointing to
   the first instance, starts and zeroes it with those writes
@@ -1697,7 +1701,13 @@ and the existing startup semantics initialises (*Storage*, below). The tests are
   `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave`). The function
   body's `seek` does not look into expressions, and the frontend gives
   every label a unique name (6.8.1p3), so a label is found by one of
-  the two only (`frontend_stmt_expr_label_inside`).
+  the two only (`frontend_stmt_expr_label_inside`). A backward `goto`
+  inside a statement expression over the initialisation of a structure,
+  union or array in a block it stays in reruns that initialisation on the
+  same object, with `Step.initAgg`'s pre-zeroing, as in a function body
+  (*`switch`, labels and `goto`*, issue #78: `slice.goto-reinit`). So
+  when the intake accepts statement expressions, `slice.goto-reinit` must
+  cover jumps inside them (`Step.gotoInS`) too.
 * **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
   `case` or `default` label, is refused by the frontend
   (`stmt.jump-into-stmt-expr`; `frontend_stmt_expr_jump_into`). So no

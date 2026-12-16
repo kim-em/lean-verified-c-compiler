@@ -2824,6 +2824,7 @@ still refuses both.
 | `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
 | `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
 | `cl-agg-const` | C/Expr | Red.litStartAgg: a writable literal with a const member starts | VerifiedCC/C/SemTestsCompLit `lit_const_member_stuck` | not measured |
+| `cl-one-step-string` | C/Subobject | oneStep: a single covering string step does not let a literal start again | VerifiedCC/C/SemTestsCompLit `lit_reeval_string_runs` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target

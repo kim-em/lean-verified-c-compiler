@@ -42,9 +42,11 @@ Compound literals:
   over a structure is split into its members', a union's into its first
   named member's);
 * `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
+  `lit_reeval_string_runs` (its one covering step evaluated again),
   `lit_const_member_stuck` (a `const` member in a writable literal:
-  outside the domain), `lit_p15_twice` (6.5.2.5p15 run through: the same
-  object, initialised again);
+  outside the domain), `lit_p15_twice`, `lit_p15_struct` (6.5.2.5p15:
+  the same object, initialised again, with an `int` literal across the
+  `goto` and with the example's `struct s` literal);
 * `lit_const_init` (a `const` literal is initialised, its block
   read-only, so a later store is undefined, 6.7.3p6);
 * `lit_init_conflict_ub` (`(int){i++} + i`: the initialiser's write is
@@ -622,6 +624,23 @@ theorem lit_reeval_multi_stuck (a b : Ast.Expr) :
     · simp [oneStep] at hf
   | litStartAgg _ hl hc => rw [e] at hl; cases hl; cases hc
 
+def char2Ty : QualType := .mk (.array SemTestsStructs.charTy (.fixed 2)) {} none
+
+/-- `while (((char[2]){"a"})[0] && n < 2) ++n;` (strict C17): the
+literal in the loop's condition is evaluated again in its object's
+lifetime, over its earlier bytes (`oldMem`). Its one string step covers
+the whole array (`oneStep`), so it starts again, and the step
+initialises it again. -/
+theorem lit_reeval_string_runs :
+    Red (XL char2Ty) (litSrc char2Ty #[.string #[] #[97, 0] 2]) oldMem
+        (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void []]) oldMem ∧
+      ∃ m', Red (XL char2Ty) (.op (litN #[.string #[] #[97, 0] 2]) char2Ty [.val .void []]) oldMem
+        (.op (litN ⟨[]⟩) char2Ty [.val .void (byteWrites 0 0 2)]) m' :=
+  ⟨.litStart (n := 2) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl
+      (fun h => by cases h with | qual h => cases h | elem h => cases h with | qual h => cases h) rfl rfl (.inr rfl),
+    _, .litString (n := 2) (ek := .char) (off := 0) (sty := char2Ty) (b := 0) (blk := obj16 (fun _ => .int 1))
+      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)⟩
+
 /-- `struct s { int i; }`, of C17 6.5.2.5p15 (EXAMPLE 8), and `union U {
 int i; long l; }` (8 bytes). -/
 def sComp : Composite :=
@@ -709,6 +728,38 @@ theorem lit_reeval_one_store (e : Ast.Expr) :
   ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
     (by decide)
     (.inr rfl)⟩
+
+/-- C17 6.5.2.5p15 with its `struct s { int i; }` literal,
+`(struct s){ j++ }` (the value of `j++` given): the first evaluation
+starts over the fresh object (`litMem`), stores `0` into `i` and
+designates block 0 (`q`'s next value); the second, over the object so
+initialised (the backward `goto` keeps it, `lit_p15_twice`), starts
+again (one covering store), stores `1` into the same block and
+designates it (`p`): `p == q` and `q->i == 1`. -/
+theorem lit_p15_struct (e : Ast.Expr) :
+    ∃ m₁, Red XS (litSrc sTy #[.store #[.member 0 0] e]) (litMem) (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m₁ ∧
+    ∃ m₂, Red XS (.seqd (litN ⟨[.store #[.member 0 0] e]⟩) sTy [] (.val (.int 0) [])) m₁
+        (.val .void [⟨true, 0, 0, 4, true⟩]) m₂ ∧
+      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m₂ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m₂ ∧
+    ∃ m₃, Red XS (litSrc sTy #[.store #[.member 0 0] e]) m₂ (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m₃ ∧
+    ∃ m₄, Red XS (.seqd (litN ⟨[.store #[.member 0 0] e]⟩) sTy [] (.val (.int 1) [])) m₃
+        (.val .void [⟨true, 0, 0, 4, true⟩]) m₄ ∧
+      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m₄ ∧
+      (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
+  refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
+      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl), _,
+    .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
+      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
+    .litDone rfl, _,
+    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl), _,
+    .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
+      (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
+    .litDone rfl, ?_⟩
+  have hc : ∀ j, stepsCover XS.L.target (XS.L.comps XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] e] j =
+      stepsCover XS.L.target (XS.L.comps XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] seven] j := fun _ => rfl
+  simp only [Array.toList, hc]
+  simp [Mem.update, Mem.commit]
+  decide
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9: a literal in a loop body is a new object
 each iteration): the literal is a local of the body's block
