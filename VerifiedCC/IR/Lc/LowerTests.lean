@@ -1560,6 +1560,25 @@ integer compound assignment does (the call may store to `x`). -/
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",
    "set ftoi", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+/- Division keeps its operands' order: `x / y` divides `x` by `y`. -/
+#guard bodyFlowF "float f(float x, float y) { return x / y; }" "f" =
+  ["t0 := load", "t1 := load", "t2 := farith div t0 t1", "ret t2"]
+
+/-- The signature of the declaration `g` of a source of the floats slice,
+lowered at `floats`. -/
+def declSigF (src : String) (g : String) : Option Sig :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.decls.find? (·.name.name == g)).map (·.sig)
+    | .error _ => none
+
+/- A used declaration of floating signature is kept, with it. -/
+#guard declSigF "double g(double); double f(float x) { return g(x); }" "g" =
+  some ⟨[.flt .f64], some (.flt .f64)⟩
+#guard declSigF "float g(float, int); float f(float x) { return g(x, 1); }" "g" =
+  some ⟨[.flt .f32, .int .b32 true], some (.flt .f32)⟩
+
 /- A call converts a `float` argument to the parameter's `double`. -/
 #guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]

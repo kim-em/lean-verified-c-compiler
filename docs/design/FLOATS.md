@@ -929,7 +929,11 @@ The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
   operand, so 3b-2's simulation needs it.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
-(floats PR 3b-2). The proofs hold at `floats = false` only.
+(floats PR 3b-2). The proofs hold at `floats = false` only. Before
+the pin flips, `Frontend.Bounds` must also count the parameters per
+register bank. It still refuses more than six parameters of any type
+(`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
+registers would pass, are refused.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on

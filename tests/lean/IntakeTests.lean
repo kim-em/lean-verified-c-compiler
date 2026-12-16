@@ -946,6 +946,11 @@ private def floatsOnly (src : String) : Bool :=
 #guard floatsOnly "double g(double); double f(float x) { return g(x); }"
 #guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
 #guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- A `double` global's initialiser of a unique value is in the floats
+-- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
+-- whose NaN's sign and payload are unspecified) is not.
+#guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
+#guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
 -- Outside the floats slice too: an array of `double`, a pointer to one,
 -- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
 #guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
