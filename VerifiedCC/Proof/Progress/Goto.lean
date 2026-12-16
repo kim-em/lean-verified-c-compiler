@@ -136,6 +136,9 @@ theorem Cont.base_scopes (k : Cont) : ∃ pre, k.scopes = pre ++ k.base.scopes :
     | _ =>
       obtain ⟨pre, h⟩ := ih
       exact ⟨bs ++ pre, by simp only [Cont.scopes, Cont.base] at h ⊢; rw [h, List.append_assoc]⟩
+  | stmtExpr bs _ _ _ _ k ih =>
+    obtain ⟨pre, h⟩ := ih
+    exact ⟨bs ++ pre, by simp only [Cont.scopes, Cont.base] at h ⊢; rw [h, List.append_assoc]⟩
   | _ =>
     rename_i ih
     obtain ⟨pre, h⟩ := ih

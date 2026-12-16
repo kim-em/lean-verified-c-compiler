@@ -458,6 +458,8 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
   | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
+  | stmtExprS _ hp => cases hp
+  | stmtExprUB _ hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
@@ -859,6 +861,8 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
   | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
+  | stmtExprS _ hp => cases hp
+  | stmtExprUB _ hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
   | asmEnter _ hrs _ _ _ ha _ hw =>
@@ -908,6 +912,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
+  | stmtExprUB _ hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   | volUB hp hr => cases hp; cases hr
@@ -1373,6 +1378,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
+  | stmtExprUB _ hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   | volUB hp hr => cases hp; cases hr
@@ -1679,6 +1685,8 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
   | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
+  | stmtExprS _ hp => cases hp
+  | stmtExprUB _ hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
