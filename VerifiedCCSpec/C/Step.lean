@@ -355,12 +355,17 @@ def hasVolatile : QualType → Bool
     | _ => false
 
 /-- The initialisation step `st` of an object of type `ty` writes a
-subobject with a volatile part (`hasVolatile`). -/
+subobject with a volatile part (`hasVolatile`); for a string step, also
+one inside a volatile object (`volAbove`), so that a later volatile
+store cannot be made before it although it has no rule
+(`Step.initString`). -/
 def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
   | .store path _ | .zero path => match subobject T cs ty path.toList with
     | some (_, sty) => hasVolatile sty
     | none => false
-  | .string _ _ _ => false
+  | .string path _ _ => match subobject T cs ty path.toList with
+    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList
+    | none => false
 
 /-- A function some parameter of which is volatile-qualified. -/
 def hasVolParam (body : FunctionBody) : Bool := body.params.toList.any (·.var.type.quals.volatile)
@@ -852,6 +857,34 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
           steps.drop (i + 1)) k) a stk m)
+  -- String literals (the strings slice).
+  /-- An array initialised from a string literal (C11 6.7.9p14 for a
+  character array and a character or UTF-8 literal, p15 for an array of
+  `wchar_t`, `char16_t` or `char32_t` and the wide literal of its prefix,
+  which the frontend checks; the frontend's `InitStep.string path units
+  count`): successive code units
+  of the literal initialise the elements, the terminating null included
+  if there is room, and the elements left over are zero (6.7.9p21, as
+  for static storage, 6.7.9p10), all in one step, as `initZero` writes
+  (`strInitBytes`). The frontend gives `count`, the number of units
+  copied: all of them, or `n` when the literal (null included) is longer
+  than the array of `n` elements. Only the terminating null may be
+  dropped (`char s[3] = "abc"`); a longer literal violates the constraint
+  of 6.7.9p2 and has no rule, nor has an array with a volatile part or
+  inside a volatile object (`volAbove`: a member of `volatile struct S
+  x`; a refusal: its elements' writes would be volatile accesses, in
+  order, which this rule does not make; docs/C-SEMANTICS.md, *String
+  literals*). The array's element type is an integer type, whose width
+  each unit takes. -/
+  | initString {b ty steps i path units count k a stk m off sty q n ek blk} :
+      steps[i]? = some (.string path units count) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      q.ty = .int ek → hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →
+      count = min n units.size → units.size ≤ n + 1 →
+      m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+          (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)

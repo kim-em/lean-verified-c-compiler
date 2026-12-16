@@ -2906,3 +2906,44 @@ kind, `SemTestsFltCompoundFrontend`).
 | `fc-back-slice` | C/Expr | RedUB.fcompoundBack: also outside the slice | C/SemTestsFltCompound `fcompound_back_out_no_ub` | not measured |
 | `fc-bool-back` | C/FltCompound | fltBack: the frontend's tag to `_Bool` | C/SemTestsFltCompound `fcompound_bool_step` | not measured |
 | `fc-op` | C/Expr | Red.fcompound: every operator adds | C/SemTestsFltCompound `fcompound_div` | not measured |
+
+## The strings slice (string literals in the C semantics)
+
+One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
+killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
+refusal by the kernel-checked `string_unit_rejected` of
+tests/lean/IntakeTests).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `str-lit-offset` | C/Expr | Red.stringLit: a literal designates the second element of its array | `str_lit_designates` | |
+| `str-resolve-fallback` | C/Program | Linked.resolve: a static initialiser's address of a literal resolves to no block | `str_ptr_init` | `str_resolves`, `str_links` |
+| `str-block-symbol` | C/Program | Linked.strBlock: every literal of a unit is its first literal's block | `distinct_blocks` | `str_resolves` |
+| `str-block-writable` | C/Strings | StrBlock.kind: a literal's block is writable | `str_startup_block` | `str_modify_ub` |
+| `str-block-nonull` | C/Strings | StrBlock.size: no room for the terminating null | `str_startup_block` | `wide_block`, `char16_block` |
+| `str-block-reversed` | C/Strings | StrBlock.contents: the code units in reverse order | `str_startup_block` | `wide_block` |
+| `str-block-align` | C/Strings | StrBlock.align: a wide literal is byte-aligned | `wide_block` | `char16_block` |
+| `str-envstatic-bound` | C/Program | InitMem.envStatic: the environment's static storage starts over the literals' blocks | `str_startup_witness` | |
+| `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
+| `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
+| `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
+| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_rejected` | |
+| `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |
+| `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
+| `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
+| `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
+| `str-volstep-string` | C/Step | volStep: a string step is never volatile | `vol_string_step_pending` | |
+| `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
+
+`str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
+are per unit (each unit numbers its own `.str.N`), the volatility of an
+enclosing object, and the literals of pruned header definitions;
+`str-volstep-string` from its second (a later volatile store must not
+pass a pending volatile string step, C11 6.7.9p19); and
+`str-init-drop-siblings` from its seventh. The image's placement of
+literals (`Main.ImageMem`, `Main.pins`) is left to the PR that lets
+literals into the intake, so it has no mutations here.
+
+Removing the refusal outright is rejected first by the proof
+`InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
+the mutation renames the rejection instead.
