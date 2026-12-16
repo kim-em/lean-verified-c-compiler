@@ -329,7 +329,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
           timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
         pure (freestandingLink o start)
-      else if exe then pure (hostLink o)
+      -- The host gcc's link default, read only for the link that takes
+      -- it: a hosted link of C compiled here or recorded, given neither
+      -- `-pie` nor `-no-pie` (`Options.needsPieLink`), not a
+      -- freestanding one, a linker query or a link of foreign objects
+      -- only (#187's fifth review).
+      else if exe then do
+        let o ← if o.needsPieLink then pure { o with hostPieLink := ← hostPieLink o.tools.flatten } else pure o
+        pure (hostLink o)
       else pure o
     let o := match mapDir with
       | some d => { o with items := o.items ++ #[.arg "-Xlinker", .arg ("-Map=" ++ d ++ "/link.map")] }
@@ -540,15 +547,13 @@ def main (args : List String) : IO UInt32 := do
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
-      -- The host gcc's code-model defaults, which lean-cc follows, each
-      -- read only when the invocation uses it (`Options.needsPieLevel`,
-      -- `Options.needsPieLink`): the compile default for C the frontend
-      -- compiles or checks without a code-model flag, the link default
-      -- for a link of an executable without `-pie` or `-no-pie` (#187's
-      -- third and fourth reviews); neither for the informational
-      -- queries, which lean-cc answers itself (#187's first review).
-      let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← hostPieLevel (hostQueryArgs o) } else pure o
-      let o ← if o.queries.isEmpty && o.needsPieLink then pure { o with hostPieLink := ← hostPieLink (hostQueryArgs o) } else pure o
+      -- The host gcc's compile default, which lean-cc follows, read only
+      -- when the invocation uses it (`Options.needsPieLevel`): for C the
+      -- frontend compiles or checks without a code-model flag (#187's
+      -- third and fourth reviews), not for the informational queries,
+      -- which lean-cc answers itself (#187's first review). The link
+      -- default is read where the link takes it (`hostLink`).
+      let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← hostPieLevel (pieLevelArgs o) } else pure o
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:

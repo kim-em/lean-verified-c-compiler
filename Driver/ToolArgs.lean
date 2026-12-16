@@ -402,45 +402,57 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
-/-- The long option of GNU ld's table that the word `w`, which names no
-option of it, abbreviates: ld (`getopt_long_only`) takes an unambiguous
-prefix of a long option's name, with one dash or two (and a value after
-`=`), for the option (#187's fourth review). `none` if no name or more
-than one has that prefix; a one-dash word of one letter is a short
-option, not a prefix. -/
+/-- The long option of GNU ld's table that the word `w` abbreviates: ld
+(`getopt_long_only`) takes an unambiguous prefix of a long option's
+name for the option, with its value after `=` or, for an option taking
+one, the next word (#187's fourth and fifth reviews). With two dashes,
+any long option's name; with one, only one ld also reads with one dash
+(`long`, not `long2`). `none` if no name or more than one has that
+prefix; a one-dash word of one letter is a short option, not a prefix. -/
 def ldAbbrev (w : String) : Option Spec :=
+  let two := w.startsWith "--"
   let base := ((w.dropWhile (· == '-')).takeWhile (· != '=')).toString
-  if base.isEmpty || (!w.startsWith "--" && base.length < 2) then none else
-  let cands := ldTable.filter fun s => s.name.startsWith "--" && (s.name.drop 2).toString.startsWith base
+  if base.isEmpty || (!two && base.length < 2) then none else
+  let dash := if two then "--" else "-"
+  let cands := ldTable.filter fun s =>
+    s.name.startsWith dash && !(s.name.drop dash.length).toString.startsWith "-" &&
+      (s.name.drop dash.length).toString.startsWith base
   match cands.map (·.name) |>.eraseDups with
   | [n] => cands.find? (·.name == n)
   | _ => none
 
+/-- The words `ws` with each abbreviation of a long option (`ldAbbrev`)
+spelled in full, where ld's table reads the word as no option of its
+own (no exact name, no joined or `=` spelling), so that the table then
+reads an abbreviated option's operand as it reads the option's
+(#187's fifth review). -/
+def ldExpand (ws : List String) : List String :=
+  ws.map fun w =>
+    if !w.startsWith "-" || w == "-" || ldTable.any (·.name == w) ||
+        ldTable.any (fun s => ((s.arity == .sepOrJoined || s.arity == .joined) && w.startsWith s.name) ||
+          ((s.arity == .eq || s.arity == .sepOrEq || s.arity == .flagOrEq) && w.startsWith (s.name ++ "="))) then w
+    else match ldAbbrev w with
+      | some t => match w.splitOn "=" with
+        | _ :: v :: rest => t.name ++ "=" ++ "=".intercalate (v :: rest)
+        | _ => t.name
+      | none => w
+
 /-- Whether GNU ld, given the words `ws` (a command line gcc planned for
 collect2, without the program), links a PIE: the last of `-pie`,
-`-pic-executable` and `-no-pie`, with one dash or two, or an
-abbreviation of one (`ldAbbrev`: `--pic-ex`), read with ld's table so
-that an option's operand (`-Map -pie`) is not taken for one (#187's
-third review); without any of them, not. `none` if ld's table does not
-read the words, or a word abbreviates an option whose operand is the
-next word (which the table, not knowing the abbreviation, did not take
-as one). -/
-def ldLinksPie (ws : List String) : Option Bool := do
-  let as ← match parseArgs ldTable .asFlag (fun _ _ => none) ws with
-    | .ok as => some as
-    | .error _ => none
-  let mut acc := false
-  for a in as do
-    if let .opt s _ w := a then
-      let name ← if ldTable.any (·.name == s.name) then pure s.name else
-        match ldAbbrev s.name with
-        | some t =>
-          if [Arity.sep, .sepOrJoined, .sepOrEq].contains t.arity && !w.any (·.contains '=') then none
-          pure t.name
-        | none => pure s.name
-      if ["-pie", "--pie", "-pic-executable", "--pic-executable"].contains name then acc := true
-      else if ["-no-pie", "--no-pie"].contains name then acc := false
-  return acc
+`-pic-executable` and `-no-pie`, with one dash or two, read with ld's
+table after its abbreviations are spelled in full (`ldExpand`:
+`--pic-ex`, and `--hash-sty gnu` with its operand; #187's fourth and
+fifth reviews), so that an option's operand (`-Map -pie`) is not taken
+for one (#187's third review); without any of them, not. `none` if ld's
+table does not read the words. -/
+def ldLinksPie (ws : List String) : Option Bool :=
+  match parseArgs ldTable .asFlag (fun _ _ => none) (ldExpand ws) with
+  | .ok as => some (as.foldl (fun acc a => match a with
+      | .opt s _ _ =>
+        if ["-pie", "--pie", "-pic-executable", "--pic-executable"].contains s.name then true
+        else if ["-no-pie", "--no-pie"].contains s.name then false else acc
+      | .operand _ => acc) false)
+  | .error _ => none
 
 /-- The special case of ld's `-G`: a size from the next word if that is a
 number (decimal or hexadecimal), else a request for a shared object;

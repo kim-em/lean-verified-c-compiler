@@ -312,7 +312,9 @@ def ldPartialLink (items : Array LinkItem) : Bool :=
     | none => false
 
 /-- Whether the invocation links an executable with the host gcc's link
-default (`main` then reads `hostPieLink`): a link of something, not
+default (the driver then reads `hostPieLink`, at a hosted link of C
+compiled or recorded here, `Driver/Main.lean`: not a freestanding one or
+one of foreign objects only; #187's fifth review): a link of something, not
 `-fsyntax-only` or `-M`/`-MM` alone, nor a partial link (`-r`, which
 links no executable), nor one given the driver's `-pie` or `-no-pie`,
 which the link's later copy of the user's arguments makes win (#187's

@@ -654,18 +654,24 @@ are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
 `-fno-pic`, the last of these flags winning. Without any of them they
 are the host gcc's compile default: its preprocessor's own `__PIE__`
 (`Options.hostPieLevel`, read with `gcc -nostdinc -E -dM`, so that
-no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it, and
-with the tool selectors but `-fuse-ld=`; `Driver.hostPieLevel`), once
-per invocation whose frontend compiles or checks C without a code-model
-flag: not for `-###`, `-E` or `-M`/`-MM` alone, which run no frontend
-(#187's fourth review). It is read apart from the link default, which a
+no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
+given the host preprocessing step's own flags, as a `specs` file may
+select the code model by any of them, `-pthread` say, but none that
+reads a file or writes dependencies, and no `-fuse-ld=` or `-m64`;
+`Driver.hostPieLevel`, `Driver.pieLevelArgs`), once per invocation
+whose frontend compiles or checks C without a code-model flag: not for
+`-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's fourth
+and fifth reviews). It is read apart from the link default, which a
 `specs` file may set differently (#187's third review); a default of
 `-fpic` without PIE is refused. The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
 they have gcc's own default, the one the probe read, and both passes
-agree. The link default (`gcc -###`, `Driver.hostPieLink`) is read once
-per link of an executable given neither `-pie` nor `-no-pie`: not for
-`-r`, nor for a bare `-v`. For the same preprocessed translation unit the
+agree. The link default (`gcc -###` with the tool selectors and no target
+switch the link does not get, `Driver.hostPieLink`) is read once, when
+the driver links a hosted executable of C compiled or recorded here
+given neither `-pie` nor `-no-pie`: not for `-r`, a bare `-v`, a
+freestanding link, a linker query, a link of foreign objects only, or a
+plan of objects, which reads no records (#187's fifth review). For the same preprocessed translation unit the
 code is the same under every level (docs/design/CODE-MODELS.md, section
 1); a source that branches on these macros compiles the branch its level
 selects.

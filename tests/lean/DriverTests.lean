@@ -1104,12 +1104,18 @@ theorem pie_probes : True := by
   run_tac (expectEq ([["-pie"], ["--pie"], ["-pic-executable"], ["-pie", "-no-pie"], ["--no-pie", "-pie"],
       ["-Map", "-pie"], ["-o", "-pie"], ["-plugin", "x.so", "-pie", "a.o"], []].map ldLinksPie)
     [some true, some true, some true, some false, some true, some false, some false, some true, some false])
-  -- ld's abbreviations of its long options (#187's fourth review): an
-  -- unambiguous prefix is the option; an ambiguous one is not; one
-  -- abbreviating an option whose operand is the next word is unread.
+  -- ld's abbreviations of its long options (#187's fourth and fifth
+  -- reviews): an unambiguous prefix is the option, with its operand the
+  -- next word if it takes one (so an operand spelled `-pie` is not a
+  -- mode switch); an ambiguous one is not an option.
   run_tac (expectEq ([["--pic-ex"], ["-pic-ex"], ["-pic-ex", "--no-pi"], ["-pi"], ["-pie", "--relax", "-no-pie", "--pic"],
-      ["-pie", "--sysr", "x"], ["--dynamic-lin", "x", "-pie"], ["--dynamic-li", "x", "-pie"]].map ldLinksPie)
-    [some true, some true, some false, some false, some true, none, none, some true])
+      ["-pie", "--sysr", "x"], ["--dynamic-lin", "x", "-pie"], ["--dynamic-li", "x", "-pie"],
+      ["--hash-sty", "gnu", "-pie"], ["-pie", "--hash-sty", "-no-pie"], ["--hash-sty=gnu", "--pic-ex"],
+      ["-pie", "--dynamic-lin", "-no-pie"]].map ldLinksPie)
+    [some true, some true, some false, some false, some true, some true, some true, some true,
+      some true, some true, some true, some true])
+  run_tac (expectEq (ldExpand ["--hash-sty", "gnu", "-pic-ex", "-lfoo", "-Map", "m", "--pie"])
+    ["--hash-style", "gnu", "-pic-executable", "-lfoo", "-Map", "m", "--pie"])
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"],
       ["-r", "x.o"], ["-Wl,-r", "x.o"], ["-pie", "x.o"], ["-no-pie", "x.o"], ["-v"], ["-###", "x.o"]].map fun a =>

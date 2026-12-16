@@ -160,9 +160,10 @@ exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 mkdir -p "$out/fakepie"
 #     The compile default is given to every other run first (the user's
 #     flags come later and win), as a host's own default is. FAKE_LEVEL
-#     sets it apart from the link default (#187's fourth review);
-#     FAKE_LOG, if set, logs each probe.
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") [ -n "$FAKE_LOG" ] && echo link >> "$FAKE_LOG"; exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\nexec %s $m "$@"\n' \
+#     sets it apart from the link default (#187's fourth review), and
+#     FAKE_PTHREAD_PIE makes it -fpie under -pthread, as a specs file may
+#     (#187's fifth review); FAKE_LOG, if set, logs each probe.
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase " $* " in *" -pthread "*) [ -n "$FAKE_PTHREAD_PIE" ] && m=-fpie ;; esac\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") [ -n "$FAKE_LOG" ] && echo link >> "$FAKE_LOG"; exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\nexec %s $m "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -253,25 +254,42 @@ if FAKE_LEVEL=-fpie fp -no-pie "$cc" -fvcc-require-image-check "$out/fakepie/p1.
    && LC_ALL=C readelf -h "$app.d" > "$app.h" 2>&1 && grep -q "Type: *DYN" "$app.h" && { "$app.d"; [ $? = 4 ]; }; then
   pass "code model: the compile and link defaults are read apart (level 1 in an ET_EXEC, level 0 in an ET_DYN)"
 else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err")"; fi
-#     Each probe only where its default is used (#187's fourth review):
-#     no compile-default probe for a plan, -E or -M; no link-default
-#     probe for -r, an explicit -pie or -no-pie, or a bare -v; and the
-#     compile-default probe without -fuse-ld=, which selects only the
-#     linker, and without headers, which CPATH may supply.
+#     Each probe only where its default is used (#187's fourth and fifth
+#     reviews): no compile-default probe for a plan, -E or -M; no
+#     link-default probe for -r, an explicit -pie or -no-pie, a bare -v,
+#     a freestanding link, a link of foreign objects only, or a plan of
+#     objects (-###, which reads no records and shows no link flags).
+#     Every invocation must succeed (a failure logs X).
 probelog() {
   rm -f "$out/fakepie/log"; : > "$out/fakepie/log"
-  FAKE_LOG="$out/fakepie/log" fp -pie "$@" > /dev/null 2>"$out/fakepie/err"
+  FAKE_LOG="$out/fakepie/log" fp -pie "$@" > /dev/null 2>"$out/fakepie/err" || echo X >> "$out/fakepie/log"
   tr '\n' ' ' < "$out/fakepie/log"
 }
-"$cc" -c "$out/fakepie/s.c" -o "$out/fakepie/s.o" 2>/dev/null
+printf 'int main(void) { return 0; }\n' > "$out/fakepie/m.c"
+"$cc" -c "$out/fakepie/m.c" -o "$out/fakepie/m.o" 2>/dev/null
+gcc -c "$out/fakepie/m.c" -o "$out/fakepie/gm.o"
 pl=$(probelog "$cc" -### -S "$out/fakepie/missing.c")
 pl="$pl|$(probelog "$cc" -E "$out/fakepie/s.c")|$(probelog "$cc" -M "$out/fakepie/s.c")"
-pl="$pl|$(probelog "$cc" -r "$out/fakepie/s.o" -o "$out/fakepie/s.r.o")|$(probelog "$cc" -pie "$out/fakepie/s.o" -o /dev/null)"
-pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/s.o" -o /dev/null)|$(probelog "$cc" -v)"
-pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/s.o")"
-if [ "$pl" = "|||||||level |link " ]; then
+pl="$pl|$(probelog "$cc" -r "$out/fakepie/m.o" -o "$out/fakepie/m.r.o")|$(probelog "$cc" -pie "$out/fakepie/m.o" -o "$out/fakepie/pl")"
+pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/m.o" -o "$out/fakepie/pl")|$(probelog "$cc" -v)"
+pl="$pl|$(probelog "$cc" -fno-pie -nostdlib "$out/fakepie/m.c" -o "$out/fakepie/pl")|$(probelog "$cc" "$out/fakepie/gm.o" -o "$out/fakepie/pl")"
+pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/m.o")|$(probelog "$cc" "$out/fakepie/m.o" -o "$out/fakepie/pl")"
+want="|||||||||level ||link "
+if [ "$pl" = "$want" ]; then
   pass "code model: each probe runs only for an invocation that uses its default"
-else fail "code model: the probes run ('$pl', want '|||||||level |link ')"; fi
+else fail "code model: the probes run ('$pl', want '$want')"; fi
+#     The compile-default probe gets the preprocessing step's own flags
+#     (#187's fifth review): with a default that a specs file selects by
+#     -pthread (faked: -fpie under -pthread), the compiled branch and the
+#     dependency file agree on level 1.
+mkdir -p "$out/fakepie/pt"
+printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pt/pt.c"
+printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
+if FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pt.o" -MD -MF "$out/fakepie/pt/pt.d" 2>"$out/fakepie/err" \
+   && FAKE_PTHREAD_PIE=1 fp -no-pie "$cc" -pthread "$out/fakepie/pt/pt.o" -o "$out/fakepie/pt/pt" 2>>"$out/fakepie/err" \
+   && { "$out/fakepie/pt/pt"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pt.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pt.d"; then
+  pass "code model: the compile-default probe takes the preprocessing flags (-pthread), so the branch compiled and the dependency file agree"
+else fail "code model: the compile-default probe and the preprocessing flags: $(head -3 "$out/fakepie/err")"; fi
 mkdir -p "$out/fakepie/inc"
 printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
 if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \

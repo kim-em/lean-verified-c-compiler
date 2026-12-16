@@ -623,9 +623,10 @@ command for a C file given neither `-pie` nor `-no-pie`, as it plans it
 (`gcc -###`, which runs nothing), makes ld link a PIE (`ldLinksPie`, read
 with ld's option table: `--pie` too, not a `-Map` operand; #187's third
 review). The link command is the last one gcc prints. `tools` are the
-invocation's tool selectors (`hostQueryArgs`: `-B`, `--sysroot`,
+invocation's tool selectors (`Options.tools`: `-B`, `--sysroot`,
 `-fuse-ld=`), with which gcc may read another `specs` file and so
-another default (#187's second review). -/
+another default (#187's second review), and no target switch the link
+does not get (no `-m64`; #187's fifth review). -/
 def hostPieLink (tools : Array String := #[]) : IO Bool := do
   let args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
@@ -640,16 +641,16 @@ def hostPieLink (tools : Array String := #[]) : IO Bool := do
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
 its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
-(`gcc -E -dM`, with the tool selectors `tools`, as `hostPieLink`, but
-`-fuse-ld=`, which selects only the linker; #187's fourth review). Read
-apart from the link default, which a `specs` file may set differently
-(#187's third review). With `-nostdinc`, so that no header is included
-(GCC otherwise includes `stdc-predef.h`, which `CPATH` or
-`C_INCLUDE_PATH` may supply): only gcc's own predefined macros are read
-(#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
+(`gcc -E -dM`), given `args`, the invocation's own preprocessing
+arguments (`pieLevelArgs`: a `specs` file may select the code model by
+any of them, `-pthread` say; #187's fifth review). Read apart from the
+link default, which a `specs` file may set differently (#187's third
+review). With `-nostdinc`, so that no header is included (GCC otherwise
+includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
+only gcc's own predefined macros are read (#187's fourth review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
-def hostPieLevel (tools : Array String := #[]) : IO Nat := do
-  let args := tools.filter (!·.startsWith "-fuse-ld=") ++ #["-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
+def hostPieLevel (args : Array String := #[]) : IO Nat := do
+  let args := args ++ #["-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then
     die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {(out.stderr.splitOn "\n").head!})"
@@ -2029,6 +2030,24 @@ prefix, sysroot, linker), so that it answers for the installation and the
 programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
+
+/-- The arguments of the compile-default probe (`hostPieLevel`): those
+of the invocation's host preprocessing step (`hostCpp`: `hostBaseline`,
+the user's preprocessing flags and arguments, `-std=`), so that a
+`specs` file selecting the code model by one of them selects it for the
+probe too (#187's fifth review), but no dependency output and none that
+reads a file (`-include`, `-imacros`) or forwards words unread
+(`-Wp,`, `-Xpreprocessor`). No `-fuse-ld=` and no `-m64` the step does
+not get (#187's fourth and fifth reviews). -/
+def pieLevelArgs (o : Options) : Array String := Id.run do
+  let mut out : Array String := #[]
+  let mut skip := false
+  for a in o.cppArgs do
+    if skip then skip := false
+    else if a == "-include" || a == "-imacros" || a == "-Xpreprocessor" then skip := true
+    else if a.startsWith "-Wp," then pure ()
+    else out := out.push a
+  return hostBaseline o ++ o.cppFlags ++ out ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error
