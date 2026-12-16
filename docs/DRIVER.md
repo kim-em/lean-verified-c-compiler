@@ -101,9 +101,11 @@ escapes it (`makeWords`, PR 61's fourth review: a space or tab after
 name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
 exist (a name the dependency syntax cannot spell back) refuses the
 build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed; nor are the
-libraries `-l` finds by searching, or gcc's own start files and
-libraries. `-` is standard output where the tool reads it
+read only once, so the headers it includes are not listed; nor are
+gcc's own start files and libraries, which no input names. The libraries
+`-l` finds and the members of thin archives are listed for a link the
+pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
+fifth review); in other builds they are not. `-` is standard output where the tool reads it
 so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
 named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
 `--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
@@ -717,18 +719,78 @@ a regular archive, `/NAMEOFFSET:MEMBEROFFSET`) and shared library, each
 in the order gcc gives them to ld: the driver's `-L`, then gcc's library
 path (`gcc -print-search-dirs`, with the user's `-B` and `--sysroot=`;
 a `-B` directory is among them), then the linker's `-Wl,-L`, which gcc
-passes where they appear, after its own (PR 61's third review), in the
+passes where they appear, after its own (PR 61's third review), then the
+`SEARCH_DIR`s of GNU ld's default script, which ld searches after every
+`-L` (Codex round 6 on PR 61): the script of the linker gcc runs (with
+`-B` and `-fuse-ld=`), read against the sysroot ld is given (the last
+`-Wl,--sysroot=DIR`, which overrides the driver's `--sysroot=`; Codex
+round 1 on PR #128) (`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`,
+say). A link with a linker script of its own (`-T`, `-Wl,-T`)
+or the linker's `-Wl,-nostdlib` does not search the default script's
+directories; the scan searches the `-L` directories alone. A `-l` not
+found there refuses a link with records rather than guessing
+(`ownLinkScript`; Codex round 1 on PR #128): with a script of the link's
+own, ld would look for it in that script's `SEARCH_DIR`s, which the scan
+does not model; under `-Wl,-nostdlib`, ld ignores the `SEARCH_DIR`s of
+a script it reads after it, a `-T` one too, and searches the command
+line's directories alone (Codex round 2), but keeps those of a script
+read before it (`-Wl,-T,s.ld,-nostdlib`). Nor is the order modelled in
+which ld adds a script's `SEARCH_DIR`s among the `-L` directories: a
+script's directory can come before a later `-Wl,-L`, so that ld finds
+another copy of a library than the scan does. Neither is a gap in the
+check: a library the link loaded that the scan did not read is found in
+the map, and a link with records in it is refused then (Codex round 5
+on PR #128). What makes the search one the scan
+does not model is refused for a link with records, not guessed at (Codex
+rounds 2 to 4 on PR #128): the linker's `-Y` path; a sysroot forwarded
+in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
+`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot), and a
+`--sysroot=DIR` word that is another option's operand
+(`-Wl,-u,--sysroot=DIR`), which GNU ld still takes for its sysroot; a
+default script of the link's own (`-Wl,-dT`, with which ld still
+searches its built-in directories); a linker selector given to collect2
+(`-Wl,-fuse-ld=X`; `ldUnmodelled`); a `-T` script with an `INSERT AFTER`
+or `INSERT BEFORE` command, which augments the default script instead of
+replacing it (`scriptInserts`), or with an `INCLUDE`, which the scan
+does not follow (commands are read outside parentheses:
+`INPUT(INCLUDE)` and `INPUT(INSERT AFTER)` name files), or that is not a
+file as named, which ld would look for in the `-L` directories, or not
+a regular file (a FIFO, which the scan does not open, as reading it
+would consume it; `scriptWhy`); a `-fuse-ld=X` for
+which gcc names a linker other than `ld.X` (GCC 11's `-fuse-ld=lld`,
+`linkerSelectionProblem`); an executable `real-ld` or `collect-ld`
+where collect2 looks for its linker, which it runs in preference: gcc's
+program prefixes (`-B`, `COMPILER_PATH` and its own, as `gcc
+-print-search-dirs` gives them; not `PATH`, where collect2 looks for
+`ld` alone; `linkerOverride`). The
+search is in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,
 then `-Bstatic` and `-Bdynamic` (and their other spellings) where they
 appear, `--push-state` saving the state and `--pop-state` restoring it.
 A candidate ld cannot link into an x86-64 link is skipped, as ld skips
 it (`UnitRecord.compatible`): an ELF file of another class, byte order
-or machine, or an archive whose ELF members all are; a linker script (a
-`libc.so` that is one) can be linked. What the scan cannot model (a
+or machine, or an archive whose ELF members all are (a thin archive's
+member whose file is gone passed over, as when the archive is named, but
+for its first member, which ld probes to judge the archive: a thin
+archive whose first member is gone cannot be judged); a linker script (a
+`libc.so` that is one) can be linked, unless one of its `OUTPUT_FORMAT`
+directives selects a format other than `elf64-x86-64` (any other, known
+to BFD or not, which ld skips as incompatible; under `-Wl,-EL` a
+directive of three arguments selects its third, which the scan does not
+model: such a script cannot be judged). The directives are read from the script's
+tokens (`UnitRecord.scriptTokens`, `scriptFormats`): not inside a
+`/* … */` or `#` comment, nor a quoted name (Codex round 6 on PR 61 and
+round 1 on PR #128). What the scan cannot model (a
 `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, a candidate it cannot judge, such as an archive of both 32- and
-64-bit members, which it does not read) refuses a link with records. ELF files
+64-bit members, a `-l` outside the `-L` directories with a script of the
+link's own) refuses a link with records. A candidate it cannot judge is
+still read, it and its members, to judge it, and those are reads of the
+build (an auxiliary output such as `--time-report` may not name them);
+only its unit records are not scanned (Codex round 3 on PR #128). The pre-scan's reads are the build's from the start: a link the
+scan itself refuses writes no time report (`recordScan`; Codex round 1
+on PR #128). ELF files
 with extended section numbering are read, the section header table
 bounded by the file and the name table's index by the count before any
 header is read (as `VerifiedCC.Target.Elf` reads them). An archive's
@@ -736,8 +798,10 @@ member that is no ELF file for the target (a 32-bit object in an
 archive named on the command line) carries no records, as ld skips it,
 and a thin archive's member whose file is gone is no error unless the
 link includes it, which its map then shows (`memberNotes`; PR 61's fifth
-review). Every file the scan reads as an input (a library `-l` found, a
-thin archive's member) is one the build reads, so no write of the build
+review). Every file the scan reads (a library `-l` found, a
+candidate it reads and skips, a thin archive's member: all through one
+recording reader, `UnitRecord.Reader`; Codex round 2 on PR #128) is one
+the build reads, so no write of the build
 may be it, compared by device and inode (`Prescan.files`; PR 61's fifth
 review: `-L. -lf -Wl,-Map=libf.a` is refused). Only a static input can carry records into a link. A shared library with a record is
 refused: lean-cc makes no shared objects (milestone 6), so a link with
@@ -784,7 +848,10 @@ with records is refused, as a named one is, and a `LOAD` row that names
 no file the driver can find refuses the link (`mapLoads`,
 `sharedWithRecords`; PR 61's fourth review), but for GCC's LTO partition
 objects (`TMP/ccXXXXXX.ltransN.ltrans.o` in gcc's temporary directory,
-`isLtransTemp`, `gccTempDir`), which gcc removes before it returns, in a
+`isLtransTemp`, `gccTempDir`: the first of `TMPDIR`, `TMP`, `TEMP`,
+`/tmp`, `/var/tmp` and `/usr/tmp` that is a directory this process may
+read, write and search, `tempDirUsable`; Codex round 6 on PR 61 and round
+1 on PR #128), which gcc removes before it returns, in a
 link with an input of GCC LTO bytecode (a `.gnu.lto_` section): their
 code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
 fifth review). The files the build writes before the link (a dependency file
@@ -809,7 +876,11 @@ note, and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
-`-Wl,--version` neither reads nor removes an existing output.
+`-Wl,--version` neither reads nor removes an existing output. At
+`/dev/null`, whose stamp a write does not change, the link counts as
+written unless the linker is given an option after which GNU ld writes
+nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,
+`--print-sysroot`; Codex round 6 on PR 61, rounds 1 and 2 on PR #128).
 
 The sources and headers the replay reads (`recordedReads`) are inputs of
 the link, so no write of it may be one of them (`checkWritesNotInputs`):

@@ -1394,6 +1394,37 @@ def publishMode (final : String) : IO Publish := do
   if md.type == .file then return .file
   die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
 
+/-- Whether the output `final` is `/dev/null`, where a link discards what
+it writes (`publishMode`'s `.discard`); `false` if there is no entry. -/
+def discardsOutput (final : String) : IO Bool := do
+  unless ← System.FilePath.pathExists final do return false
+  return (← canonicalPath final) == "/dev/null"
+
+/-- Whether a link wrote its output (PR 61's first review: a linker query
+such as `-Wl,--version` writes none): for a staged link, whether the
+staged file exists (`exists`); for one writing in place, whether the
+output's stamp changed from the one taken before the link (`before`,
+`after`), except at `/dev/null` (`discard`), whose stamp a write does not
+change, so a link there counts as written (Codex round 6 on PR 61:
+`lean-cc -pie main.c -o /dev/null`) unless the linker was asked a query
+(`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
+-o /dev/null`, and round 2, `--print-sysroot`). -/
+def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
+  if staged then «exists» else if discard then !query else after.isSome && after != before
+
+/-- The pre-scan `scan`, run so that the files it reads are reads of the
+build (`Timing.reads`: the time report is not written over one, `files`
+of its result), and so that, until it returns, the reads are not known
+(`Timing.readsKnown`): a scan that fails, which may have read any input,
+writes no time report (Codex round 1 on PR #128: a refusal inside the
+scan appended the report to an input object). -/
+def recordScan {α : Type} (ref : IO.Ref Timing) (files : α → List String) (scan : IO α) : IO α := do
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
+  let r ← scan
+  ref.modify fun t => { t with reads := t.reads ++ (files r).toArray, readsKnown := known }
+  return r
+
 /-- Whether the time report `f` may be written after a build that
 recorded `t` (PR #74's first review): not if it names the output as the
 build resolved it (`Timing.output`), where it would append to the
@@ -1739,6 +1770,24 @@ lld do). Not `-v` or `-V`: ld prints its version and goes on to link
 (gcc's startup files are inputs, so it writes the output), and not
 `--target-help`, `--print-*` and the like. -/
 def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- The linker options after which GNU ld writes no output, whatever
+else the command line says (Codex round 2 on PR #128): the pure queries
+(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
+dash), which ld answers and then exits without linking, as measured with
+the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
+`--print-memory-usage` and `--print-map` print and link). Only for
+deciding whether a link to `/dev/null` wrote its output
+(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
+def ldNoOutputNames : List String :=
+  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
+
+/-- The words the linker reads include an option of `ldNoOutputNames`, so
+that it writes no output (Codex round 2 on PR #128), read as
+`linkerQuery` reads them. -/
+def linkerNoOutput (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
 /-- A link that is a pure linker query (issue #39: Meson's probe
 `cc -Wl,--version`): an option of `ldQueryNames` among the words the
