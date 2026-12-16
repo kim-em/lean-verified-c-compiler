@@ -5890,36 +5890,25 @@ def package_root(file):
 
 class SourceError(Exception):
     """A mutation's file that cannot be checked (`hunk_errors` reports
-    it): a symbolic link, or a Git lookup that failed."""
+    it): no regular file, no UTF-8 text, a symbolic link at a package's
+    pin, or a Git lookup that failed."""
 
 
 def read_file(base, file):
-    """The text of FILE in the tree BASE, or None if it has none. A
-    symbolic link is refused (SourceError): the pinned check
-    (`pinned_source`) would read the link, not its target. So is a file
-    that cannot be read as UTF-8 text (a directory, say)."""
+    """The text of FILE in the tree BASE, or None if it has none. Links
+    are followed, as the scratch copy follows them (`make_copy`). A target
+    that is no regular file (a directory, a FIFO) or no UTF-8 text is
+    refused (SourceError)."""
     path = os.path.join(base, file)
-    if os.path.islink(path):
-        raise SourceError(f"{file} is a symbolic link, which mutations may not name")
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         return None
+    if not os.path.isfile(path):
+        raise SourceError(f"{file} is not a regular file")
     try:
         with open(path, encoding="utf-8") as f:
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise SourceError(f"{file} cannot be read: {e}")
-
-
-def link_errors(root, muts):
-    """The mutations whose file in the tree ROOT is, or lies under, a
-    symbolic link. Checked in the working tree, before the scratch copy,
-    which copies through links (`make_copy`), so that the run refuses
-    what the merge-path check (`read_file`) refuses."""
-    real = os.path.realpath(root)
-    return [f"{m['id']}: {m['file']} is, or lies under, a symbolic link, which mutations may not name"
-            for m in muts
-            if os.path.lexists(os.path.join(root, m["file"]))
-            and os.path.realpath(os.path.join(root, m["file"])) != os.path.join(real, m["file"])]
 
 
 def hunk_errors(base, muts, require_packages=False, source=read_file):
@@ -5991,7 +5980,8 @@ def pinned_source(pins, skipped, unpinned):
     fetching (`git_no_fetch_ok`), is added to SKIPPED (its path to the
     reason) and read as empty; every other failure is reported (SourceError, with
     Git's message): an unavailable object, a checkout that is not a Git
-    repository, a symbolic link. A package the manifest does not pin is
+    repository, a symbolic link in the pinned tree (which the scratch
+    copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
     added to UNPINNED (a stale target); a file the pinned tree does not
     have, or has as a directory or submodule, is missing (None). Blobs
     are read as UTF-8 with universal newlines, as `read_file` reads the
@@ -6015,16 +6005,18 @@ def pinned_source(pins, skipped, unpinned):
             unpinned.add(name)
             return None
         repo = os.path.join(base, ".lake", "packages", name)
-        if not os.path.isdir(repo):
+        if not os.path.lexists(repo):
             skipped[file] = "no package checkout"
             return ""
+        if not os.path.isdir(repo):
+            raise SourceError(f"{repo} is not a directory")
         if not fetch_safe:
             skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
             return ""
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
-        entry = git(gitdir, "ls-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
+        entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
             return None
         mode, kind, oid = entry.split("\t", 1)[0].split()
@@ -6565,11 +6557,6 @@ def main(argv):
     status = 0
     try:
         base = os.path.join(work, "base")
-        bad = link_errors(ROOT, muts)
-        if bad:
-            for b in bad:
-                print(f"mutation-check: setup error: {b}", file=sys.stderr)
-            return 2
         try:
             make_copy(base)
         except CopyError as e:

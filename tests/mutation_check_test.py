@@ -615,8 +615,17 @@ try:
     os.makedirs(os.path.join(hdir, "T", "D.lean"))
     with open(os.path.join(hdir, "T", "B.lean"), "wb") as f:
         f.write(b"def b := \xff\n")
-    # A symbolic link in the repository's tree.
+    # Symbolic links in the repository's tree, followed as the scratch
+    # copy follows them: a linked file, and a file under a linked
+    # directory; a regular file where a package checkout should be.
     os.symlink("H.lean", os.path.join(hdir, "T", "L.lean"))
+    os.makedirs(os.path.join(work, "real"))
+    with open(os.path.join(work, "real", "In.lean"), "w", encoding="utf-8") as f:
+        f.write("def via := 1\n")
+    os.symlink(os.path.join(work, "real"), os.path.join(hdir, "LD"))
+    with open(os.path.join(pk, "F"), "w", encoding="utf-8") as f:
+        f.write("")
+    os.mkfifo(os.path.join(hdir, "T", "P.lean"))
 
     def pm(i, f, *hunks):
         return hm(i, *(hunks or [("x", "y")]), file=f)
@@ -627,23 +636,20 @@ try:
              pm("nocommit", ".lake/packages/W/X.lean"), pm("nogit", ".lake/packages/N/X.lean"),
              pm("unbuilt", ".lake/packages/U/X.lean"), pm("stray", ".lake/packages/V/X.lean"),
              pm("treelink", "T/L.lean"), pm("sepgit", ".lake/packages/S/A.lean", ("def sep := 1", "")),
-             pm("treedir", "T/D.lean"), pm("treebytes", "T/B.lean"), pm("after", "T/H.lean", ("def a := 7", ""))]
+             pm("treedir", "T/D.lean"), pm("treebytes", "T/B.lean"), pm("after", "T/H.lean", ("def a := 7", "")),
+             pm("viadir", "LD/In.lean", ("def via := 1", "")), pm("fifo", "T/P.lean"),
+             pm("filepkg", ".lake/packages/F/X.lean")]
     sk, unp = {}, set()
-    pins = {"R": rev, "U": "0" * 40, "W": "0" * 40, "N": rev, "S": srev0}
+    pins = {"R": rev, "U": "0" * 40, "W": "0" * 40, "N": rev, "S": srev0, "F": rev}
     errs = mc.hunk_errors(hdir, cases, source=mc.pinned_source(pins, sk, unp))
 
     def err(i, text=""):
         return any(e.startswith(i + ":") and text in e for e in errs)
-    check("read_file: a symbolic link in the tree is refused", err("treelink", "symbolic link"))
-    check("read_file: a directory or a non-UTF-8 target is reported, and the sweep goes on",
-          err("treedir", "cannot be read") and err("treebytes", "cannot be read") and err("after", "occurs 0"))
-    check("link_errors: a link in the working tree is refused before the copy (which copies through it)",
-          [e.split(":")[0] for e in mc.link_errors(hdir, cases)] == ["link", "treelink"])
-    lcopy = os.path.join(work, "lcopy")
-    os.makedirs(os.path.join(lcopy, "T"))
-    mc.copy_file(os.path.join(hdir, "T", "L.lean"), os.path.join(lcopy, "T", "L.lean"))
-    check("link_errors: the copy of a link is no link, so only the check before the copy sees it",
-          mc.link_errors(lcopy, [pm("treelink", "T/L.lean")]) == [])
+    check("read_file: links are followed, as the scratch copy follows them (a file, a directory)",
+          err("treelink", "occurs 0") and not err("viadir"))
+    check("read_file: a directory, a FIFO or a non-UTF-8 target is reported, and the sweep goes on",
+          err("treedir", "not a regular file") and err("fifo", "not a regular file")
+          and err("treebytes", "cannot be read") and err("after", "occurs 0"))
     check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
@@ -654,6 +660,7 @@ try:
               err("lost", "git cat-file") and err("nocommit", "git ls-tree") and err("nogit", "not a Git checkout"))
         check("pinned_source: a symbolic link at the pin is refused", err("link", "symbolic link"))
         check("pinned_source: a checkout whose .git is a file is read", not err("sepgit"))
+        check("pinned_source: a regular file where the checkout should be is reported", err("filepkg", "not a directory"))
         check("pinned_source: only a package with no checkout is skipped, with that reason",
               sk == {".lake/packages/U/X.lean": "no package checkout"})
         # A partial clone: the lookup of a blob it lacks fetches nothing
