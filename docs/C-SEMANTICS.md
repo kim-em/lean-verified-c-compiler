@@ -30,9 +30,10 @@ summarised here, not re-argued.
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
+| `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -2525,12 +2526,13 @@ environment in control and the empty trace.
 The whole program is linking plus closing. The closing environment is the
 rest of the process:
 
-* the C runtime calls `main` once at startup (5.1.2.2.1; the slice
-  supports `int main(void)`, or the equivalent `int main() { ... }`:
-  `MainDef` asks no parameters, no ellipsis and the return type `int`, so
+* the C runtime calls `main` once at startup (5.1.2.2.1). `MainDef`
+  boots the two hosted forms: `int main(void)` (or the equivalent `int
+  main() { ... }`) and `int main(int argc, char *argv[])` or equivalent
+  (*The program's arguments*); no ellipsis, and the return type `int`, so
   `int *main(void)` is not booted, `ptr_main_not_booted`, and its return
-  is never an `exit` with a 64-bit status; TODO: `argc`/`argv`). Only
-  closing restricts `main`: in open units it is an ordinary function.
+  is never an `exit` with a 64-bit status. Only closing restricts `main`:
+  in open units it is an ordinary function.
   Returning `v` from
   `main` is calling `exit(v)` (5.1.2.2.3: "equivalent to calling the
   `exit` function with the value returned"): the event `extCall "exit"
@@ -2550,9 +2552,118 @@ rest of the process:
   contracts allow, and never violate them; nothing else calls into the
   units, other than as callbacks during an external call.
 
+The start state of the closed program is the startup memory with the
+program's arguments (`CState.start m args`); `closedInit` allows every
+startup memory (`InitMem`) and every list of arguments the host can
+supply (`ProgArgs.OK`) that fits in memory beside it (`ArgsMem`), so the
+whole-program behaviours are quantified over the arguments.
+
 `exit` and returning from `main` (through `exit`) are the termination
 events; `abort`, `atexit` handlers and stdio flushing are specified by the
 contracts of the library functions involved (PLAN.md, *Behaviours*).
+
+## The program's arguments (`Args.lean`, `CStep.boot`)
+
+C17 5.1.2.2.1 lets `main` take two parameters, `int argc` and
+`char *argv[]`, whose values the host environment supplies. Clause
+numbers here are C17's (unchanged from C11).
+
+* **The arguments are part of the start state.** `CState.start m args`
+  carries them, a list of strings (`ProgArgs`, each its bytes without the
+  terminating null character, `argc` the length of the list), and
+  `closedInit` allows any the host can supply: `argc` representable in
+  `int` and no null character inside a string (`ProgArgs.OK`;
+  `args_ok`, `args_nul_not_ok`, `nul_arg_not_initial`), placeable in
+  memory beside the startup memory (`huge_arg_not_initial`). A theorem
+  about the whole program is thereby about every argument list, not a
+  hidden constant. `argc = 0` is allowed, as 5.1.2.2.1p2 allows it
+  (a model choice: Linux since 5.18 always passes at least one, possibly
+  empty, string, so its starts are a subset). Any string may be
+  `argv[0]`: "represents the program name" or is empty (p2) puts no
+  constraint on its bytes.
+* **The objects** (`ArgsMem`). At startup, after the static objects, the
+  environment places one object per string, holding its bytes and the
+  null character (`argStrBytes`), then the array `argv` of `argc + 1`
+  pointers, each stored whole (eight fragments, as a store of a pointer
+  writes them), to the first character of its string, and the null
+  pointer last (`argvBytes`; p2: `argv[argc]` is a null pointer;
+  `argv_reads`, `argv_null_end`). The addresses are the environment's
+  choice: any for which the memory has a consistent placement
+  (`Mem.Consistent`). Each object (`Mem.allocArg`) is
+  * writable: p2 makes the parameters and "the strings pointed to by the
+    `argv` array" modifiable (`argv_str_writable`). The array itself is
+    writable too (`argv_array_writable`), a model choice more defined
+    than the standard, which names only the parameters and the strings:
+    on Linux the array is in writable stack memory (and glibc's `getopt`
+    permutes it);
+  * alive until termination, never freed (`Owner.env`, static storage of
+    the environment): p2, the strings "retain their last-stored values
+    between program startup and program termination"; they stay alive
+    during `exit`, so an `atexit` handler may read them;
+  * shared with the environment, exposed, and revealed at its address
+    (`argStrs_shared`): the host created them and knows where they are
+    (glibc keeps `argv[0]` as `program_invocation_name`), so the library
+    may read or write them whenever it has control, as its contracts
+    allow, and an integer-to-pointer conversion of their addresses finds
+    them;
+  * an object of its own. Reading past a string's null character, or past
+    `argv[argc]`, is undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
+    `argv_array_oob_ub`), although on Linux the strings are contiguous
+    and `argv[argc + 1]` is `envp[0]`: the standard says nothing of their
+    layout, so no program may rely on one (a model choice, the least
+    defined reading).
+* **The parameters** (`ArgvParams`). The frontend gives `char *argv[]`
+  adjusted to `char **` (6.7.6.3p7). "Or equivalent" (footnote 10) is
+  read as: any names; a typedef name for `int` or for `char *`; `const`
+  or `restrict` on the parameters themselves (`const int argc`,
+  `char **const argv`), which do not change the function's type
+  (6.7.6.3p15); and a K&R definition with these parameters, which are not
+  promoted. Refused, and so not booted (implementation-defined forms,
+  5.1.2.2.1p1, outside the supported domain): `volatile` parameters (an
+  obscure corner: binding them would be volatile writes, events, at
+  startup), and any other type, among them `const char **argv`,
+  `char *const *argv`, `unsigned char **argv` and `long argc`
+  (`const_argv_not_booted`, `vol_argc_not_booted`, `long_argc_not_booted`;
+  at the frontend boundary `frontend_argv_forms`,
+  `frontend_argv_refused`).
+* **`envp`.** A third parameter `char **envp` (J.5.1, a common
+  extension) is refused (`envp_main_not_booted`): it does not fall out of
+  the two-parameter form, since the environment strings would need a
+  model of their own shared with `getenv`, `setenv` and `environ`, whose
+  changes `envp` does not follow.
+* **The call** (`CStep.boot`). The runtime binds the parameters of `main`
+  to `argc` and to a pointer to `argv[0]` (`mainArgs`; `BindParams`, as
+  for any call: the parameters are automatic objects of `main`, freed
+  when it returns; `boot_argv`). `int main(void)` receives nothing, the
+  arguments still being in memory. Parameters that cannot be placed are
+  undefined at startup, the explicit restriction "object too large to
+  place" (`CStep.bootParamsUB`, as `Step.callInUB` for a callback;
+  `void_main_boot_defined`: never for `int main(void)`).
+* **Returning.** Unchanged: a `return` from the `main` the runtime called
+  is a call of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which
+  needs an empty call stack, so a recursive call of `main` returns as any
+  call does), and reaching the `}` of `main` returns 0, since the frontend
+  appends `return 0;` to the body of `main` with parameters as without
+  (`frontend_main_returns_zero`).
+* **Intake.** Unchanged. Closing is not in the main theorems (they are
+  about the open semantics, `openLTS`, in which `main` is an ordinary
+  function, called by the environment as any exported function), so
+  nothing in the statements changes. A `main` with parameters passes the
+  intake as an ordinary function, as before; the freestanding link, whose
+  startup code calls `main` with no arguments, still refuses it
+  (`Driver/CLinkCheck.lean`, `mainProblem`).
+* **The target side** (not modelled yet). On x86-64 Linux the process
+  starts at `_start` with `%rsp` pointing at `argc` (eight bytes), then
+  `argv[0]` to `argv[argc - 1]`, a null pointer, the `envp` pointers, a
+  null pointer, and the auxiliary vector, with the strings above them
+  (System V AMD64 psABI, 3.4.1, *Initial Stack and Register State*); the
+  C runtime calls `main(argc, argv, envp)`. The correspondence will
+  relate the source's start to that stack: the argument list is the
+  strings the `argv` pointers point to, each string's block is revealed
+  at its address on the stack, and the block of `argv` at `%rsp + 8`,
+  its `8 (argc + 1)` bytes those pointers and the null pointer. The
+  target's `CStep.boot` (`Open.mainEntry`) still calls `int main(void)`
+  only.
 
 ## Restrictions of the supported domain
 
@@ -2726,7 +2837,8 @@ justified*):
    loaded ranges, or the image check refusing gaps (FOLLOWUP-3).
 
 And restrictions that make programs stuck or unlinkable rather than
-undefined: a `main` other than `int main(void)` (implementation-defined,
+undefined: a `main` other than `int main(void)` and `int main(int argc,
+char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
 less aligned than a declaration of its object in another unit (6.7.5p7
 makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`); a
@@ -3029,3 +3141,11 @@ events, in order and with nothing between them, the read and write of
 recorded history in that order, undefined behaviour after the read
 (`v += INT_MAX`) and before it (a misaligned access); and
 `SemTestsVolRMWFrontend.lean` checks the frontend's nodes for them.
+`VerifiedCC/C/SemTestsMainArgv.lean` covers the program's arguments
+(*`int main(int argc, char *argv[])`* in `docs/design/MUTATIONS.md`):
+the boot step binding `argc` and `argv`, reads of the strings and of
+`argv[argc]`, writes to the strings and the array, out-of-bounds reads,
+the arguments a host can supply, the sharing of their objects, and the
+refused forms of `main`; `SemTestsMainArgvFrontend.lean` checks the
+forms of `main` the frontend gives and that it appends `return 0;` to a
+`main` with parameters.

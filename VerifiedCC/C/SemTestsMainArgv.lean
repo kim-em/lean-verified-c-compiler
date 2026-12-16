@@ -1,0 +1,402 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsR3
+
+/-!
+# Regression tests of the C semantics: `int main(int argc, char *argv[])`
+
+Definitions-only tests, like the earlier `SemTests*.lean` (whose fixtures
+they reuse), of the program's arguments at closing (C17 5.1.2.2.1;
+`VerifiedCCSpec/C/Args.lean`, `CStep.boot`); `scripts/mutation_check.py`
+checks that they reject their mutations. The fixture is
+`int main(int argc, char **argv) { return 0; }` (`LAV`), started with the
+arguments `"a"` and `"xy"` (`args2`), the environment placing the strings
+and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
+
+* startup: `boot_argv` (the boot step binds `argc` to 2 and `argv` to the
+  array's first element, the parameters being blocks 4 and 5),
+  `void_main_boot_defined` (`int main(void)` is never undefined at
+  startup when its static initialisers are defined), `argv_main_booted`
+  and `void_main_booted` (`MainDef`: both hosted forms);
+* reads: `argv_reads` (`argv[0]` and `argv[1]` point to the strings,
+  `argv[1][1]` is `'y'`, `argv[0][1]` and `argv[1][2]` the terminating
+  null characters), `argv_null_end` (`argv[argc]` is a null pointer);
+* writes: `argv_str_writable` (a store into `argv[1][0]`, and into the
+  null character), `argv_array_writable` (a store into `argv[0]`);
+* undefined reads: `argv_str_oob_ub` (`argv[0][2]`, past the string's
+  object: no load, and the redex is in the slice), `argv_array_oob_ub`
+  (`argv[argc + 1]`, past the array: on Linux the first `envp` pointer,
+  here undefined);
+* the arguments the host supplies: `args_ok` (`"a"`, `"xy"`; none;
+  `argv[0]` empty), `args_nul_not_ok` (a string with a null character in
+  it), `args_argc_range` (`argc` beyond `INT_MAX`), `nul_arg_not_initial`
+  and `huge_arg_not_initial` (no initial state has arguments that are not
+  strings or do not fit in the address space), `args2_mem` (the objects of
+  `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
+  exposed and at their addresses: `Mem.allocArg`);
+* refused forms: `envp_main_not_booted` (a third parameter `char **envp`),
+  `const_argv_not_booted` (`const char **argv`), `vol_argc_not_booted`
+  (`volatile int argc`), `long_argc_not_booted` (`long argc`).
+-/
+
+namespace VerifiedCC.C.SemTestsMainArgv
+
+open CFrontend CFrontend.Ast
+open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
+
+/-! ### The fixture -/
+
+def charTy : QualType := .mk (.int .char) {} none
+def charPtrTy : QualType := .mk (.pointer charTy) {} none
+def argvTy : QualType := .mk (.pointer charPtrTy) {} none
+def avTy : FunType := .mk intTy [intTy, argvTy] false true
+
+def pArgc (t : QualType := intTy) : Param := ⟨{ name := "argc", type := t, align := 4, loc := default }, t, false⟩
+def pArgv (t : QualType := argvTy) : Param := ⟨{ name := "argv", type := t, align := 8, loc := default }, t, false⟩
+
+/-- `int main(int argc, char **argv) { return 0; }`, with the parameters
+`ps`. -/
+def avBody (ps : Array Param := #[pArgc, pArgv]) : FunctionBody :=
+  { params := ps, locals := #[], body := .ret (some (ex (.intConst 0))) }
+
+def avMain (ps : Array Param := #[pArgc, pArgv]) : FunctionDecl :=
+  { fd "main" .external .external (some (avBody ps)) with type := avTy }
+
+def unitAV (ps : Array Param := #[pArgc, pArgv]) : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[avMain ps]
+
+def LAV (ps : Array Param := #[pArgc, pArgv]) : Linked := { target := T, units := [unitAV ps] }
+
+/-- `main`'s function block. -/
+def mainBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, shared := false, kind := .function (some 0) "main", owner := .unit }
+
+/-- The startup memory: `main`'s function block (block 0). -/
+def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1 }
+
+/-- The arguments `"a"` and `"xy"`. -/
+def args2 : ProgArgs := [[0x61], [0x78, 0x79]]
+
+/-- The strings at `0x2000` and `0x3000` (blocks 1 and 2), the array at
+`0x4000` (block 3). -/
+def mS1 : Mem := (m₀.allocArg 2 1 (argStrBytes [0x61]) 0x2000).1
+def mS2 : Mem := (mS1.allocArg 3 1 (argStrBytes [0x78, 0x79]) 0x3000).1
+def mA : Mem := (mS2.allocArg 24 8 (argvBytes [1, 2]) 0x4000).1
+
+/-- A memory whose blocks fit a grid of pages: block `b` at
+`0x1000 * (b + 1)`, each smaller than a page and aligned for it, with no
+recorded comparison, has that placement. -/
+theorem grid_bound (b s : Nat) (h1 : b < 1000) (h : s ≤ 4096) : 4096 * (b + 1) + s ≤ Mem.addrBound := by
+  simp only [Mem.addrBound]; omega
+theorem grid_disj (b b' s s' : Nat) (hne : b ≠ b') (h : s ≤ 4096) (h' : s' ≤ 4096) :
+    4096 * (b + 1) + s ≤ 4096 * (b' + 1) ∨ 4096 * (b' + 1) + s' ≤ 4096 * (b + 1) := by omega
+/-- See `grid_bound`. -/
+theorem consistent_grid (m : Mem)
+    (h : ∀ b blk, m.blocks b = some blk → b < 1000 ∧ blk.size ≤ 4096 ∧ 4096 % blk.align = 0 ∧
+      ∀ a, blk.addr = some a → a = 4096 * (b + 1))
+    (hc : m.constraints = []) : Mem.Consistent m (fun b => 4096 * (b + 1)) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩ <;> simp only []
+  · obtain ⟨h1, h2, h3, h4⟩ := h b blk hb
+    refine ⟨?_, Nat.mul_pos (by decide) (Nat.succ_pos _), grid_bound b _ h1 h2, fun a ha => (h4 a ha).symm⟩
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h3) (Nat.dvd_mul_right _ _))
+  · exact grid_disj b b' _ _ hne (h b blk hb).2.1 (h b' blk' hb').2.1
+
+/-! ### Startup -/
+
+/-- An integer byte. -/
+def isIntByte : AByte → Bool
+  | .int _ => true
+  | _ => false
+
+/-- Integer bytes expose nothing. -/
+theorem exposeFrags_ints (m : Mem) (bs : List AByte) (h : bs.all isIntByte = true) : Mem.ExposeFrags m bs m := by
+  induction bs with
+  | nil => exact .nil
+  | cons b bs ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    exact .other (fun p i hb => by subst hb; simp [isIntByte] at h) (ih h.2)
+
+/-- A load of integer bytes. -/
+theorem load_int {m : Mem} {b off n al : Nat} {s : Bool} {blk : Block} {ints : List (BitVec 8)} {x : Int}
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + n ≤ blk.size)
+    (hal : Mem.Aligned m (.blk b off) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
+    (hi : Mem.intBytes m (Mem.getBytes blk off n) = some ints) (hx : intOfBytes s ints = x) :
+    m.Load (.int n s) al (.blk b off) b off m (.int x) := by
+  subst hx; exact .mk (.blk hb ha ho hsz hal) hb (.int (exposeFrags_ints _ _ hall) hi)
+
+/-- A load of a pointer stored whole. -/
+theorem load_ptr {m : Mem} {b off al : Nat} {blk : Block} {p : Ptr}
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + 8 ≤ blk.size)
+    (hal : Mem.Aligned m (.blk b off) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
+    m.Load .ptr al (.blk b off) b off m (.ptr p) :=
+  .mk (.blk hb ha ho hsz hal) hb (.ptrWhole hw)
+
+theorem objDefs_LAV (ps : Array Param) (s : Sym) : (LAV ps).objDefs s = [] := by
+  rcases s with ⟨_ | u, n⟩
+  · simp [Linked.objDefs, Linked.objDecls, Linked.unitsOf, LAV, unitAV]
+  · simp only [Linked.objDefs, Linked.objDecls, Linked.unitsOf, LAV]
+    cases u <;> simp [unitAV]
+
+/-- With no static object, the static initialisers are defined. -/
+theorem startupOK_LAV (ps : Array Param) (m : Mem) : StartupOK (LAV ps) m :=
+  ⟨fun s _ d hd => by simp [objDefs_LAV] at hd, fun s _ d hd => by simp [objDefs_LAV] at hd⟩
+
+theorem blockOf_main (ps : Array Param) : (LAV ps).blockOf ⟨none, "main"⟩ = some 0 := by
+  rfl
+
+/-- `int main(int argc, char **argv)` is booted (`MainDef`, `ArgvParams`). -/
+theorem argv_main_booted : MainDef (LAV) m₀ 0 (avMain) (avBody) :=
+  ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
+/-- `int main(void)` still is, and gets no arguments (`mainArgs`). -/
+theorem void_main_booted : MainDef (LAV #[]) m₀ 0 (avMain #[]) (avBody #[]) ∧ mainArgs (avBody #[]) args2 3 = [] :=
+  ⟨⟨0, _, blockOf_main _, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩, rfl⟩
+
+/-- The blocks of `m` fit the grid of `consistent_grid`. -/
+def Grid (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → b < 1000 ∧ blk.size ≤ 4096 ∧ 4096 % blk.align = 0 ∧
+    ∀ a, blk.addr = some a → a = 4096 * (b + 1)
+
+theorem grid_alloc (m : Mem) (n al : Nat) (k : BlockKind) (h : Grid m) (hn : m.next < 1000) (hs : n ≤ 4096)
+    (ha : 4096 % al = 0) : Grid (m.alloc n al k).1 := by
+  intro b blk hb
+  simp only [Mem.alloc, Mem.update] at hb
+  by_cases hb' : b = m.next
+  · subst hb'; simp only [↓reduceIte] at hb; cases hb; simp [hn, hs, ha]
+  · simp only [hb', ↓reduceIte] at hb; exact h b blk hb
+
+theorem grid_update (m : Mem) (b : BlockId) (blk blk' : Block) (h : Grid m) (hb : m.blocks b = some blk)
+    (hs : blk'.size = blk.size) (ha : blk'.align = blk.align) (hd : blk'.addr = blk.addr) :
+    Grid (m.update b blk') := by
+  intro b' x hx
+  simp only [Mem.update] at hx
+  by_cases he : b' = b
+  · subst he; simp only [↓reduceIte] at hx; cases hx; rw [hs, ha, hd]; exact h _ _ hb
+  · simp only [he, ↓reduceIte] at hx; exact h b' x hx
+
+theorem mA_grid' : Grid mA := by
+  intro b blk hb
+  rcases b with _ | _ | _ | _ | b <;>
+    simp [mA, mS2, mS1, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+
+theorem mA_grid : Mem.Consistent mA (fun b => 4096 * (b + 1)) := consistent_grid _ mA_grid' rfl
+
+-- The arguments in memory: blocks 1 and 2 the strings, block 3 `argv`.
+theorem args2_mem : ArgsMem m₀ args2 mA 3 := .mk (.cons (.cons .nil)) ⟨_, mA_grid⟩
+
+/-- **Startup with arguments**: the boot step allocates the arguments
+(`ArgsMem`) and binds `argc` (block 4) to 2 and `argv` (block 5) to a
+pointer to the array's first element (block 3), freed when `main`
+returns (`.endBlock [4, 5]`). -/
+theorem boot_argv (E : EnvSpec) :
+    ∃ a m₂, CStep (LAV) E (.start m₀ args2) none (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
+      a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
+      m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
+  have g1 : Grid (mA.alloc 4 4 (localKind intTy)).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  refine ⟨_, _, .boot (startupOK_LAV _ _) argv_main_booted args2_mem
+    (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+          (by decide) (by decide) (by decide)) rfl⟩
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+    rfl, rfl, load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
+      rfl (by decide),
+    (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl)⟩
+
+/-- `int main(void)` started with arguments is not undefined at startup:
+its (no) parameters are always placed, so `CStep.bootParamsUB` does not
+apply, and its static initialisers are defined. -/
+theorem void_main_boot_defined (E : EnvSpec) : ¬ CStep (LAV #[]) E (.start m₀ args2) none (.run .wrong []) := by
+  intro h
+  cases h with
+  | @bootParamsUB _ _ u d body _ _ _ hmd _ hn =>
+    obtain ⟨-, -, -, -, -, hdef, -⟩ := hmd
+    match u, hdef with
+    | 0, hdef =>
+      simp only [Linked.funDefIn, LAV, unitAV] at hdef
+      cases hdef
+      exact hn ⟨_, _, _, .nil⟩
+  | bootUB hs => exact hs (startupOK_LAV _ _)
+
+/-! ### Reads -/
+
+theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mod_one _
+
+/-- `argv[0]` and `argv[1]` point to the strings' first characters;
+`argv[0][0]` is `'a'`, `argv[1][1]` is `'y'`, and `argv[0][1]` and
+`argv[1][2]` are the terminating null characters (5.1.2.2.1p2: the
+arguments are strings). -/
+theorem argv_reads :
+    mA.Load .ptr 8 (.blk 3 0) 3 0 mA (.ptr (.blk 1 0)) ∧ mA.Load .ptr 8 (.blk 3 8) 3 8 mA (.ptr (.blk 2 0)) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 0) 1 0 mA (.int 0x61) ∧ mA.Load (.int 1 true) 1 (.blk 2 1) 2 1 mA (.int 0x79) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 1) 1 1 mA (.int 0) ∧ mA.Load (.int 1 true) 1 (.blk 2 2) 2 2 mA (.int 0) :=
+  ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl,
+   (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 8 8 rfl (by decide) (Nat.dvd_refl 8)) rfl),
+   (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide)),
+   (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide)),
+   (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide)),
+   (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide))⟩
+
+/-- `argv[argc]` is a null pointer (5.1.2.2.1p2), and compares equal to
+one. -/
+theorem argv_null_end :
+    mA.Load .ptr 8 (.blk 3 16) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
+  ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 16 8 rfl (by decide) (by decide)) rfl,
+   .known (m := mA) (p := .addr 0) (q := .addr 0) (a₁ := 0) (a₂ := 0) trivial trivial
+     (fun _ _ _ h => by cases h.1) rfl rfl⟩
+
+/-! ### Writes -/
+
+/-- The strings are modifiable (5.1.2.2.1p2): a store into `argv[1][0]`,
+and one into the null character of `argv[0]`. -/
+theorem argv_str_writable :
+    (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m') ∧
+      ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1) (.int 0x62) 1 1 m' :=
+  ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl⟩,
+   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl⟩⟩
+
+/-- So is the array (a model choice: the standard names only the
+parameters and the strings; on Linux the array is in writable stack
+memory): a store into `argv[0]`. -/
+theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0) (.ptr (.blk 2 0)) 3 0 m' :=
+  ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl rfl⟩
+
+/-! ### Undefined reads -/
+
+def argvAct : Act := Act.start 0 avMain avBody
+
+/-- `*e` of type `char`, the operand of an lvalue conversion. -/
+def charLv : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) charTy .lvalue default
+
+/-- The lvalue conversion of `argv[0][2]`, past the object of the string
+`"a"` (its two bytes: `'a'` and the null character). -/
+def oobRead : RExpr := .op (.conv .lvalue charLv false false) charTy [.loc (.blk 1 2) []]
+
+/-- Reading `argv[0][2]` is undefined (C17 6.5.6p8, 6.5.3.2p4): the load
+has no step, and the redex is in the slice (`Step.exprUB`). -/
+theorem argv_str_oob_ub :
+    RedInSlice T oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
+  refine ⟨⟨by simp [RExpr.done], rfl, rfl⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | load _ hacc hl =>
+    have h1 : accessOf T charLv.ty = some (.int 1 true, 1) := by decide
+    rw [show (⟨LAV, argvAct⟩ : Ctx).L.target = T from rfl, h1] at hacc
+    cases hacc
+    cases hl with
+    | mk hr =>
+      cases hr with
+      | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+
+/-- Reading `argv[argc + 1]`, past the array, is undefined (on Linux it is
+the first pointer of `envp`). -/
+theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24) b off m' v := by
+  rintro ⟨b, off, m', v, h⟩
+  cases h with
+  | mk hr =>
+    cases hr with
+    | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+
+/-! ### The arguments the host supplies -/
+
+/-- `"a", "xy"`, no arguments at all (`argc = 0`), and an empty
+`argv[0]` (the program name unavailable) are arguments a host can supply. -/
+theorem args_ok : args2.OK ∧ ProgArgs.OK [] ∧ ProgArgs.OK [[]] := by
+  unfold ProgArgs.OK args2; decide
+
+/-- A string with a null character in it is not an argument. -/
+theorem args_nul_not_ok : ¬ ProgArgs.OK [[0x61, 0, 0x62]] := by
+  unfold ProgArgs.OK; decide
+
+/-- `argc` must be representable in `int`: `2 ^ 31` arguments or more
+are not. -/
+theorem args_argc_range (args : ProgArgs) (h : 2 ^ 31 ≤ args.length) : ¬ args.OK :=
+  fun hok => absurd hok.1 (Nat.not_lt.mpr h)
+
+/-- Nor is it an initial state of the closed program. -/
+theorem nul_arg_not_initial (L : Linked) (m : Mem) : ¬ closedInit L (.start m [[0x61, 0, 0x62]]) := by
+  rintro ⟨-, m', args, -, hok, -, he⟩
+  cases he
+  exact args_nul_not_ok hok
+
+/-- An argument of `2 ^ 47` bytes or more does not fit in the address
+space (`Mem.addrBound`), so no initial state has it. -/
+theorem huge_arg_not_initial (L : Linked) (m : Mem) (s : List (BitVec 8)) (hs : 2 ^ 47 ≤ s.length) :
+    ¬ closedInit L (.start m [s]) := by
+  rintro ⟨-, m', args, -, -, ⟨m₁, argv, hm⟩, he⟩
+  cases he
+  rcases hm with ⟨hs', ⟨pl, hc⟩⟩
+  rcases hs' with _ | ⟨hs'⟩
+  cases hs'
+  have h := hc.1 m.next
+  simp [Mem.allocArg, Mem.update, Mem.addrBound] at h
+  omega
+
+/-- The strings and the array are the environment's storage, shared with
+it, exposed, at the addresses it chose, and writable objects
+(`Mem.allocArg`). -/
+theorem argStrs_shared : ∃ blk, mA.blocks 1 = some blk ∧ blk.owner = .env ∧ blk.shared = true ∧
+    blk.exposed = true ∧ blk.addr = some 0x2000 ∧ blk.kind = .object true ∧ blk.alive = true ∧ blk.died = none :=
+  ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ### Refused forms of `main` -/
+
+def envpParam : Param := ⟨{ name := "envp", type := argvTy, align := 8, loc := default }, argvTy, false⟩
+def constCharPtrTy : QualType := .mk (.pointer (.mk (.int .char) { const := true } none)) {} none
+def constArgvTy : QualType := .mk (.pointer constCharPtrTy) {} none
+def volIntTy : QualType := .mk (.int .int) { volatile := true } none
+def longTy : QualType := .mk (.int .long) {} none
+
+theorem not_booted_of (ps : Array Param) (h : ¬ ps = #[] ∧ ¬ ArgvParams ps) (m : Mem) (u : Nat) (d : FunctionDecl)
+    (body : FunctionBody) : ¬ MainDef (LAV ps) m u d body := by
+  rintro ⟨-, -, -, -, -, hdef, hp, -⟩
+  match u, hdef with
+  | 0, hdef =>
+    simp only [Linked.funDefIn, LAV, unitAV] at hdef
+    cases hdef
+    rcases hp with hp | hp
+    · exact h.1 hp
+    · exact h.2 hp
+
+/-- `int main(int argc, char **argv, char **envp)` (a common extension,
+J.5.1) is not booted. -/
+theorem envp_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ MainDef (LAV #[pArgc, pArgv, envpParam]) m u d body := by
+  exact not_booted_of _ ⟨by decide, fun ⟨_, _, _, _, h, _⟩ => by simp at h⟩ m u d body
+
+/-- `int main(int argc, const char **argv)` is not booted: another type. -/
+theorem const_argv_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ MainDef (LAV #[pArgc, pArgv constArgvTy]) m u d body := by
+  refine not_booted_of _ ⟨by decide, ?_⟩ m u d body
+  rintro ⟨pc, pv, q, q', h, -, -, hv, -, hq, -, hq', hq''⟩
+  simp only [List.toArray, Array.mk.injEq, List.cons.injEq, and_true] at h
+  obtain ⟨-, rfl⟩ := h
+  cases hv; cases hq; cases hq''
+
+/-- `int main(volatile int argc, char **argv)` is refused. -/
+theorem vol_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ MainDef (LAV #[pArgc volIntTy, pArgv]) m u d body := by
+  refine not_booted_of _ ⟨by decide, ?_⟩ m u d body
+  rintro ⟨pc, pv, q, q', h, -, hvol, -⟩
+  simp only [List.toArray, Array.mk.injEq, List.cons.injEq, and_true] at h
+  obtain ⟨rfl, -⟩ := h
+  cases hvol
+
+/-- `int main(long argc, char **argv)` is not booted. -/
+theorem long_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ¬ MainDef (LAV #[pArgc longTy, pArgv]) m u d body := by
+  refine not_booted_of _ ⟨by decide, ?_⟩ m u d body
+  rintro ⟨pc, pv, q, q', h, hc, -⟩
+  simp only [List.toArray, Array.mk.injEq, List.cons.injEq, and_true] at h
+  obtain ⟨rfl, -⟩ := h
+  cases hc
+
+end VerifiedCC.C.SemTestsMainArgv
