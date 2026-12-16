@@ -1718,11 +1718,15 @@ activation has none.
     __int128` corresponds to `__int128` (GCC's extended integer types);
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
-    va_list` is, zero, whose `reg_save_area` is null, which `va_start`
-    and `va_copy` never leave: `Red.vaArgReg` adds to it, which needs
-    provenance (`Mem.PtrAdd`), and `Red.vaArgOvf` asks an
-    `overflow_arg_area` that names a block, `VaCursor`;
-    `va_end_null_no_step`), or ended by `va_end`.
+    va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
+    `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
+    `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
+    `VaCursor`; `va_end_null_no_step`), or ended by `va_end`. A valid
+    list may still lack the area its arguments do not use: one an
+    external variadic function started, or a copy of one, may leave that
+    pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
+    reads through the other (`va_arg_env_no_reg`); `va_start` in the
+    units always sets both.
   `va_arg` at a type of the INTEGER class (the integer types and
   pointers) is of the slice, so one with no step is undefined; at
   another type it is stuck (`va_inSlice`).
@@ -1744,7 +1748,8 @@ activation has none.
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs a `va_list` in
   `src` (`VaListGet`, with a pointer that has provenance, `VaStarted`:
   not a zero one, `va_copy_null_no_step`; or one in an object of the
-  environment's, `va_copy_env_empty`) and copies its 24 bytes into `dest`: the structure holds no
+  environment's, or one recorded as initialised, `Mem.vaLive`, as a copy
+  of an environment's empty list is, `va_copy_env_twice`) and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`).

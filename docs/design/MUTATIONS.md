@@ -2846,6 +2846,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
 | `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-copy-env` | C/Expr | Red.vaCopy: an environment's list with no pointer written cannot be copied | C/SemTestsVarargs `va_copy_env_empty` | not measured |
+| `va-copy-recorded` | C/Expr | Red.vaCopy: a recorded list with both pointers unwritten cannot be copied | C/SemTestsVarargs `va_copy_env_twice` | not measured |
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-copy-started` | C/Expr | Red.vaCopy: a never-started list (two null pointers) may be copied | C/SemTestsVarargs `va_copy_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |

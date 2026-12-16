@@ -1145,7 +1145,34 @@ theorem va_copy_env_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mEnvEmpty (.val 
     (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr ⟨_, rfl, by decide⟩) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl⟩
+    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl⟩
+
+/-- `mEnvEmpty` once `va_copy(ap2, ap)` copied the environment's list
+into the units' second `va_list` (3). -/
+def mEC : Mem :=
+  ((mEnvEmpty.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvEmpty 0 0 vaListSize)).setLive 3 0 true
+
+theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
+
+/-- **And the copy can be copied again** (C11 7.16.1.2p2: the copy is
+initialised): neither of its pointers has provenance and it is the units',
+but `va_copy` recorded it as initialised (`Mem.vaLive`). -/
+theorem va_copy_env_twice :
+    Red X (copyR (.blk 3 0) ap) mEnvEmpty (.val .void []) mEC ∧
+      ∃ m', Red X (copyR ap (.blk 3 0)) mEC (.val .void []) m' :=
+  ⟨.vaCopy (m := mEnvEmpty) (m₁ := mEnvEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
+      (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
+    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl,
+   _, .vaCopy (m := mEC) (m₁ := mEC) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
+    (.mk (m₁ := mEC) (m₂ := mEC) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
+      (by
+        rw [getBytes_at mEC_b3, show bytesAt mEC 3 0 4 = (bytesOfInt 4 48).map .int by decide]
+        exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
+      (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
+      (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
+    (.inr (.inr rfl)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl⟩
 
 /-- **Nor has `va_copy` from it** (C11 7.16.1.2p2: `src` must have been
 initialised): neither of its pointers has provenance (`VaStarted`). -/
@@ -1163,10 +1190,11 @@ theorem va_copy_null_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (copyR (.blk 3 0
       obtain ⟨e₂, rfl⟩ := field_frags_eq hf₂
       obtain ⟨e₃, rfl⟩ := field_frags_eq hf₃
       subst e₃; subst e₂; subst e₁
-      rcases hs with (h | h) | h
+      rcases hs with (h | h) | h | h
       · exact h 0 rfl
       · exact h 0 rfl
       · exact notEnv_of (by decide) h
+      · exact absurd h (by decide)
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
 later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/

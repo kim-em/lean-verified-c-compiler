@@ -245,8 +245,9 @@ inductive VaPtrField (m : Mem) (bs : List AByte) : Mem → Ptr → Prop
 /-- The pointers of a `va_list` that `va_start` or `va_copy` may have
 left: at least one has provenance. `va_start` leaves both pointing at
 the areas, and one an external variadic function started may leave one
-unwritten (`VaPtrField`); a `static va_list` never started holds two
-null pointers. -/
+unwritten (`VaPtrField`), or both if it has no variadic argument (which
+`Red.vaCopy` accepts by the structure's owner or record instead); a
+`static va_list` never started holds two null pointers. -/
 def VaStarted (ovf reg : Ptr) : Prop := VaRegOK reg ∨ VaRegOK ovf
 
 /-- The `va_list` structure that `p` points to, read: the object `b` and
