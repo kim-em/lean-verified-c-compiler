@@ -232,13 +232,14 @@ library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
 program (`X64.Object`, whose `checked` field is the checker's acceptance).
 The statement takes the premise as a parameter: `TotalIntakeStatement`
-instantiates it with the intake (proved), and `TotalWTStatement` with
-the pinned frontend's `WellTyped` judgement and the named source
-predicates (PLAN.md, *Totality*; not proved yet). The pipeline's checks
-between passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`)
-are internal errors, so totality against `WellTyped` owes them:
-`WellTyped` with the source predicates is to imply `Typed` and
-`Scoped` (`Main.total_of_passes`). -/
+instantiates it with the intake, and `TotalWTStatement` with the pinned
+frontend's `WellTyped` judgement and the named source predicates
+(PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
+`Main.compile_total_wt`). The pipeline's checks between passes
+(`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`) are internal
+errors, so totality against `WellTyped` owes them: `WellTyped` with
+`InSlice` implies `Typed` and `Scoped` (`Proof.WellTyped.typed_of`,
+`Proof.WellTyped.scoped_of_wt`; `Main.total_of_passes`). -/
 def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
   ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj
 
@@ -259,9 +260,10 @@ Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
-checked program. Not proved yet: it owes `WellTyped ∧ InSlice ∧
-Bounds ∧ Names → Typed ∧ Scoped` (with which it follows from
-`TotalIntakeStatement`), docs/TRUST.md, *What is not proved yet*. -/
+checked program. Proved as `Main.compile_total_wt`: it follows from
+`TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
+(`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),
+docs/TRUST.md, *Totality against the frontend's `WellTyped`*. -/
 def TotalWTStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
     Frontend.Bounds p ∧ Frontend.Names p)

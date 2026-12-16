@@ -9,9 +9,13 @@ theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
 theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
 and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
 (`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
-`compile_total_wt`; `scripts/main-proved.txt`); `TotalStatement`, the
-schema over every acceptance predicate, is stated and not proved
-(`scripts/main-unproved.txt`). The milestone-2
+`compile_total_wt`; `scripts/main-proved.txt`). `TotalStatement` is the
+totality schema, a property of a compiler over an acceptance predicate
+`Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
+in the units outside the slice the compiler refuses): it is listed in
+`scripts/main-unproved.txt` so that its dependencies are tracked, and
+its instances `TotalIntakeStatement` and `TotalWTStatement` are what is
+proved. The milestone-2
 spike's end-to-end theorems (`spike_correct`, `spike_no_stuck`,
 `tiny_spike_correct`, `VerifiedCC/Spike/EndToEnd.lean`) are kept and
 checked too (`scripts/main-theorems.txt`), as the exceptions the older
@@ -117,10 +121,8 @@ C source, one trusts:
 - every external-function contract: foreign code keeps the boundary's
   conventions (the open semantics' assumptions).
 
-**Future work, not trusted yet because not done yet.** The totality
-schema `TotalStatement` is not proved (`scripts/main-unproved.txt`;
-its instances `TotalIntakeStatement` and `TotalWTStatement` are); inline assembly and the slices after the
-first are not accepted, so they have no contracts yet; the data flow of
+**Future work, not trusted yet because not done yet.** Inline assembly
+and the slices after the first are not accepted, so they have no contracts yet; the data flow of
 the driver's IO and the native edges (#110) are trusted rather than
 checked.
 
@@ -374,7 +376,7 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   the proved list is not empty, every proved row's statement is in
   `main-statements.txt` (so the statement proved is the one tracked), and
   every statement there is proved or listed in `scripts/main-unproved.txt`
-  (intentionally unproved: `TotalStatement` for now), and then not
+  (intentionally unproved: the schema `TotalStatement`), and then not
   proved; self-tested.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
