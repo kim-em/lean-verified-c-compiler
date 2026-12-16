@@ -22,6 +22,8 @@ semantics.
 | ELF Handling for Thread-Local Storage | Drepper, the version current when first used | x86-64 sections | TLS access models |
 | System V gABI (ELF) | the current gABI | object files, symbols, relocations, dynamic linking | link model and linked-image check |
 | Intel 64 and IA-32 Architectures SDM | the edition current when first used | instruction descriptions | instruction semantics questions not answered by Kraken |
+| Intel 64 and IA-32 Architectures SDM, memory ordering | the edition current when first used | Vol. 3A, chapter *Multiple-Processor Management*: *Locked Atomic Operations* and *Memory Ordering* (identified by title, since the numbering differs between editions); Vol. 2, `LOCK`, `XCHG`, `XADD`, `CMPXCHG`, `MFENCE` | the x86-TSO model and the atomics mapping: [design/CONCURRENCY.md](design/CONCURRENCY.md) |
+| GCC manual | the GCC 11 manual | *Built-in Functions for Memory Model Aware Atomic Operations* | the `__atomic` orders, and `__ATOMIC_CONSUME` implemented as `__ATOMIC_ACQUIRE`: [design/CONCURRENCY.md](design/CONCURRENCY.md) |
 | IEEE 754-2019 | 2019 | all | floating point, via `lean-x86-float` |
 | DWARF 5 | DWARF Debugging Information Format, Version 5 | line tables, CFI, location lists | debug information |
 | Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `16f7e47f`, `lean-verified-asm` `076f3f98`, Kraken `e250fa0b`, `lean-hardware-float` `c4fd9b38` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
