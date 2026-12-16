@@ -989,10 +989,12 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    -- An object of size 0 that our units do not mention has no byte
-    -- there (`__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro`; milestone 6); one they mention may reach the range
-    -- from anywhere below its end.
+    -- An object whose symbol records no extent (`st_size` 0) and that
+    -- our units do not mention is exempt: `__dso_handle`, which a PIE's
+    -- `crtbeginS.o` defines in `.data.rel.ro`, has pointer-sized storage
+    -- there that a relocation fills, but its symbol says size 0 and
+    -- nothing of ours reaches it (milestone 6; #169's fifteenth review).
+    -- One they mention may reach the range from anywhere below its end.
     if meetsOurs lo hi || code ||
         objs.any (fun (a, b, unk) => if unk then a < hi else a < b && lo < b && a < hi) then some (.relro lo hi)
     else none) ++

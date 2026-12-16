@@ -473,6 +473,23 @@ int main(void) {
   return *p;
 }
 C
+# mix.c (#169's fifteenth review): an array of the copied optind's
+# addresses before one of its own object's, so that GNU ld's relative
+# relocations (own) come first in .rela.dyn but their fields lie after
+# the symbolic ones (optind's): the reader sorts the fields by address.
+# main reads optind directly too, so that the image copies it.
+cat > "$out/mix.c" <<'C'
+extern int optind;
+int x = 7;
+int *lib[4] = { &optind, &optind, &optind, &optind };
+int *own[4] = { &x, &x, &x, &x };
+int main(void) {
+  if (optind != 1) return 9;
+  if (*lib[3] != 1) return 8;
+  if (*own[3] != 7) return 7;
+  return 5;
+}
+C
 cat > "$out/optonly.c" <<'C'
 extern int optind;
 int *p = &optind;
@@ -498,6 +515,7 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && pie "$out/dynMain.o" -o "$out/dynm-pie" \
   && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie -Wl,--hash-style=gnu "$out/opt.o" -o "$out/optpie" \
   && pie -Wl,--hash-style=sysv "$out/opt.o" -o "$out/optpie-sysv" \
+  && "$cc" -c "$out/mix.c" -o "$out/mix.o" && pie "$out/mix.o" -o "$out/mixpie" \
   && "$cc" -c "$out/optonly.c" -o "$out/optonly.o" && pie "$out/optonly.o" -o "$out/optonly" \
   && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
   && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
@@ -543,9 +561,17 @@ pie_runs() {
   # ADDR_NO_RANDOMIZE (0x0040000, `setarch -R`; #169's sixth review).
   local pers
   pers=$(cat /proc/self/personality 2>/dev/null) || pers=0
-  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && (( (0x$pers & 0x0040000) == 0 )) \
-     && [ "$e1" == "$e2" ]; then
-    fail "$name: two random runs at one bias (AT_ENTRY $e1)"; return
+  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && (( (0x$pers & 0x0040000) == 0 )); then
+    # Two random bases may coincide: up to three more runs, each checked,
+    # for a second bias (#169's fifteenth review).
+    local k
+    for k in 1 2 3; do
+      [ "$e1" != "$e2" ] && break
+      biasrun "$prog" && $ok || { fail "$name: a further run"; return; }
+      e2=$(cat "$out/run.entry")
+      case "$e2" in 0x[0-9a-f]*) ;; *) fail "$name: a further run recorded no AT_ENTRY ('$e2')"; return ;; esac
+    done
+    [ "$e1" != "$e2" ] || { fail "$name: five random runs at one bias (AT_ENTRY $e1)"; return; }
   fi
   # Two random biases are claimed only when the entries differ (#169's
   # twelfth review).
@@ -639,6 +665,16 @@ elif "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
   pass "the address of a copied object (optind) in a PIE with DT_GNU_HASH passes"
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
+LC_ALL=C readelf -rW "$out/mixpie" > "$out/mix.r" 2>&1
+if ! awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0; next }
+    d && / R_X86_64_RELATIVE / { if (!rel) rel = NR; ro = "x" $1 }
+    d && / R_X86_64_64 .* optind@/ { if (!sym) sym = NR; so = "x" $1 }
+    END { exit !(rel && sym && rel < sym && so < ro) }' "$out/mix.r"; then  # fixed-width hex, compared as strings
+  fail "mix.c's PIE must list its relative relocations first, with fields after optind's"
+elif "$cc" --check-image="$out/mixpie" --c-unit="$out/mix.c" 2>"$out/err"; then
+  pass "a PIE whose relative relocations come first but lie after its symbolic ones passes"
+  pie_runs "mix.c's PIE (relative and copied-object relocations out of address order)" "$out/mixpie" opt_ok
+else fail "mix.c's PIE must pass: $(head -5 "$out/err")"; fi
 # The same with only DT_HASH (#169's fifth review): the reader's lookup
 # walk finds optind@GLIBC_2.2.5 through a table of several buckets (ld
 # gives it three, and optind's is bucket 0; ElfTests' pie_bias_relocs

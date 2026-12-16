@@ -1127,7 +1127,10 @@ executables*) passes the linked-image check when the reader
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model maps it writable
     and executable as its segments say; the check keeps our pieces,
-    every object and all code (any `.text` piece, ours or foreign, and
+    every object (but one whose symbol records no extent, `st_size` 0,
+    and that our units do not mention, such as a PIE's `__dso_handle`,
+    whose storage nothing of ours reaches; #169's fifteenth review) and
+    all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out
     of those pages, and requires every one of those pages to be mapped by a
@@ -1398,9 +1401,12 @@ the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before anything runs.
-(Were one of them missed, the check itself refuses the image: an
-`ET_DYN` file, lazy binding and a static glibc's relocations are all
-reader errors, so the build fails, it does not pass unchecked.)
+(Were one of them missed, the check itself refuses the image: lazy
+binding and a static glibc's relocations are reader errors, so the
+build fails, it does not pass unchecked. A PIE is not: the reader and
+the check accept a supported PIE, and `lean-cc --check-image` checks one
+by hand; only the driver's own post-link check still skips an explicit
+`-pie` link, until the driver PR.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
 archive of them, assembly made by `lean-cc -S`) and linked in a later

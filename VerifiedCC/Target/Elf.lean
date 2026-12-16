@@ -1188,8 +1188,11 @@ def dynRelocErrors : R Unit := do
   -- No two fields overlap (PR 21's fifth review): the loader's writes to
   -- a byte are then at most one, so a `R_X86_64_JUMP_SLOT` field ends up
   -- holding its symbol's address (`pltSymbols`), whatever order the loader
-  -- applies the tables in.
-  let ts := Link.sortBy (·.1) f.dynTargets
+  -- applies the tables in. A merge sort: GNU ld groups a PIE's relative
+  -- relocations before its symbolic ones whatever their fields'
+  -- addresses, an order an insertion sort takes quadratic time over
+  -- (#169's fifteenth review).
+  let ts := f.dynTargets.mergeSort fun a b => decide (a.1 ≤ b.1)
   for (a, b) in ts.zip ts.tail do
     if b.1 < a.2 then throw (.dynamic s!"the dynamic relocations' fields at {hex a.1} and {hex b.1} overlap")
 

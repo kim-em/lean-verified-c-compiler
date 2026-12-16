@@ -215,7 +215,8 @@ gives them) with the model:
 
 ### Reading the linked file (`Target/Elf.lean`)
 
-`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file as
+`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file, or
+an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), as
 the gABI lays it out: the file header (with extended numbering), the
 program headers, the section headers and their names, the symbol table
 and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
@@ -245,8 +246,11 @@ review).
 
 `File.toRawImage` is the loader's view, which is what the check must see:
 
-* non-PIC only (`ET_EXEC`): static, or dynamically linked with eager
-  binding (*Dynamically linked executables* below); no `PT_TLS`, TLS
+* non-PIC (`ET_EXEC`), static, or dynamically linked with eager binding
+  (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
+  `DF_1_PIE`, eagerly bound, read at its link addresses; `lean-cc
+  --check-image` reads one by hand, the driver's post-link check skips
+  `-pie` links until the driver PR; docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
   section or symbol, or `STT_GNU_IFUNC`;
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
