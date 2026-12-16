@@ -5674,7 +5674,7 @@ checked for compatibility (*Type compatibility*).
   member. The interpreter is not yet tied to the semantics (no soundness
   proof, last item of this list), so nothing relies on the two agreeing;
   its check is to be aligned upstream, with `Touch.Same`, before that
-  proof.
+  proof (lean-c-frontend#156).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
