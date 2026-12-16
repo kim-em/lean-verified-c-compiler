@@ -624,8 +624,9 @@ its boundary assumes of the other code in the process:
   (docs/C-SEMANTICS.md, *Restrictions*, 10).
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
-  (`mainEntry`, as the closed C semantics boots only that form,
-  `C.MainDef`). This is an assumption of the closed semantics only: the
+  (`mainEntry`; the closed C semantics boots that form and `int
+  main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
+  System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
   are about the open semantics, which start with the environment in
   control and neither require nor make a call of `main`, so they
