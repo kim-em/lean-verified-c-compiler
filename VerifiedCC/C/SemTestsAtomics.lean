@@ -1935,7 +1935,8 @@ theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS 0, SemTestsVarargs.compS 0, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
-      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; decide⟩,
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nSA : ∃ a' m' bs, BindParams LVSA (Act.start 0 fdSA SemTestsVarargs.bodyV) SemTestsVarargs.mF
