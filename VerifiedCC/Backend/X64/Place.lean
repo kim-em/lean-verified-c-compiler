@@ -193,31 +193,49 @@ theorem place_valid (f : Mx.Func) : (place f).Valid f where
   regs _ _ _ h := Place.locOf_reg h
 
 
-/-- `place` for each function of `u`, computed once: emission asks for
-a function's assignment twice (for its code and for its frame,
-`emitUnit`), so the back end builds this table once per unit
-(`Backend.x64`) and passes its lookup, `placeFrom`, which is `place`
-(`placeFrom_table`). The two are separate definitions so that the
-table is a value the back end binds, not recomputed per lookup. -/
-def placeTable (u : Mx.Unit) : List (Mx.Func × Assignment) :=
-  u.funcs.map fun f => (f, place f)
+/-- `place` for each function of `u`, computed once and keyed by the
+function's name: emission asks for a function's assignment twice (for
+its code and for its frame, `emitUnit`), so the back end builds this
+table once per unit (`Backend.x64`) and passes its lookup, `placeFrom`,
+which is `place` (`placeFrom_table`). The two are separate definitions
+so that the table is a value the back end binds, not recomputed per
+lookup. -/
+def placeTable (u : Mx.Unit) : Std.HashMap String (Mx.Func × Assignment) :=
+  u.funcs.foldl (fun m f => m.insert f.name.name (f, place f)) ∅
 
-/-- A function's assignment from the table, `place` for a function not
-in it. -/
-def placeFrom (tbl : List (Mx.Func × Assignment)) (g : Mx.Func) : Assignment :=
-  match tbl.find? (·.1 == g) with
-  | some p => p.2
+/-- A function's assignment from the table: the entry under its name if
+that entry is for this very function, else `place` (a function not in
+the unit, or one whose name another function of the unit shares). One
+hash lookup and one comparison of the function with the entry's. -/
+def placeFrom (t : Std.HashMap String (Mx.Func × Assignment)) (g : Mx.Func) : Assignment :=
+  match t[g.name.name]? with
+  | some p => if p.1 = g then p.2 else place g
   | none => place g
+
+theorem placeTable_mem : ∀ (l : List Mx.Func) (m : Std.HashMap String (Mx.Func × Assignment))
+    {k : String} {p : Mx.Func × Assignment},
+    (l.foldl (fun m f => m.insert f.name.name (f, place f)) m)[k]? = some p →
+      p.2 = place p.1 ∨ m[k]? = some p
+  | [], _, _, _, h => .inr h
+  | f :: l, m, k, p, h => by
+    rcases placeTable_mem l _ h with h | h
+    · exact .inl h
+    · rw [Std.HashMap.getElem?_insert] at h
+      split at h
+      · cases h; exact .inl rfl
+      · exact .inr h
 
 theorem placeFrom_table (u : Mx.Unit) : placeFrom (placeTable u) = place := by
   funext g
   simp only [placeFrom]
   split
   · rename_i p h
-    have he := List.find?_some h
-    obtain ⟨f, _, rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some h)
-    have : f = g := by simpa using he
-    subst this; rfl
+    split
+    · rename_i he
+      rcases placeTable_mem _ _ h with h | h
+      · rw [h, he]
+      · simp at h
+    · rfl
   · rfl
 
 end VerifiedCC.Backend.X64
