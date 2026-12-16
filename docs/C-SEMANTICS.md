@@ -5946,7 +5946,7 @@ checked for compatibility (*Type compatibility*).
   `a[0]` is first and the comma's write of 9 comes after it, so `a[0]`
   ends as 9. A compound literal's writes follow the same order. The fix
   is for the frontend to record each step's place in the initialiser
-  list (lean-c-frontend issue, filed with this change); `lean-cc`
+  list (lean-c-frontend#166); `lean-cc`
   refuses designators in initialisers of volatile objects meanwhile
   (*Volatile accesses*).
 * A structure or union declaration with an initialiser, reached again
