@@ -268,8 +268,10 @@ measures.
    then `entry`'s definition already dominates the return, so no
    parameter is needed; the algorithm keeps one for `x` at `live`,
    because the unreachable edge passes a different version. When every
-   block is reachable and the graph is reducible, the result is the
-   minimal pruned placement, the one Cytron et al.'s algorithm computes;
+   block is reachable and the graph is reducible, the **new** parameters
+   are the minimal pruned placement (the input's own block parameters
+   are all kept, read or not, since the pass preserves them: a jump
+   passing a constant to a parameter its target never reads keeps it), the one Cytron et al.'s algorithm computes;
    for an irreducible graph it may keep redundant parameters. Every
    parameter kept is correct (an unreachable edge is never taken), and
    the extra ones are only wasteful. Pruning unreachable blocks
@@ -497,8 +499,15 @@ by milestone 8, so it comes last; until then milestone-8 passes check
    self-move `mov .b64 d (.reg d)` is dropped. Coalescing produces
    them from ordinary copies (5.2), not only on edges, and such a move
    writes `d` with its own value, so dropping it is a no-op in `Mx`
-   (every write is 64 bits) and one step less on the output side,
-   covered by the same index.
+   (every write is 64 bits). Here the **source** takes the extra step, which
+   the index does not cover (it is for extra target steps, the inserted
+   copies). Instead, the relation lets the source run ahead over erased
+   self-moves: a target state relates to the source state at the same
+   point, or just before a run of self-moves that destruction erased.
+   The target's next step is matched by the source's self-moves followed
+   by its step, a `Plus` with no output, as `BSim.step` allows. A
+   self-move just before a `ret` is matched by the self-move and the
+   return together.
 
 The scratch colour is one fresh colour per function, above every colour
 the allocator used, so it interferes with nothing by construction:
@@ -721,7 +730,10 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   starts from empty sets and adds only what the transfer gives), and
   PR 6 proves it (`solve_least`: the result is contained in every
   post-fixpoint, by induction on the worklist loop) and tests it on such a
-  function. This closes
+  function. Another direct flat `Cfg` selection test checks the other
+  side: a function returning a temporary with no definition must return
+  0 even when the initial `Mx` register is nonzero, so selection that
+  dropped all entry zeroing fails. This closes
   COMPILER-ARCH.md's open point *Entry zeroing of temporaries*.
 
 Until both changes land, the interference graph is not chordal and
@@ -797,7 +809,12 @@ number of registers. Selection's ids are sparse, so many slots go
 unused. The allocator's colours are dense, from 0, so the first saving
 is the compact renumbering, and coalescing adds to it. The baseline
 comparisons report the two separately: colours against the maximum id,
-and colours against distinct registers. Putting colours in callee-saved registers needs
+and colours against distinct registers. These counts are not columns
+of the baseline table (section 9 records acceptance, `.text` and
+timings). PR 2b collects them per function in RegallocTests'
+corpus check (`checkCorpus`, which already compares register counts
+before and after allocation), and reports them in its description.
+Putting colours in callee-saved registers needs
 emission's proof generalised from `spillAll` to every `Assignment.Valid`
 assignment *(to prove, PR 3)*: `FCtx.ldV`/`stV` already emit register
 moves for `Loc.reg`, and the prologue already saves the registers of
@@ -1390,8 +1407,9 @@ generalisation is the largest proof, so the order is:
 5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
    `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
    premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
-   Its end-to-end tests include `d ? 100 / d : 42` at `d = 0` and
-   `d = 5`. Only the selected arm may be evaluated (C17 6.5.15p4), so an
+   Its end-to-end tests include `d ? 100 / d : 210 / (5 - d)` at `d = 0`
+   and `d = 5`. Both runs are defined, and evaluating the arm not
+   selected divides by zero in either. Only the selected arm may be evaluated (C17 6.5.15p4), so an
    arm's computation must not move into the eagerly evaluated edge
    arguments.
 6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
