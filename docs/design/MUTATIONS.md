@@ -3523,11 +3523,17 @@ refusals' messages, not only their id.
 `vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
 unit including a header marked as a system header whose `static inline`
 helper has a designated volatile initialiser: unused, the unit is
-accepted (the check is made of the pruned unit); called, it is refused.
-`vol_designators` has a `_Generic` association `T: 1`, which is not a
-designator, and a designator after the selection, which is.
+accepted (the check is made of the pruned unit); called, it is refused;
+unused with `__attribute__((used))`, which GCC emits, it is kept by
+`Slice.prune` (`used_attr_helper_kept`, `used_attr_object_kept` in
+IntakeTests) and refused. `vol_designators` has a `_Generic` association `T: 1` and a
+conditional whose middle operand is a comma expression ending in `x :`,
+which are not designators (the pinned frontend does not accept GNU's
+`name:` form, `frontend_gnu_colon_designator`), a designator after the
+selection and one inside an inner list, which are.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `i132-voldesig-unpruned` | Driver/Frontend | the check is made of the unpruned unit | tests/lean/DriverTests `vol_designators_pruned` | |
-| `i132-voldesig-generic` | Driver/VolInit | designators looked for inside parentheses too | tests/lean/DriverTests `vol_designators` | |
+| `i132-prune-used-fun` | Frontend/Slice | funPrunable: a `used` header function is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
+| `i132-prune-used-object` | Frontend/Slice | globalPrunable: a `used` header object is removed | tests/lean/IntakeTests `used_attr_object_kept` | |

@@ -164,8 +164,9 @@ theorem frontend_strict_partial : True := by
       unless stepPaths steps == [(true, [.element 0]), (false, [.element 1])] do
         throwError m!"steps {repr steps}"
     match parse "void f(void) { volatile int a[2] = {}; }" ⟨.c17, false⟩ with
-    | .error (_ :: _) => pure ()
-    | .error [] => throwError m!"strict C17 rejected an empty list with no error"
+    | .error ids =>
+      unless ids.contains "parse.empty-initializer" do
+        throwError m!"strict C17 rejected an empty list without parse.empty-initializer: {ids}"
     | .ok _ => throwError m!"strict C17 accepted an empty list"
     match parse "void f(void) { volatile int a[2] = {}; }" with
     | .ok _ => pure ()

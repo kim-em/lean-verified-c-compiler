@@ -1353,12 +1353,20 @@ def globalRefs (g : GlobalVar) : List String :=
     | none => []
 
 /-- The candidates of `prune`: definitions without external linkage from
-a system header (`sys` holds of its file). -/
+a system header (`sys` holds of its file), without `__attribute__((used))`.
+GCC emits a `used` definition whether or not the unit refers to it (code
+outside C, an `asm` statement say, may), so it is kept, and the slice then
+checks it (it refuses its attribute, `checkAttrs`) rather than leaving it
+out of the object silently (issue #132's follow-up, Codex's first review
+of PR #135). Of the attributes the frontend keeps, only `used` makes GCC
+emit an unreferenced definition at every optimisation level; it refuses
+`constructor` and `destructor`, and ignores `retain`, which alone does not
+make GCC emit one. -/
 def funPrunable (sys : String → Bool) (f : FunctionDecl) : Bool :=
-  f.body.isSome && f.linkage != .external && sys f.loc.file
+  f.body.isSome && f.linkage != .external && sys f.loc.file && !f.attrs.used
 
 def globalPrunable (sys : String → Bool) (g : GlobalVar) : Bool :=
-  g.status != .declaration && g.linkage != .external && sys g.loc.file
+  g.status != .declaration && g.linkage != .external && sys g.loc.file && !g.attrs.used
 
 /-- The symbols of the candidates `cs` (symbol and references) reachable
 from the references `refs`. -/
@@ -1376,8 +1384,8 @@ termination_by cs.length
 decreasing_by exact this
 
 /-- `p` without the definitions from system headers with internal (or no)
-linkage that no definition it keeps refers to, directly or through other
-such definitions. -/
+linkage, not `used`, that no definition it keeps refers to, directly or
+through other such definitions. -/
 def prune (sys : String → Bool) (p : Program) : Program :=
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++
     (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs

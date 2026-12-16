@@ -1937,9 +1937,10 @@ def volCols (src : String) : Option (List (Nat × Nat)) :=
 
 /-- Refused: designators out of order and in order, through a typedef,
 in a later declarator, in a compound literal, in a nested list of a
-volatile automatic array and after a `_Generic` selection. Passed: no
-designator (a `?:` element too, and a `_Generic` association `T: 1`,
-issue #132), no initialiser, an object without a volatile part, a block-scope static
+volatile automatic array (after the inner list, and inside it) and after
+a `_Generic` selection. Passed: no designator (a `?:` element too, one
+whose middle operand is a comma expression ending in `x :`, and a
+`_Generic` association `T: 1`, issue #132), no initialiser, an object without a volatile part, a block-scope static
 (its initialisation is not an event). -/
 theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }") (some [(1, 38)])
@@ -1953,17 +1954,26 @@ theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(void) { static volatile int a[2] = { [1] = 2 }; }") (some [])
   run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), 3 }; }") (some [])
   run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), [1] = 3 }; }") (some [(2, 70)])
+  run_tac expectEq (volCols "void f(void) { volatile int a[2][2] = { { [1] = 2, [0] = 1 }, { 3, 4 } }; }") (some [(1, 43)])
+  run_tac expectEq (volCols "void f(int x) { volatile int a[2] = { 1 ? 4, x : 5, 6 }; }") (some [])
+  trivial
+
+/-- The pinned frontend does not accept GNU's obsolete `name:` designator,
+so `VolInit.designatorAt` does not look for one (Codex's first review of
+PR #135). -/
+theorem frontend_gnu_colon_designator : True := by
+  run_tac expectEq (volCols "struct S { int x; };\nvoid f(void) { volatile struct S s = { x: 1 }; }") none
   trivial
 
 /-- The intake's result for a unit that includes a header marked as a
 system header (`#pragma GCC system_header`) defining a `static inline`
 helper with a designated volatile initialiser: `ok`, refused for the
 designator (`slice.volatile-designator`), or another refusal. -/
-def volHeaderIntake (usesHelper : Bool) : IO String := do
+def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
   let d ← scratchDir "volh"
   try
     IO.FS.writeFile (d ++ "/volh.h")
-      "#pragma GCC system_header\nstatic inline int vh(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; return a[0]; }\n"
+      s!"#pragma GCC system_header\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
     IO.FS.writeFile (d ++ "/vol.c")
       s!"#include \"volh.h\"\nint main(void) \{ return {if usesHelper then "vh() - 1" else "0"}; }\n"
     match ← frontendSlice {} (d ++ "/vol.c") (fun _ => pure none) with
@@ -1975,8 +1985,12 @@ def volHeaderIntake (usesHelper : Bool) : IO String := do
 /-- Issue #132 (Codex's first review of PR #131): the designator check
 is made of the unit without the unused definitions of system headers
 (`Slice.prune`), so an unused helper in a system header does not refuse
-the unit, and a helper the unit calls still does. -/
+the unit, and a helper the unit calls still does, as does an unused one
+with `__attribute__((used))`, which GCC emits. -/
 theorem vol_designators_pruned : True := by
   run_tac do expectEq (← volHeaderIntake false) "ok"
   run_tac do expectEq (← volHeaderIntake true) "designator"
+  -- `used`: GCC emits the helper unreferenced, so `Slice.prune` keeps it
+  -- and it is checked (Codex's first review of PR #135).
+  run_tac do expectEq (← volHeaderIntake false "__attribute__((used)) ") "designator"
   trivial
