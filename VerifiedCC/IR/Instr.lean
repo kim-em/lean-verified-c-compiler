@@ -18,7 +18,8 @@ Every case of each instruction maps to one rule of the C semantics
 (docs/C-SEMANTICS.md): `load`/`store` to `Mem.Load`/`Mem.Store` (an
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
-`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrTruth` to `truth`, `call` to
+`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrTruth` to `truth`, `copy` to
+`Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
 the instruction).
@@ -58,6 +59,10 @@ inductive Instr where
   | intToPtr {w : Bits} {s : Bool} (x : Temp .ptr) (e : Expr (.int w s))
   /-- `x := (p != 0)`: the truth value of a pointer (undefined if dead). -/
   | ptrTruth (x : Temp .cint) (p : Expr .ptr)
+  /-- `*d := *s` for `n` bytes (`__builtin_memcpy` with a constant size,
+  C17 7.24.2.1): the bytes are copied as they are, pointer fragments and
+  indeterminate bytes included. -/
+  | copy (d s : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
   deriving Repr

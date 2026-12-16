@@ -735,6 +735,9 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | trap _ hp => cases hp
   | vol _ hp hr => cases hp; cases hr
   | volUB hp hr => cases hp; cases hr
+  | volRMW _ hp hv _ => cases hp; cases hv
+  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
+  | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
@@ -830,6 +833,9 @@ theorem asm_float_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List 
   | trap _ hp => cases hp
   | vol _ hp hr => cases hp; cases hr
   | volUB hp hr => cases hp; cases hr
+  | volRMW _ hp hv _ => cases hp; cases hv
+  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
+  | volRMWUB _ hp hr => cases hp; cases hr
   | callUB hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
@@ -990,6 +996,57 @@ theorem asm_s0_needs_placement (log : List Event) (k : Cont) (a : Act) :
 def atSpec : EnvSpec :=
   { asm := fun _ => { pre := fun _ _ m => ∃ blk, m.blocks 0 = some blk ∧ blk.addr = some 0x1008 } }
 
+/-- The operand of `asm ("" :: "m"(*p))` has a meaning. -/
+theorem inMemOK (p : Ptr) : AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv intTy] [.loc p []]) := by
+  intro it hit
+  simp [asmItems, mkInfo] at hit; subst hit
+  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, h⟩ => by simp at h, fun _ => ⟨rfl, rfl⟩⟩
+
+/-- **A precondition on an operand's placement, met**: `asm ("" ::
+"m"(z))` under a contract asking `z` to be at `0x1008` starts in the
+executions that place it there, and the block receives that address. -/
+theorem asm_pre_placement_operand_enter (log : List Event) (k : Cont) (a : Act) :
+    ∃ m', Step L atSpec log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv intTy] [none] 0) k a [] pmem)
+      (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 0x1008)]))
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 0x1008)] [] [⟨0, 0, 4, false, false⟩] [] k a] m') :=
+  ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl (inMemOK _)
+    (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _)
+    (.inMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 0x1008) rfl rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, mkInfo])) ⟨_, rfl, rfl⟩⟩
+
+/-- **And failed**: in the executions that place `z` at `0x1010`, the
+same block is undefined (`asmUB`, in a complete placement). -/
+theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
+    Step L atSpec log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv intTy] [none] 0) k a [] pmem)
+      none .wrong := by
+  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl (inMemOK _) (.step (.fresh rfl rfl rfl pmem_valid2) .refl)
+    (pmem_placed _) (outsDisj_le1 (by decide)) ?_
+  rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -, hsh, blk, hb, hadr⟩
+  have h0 : asmMemory (mkInfo #[] #[iM]) = false := by simp [asmMemory, mkInfo]
+  rw [h0] at hsh; cases hsh
+  cases ha with
+  | inMem _ hres _ _ hrv hex hrest =>
+    simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
+    cases hrv
+    cases hrest
+    cases hex with
+    | mk hr hbx =>
+      cases hr with
+      | known hb' _ ha' =>
+        simp only [Mem.commit, Mem.update, ↓reduceIte, Option.some.injEq] at hb' hbx
+        subst hb' hbx
+        simp only [asmKill, Mem.envView, Mem.update, ↓reduceIte, Option.map_some, Option.some.injEq] at hb
+        subst hb; simp at hadr
+      | fresh hb' _ hn =>
+        simp only [Mem.commit, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+        subst hb'; simp at hn
+  | outW h => exact absurd h (by decide)
+  | outRW h => exact absurd h (by decide)
+  | outMem h => exact absurd h (by decide)
+  | inVal _ h => cases h
+
 /-- **A precondition met by some placement**: `z` is not placed yet,
 and the executions that place it at `0x1008` may start the block
 (`asmS0` with `Mem.RevealMore`), in the memory with that placement. -/
@@ -1079,10 +1136,13 @@ theorem asm_trap (log : List Event) (ins : List (Option AbiVal)) (hist : List Ev
 /-- A block whose contract says it never traps. -/
 def noTrapSpec : EnvSpec := { asm := fun _ => { trap := fun _ _ _ => False } }
 
-/-- **A trap the contract rules out is a violation** of the environment. -/
-theorem asm_trap_bad (log : List Event) (ins : List (Option AbiVal)) (hist : List Event) (k : Cont) (a : Act) :
-    Step L noTrapSpec log (.wait [.asm addInfo ins hist [] [] k a] mem) none .envWrong :=
-  .asmTrapBad id
+/-- **A trap the contract rules out is no behaviour**, not even a
+violation of the environment: the block has no step to either. -/
+theorem asm_trap_forbidden (log : List Event) (ins : List (Option AbiVal)) (hist : List Event) (k : Cont) (a : Act) :
+    ¬ Step L noTrapSpec log (.wait [.asm addInfo ins hist [] [] k a] mem) none .trapped ∧
+    ¬ Step L noTrapSpec log (.wait [.asm addInfo ins hist [] [] k a] mem) none .envWrong := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h
+  rename_i h; exact h
 
 /-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
 def hmem : Mem :=

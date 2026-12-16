@@ -136,6 +136,16 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
       Overflow.sets o ea eb wk sk n₁ = some es →
       LowR X (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) ty c l) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
+  /-- The size of `__builtin_memcpy` (`Slice.memcpyLen?`), taken from the
+  literal: no code, and the constant as a `size_t`. -/
+  | memcpyLen {e n v} : Frontend.Slice.memcpyLen? e = some v →
+      LowR X e n [] (some ⟨.int .b64 false, constOf .b64 false v⟩) n
+  /-- `__builtin_memcpy(d, s, n)`: the pointers, then the `copy` of the
+  constant size; the value is `d`. -/
+  | memcpy {d s k ty c l n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+      LowArgs X [d, s, k] n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      LowR X (.mk (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty c l) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+        (some ⟨.ptr, pd⟩) n₁
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)

@@ -88,6 +88,7 @@ def TInv (ps : List Program) : C.State → Prop
   | .expr e c k a stk _ => ExprT ps e c k a ∧ ∀ f ∈ stk, TypedF ps f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedF ps f
   | .wrong | .envWrong | .halted | .trapped => True
+  | .emit _ s => TInv ps s
 
 /-- The source part of a full expression C starts is typed. -/
 theorem TInv.srcT {ps : List Program} {e : Ast.Expr} {c k a stk m} (h : TInv ps (.expr (.src e) c k a stk m)) :

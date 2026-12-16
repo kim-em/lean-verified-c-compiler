@@ -144,6 +144,19 @@ theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (
   | load hv => exact h.not_volLoad hv
   | store hv => exact h.not_volAssign hv
 
+/-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
+a compound assignment or `++`/`--` to be non-volatile. -/
+theorem GR.not_volRMW {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
+    (hv : VolRMW L.target r m evs r' m') : False := by
+  cases hv with
+  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv =>
+    cases h with
+    | op hn =>
+      rcases hn with hn | ⟨_, _, _, hn, -⟩ | ⟨_, _, hn⟩
+      · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+      · cases hn
+      · cases hn
+
 theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
   unfold VolRedex at hv
   split at hv

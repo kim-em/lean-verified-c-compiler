@@ -313,8 +313,8 @@ structure AsmContract where
   diverge : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
   /-- Whether the block may trap (`trap log ins hist`): end the process
   abnormally by an instruction that traps (`ud2`, as `__builtin_trap()`
-  does, `Step.asmTrap`). A trap the contract does not allow is a
-  contract violation (`Step.asmTrapBad`). -/
+  does, `Step.asmTrap`). A block whose contract does not allow it has
+  no trap. -/
   trap : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
 
 /-- The contract of an `asm` block about which nothing is known beyond

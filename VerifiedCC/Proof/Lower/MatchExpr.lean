@@ -369,6 +369,12 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
+  /-- `__builtin_memcpy(d, s, n)` of a constant size `v`: its operands, left
+  to right, then the `copy`. -/
+  | memcpy {d s k ty ks n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+      MArgs ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      MR (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+        (some ⟨.ptr, pd⟩) n₁
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
@@ -462,7 +468,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .condVoid .., hc, _ | _, _, _, _, _, .condVal .., hc, _ | _, _, _, _, _, .assign .., hc, _
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
-  | _, _, _, _, _, .ovfTail .., hc, _ => by
+  | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _ => by
     simp at hc
   | _, _, _, _, _, .overflow .., hc, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
@@ -655,6 +661,9 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     have := ht.i_le; have := ht.le
     unfold ovfLen at *
     exact ⟨by omega, (hw.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .memcpy _ ha => by
+    obtain ⟨h₁, h₂, h₃⟩ := MArgs.bounds ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
 
 theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code a n'}, ML X G ρ m e n code a n' → n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a

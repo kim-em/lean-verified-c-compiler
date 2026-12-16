@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Flat
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.IR.Cfg.Flat
+import VerifiedCC.Bridge.Basic
 
 /-!
 # Instruction tiles against the flat `Cfg` semantics
@@ -484,6 +485,131 @@ theorem selPtrDiff {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (x : Temp .offset
   rw [ptrDiff_math v w scale hs.1 (by omega)]
   rfl
 
+/-! ### Copies -/
+
+/-- A `mov` of `w.bytes` bytes into a register and a `store` of the
+register at width `w` write the bytes read. -/
+theorem bytesOf_mov (w : Bits) {bs : List (BitVec 8)} (hl : bs.length = w.bytes) :
+    Mx.bytesOf w ((low w (Mx.ofBytes bs)).setWidth 64) = bs := by
+  have hw : w.n = 8 * w.bytes := by cases w <;> rfl
+  have h64 : w.n ≤ 64 := by cases w <;> decide
+  have hN := VerifiedCC.Bridge.natOfBytes_lt bs
+  rw [hl, ← hw] at hN
+  have hN' : C.natOfBytes bs < 2 ^ 64 :=
+    Nat.lt_of_lt_of_le hN (Nat.pow_le_pow_right (by decide) h64)
+  apply List.ext_getElem (by simp [Mx.bytesOf, hl])
+  intro i h1 h2
+  apply BitVec.eq_of_toNat_eq
+  simp only [Mx.bytesOf, List.getElem_map, List.getElem_range]
+  rw [extractLsb'_toNat]
+  simp only [low, Mx.ofBytes, Flat.ofBytes, BitVec.toNat_setWidth, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt hN', Nat.mod_eq_of_lt hN]
+  exact natOfBytes_byte bs i h2
+
+theorem loadBytes_length {R : Nat → Bool} {m : FMem} {x n : Nat} {bs : List (BitVec 8)}
+    (h : Cfg.loadBytes R m x n = some bs) : bs.length = n := by
+  unfold Cfg.loadBytes at h
+  split at h
+  · cases h
+  · obtain ⟨hl, -⟩ := (mapM_eq_some_iff _ _ _).1 h
+    simpa using hl
+
+theorem addrOf_disp (FL : FlatLayout) (a : Act) (r : VReg) (o : Nat) :
+    addrOf FL a { base := .reg r, disp := o } = some (a.regs r + BitVec.ofNat 64 o).toNat := by
+  simp [addrOf, baseVal, BitVec.ofInt_natCast]
+
+/-- One piece of a copy: a `mov` of `w.bytes` bytes from `[rs + o]` into
+`t` and a `store` of `t` to `[rd + o]`. -/
+theorem copyPiece {a : Act} {rd rs t : VReg} {dv sv : BitVec 64} (htd : t ≠ rd) (w : Bits) (o : Nat)
+    {ρ : Regs} {m₁ : FMem} {bs : List (BitVec 8)} (hd : ρ rd = dv) (hs : ρ rs = sv)
+    (hb : Cfg.loadBytes R m (sv + BitVec.ofNat 64 o).toNat w.bytes = some bs)
+    (hm : Cfg.storeBytes R (fun x => !writable P FL a.heap x) m (dv + BitVec.ofNat 64 o).toNat bs = some m₁)
+    (rest : List Mx.Instr) :
+    execs P FL R { a with regs := ρ } m (.mov w t (.mem { base := .reg rs, disp := o }) ::
+      .store w { base := .reg rd, disp := o } (.reg t) :: rest) =
+    execs P FL R { a with regs := ρ.setW w t (low w (Mx.ofBytes bs)) } m₁ rest := by
+  have e1 : exec P FL R { a with regs := ρ } m (.mov w t (.mem { base := .reg rs, disp := o })) =
+      .ok (ρ.setW w t (low w (Mx.ofBytes bs)), m) := by
+    simp only [exec, readOp, addrOf_disp, hs, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, Res.pure_eq]
+  have hd' : ρ.set t ((low w (Mx.ofBytes bs)).setWidth 64) rd = dv := by rw [Regs.set_other _ _ (Ne.symm htd), hd]
+  have e2 : exec P FL R { a with regs := ρ.setW w t (low w (Mx.ofBytes bs)) } m
+      (.store w { base := .reg rd, disp := o } (.reg t)) = .ok (ρ.setW w t (low w (Mx.ofBytes bs)), m₁) := by
+    simp only [exec, readOp, addrOf_disp, Regs.setW, Regs.set_same, Res.ofOption_some, Res.ok_bind]
+    rw [hd', bytesOf_mov w (loadBytes_length hb), storeBytes_ok hm]
+    rfl
+  simp only [execs, e1, e2]
+
+/-- The copy tile's pieces run as the flat copy's (`Cfg.copyPieces`), with
+every register but the scratch register `t` kept. -/
+theorem selPieces_ok {a : Act} {rd rs t : VReg} {dv sv : BitVec 64} (htd : t ≠ rd) (hts : t ≠ rs) (w : Bits) :
+    ∀ (q o : Nat) {ρ : Regs} {m m' : FMem}, ρ rd = dv → ρ rs = sv →
+      Cfg.copyPieces R (fun x => !writable P FL a.heap x) dv sv w.bytes o q m = some m' →
+      ∃ ρ', execs P FL R { a with regs := ρ } m (selPieces w rd rs t o q) = .ok (ρ', m') ∧
+        ∀ r, r ≠ t → ρ' r = ρ r
+  | 0, o, ρ, m, m', hd, hs, h => by
+    simp only [Cfg.copyPieces, Option.some.injEq] at h
+    subst h
+    exact ⟨ρ, rfl, fun _ _ => rfl⟩
+  | q + 1, o, ρ, m, m', hd, hs, h => by
+    simp only [Cfg.copyPieces, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨bs, hb, m₁, hm, h⟩ := h
+    have hd' : ρ.setW w t (low w (Mx.ofBytes bs)) rd = dv := by
+      rw [Regs.setW_other _ _ _ (Ne.symm htd), hd]
+    have hs' : ρ.setW w t (low w (Mx.ofBytes bs)) rs = sv := by
+      rw [Regs.setW_other _ _ _ (Ne.symm hts), hs]
+    obtain ⟨ρ', he, hk⟩ := selPieces_ok htd hts w q (o + w.bytes) hd' hs' h
+    refine ⟨ρ', ?_, fun r hr => (hk r hr).trans (Regs.setW_other _ _ _ hr)⟩
+    simp only [selPieces]
+    rw [copyPiece (P := P) htd w o hd hs hb hm]
+    exact he
+
+/-- The copy tile runs as the flat copy (`Cfg.copyBytes`), with every
+register but the scratch register `t` kept. -/
+theorem selCopy_ok {a : Act} {rd rs t : VReg} {dv sv : BitVec 64} (htd : t ≠ rd) (hts : t ≠ rs) (n : Nat)
+    {ρ : Regs} {m' : FMem} (hd : ρ rd = dv) (hs : ρ rs = sv)
+    (hc : Cfg.copyBytes R (fun x => !writable P FL a.heap x) dv sv n m = some m') :
+    ∃ ρ', execs P FL R { a with regs := ρ } m (selCopy rd rs t n) = .ok (ρ', m') ∧
+      ∀ r, r ≠ t → ρ' r = ρ r := by
+  unfold selCopy
+  split
+  · rename_i hn
+    subst hn
+    simp only [Cfg.copyBytes, Cfg.copyPieces, Nat.zero_div, Option.bind_eq_bind, Option.bind_some,
+      Option.some.injEq] at hc
+    subst hc
+    exact ⟨ρ.setW .b64 t (low .b64 (ρ rd)), by simp only [execs, exec, readOp, Res.ok_bind, Res.pure_eq],
+      fun r hr => Regs.setW_other _ _ _ hr⟩
+  · simp only [Cfg.copyBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at hc
+    obtain ⟨m₁, hc₁, hc₂⟩ := hc
+    obtain ⟨ρ₁, he₁, hk₁⟩ := selPieces_ok (P := P) (R := R) (a := a) htd hts .b64 (n / 8) 0 hd hs hc₁
+    obtain ⟨ρ', he₂, hk₂⟩ := selPieces_ok (P := P) (R := R) (a := a) htd hts .b8 (n % 8) (8 * (n / 8))
+      ((hk₁ _ (Ne.symm htd)).trans hd) ((hk₁ _ (Ne.symm hts)).trans hs) hc₂
+    exact ⟨ρ', by rw [execs_append he₁]; exact he₂, fun r hr => (hk₂ r hr).trans (hk₁ r hr)⟩
+
+theorem selCopyInstr {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (d s : Expr .ptr) (n : Nat)
+    {v w : BitVec 64} {m' : FMem} (hv : fa.eval FL d = some v) (hw : fa.eval FL s = some w)
+    (hc : Cfg.copyBytes R (fun x => !writable P FL a.heap x) v w n m = some m') :
+    ∃ ρ', execs P FL R a m (selInstr (.copy d s n)) = .ok (ρ', m') ∧ RegsHold (ofFTemps fa.temps) ρ' := by
+  have ha := toReg_ok (exprTile (P := P) (R := R) (m := m) h hv 0)
+  obtain ⟨⟨ia, ra, k₁⟩, ht⟩ : ∃ x, toReg (selExpr d 0) = x := ⟨_, rfl⟩
+  simp only [toRegT, ht] at ha
+  obtain ⟨⟨ib, rb, k₂⟩, hb⟩ : ∃ x, toReg (selExpr s k₁) = x := ⟨_, rfl⟩
+  obtain ⟨ρ₂, he, hva, hvb, hf, hra, hrb, -⟩ :=
+    tile_seq ha (fun ρ hf => by
+      have := toReg_ok (exprTile (P := P) (R := R) (m := m) (h.withRegs (hf.regsHold h.regs)) hw k₁)
+      simp only [toRegT, hb] at this
+      exact this)
+  simp only [selInstr, ht, hb]
+  have hra' : ρ₂ ra = v := (low_b64 _).symm.trans hva
+  have hrb' : ρ₂ rb = w := (low_b64 _).symm.trans hvb
+  have htd := (hra.ne_tmp (Nat.le_refl k₂)).symm
+  have hts := (hrb.ne_tmp (Nat.le_refl k₂)).symm
+  obtain ⟨ρ', he', hk⟩ := selCopy_ok (P := P) (R := R) (a := a) htd hts n hra' hrb' hc
+  refine ⟨ρ', by rw [execs_append he]; exact he', ?_⟩
+  have hf' : Frame 0 (k₂ + 1) a.regs ρ' := fun r hr => (hk r (hr k₂ (by omega) (by omega))).trans (hf r
+    fun j h1 h2 => hr j h1 (by omega))
+  exact hf'.regsHold h.regs
+
 /-- The scales selection's `ptrDiff` tile handles. -/
 def ScaleOk : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
@@ -547,6 +673,11 @@ theorem selInstr_flat {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨v, hv, rfl, rfl⟩ := hi
     exact selPtrTruth h x p hv
+  | copy d s n =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := hi
+    exact selCopyInstr h d s n hv hw hm
   | call => simp [Cfg.FAct.instr] at hi
 
 end Instrs

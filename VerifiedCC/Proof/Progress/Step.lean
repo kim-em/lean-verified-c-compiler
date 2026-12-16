@@ -42,6 +42,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
   | envWrong => exact .inr (.inr (.inl trivial))
   | halted => exact .inl trivial
   | trapped => exact .inr (.inr (.inr (.inl trivial)))
+  | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
   | wait stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     by_cases hc : ContractOK E log stk (.exit 0 [])

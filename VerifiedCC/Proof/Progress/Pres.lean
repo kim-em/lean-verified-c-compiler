@@ -345,6 +345,10 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volStep hv).elim
   | volUB => trivial
+  | volRMW _ hp hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
+  | volRMWUB | volRMWReadConflictUB => trivial
   | exprUB => trivial
   | exprUBSome => trivial
   | exprConflictUB => trivial
@@ -469,7 +473,8 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | asmStoreUB => trivial
   | asmStep => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmIdle => exact hs
-  | asmBad | asmTrap | asmTrapBad => trivial
+  | asmBad | asmTrap => trivial
+  | emitCons | emitNil => exact hs
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/

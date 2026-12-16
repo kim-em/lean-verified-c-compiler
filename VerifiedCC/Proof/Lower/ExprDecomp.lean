@@ -43,6 +43,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | cond {k n c r n'} : CondHead X G ρ m k n c r n' → Own k n c r n'
   | ptrConv {k n c r n'} : PtrConvHead X G ρ m k n c r n' → Own k n c r n'
   | ovf {k n c r n'} : OvfHead X G ρ m k n c r n' → Own k n c r n'
+  | copy {k n c r n'} : CopyHead X G ρ m k n c r n' → Own k n c r n'
   | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       Own (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {e ty k n a n₁ t al cf fe} : ML X G ρ m k n [] a n₁ → styOf? X.T ty.ty = some t →
@@ -744,6 +745,28 @@ theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea 
       fun _ _ _ _ hp _ => hp
     simpa using this
 
+/-- `__builtin_memcpy`: the operands' code, then the `copy`. -/
+theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? k = some v)
+    (hargs : MArgs X G ρ m ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁)
+    (dargs : ca ≠ [] →
+      (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+        AgreeBelow n ρ ρ' →
+        MR X G ρ' m' (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks')) n
+          (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (some ⟨.ptr, pd⟩) n₁) →
+      Decomp L a X G Y ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks)) n ca
+        (fun ρ' m' e c => MR X G ρ' m' e n (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+          (some ⟨.ptr, pd⟩) n₁))
+    (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
+    (ht : TR Y (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) :
+    Decomp L a X G Y ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
+      (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (MRP X G n (some ⟨.ptr, pd⟩) n₁) := by
+  by_cases h0 : ca = []
+  · subst h0; simpa using Decomp.own (.copy (.start hv hargs)) hg ht
+  · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MR.memcpy hv h
+    have := Decomp.lift IsCtx.id (Nat.le_refl _) d (rest := [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+      (Q := MRP X G n (some ⟨.ptr, pd⟩) n₁) fun _ _ _ _ hp _ => hp
+    simpa using this
+
 /-- A builtin the lowering computes unfolds to its operand. -/
 theorem kidsOf_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {w : Bits} {s : Bool} {v : Expr (.int w s)} {r : AExpr}
     (hb : BitOps.bitExpr? b v = some r) : C.kidsOf (.builtin b ⟨[e]⟩ nm fe) = some [e] := by
@@ -885,6 +908,10 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .overflow hk hargs hs hal hes, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ovf hk (LowArgs.toM hargs) hs hal hes
+      (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
+        (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
+  | _, _, _, _, _, .memcpy hv hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_copy hv (LowArgs.toM hargs)
       (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
@@ -1065,6 +1092,10 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
       (fun h1 hf => MArgs.decomp hargs (pre := []) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, .ovfTail hk hs hal hot, _, hg, ht => Decomp.own (.ovf (.tail hk hs hal hot)) hg ht
+  | _, _, _, _, _, .memcpy hv hargs, _, hg, ht =>
+    dec_copy hv hargs
+      (fun h1 hf => MArgs.decomp hargs (pre := []) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
     dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
       (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)

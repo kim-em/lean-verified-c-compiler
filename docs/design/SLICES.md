@@ -456,3 +456,67 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
+
+### `__builtin_memcpy` (B-4b)
+
+`__builtin_memcpy(d, s, n)` is in the slice when `n` is, as the frontend
+gives it, an integer literal (possibly converted or cast to `size_t`) or a
+`sizeof`, from 0 to 4096; `d` and `s` are pointers of slice types,
+converted to `void *` and `const void *`; and its value is discarded.
+Its semantics is `Red.memcpy` and, for 0 bytes,
+`Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
+
+* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
+  `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
+  an `intConst` under an assignment conversion or a cast to `size_t`, as
+  the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
+  pattern on the builtin's third operand as the frontend elaborates it,
+  not constant folding, so the limit is syntactic: an operand the frontend
+  gives as an `intConst` is accepted (an enumeration constant `N` is
+  one), but other integer constant expressions, even of a value from 0
+  to 4096 (`1 + 1`, `_Alignof(int)`, `(unsigned)4`, a cast under the
+  argument's conversion), and a `const` variable are refused
+  (`slice.expr`, *the size of __builtin_memcpy must be an integer literal
+  (possibly cast) or a sizeof, from 0 to 4096*), and so is a negative
+  constant or one above 4096 (`4097`, `4096 + 1`). A call of the
+  library's `memcpy` stays a call, of a function returning `void *`,
+  outside the slice (`slice.type`).
+* The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
+  frontend converts each to `void *` or `const void *`
+  (`pointerToPointer`); the operand under that conversion must be a
+  pointer of the slice. `void *` itself is not a slice type, so a
+  `void *` variable is refused. `Typed`'s `pointerToPointer` rule admits
+  an unqualified `void *` or `const void *` result for this.
+* The value (a `void *`): `Slice.checkExpr` admits the builtin only where
+  its value is discarded (its `discarded` flag): as an expression
+  statement, the third clause of a `for`, the operand of a cast to `void`
+  or the left operand of a comma. The first clause of a `for`, which the
+  frontend gives as an expression statement before the loop, is one too:
+  `for (__builtin_memcpy(p, q, 4); 0;) ;` copies once, before the first
+  test of the condition, though the body never runs. Any other use (`if
+  (__builtin_memcpy(d, s, 4))`, one copy's value as another's source, a
+  `return` of it) is refused (`slice.expr`, *the value of __builtin_memcpy
+  is used*), as is a comma whose right operand is the copy (of type
+  `void *`, `slice.type`).
+* The lowering gives the pointers' code, then one `copy pd ps n`
+  (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
+  as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
+  8-byte pieces, then `n % 8` 1-byte pieces, through a scratch register
+  (`selCopy`); a copy of 0 bytes is one `mov`, so no tile is empty.
+* In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
+  running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
+  `copy_heads`): C catches up on the operands, and the `copy`'s step is
+  C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
+  the C one). Operands that are not two pointers, or whose accesses
+  conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
+  shows the flat pieces (`Cfg.copyPieces`) are the copy.
+* Tests: `IR/Lc/LowerTests.lean` (the forms accepted and refused, and
+  the `copy` tags), `tests/lean/IntakeTests.lean` (`memcpy_sizes`),
+  `tests/intake/accept/memcpy.c` (end to end, against gcc) and
+  `tests/intake/reject/memcpy-large.c`, `memcpy-value.c` and
+  `builtin.c`. The difftest generator has the opt-in feature `memcpy`
+  (gen_slice.py; check_slice.py `--allow memcpy`).
+
+Missing: a size that is not a constant (a loop of byte copies, or a call
+to the C library), sizes above 4096, other constant expressions as the
+size, and uses of the value.
