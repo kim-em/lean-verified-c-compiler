@@ -5647,6 +5647,32 @@ checked for compatibility (*Type compatibility*).
   `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
   defined here. More defined than C, the safe direction. The check is
   queued as its own PR.
+* **Fewer orders than C17 between distinct overlapping members.** Once
+  distinct members of a union no longer conflict, the order of their
+  unsequenced accesses can be observed, and the semantics fixes some
+  orders that C17 leaves open:
+  * the store of the right operand before the left in `g.i = (g.b[1] = 1)`
+    (*Byte accesses through a member*);
+  * the implicit read of a compound assignment after its right operand's
+    side effects. With `g.i` zero, `g.c += (g.i = 2, 1)` gives only 3.
+    C17 also allows 1, the read of `g.c` before the store to `g.i`
+    (6.5.16p3, 6.5.16.2p3), because `Red.compound` loads once the right
+    operand is a value;
+  * a postfix update's store before the enclosing read. In `g.b[g.i++]`
+    with `g.i` zero, the read of `g.b[0]` sees 1 (the increment's
+    store). C17 also allows 0, the read before the store (6.5.2.4p2),
+    because `Red.incDec` commits its store at once.
+
+  Each order the semantics keeps is one C17 allows, so the semantics has
+  fewer behaviours here, and a compiler meeting it meets C17 (the safe
+  direction). No undefined behaviour is hidden: whatever the order, the
+  conflict check compares the whole footprints. The compound's read is
+  checked against every access of the right operand except those a call
+  settled (`CompoundNoConflict`), and a committed postfix store stays an
+  unsettled write in the footprint, checked by the enclosing load
+  (`WriteClash`). So an unsequenced conflict that either C17 order would
+  have is undefined here too. Making the implicit read and the postfix
+  commit nondeterministic is queued as its own design task.
 * **The classification is syntactic and conservative.** `lvRepr` flags
   every pointer form it does not recognise, so some that designate a
   declared byte member are checked as representation accesses: a

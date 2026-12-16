@@ -322,6 +322,17 @@ theorem assign_member_touch : ∃ m', Red X (.op (.assign gMemberC (.mk (.intCon
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])⟩
 
+/-- `*q = 5`, with `q` pointing to `g`: the store records a write that may
+be to a representation, so it conflicts with an unsequenced store to
+`g.i` (`(g.i = 1) + (*q = 5)`, as `(x = 1) + (*(unsigned char *)&x = 2)`,
+`SemTestsR4.char_alias_conflicts`). -/
+theorem assign_deref_conflicts : ∃ fp m', Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default)) charTy
+    [.loc (.blk 0 0) [], .val (.int 5) []]) unionObj (.val (.int 5) fp) m' ∧
+    Conflict [⟨true, 0, 0, 4, false, false, false⟩] fp :=
+  ⟨_, _, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash]),
+    by unfold Conflict Touch.Same; decide⟩
+
 /-- `g.c = (g.i = 2)`: the store to the byte member does not clash with
 the pending store to `g.i` in the right operand; the assignment steps. -/
 theorem assign_member_over_wide_ok : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default))
