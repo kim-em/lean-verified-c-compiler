@@ -1848,6 +1848,10 @@ one level down, nested otherwise, so told apart only by their whole
 shape (`unnamedKey`, `canonKey`), not by the bit-fields they hold. -/
 def compatDeepAnon (a b c d : Nat) (rest : String) : String :=
   s!"union u \{ int a; union \{ struct \{ unsigned : {a}; }; union \{ unsigned : {b}; }; }; union \{ struct \{ unsigned : {c}; }; union \{ unsigned : {d}; }; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field of
+`enum t₁` and of `enum t₂`. -/
+def compatEnumBf (t₁ t₂ : String) (rest : String) : String :=
+  s!"enum E \{ E0 }; enum F \{ F0 }; union u \{ int a; struct \{ enum {t₁} : 3; }; struct \{ enum {t₂} : 3; }; }; union u *get(void)" ++ rest
 def compatCx1 : String := "double _Complex *get(void); int main(void) { return get() != 0; }"
 def compatVla1 : String := "int f(int n, int (*a)[3]); int main(void) { int x[2][3] = {{0}}; return f(3, x); }"
 /-- A union whose members point to two structures and to itself. -/
@@ -1923,6 +1927,18 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (false, false))
+  -- No prototype in the defining unit: the types are compatible
+  -- (`_Atomic int` promotes to itself, as GCC has it), so only the
+  -- atomic guard of `knrProto` refuses.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic int x; { return x; }"]) (some (false, false))
+  -- Unnamed bit-fields of two enumerated types, in anonymous structures
+  -- declared in another order: told apart by their tags (`scalarKey`),
+  -- so `C.Linked.WF` holds (`wfCore`); the driver's guard on enumerated
+  -- members (`enumUnitsOK`, a restriction) still refuses.
+  run_tac expectEq (wfLinks? [compatEnumBf "E" "F" "; int main(void) { return get() != 0; }",
+    compatEnumBf "F" "E" " { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatEnumBf "E" "F" "; int main(void) { return get() != 0; }",
+    compatEnumBf "F" "F" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatCx1, "double _Complex *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatCx1, "float _Complex *get(void) { return 0; }"]) (some (false, false))

@@ -195,17 +195,17 @@ def qualKey : QualType → String
   | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
 
 /-- The layout key of an unnamed member that is not a structure or
-union (an unnamed bit-field): its layout, which `C.memberMatch`
-compares, its qualifiers and its type (`unsigned long` and `unsigned
-long long` share a layout and are not compatible; of an enumerated type,
-only that it is one, the tables' indices being the units' own). It starts
-with `#`. -/
-def scalarKey (m : Member) : String :=
+union (an unnamed bit-field), with `es` its unit's enumerated types: its
+layout, which `C.memberMatch` compares, its qualifiers and its type
+(`unsigned long` and `unsigned long long` share a layout and are not
+compatible; of an enumerated type, its tag, which compatible ones share,
+the tables' indices being the units' own). It starts with `#`. -/
+def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
   let kind := match m.type.ty with
-    | .enum _ => "enum"
+    | .enum i => "enum " ++ (match es[i]? with | some e => reprStr e.tag | none => "")
     | t => reprStr t
   s!"#{m.offset}:{m.align}:{bf}:{kind}:{qualKey m.type}"
 
@@ -215,24 +215,45 @@ qualifiers (`%`-prefixed). -/
 def shapeKey (c : Composite) (m : Member) : String :=
   s!"%{c.isUnion}:{c.size}:{c.align}:{c.packed}:{m.offset}:{m.align}:{qualKey m.type}"
 
-/-- The canonical key of entry `i`, `depth` levels down: the key of each
-member, in order for a structure and sorted for a union (whose members
-correspond in any order); a named member's key is its name, an unnamed
-bit-field's its `scalarKey`, and an unnamed structure or union's its
-`shapeKey` and, in braces, its own canonical key. Unnamed members are
-held by value, so no entry is its own unnamed member, and the table's
-size is depth enough. A name has no comma, brace, `#` nor `%`. -/
-def canonKey (cs : Array Composite) : Nat → Nat → String
-  | 0, _ => ""
-  | depth + 1, i => match cs[i]? with
-    | none => ""
-    | some c =>
-      let ks := c.members.toList.map fun m => match m.name, m.type.ty with
-        | some n, _ => n
-        | none, .composite j =>
-          (match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ canonKey cs depth j ++ "}"
-        | none, _ => scalarKey m
-      ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
+/-- The canonical key of entry `i`, `depth` levels down, the keys found
+so far kept (`memo`, so that each entry's is built once): the key of
+each member, in order for a structure and sorted for a union (whose
+members correspond in any order); a named member's key is its name, an
+unnamed bit-field's its `scalarKey`, and an unnamed structure or union's
+its `shapeKey` and, in braces, its own canonical key. Unnamed members
+are held by value, so no entry is its own unnamed member, and the
+table's size is depth enough. A name has no comma, brace, `#` nor `%`. -/
+def canonKey (cs : Array Composite) (es : Array EnumInfo) :
+    Nat → Nat → StateM (Std.TreeMap Nat String compare) String
+  | 0, _ => pure ""
+  | depth + 1, i => do
+    match (← get).get? i with
+    | some k => pure k
+    | none =>
+      match cs[i]? with
+      | none => pure ""
+      | some c =>
+        let ks ← c.members.toList.mapM fun m => match m.name, m.type.ty with
+          | some n, _ => pure n
+          | none, .composite j => do
+            let k ← canonKey cs es depth j
+            pure ((match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ k ++ "}")
+          | none, _ => pure (scalarKey es m)
+        let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
+        modify (·.insert i k)
+        pure k
+
+/-- A unit's tables, with the canonical key of each composite entry
+(`canonKey`), built once for a link check. -/
+structure UnitKeys where
+  cs : Array Composite
+  es : Array EnumInfo
+  tab : Array String
+
+/-- The tables `cs` and `es`, with their keys. -/
+def UnitKeys.of (cs : Array Composite) (es : Array EnumInfo) : UnitKeys :=
+  let memo := (List.range cs.size).foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
+  { cs, es, tab := (Array.range cs.size).map fun i => memo.getD i "" }
 
 /-- The key of an unnamed member: of one of structure or union type, its
 shape and canonical key (`shapeKey`, `canonKey`); of another, its
@@ -240,32 +261,38 @@ shape and canonical key (`shapeKey`, `canonKey`); of another, its
 members correspond, by name or layout, recursively, unions' in any
 order). Two unnamed members of one union with one key make the same
 names accessible, so none (a union's member names are distinct): their
-keys then record every member down to the bit-fields, and two with one
-key are alike. -/
-def unnamedKey (cs : Array Composite) (m : Member) : String :=
+keys then record every member down to the bit-fields (of an enumerated
+type, its tag only), and two with one key are alike, short of two
+enumerated types of one tag (declared in different scopes). -/
+def unnamedKey (K : UnitKeys) (m : Member) : String :=
   match m.type.ty with
   | .composite j =>
-    (match cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ canonKey cs cs.size j ++ "}"
-  | _ => scalarKey m
+    (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ K.tab.getD j "" ++ "}"
+  | _ => scalarKey K.es m
 
 /-- The key a member of a union is sorted by: its name, or for an
-unnamed one, its `unnamedKey`, the unnamed first. Members that can correspond have equal keys. -/
-def memberKey (cs : Array Composite) (m : Member) : Bool × String :=
+unnamed one, its `unnamedKey`, the unnamed first. Members that can
+correspond have equal keys. -/
+def memberKey (K : UnitKeys) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
-  | none => (false, unnamedKey cs m)
+  | none => (false, unnamedKey K m)
 
 def keyLE (a b : Bool × String) : Bool :=
   (!a.1 && b.1) || (a.1 == b.1 && decide (a.2 ≤ b.2))
 
-/-- `ms` sorted by `k`, each key computed once. -/
+/-- `ms` sorted by `k`, each with its key, computed once. -/
+def keyed (k : Member → Bool × String) (ms : List Member) : List ((Bool × String) × Member) :=
+  (ms.map fun m => (k m, m)).mergeSort fun a b => keyLE a.1 b.1
+
+/-- `ms` sorted by `k`. -/
 def sortByKey (k : Member → Bool × String) (ms : List Member) : List Member :=
-  ((ms.map fun m => (k m, m)).mergeSort fun a b => keyLE a.1 b.1).map (·.2)
+  (keyed k ms).map (·.2)
 
 theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sortByKey k ms).Perm ms := by
   have := (List.mergeSort_perm (ms.map fun m => (k m, m)) fun a b => keyLE a.1 b.1).map Prod.snd
   rw [List.map_map] at this
-  simpa [sortByKey, Function.comp_def] using this
+  simpa [sortByKey, keyed, Function.comp_def] using this
 
 /-- `C.MembersCorrespond`, decided (soundly): the members in the order
 written, or else a greedy correspondence (`corr`) of the members of each
@@ -276,9 +303,9 @@ costs no scan of other keys; and members of one union with one key are
 alike (`unnamedKey`), so taking the first loses no correspondence. -/
 def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
   (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
-    (let s := sortByKey k ms
-     let s' := sortByKey k' ms'
-     s.map k == s'.map k' && (corr (memberMatch R E) s s').isSome)
+    (let s := keyed k ms
+     let s' := keyed k' ms'
+     s.map (·.1) == s'.map (·.1) && (corr (memberMatch R E) (s.map (·.2)) (s'.map (·.2))).isSome)
 
 theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
     (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
@@ -286,6 +313,7 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
   rcases h with ⟨hl, ha⟩ | h
   · exact ⟨ms', .refl _, hl, ha⟩
   · obtain ⟨-, h⟩ := h
+    change (corr _ (sortByKey k ms) (sortByKey k' ms')).isSome = true at h
     cases hc : corr (memberMatch R E) (sortByKey k ms) (sortByKey k' ms') with
     | none => simp [hc] at h
     | some σs =>
@@ -295,17 +323,17 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
 
 /-- `C.CompMatch`, decided (soundly), of entries of the tables `cs₁` and
 `cs₂`. -/
-def compMatchB (cs₁ cs₂ : Array Composite) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
+def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
       (c.size == c'.size && c.align == c'.align && c.packed == c'.packed &&
         c.hasFlexibleArray == c'.hasFlexibleArray &&
-        if c.isUnion then membersCorrB R E (memberKey cs₁) (memberKey cs₂) c.members.toList c'.members.toList
+        if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
           (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
 
-theorem compMatchB_sound {cs₁ cs₂ : Array Composite} {R E : Nat → Nat → Bool} {c c' : Composite}
-    (h : compMatchB cs₁ cs₂ R E c c' = true) : CompMatch R E c c' := by
+theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c c' : Composite}
+    (h : compMatchB K₁ K₂ R E c c' = true) : CompMatch R E c c' := by
   simp only [compMatchB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨ht, hu⟩, h⟩ := h
   refine ⟨ht, hu, fun hc => ?_⟩
@@ -343,7 +371,9 @@ entries that can be compatible (`shallowOK`). The members of one union
 with one key are alike, so pairing them in order loses nothing, and no
 pair is made of members that a key tells apart; `compatB` prunes the
 candidate to the pairs that match. -/
-def memberPairs (cs₁ cs₂ : Array Composite) (full : Bool) (p : Nat × Nat) : List (Nat × Nat) :=
+def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Nat × Nat) :=
+  let cs₁ := K₁.cs
+  let cs₂ := K₂.cs
   match cs₁[p.1]?, cs₂[p.2]? with
   | some c, some c' =>
     let ms := c.members.toList
@@ -368,10 +398,10 @@ def memberPairs (cs₁ cs₂ : Array Composite) (full : Bool) (p : Nat × Nat) :
           -- pairs (not unnamed bit-fields).
           let un := un.filter fun m => !(qtPairs m.type m.type).isEmpty
           let un' := un'.filter fun m => !(qtPairs m.type m.type).isEmpty
-          let buckets (cs : Array Composite) (l : List Member) : Std.TreeMap String (List Member) compare :=
-            l.foldr (fun m acc => let k := unnamedKey cs m; acc.insert k (m :: acc.getD k [])) ∅
-          let byKey' := buckets cs₂ un'
-          (buckets cs₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
+          let buckets (K : UnitKeys) (l : List Member) : Std.TreeMap String (List Member) compare :=
+            l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
+          let byKey' := buckets K₂ un'
+          (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
             if m.offset == m'.offset && m.bitField == m'.bitField && m.align == m'.align then
               (qtPairs m.type m'.type).filter (shallowOK cs₁ cs₂)
             else []) ++ acc) []
@@ -394,16 +424,16 @@ def fresh (seen : PairSet) (ps : List (Nat × Nat)) : PairSet × List (Nat × Na
 
 /-- The pairs reachable from `frontier` through `memberPairs`, after
 `acc` (whose pairs, with the frontier's, are `seen`), in at most
-`rounds` rounds (each adds a pair not seen, so `cs₁.size * cs₂.size + 1`
+`rounds` rounds (each adds a pair not seen, so `K₁.cs.size * K₂.cs.size + 1`
 rounds reach the closure of pairs of entries; a pair of no entries
 leads nowhere). -/
-def closure (cs₁ cs₂ : Array Composite) (full : Bool) :
+def closure (K₁ K₂ : UnitKeys) (full : Bool) :
     Nat → PairSet → List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
   | 0, _, acc, frontier => acc ++ frontier
   | _ + 1, _, acc, [] => acc
   | rounds + 1, seen, acc, frontier@(_ :: _) =>
-    let next := fresh seen (frontier.flatMap (memberPairs cs₁ cs₂ full))
-    closure cs₁ cs₂ full rounds next.1 (frontier ++ acc) next.2
+    let next := fresh seen (frontier.flatMap (memberPairs K₁ K₂ full))
+    closure K₁ K₂ full rounds next.1 (frontier ++ acc) next.2
 
 /-- The relation of a set of pairs. -/
 def setRel (set : PairSet) (a b : Nat) : Bool := set.contains (a, b)
@@ -421,16 +451,16 @@ theorem setRel_candSet_mem {cl : List (Nat × Nat)} {a b : Nat}
 
 /-- A pair of the candidate relation `R` matches (`C.CompMatch`, with
 the units' relation `E` of enumerated types). -/
-def pairOK (cs₁ cs₂ : Array Composite) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
-  match cs₁[p.1]?, cs₂[p.2]? with
-  | some c, some c' => compMatchB cs₁ cs₂ R E c c'
+def pairOK (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+  match K₁.cs[p.1]?, K₂.cs[p.2]? with
+  | some c, some c' => compMatchB K₁ K₂ R E c c'
   | _, _ => false
 
 /-- The candidate relation for the check `P`, from the pairs `init` its
 types meet. -/
-def candidate (L : Linked) (u₁ u₂ : Nat) (full : Bool) (init : List (Nat × Nat)) : List (Nat × Nat) :=
+def candidate (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat)) : List (Nat × Nat) :=
   let start := fresh ∅ init
-  closure (L.comps u₁) (L.comps u₂) full ((L.comps u₁).size * (L.comps u₂).size + 1) start.1 [] start.2
+  closure K₁ K₂ full (K₁.cs.size * K₂.cs.size + 1) start.1 [] start.2
 
 /-- The pairs of `cl` that match under the relation of `cl`, repeated
 until none is removed (at most one round per pair): compatibility is
@@ -439,32 +469,36 @@ in excess (of unnamed union members that do not correspond) go. Those
 of compatible entries stay unless the greedy correspondence of a union
 (`membersCorrB`) is led astray by an excess pair: the check is sound,
 not complete. -/
-def prune (L : Linked) (u₁ u₂ : Nat) : Nat → List (Nat × Nat) → List (Nat × Nat)
+def prune (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) : Nat → List (Nat × Nat) → List (Nat × Nat)
   | 0, cl => cl
   | n + 1, cl =>
-    let cl' := cl.filter (pairOK (L.comps u₁) (L.comps u₂) (setRel (candSet cl)) (L.enumRel u₁ u₂))
-    if cl'.length == cl.length then cl else prune L u₁ u₂ n cl'
+    let cl' := cl.filter (pairOK K₁ K₂ (setRel (candSet cl)) (L.enumRel u₁ u₂))
+    if cl'.length == cl.length then cl else prune L u₁ u₂ K₁ K₂ n cl'
 
 /-- The pruned candidate; within one unit, of the pairs of an entry and
 itself. Only the candidate with unnamed union members paired by key
 (`full`) can have pairs in excess to prune; the other is checked in one pass,
 so that a mismatch deep in a chain of structures is found at once. -/
-def pruned (L : Linked) (u₁ u₂ : Nat) (full : Bool) (init : List (Nat × Nat)) : List (Nat × Nat) :=
-  let cl := if u₁ == u₂ then (candidate L u₁ u₂ full init).filter (fun p => p.1 == p.2)
-    else candidate L u₁ u₂ full init
-  prune L u₁ u₂ (if full then cl.length + 1 else 0) cl
+def pruned (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat)) :
+    List (Nat × Nat) :=
+  let cl := if u₁ == u₂ then (candidate K₁ K₂ full init).filter (fun p => p.1 == p.2)
+    else candidate K₁ K₂ full init
+  prune L u₁ u₂ K₁ K₂ (if full then cl.length + 1 else 0) cl
 
 /-- `C.Linked.CompatBy`, checked of a candidate `cl` (its relation built once). -/
-def compatOf (L : Linked) (u₁ u₂ : Nat) (cl : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
+def compatOf (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (cl : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) :
+    Bool :=
   let R := setRel (candSet cl)
-  cl.all (pairOK (L.comps u₁) (L.comps u₂) R (L.enumRel u₁ u₂)) && (u₁ != u₂ || cl.all fun p => p.1 == p.2) && P R
+  cl.all (pairOK K₁ K₂ R (L.enumRel u₁ u₂)) && (u₁ != u₂ || cl.all fun p => p.1 == p.2) && P R
 
 /-- `C.Linked.CompatBy`, checked of the pruned candidate. -/
-def compatBWith (L : Linked) (u₁ u₂ : Nat) (full : Bool) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  compatOf L u₁ u₂ (pruned L u₁ u₂ full init) P
+def compatBWith (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat))
+    (P : (Nat → Nat → Bool) → Bool) : Bool :=
+  compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ full init) P
 
-theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {cl : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
-    (h : compatOf L u₁ u₂ cl P = true) : L.CompatBy u₁ u₂ P := by
+theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {cl : List (Nat × Nat)}
+    {P : (Nat → Nat → Bool) → Bool} (hK₁ : K₁.cs = L.comps u₁) (hK₂ : K₂.cs = L.comps u₂)
+    (h : compatOf L u₁ u₂ K₁ K₂ cl P = true) : L.CompatBy u₁ u₂ P := by
   unfold compatOf at h
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
@@ -474,16 +508,17 @@ theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {cl : List (Nat × Nat)} {
     unfold pairOK at this
     split at this
     · rename_i c c' hc hc'
-      exact ⟨c, c', hc, hc', compMatchB_sound this⟩
+      exact ⟨c, c', hK₁ ▸ hc, hK₂ ▸ hc', compMatchB_sound this⟩
     · cases this
   · have hm : (a, b) ∈ cl := setRel_candSet_mem hab
     rcases h2 with h2 | h2
     · exact absurd he h2
     · exact h2 _ hm
 
-theorem compatBWith_sound {L : Linked} {u₁ u₂ : Nat} {full : Bool} {init : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
-    (h : compatBWith L u₁ u₂ full init P = true) : L.CompatBy u₁ u₂ P :=
-  compatOf_sound h
+theorem compatBWith_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {full : Bool} {init : List (Nat × Nat)}
+    {P : (Nat → Nat → Bool) → Bool} (hK₁ : K₁.cs = L.comps u₁) (hK₂ : K₂.cs = L.comps u₂)
+    (h : compatBWith L u₁ u₂ K₁ K₂ full init P = true) : L.CompatBy u₁ u₂ P :=
+  compatOf_sound hK₁ hK₂ h
 
 /-- `C.Linked.CompatBy`, checked (soundly): with the unnamed members of
 unions paired in order, which costs nothing for unions declared alike;
@@ -491,16 +526,18 @@ failing that, and only if some union has unnamed members to pair
 otherwise, with them paired by key (`memberPairs`), pruned, for unions
 whose anonymous members are reordered. -/
 def compatB (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  compatBWith L u₁ u₂ false init P ||
-    (candidate L u₁ u₂ true init != candidate L u₁ u₂ false init &&
-      compatBWith L u₁ u₂ true init P)
+  let K₁ := UnitKeys.of (L.comps u₁) (L.enums u₁)
+  let K₂ := UnitKeys.of (L.comps u₂) (L.enums u₂)
+  compatBWith L u₁ u₂ K₁ K₂ false init P ||
+    (candidate K₁ K₂ true init != candidate K₁ K₂ false init &&
+      compatBWith L u₁ u₂ K₁ K₂ true init P)
 
 theorem compatB_sound {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
     (h : compatB L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
   simp only [compatB, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with h | ⟨-, h⟩
-  · exact compatBWith_sound h
-  · exact compatBWith_sound h
+  · exact compatBWith_sound rfl rfl h
+  · exact compatBWith_sound rfl rfl h
 
 /-- `C.Linked.CompatTy`, decided (soundly). -/
 def compatTyB (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
