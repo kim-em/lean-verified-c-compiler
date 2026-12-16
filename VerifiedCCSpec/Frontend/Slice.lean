@@ -98,7 +98,8 @@ docs/design/SLICES.md).
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
   size), `&&`, `||`, `?:`, the
-  comma operator, `*` and `&`, simple and compound assignment, `++` and
+  comma operator (its left operand an rvalue, as an expression statement
+  and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound assignment, `++` and
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
   bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
@@ -481,6 +482,18 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
 
+/-- An expression whose value is discarded (an expression statement, a
+`for` loop's third clause, a comma's left operand) is an rvalue: the
+frontend lvalue-converts a designator there (C17 6.3.2.1p2), but its
+`WellTyped` admits one without the conversion, which `Typed` has no rule
+for (issue #28; docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*). -/
+def checkDiscarded (e : Expr) : Result :=
+  match e.cat with
+  | .rvalue => ok
+  | _ => reject "slice.discarded-lvalue" e.loc
+      "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
+
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
@@ -516,7 +529,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
     (if cmpKind k then ok else reject "slice.expr" loc "a comparison outside integer and pointer comparison") ++
       checkExpr a ++ checkExpr b
   | .ptrAdd p i _ _ => checkExpr p ++ checkExpr i
-  | .logAnd a b | .logOr a b | .comma a b | .assign a b => checkExpr a ++ checkExpr b
+  | .logAnd a b | .logOr a b | .assign a b => checkExpr a ++ checkExpr b
+  | .comma a b => checkDiscarded a ++ checkExpr a ++ checkExpr b
   | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
   -- Whether `*e` is a subscript (its flag) does not change what it does.
   | .deref e _ | .addrOf e => checkExpr e
@@ -764,7 +778,7 @@ mutual
 /-- Check a statement; `loc` is the position of the closest statement
 before it that has one. -/
 def checkStmt (loc : SrcPos) : Stmt → Result
-  | .expr e => checkExpr e
+  | .expr e => checkDiscarded e ++ checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep loc st) ok
   | .block _ body => checkStmts loc body
   | .ite c t e => checkExpr c ++ checkStmt c.loc t ++ checkStmt c.loc e
@@ -779,7 +793,7 @@ def checkStmt (loc : SrcPos) : Stmt → Result
       | some c => checkExpr c
       | none => ok) ++
     (match st with
-      | some e => checkExpr e
+      | some e => checkDiscarded e ++ checkExpr e
       | none => ok) ++ checkStmt loc b
   | .switch e b =>
     checkExpr e ++ checkStmt e.loc b ++

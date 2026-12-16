@@ -259,9 +259,20 @@ for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
 InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
 from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds`'s (`bounds.align`). A further
-gap is known and filed: `Slice` checks the declarations its own
-references reach, `Typed` those of `C.usedSyms`.
+nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
+far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
+`WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
+symbols, positive sizes of the objects it defines or uses, the prototypes
+and slice signatures of the declarations it uses), whose premise is
+that each function definition has the facts of `Typed.func`; what is left
+is that premise, and `Scoped`. The notion of "used" is one: `Slice`
+checks the declarations its own references reach, and those references
+cover `C.usedSyms`, the notion of `Typed` and the lowering
+(`SliceRefs.used_refs`). The judgement admits an lvalue whose value is
+discarded without its lvalue conversion (an expression statement, a
+`for` loop's third clause, a comma's left operand), which `Typed` has
+no rule for; the slice refuses it (`[slice.discarded-lvalue]`,
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
 1). The theorems are about the semantics of the AST they are given, but

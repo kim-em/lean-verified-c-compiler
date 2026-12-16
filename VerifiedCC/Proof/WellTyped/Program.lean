@@ -1,0 +1,261 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.Proof.CStep.Size
+import CFrontend.Check.WellTyped
+
+/-!
+# `Typed` from `WellTyped`: the unit's facts
+
+Issue #28: totality against the frontend's judgement
+(`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
+Scoped`. This file proves the conjuncts of `Typed.check` about the unit
+as a whole (`typed_of_funcs`), leaving the facts of each function
+definition (`Typed.func`) as the premise:
+
+* the functions have distinct symbols (`WellTyped.symbolsUnique`);
+* every object the unit defines, or declares and uses, has a type of
+  positive size (`global_pos`, from the slice's checks of the object);
+* every function the unit uses and does not define is prototyped, with a
+  signature of the slice (`Typed.usedDeclsOk`).
+
+The last two use the shared notion of "used" (issue #28, part 2): the
+slice checks the declarations its own references name, and those cover
+`C.usedSyms` (`SliceRefs.used_refs`), the notion `Typed` and the
+lowering use.
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.WellTyped
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty reject_ne object_size)
+open VerifiedCC.Proof.Lower.SliceRefs
+
+/-! ### Symbols -/
+
+/-- The functions of a well-typed unit have distinct symbols. -/
+theorem fun_symbols_nodup {t : Target} {p : Program} (hw : Check.WellTyped t p) :
+    (p.functions.toList.map (·.symbol)).Nodup := by
+  have h := hw.symbolsUnique
+  unfold Check.allSymbols at h
+  exact List.Nodup.sublist ((List.sublist_append_right _ _).trans (List.sublist_append_left _ _)) h
+
+theorem filterMap_symbol_sublist : ∀ l : List FunctionDecl,
+    (l.filterMap fun f => if f.body.isSome then some f.symbol else none).Sublist (l.map (·.symbol))
+  | [] => List.Sublist.slnil
+  | f :: l => by
+    rw [List.filterMap_cons, List.map_cons]
+    split
+    · exact (filterMap_symbol_sublist l).cons _
+    · split at *
+      · rename_i h; cases h; exact (filterMap_symbol_sublist l).cons₂ _
+      · rename_i h; cases h
+
+/-! ### The parts of `Slice.check` -/
+
+/-- The structure and union part of `Slice.check`. -/
+theorem check_comps {p : Program} (h : InSlice p) :
+    (checkComps p (fun s => (defsOf p).refs.contains s)).rejections.isEmpty = true := by
+  unfold InSlice check at h
+  simp only [isEmpty_append] at h
+  exact h.2
+
+/-- An object the unit defines, or declares and uses, passes the slice's
+checks of objects: `checkGlobal` (by the definitions' part, or by the
+declarations' part, which the definitions' references reach,
+`used_refs`) and `compGlobal`. -/
+theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
+    (checkGlobal g).rejections.isEmpty = true ∧ (compGlobal p.composites g).rejections.isEmpty = true := by
+  obtain ⟨hd, hdc⟩ := check_parts h
+  have hused : (g.status == .declaration) = true → (defsOf p).refs.contains g.symbol = true := by
+    intro hdecl
+    have hu : g.symbol ∈ C.usedSyms p := by
+      simp only [Bool.or_eq_true, List.contains_iff_mem] at hc
+      rcases hc with hc | hc
+      · simp [bne, hdecl] at hc
+      · exact hc
+    exact Array.contains_iff_mem.2 (used_refs h _ hu)
+  constructor
+  · by_cases hdecl : (g.status == .declaration) = true
+    · unfold declsOf at hdc
+      rw [rej_append, isEmpty_append] at hdc
+      have hgs := hdc.1
+      rw [← Array.foldl_toList] at hgs
+      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf p).refs.contains g.symbol
+        then (checkGlobal g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      have hm : g.symbol ∈ (defsOf p).refs := by simpa using hused hdecl
+      rw [if_pos (by simp [hdecl, hm])] at this
+      exact this
+    · unfold defsOf at hd
+      rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
+      have hgs := hd.1.1
+      rw [← Array.foldl_toList] at hgs
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g).rejections)
+        (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      simpa [hdecl] using this
+  · have hcc := check_comps h
+    unfold checkComps at hcc
+    rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
+    have hgs := hcc.1.1
+    rw [← Array.foldl_toList] at hgs
+    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf p).refs.contains g.symbol
+      then (compGlobal p.composites g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+    have hc' : (g.status != .declaration || (defsOf p).refs.contains g.symbol) = true := by
+      by_cases hdecl : (g.status == .declaration) = true
+      · have hm : g.symbol ∈ (defsOf p).refs := by simpa using hused hdecl
+        simp [hm]
+      · have : (g.status != .declaration) = true := by simpa [bne] using hdecl
+        simp [this]
+    rw [if_pos hc'] at this
+    exact this
+
+/-! ### Sizes of objects -/
+
+/-- `deepAll` holds of its root entry, which exists. -/
+theorem deepAll_root {cs : Array Composite} {P : Composite → Bool} {c : Nat} (h : deepAll cs P c = true) :
+    ∃ d, cs[c]? = some d ∧ P d = true := by
+  unfold deepAll at h
+  rw [deepAllGo] at h
+  cases hc : cs[c]? with
+  | none => rw [hc] at h; cases h
+  | some d =>
+    rw [hc] at h
+    have hseen : ((Array.replicate cs.size false)[c]?.getD false) = false := by
+      rw [Array.getElem?_replicate]; split <;> rfl
+    simp only [hseen, Bool.false_eq_true, if_false, Bool.and_eq_true] at h
+    exact ⟨d, rfl, h.1⟩
+
+/-- A structure or union of the slice (`compOk`) has a positive size. -/
+theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
+    ∃ sz, C.compSize cs c = some sz ∧ 0 < sz := by
+  obtain ⟨d, hd, hp⟩ := deepAll_root h
+  simp only [compShallowOk, Bool.and_eq_true, decide_eq_true_eq] at hp
+  refine ⟨d.size, ?_, hp.1.1.1.1.1.2⟩
+  simp [C.compSize, hd, hp.1.1.1.1.1.1]
+
+/-- A structure or union object, or an array of them, of an entry of
+positive size has a positive size. -/
+theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
+    (hco : QualType.compObject? q = some (c, n)) (hsz : C.compSize cs c = some sz) (hpos : 0 < sz) :
+    (C.objSize Target.x86_64_linux cs q.ty).any (0 < ·) = true := by
+  obtain ⟨ty, qs, w⟩ := q
+  unfold QualType.compObject? at hco
+  split at hco
+  · rename_i heq
+    cases heq
+    split at hco
+    · cases hco; simp [QualType.ty, C.objSize, C.elemSize, hsz, hpos]
+    · cases hco
+  · rename_i heq
+    cases heq
+    split at hco
+    · rename_i hcnd
+      cases hco
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcnd
+      simp [QualType.ty, C.objSize, C.elemSize, hsz, Nat.mul_pos hcnd.2 hpos]
+    · cases hco
+  · cases hco
+
+/-- **An object the slice checks has a type of positive size.** -/
+theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g).rejections.isEmpty = true)
+    (h2 : (compGlobal cs g).rejections.isEmpty = true) :
+    (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
+  unfold checkGlobal at h1
+  simp only [rej_append, isEmpty_append] at h1
+  have hobj := h1.1.1.1.1.1
+  unfold checkObjTy at hobj
+  cases ho : QualType.object? g.type with
+  | some tn =>
+    obtain ⟨t, n⟩ := tn
+    obtain ⟨hn, hs⟩ := object_size ho
+    rw [CStep.objSize_of_sizeOf hs]
+    simpa using Nat.mul_pos hn (Lower.SliceCheck.ty_size_pos t)
+  | none =>
+    rw [ho] at hobj
+    cases hco : QualType.compObject? g.type with
+    | none => rw [hco] at hobj; simp [reject_ne] at hobj
+    | some cn =>
+      obtain ⟨c, n⟩ := cn
+      unfold compGlobal at h2
+      rw [rej_append, isEmpty_append] at h2
+      have hc := h2.1
+      unfold checkCompObj at hc
+      rw [hco] at hc
+      simp only at hc
+      split at hc
+      · rename_i hok
+        obtain ⟨sz, hsz, hpos⟩ := compOk_size hok
+        exact compObject_pos hco hsz hpos
+      · simp [reject_ne] at hc
+
+/-! ### Declarations the unit uses -/
+
+/-- A checked function type has a signature of the slice. -/
+theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
+    (h : (checkFunType loc name f).rejections.isEmpty = true) : Typed.sliceSig f = true := by
+  unfold checkFunType at h
+  simp only [rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨-, -⟩, hr⟩, hps⟩ := h
+  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
+  constructor
+  · rw [← List.foldl_toArray] at hps
+    intro q hq
+    have := (foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
+    unfold checkTy at this
+    split at this
+    · rename_i t ht; simp [ht]
+    · simp [reject_ne] at this
+  · split at hr
+    · rename_i hv; exact Or.inr hv
+    · unfold checkTy at hr
+      split at hr
+      · rename_i t ht; simp [ht]
+      · simp [reject_ne] at hr
+
+/-- **Every function the unit uses and does not define has a signature of
+the slice** (`Typed.usedDeclsOk`). -/
+theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p = true := by
+  simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true']
+  intro f hf
+  by_cases hb : f.body.isSome = true
+  · exact Or.inl (Or.inl hb)
+  by_cases hu : (C.usedSyms p).contains f.symbol = true
+  · right
+    have hc := used_decl_checked h hf (List.contains_iff_mem.1 hu)
+    unfold checkFunction at hc
+    simp only [rej_append, isEmpty_append] at hc
+    exact checkFunType_sliceSig hc.1.1.1.1.1
+  · exact Or.inl (Or.inr (by simpa using hu))
+
+/-! ### The unit -/
+
+/-- **`Typed` from `WellTyped` and the slice, but for each definition's
+facts**: a well-typed unit of the slice whose function definitions each
+have the facts of `Typed.func` is `Typed`. -/
+theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b = true) :
+    Typed p := by
+  have hnd := fun_symbols_nodup hw
+  unfold Typed Typed.check
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+  refine ⟨⟨⟨⟨(filterMap_symbol_sublist _).nodup hnd, hnd⟩, ?_⟩, ?_⟩, usedDeclsOk hs⟩
+  · intro g hg
+    obtain ⟨hg, hc⟩ := List.mem_filter.1 hg
+    obtain ⟨h1, h2⟩ := global_checked hs hg hc
+    exact global_pos h1 h2
+  · intro f hmem
+    cases hb : f.body with
+    | some b => exact hf f hmem b hb
+    | none =>
+      simp only [Bool.or_eq_true, Bool.not_eq_true']
+      by_cases hu : (C.usedSyms p).contains f.symbol = true
+      · exact Or.inr (used_decl_prototyped hs hmem (List.contains_iff_mem.1 hu))
+      · exact Or.inl (by simpa using hu)
+
+end VerifiedCC.Proof.WellTyped

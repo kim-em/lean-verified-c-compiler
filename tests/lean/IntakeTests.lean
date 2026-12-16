@@ -676,3 +676,15 @@ theorem vla_nodes_rejected :
       idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
       (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
   decide +kernel
+
+/-- An lvalue whose value is discarded without its lvalue conversion (an
+expression statement, a `for` loop's third clause, a comma's left
+operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
+`Typed` does not); each converted is accepted. -/
+theorem discarded_lvalue_rejected :
+    (idsOf (check (withP #[.expr pLv])),
+      idsOf (check (withP #[.for none (some pLv) .break .none])),
+      idsOf (check (withP #[.expr (ex (.comma pLv i0) intQ)])),
+      idsOf (check (withP #[.expr pV, .for none (some pV) .break .none, .expr (ex (.comma pV i0) intQ)]))) =
+      (["slice.discarded-lvalue"], ["slice.discarded-lvalue"], ["slice.discarded-lvalue"], []) := by
+  decide +kernel

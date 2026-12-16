@@ -2252,7 +2252,16 @@ not place code at a requested alignment); a compound assignment or
 conversion back as `toBool`), and a function definition with a `_Bool`
 parameter (`slice.type`; a declaration of one, its calls and `_Bool`
 results are in; TODO: the proof's parameter binding must know that an
-incoming `_Bool` is 0 or 1, or the entry must normalise it);
+incoming `_Bool` is 0 or 1, or the entry must normalise it); an
+expression whose value is discarded that is an lvalue: an expression
+statement, a `for` loop's third clause or a comma's left operand without
+its lvalue conversion (`[slice.discarded-lvalue]`, issue #28). C17
+6.3.2.1p2 converts such an lvalue (the frontend always emits the
+conversion), but the frontend's `WellTyped` admits an AST without it,
+which `Typed` and the lowering have no rule for; the totality theorem
+against `WellTyped` (`TotalWTStatement`) is stated over the slice, so
+the slice refuses it. TODO: the frontend's `WellTyped` asks an rvalue
+there, then a repin lifts it;
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
