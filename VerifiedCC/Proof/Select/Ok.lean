@@ -19,8 +19,9 @@ the slots of the selected code coming from each rule's `RefsOk`
 * `Select.ok`: selection produces a unit satisfying `Mx.Unit.Ok`, from
   `Select.Shape`, what selection relies on, stated over `Cfg`'s syntax
   only;
-* `Shape.of_ok`: lane B's `Cfg.Ok` (`IR/Cfg/Check.lean`) gives `Shape`
-  together with `ShapeExtra`, facts `Cfg.Ok` does not state (see
+* `Shape.of_ok`: lane B's `Cfg.Ok` (`IR/Cfg/Check.lean`) and
+  `ShapeExtra` give `Shape`; `ShapeExtra` has facts `Cfg.Ok` does not
+  state (see
   `ShapeExtra` and `FuncExtra` for the fields: among them distinct block
   parameters, declared slot references, distinct function names, the
   last a premise of the memory bridge too, and each function's

@@ -337,10 +337,10 @@ values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
 passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
 every direct call of an external function the unit does not define has
-its declaration's widths (`callDeclared`), and every function the unit
-declares has at most six parameters (the declarations are those the
-unit uses, and `Bounds` bounds every one the unit keeps,
-`Bounds.check`) and no
+its declaration's widths (`callDeclared`), and every entry of
+`u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
+keeps the declarations the unit uses, and `Bounds.check` bounds each)
+and no
 floating type (emission passes everything in the INTEGER registers, so
 a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every

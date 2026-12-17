@@ -34,8 +34,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   integer operators, performed in that type's signedness and width
   (`arithOk`, `cmpOk`), the same type for both operands but a shift's
   right one (`rightOk`), `int` for the result of a comparison and of
-  `!`, `&&`, `||`, pointers for pointer arithmetic (with a positive
-  element size) and comparison, the left operand's type for an assignment's right operand
+  `!`, `&&`, `||`, pointers for pointer arithmetic (`ptrAdd` and
+  `ptrCompoundAssign` with a positive element size) and comparison, the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
@@ -70,9 +70,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   `case` value of the `switch` is a value (`caseRanges`); every `break`
   is inside a loop or `switch` of the function, and every `continue`
   inside a loop (`jumps`; C17 6.8.6.3p1, 6.8.6.2p1);
-* each parameter has a type of the slice (`QualType.slice?`) and each
-  parameter and local a sized object type of positive size and an
-  alignment dividing 16 (see `func`), and their names are distinct; each local is an object of at most one
+* each parameter and each local has the types `func` checks (see it),
+  and their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
   once);
 * every global object the unit defines, or declares and uses, has a

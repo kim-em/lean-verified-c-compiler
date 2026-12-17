@@ -9,9 +9,9 @@ import VerifiedCCSpec.Frontend.Typed
 
 `C.progress` (`VerifiedCC/Proof/Progress/Main.lean`) holds of the
 units in the first slice with the typing facts of `Typed` and these two
-decidable facts about the AST, which the frontend's elaboration
-guarantees for the units in the slice (the slice refuses the one
-frontend output that would break the second, below). `Typed` now states both too (its scoping check
+decidable facts about the AST, which the frontend's output has when
+it is `WellTyped` and `InSlice` (`WellTyped.scoped_of_wt`; the slice
+refuses the one frontend output that would break the second, below). `Typed` now states both too (its scoping check
 `Typed.stmtScoped`, and integer conversions of integer operands only),
 so `Scoped p` follows from `Typed p` and `InSlice p`
 (`WellTyped.scoped_of_typed`, `VerifiedCC/Proof/WellTyped/Scoped.lean`);

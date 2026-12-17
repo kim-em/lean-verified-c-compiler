@@ -15,10 +15,11 @@ the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
 them is final, undefined behaviour, an environment violation or a trap,
 or has a step (`SInvAt.progress`).
 
-`progress_units` has the shape of lane G's `Main.ProgressUnits` (from a
-`.wait` start; `ProgressStatement.of_units` lifts it to
-`ProgressStatement`), for the linked program `srcOf .x86_64_linux units`,
-with the hypotheses `Typed` and `Scoped` of each unit in place of
+`progress_units` is for the units linked at `Target.x86_64_linux` with
+`Profile.base` for every unit (see it); `Main.progressUnits` states it
+as lane G's `Main.ProgressUnits`, from a `.wait` start, and
+`ProgressStatement.of_units` lifts that to `ProgressStatement`. It has
+the hypotheses `Typed` and `Scoped` of each unit in place of
 `InSlice`: `InSlice` does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
 has no rule for such a use (`Red.localVar` needs the binding; see

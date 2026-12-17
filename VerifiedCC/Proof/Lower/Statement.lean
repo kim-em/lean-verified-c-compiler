@@ -14,8 +14,8 @@ refine the C sources (`Sem.Refines`: every behaviour of `Lc` is a
 behaviour of C, or C reaches undefined behaviour or an environment
 contract violation after a prefix of its trace).
 
-The premises (see `CorrectStatement`) are those of lane G's
-`Chain.lower_correct` (`Main/Compose.lean`): the units lower (`lower`
+The premises (see `CorrectStatement`) are those `Chain.refines` uses,
+through `Main.lower_correct_proved` (`Main/Compose.lean`): the units lower (`lower`
 decides the intake, `sourceCheck`), each unit is `Typed` and `Scoped`
 (the intake checks both, and the pipeline again after lowering), the units link
 (`Linked.WF`), `m₀` is a startup memory of the C sources, and their

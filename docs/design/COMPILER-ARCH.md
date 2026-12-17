@@ -57,9 +57,10 @@ left so marked.
    │  then X64.emit: place,     ────  Backend/X64/{Place,Emit}    (lane E)
    │  frames, calls, sequences, asm check
    ▼
- Obj = VerifiedAsm.Program x86_64     the asm library's checked program (the compiler's
-       + its Kraken model             output; the theorems' `Object` is `Obj.toObject`), and
-                                      its sections as sized Kraken directives
+ Obj                                  the compiler's output, with the asm library's checked
+                                      program and its sections as sized Kraken directives
+                                      (see `Obj`, Backend/X64/Obj.lean, and `Obj.toObject`,
+                                      the theorems' `Object`)
    │  print (trusted) → as → ld   ──  Driver                      (lane F)
    ▼
  linked ELF ──ELF reader──▶ RawImage ──LinkCheck.check L R──▶ accepted or lean-cc fails
@@ -84,12 +85,8 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   components are always the environment.
 * **D2. `Lc` and `Cfg` (block memory) reuse the C semantics' values and
   memory** (`C.Val`, `C.Mem`, `C.Mem.Load`, `C.Mem.PtrAdd`, …) and its
-  symbol resolution, so lowering and linearisation relate equal values
-  and memories that are equal up to what their relations allow
-  (lowering: `C.Mem.MemEq`, `Proof/Lower/MemExt.lean`, equal up to the
-  external definitions the C side has fixed; linearisation: see
-  `Linearise.Rel`, whose `enter` case covers a jump into a scope): no
-  memory injection, no value relation. Every
+  symbol resolution, so lowering and linearisation need no memory
+  injection (see their relations, `Lower.Rel` and `Linearise.Rel`). Every
   automatic object stays a block until the memory bridge; promoting
   slots to temporaries is a milestone-8 optimisation on `Cfg`, with its
   own proof (PLAN.md lists "promotion of stack slots to registers" among
@@ -166,8 +163,9 @@ lowering, so no bound on it is a premise. Not structural, and so stated:
 `Cfg.Ssa`), selection's additional `ShapeExtra` (section 3.4), `Mx.Ok`
 likewise, `FlatLayout.WF`, `Assignment.Valid`. The pipeline checks some
 of them between passes (`Compile.checkLowered`,
-`Compile.checkLinearised`: see them), and the composition proves the
-others (`Main/Compose.lean`).
+`Compile.checkLinearised`: see them), and the composition proves what
+it uses of the others (see `Chain.refines` and `Main.total_intake`; SSA
+form is `construct_ssa`'s, with its own premises).
 
 The passes now have their lanes' real bodies, and the driver compiles
 every C input through `compileUnit` (section 3.6); the milestone-1
@@ -186,7 +184,7 @@ the target of its simulation).
   `Bounds.check` (below) and `Names.check`, and, if there is none, is an
   internal error unless `Typed.check` and `Scoped.check` pass; it
   accepts exactly the units of `Intake ∧ Bounds ∧ Names`
-  (`Main.sourceCheck_ok_iff`). Otherwise: picks one evaluation order per
+  (`Main.sourceCheck_ok_iff`). After a successful intake: picks one evaluation order per
   full expression (left to right, a call's arguments before the call);
   flattens each full expression into instructions on fresh temporaries;
   `&&`, `||`, `?:` into `ite`; conversions to `Expr.conv` or no-ops;
@@ -225,14 +223,15 @@ the target of its simulation).
   temporaries hold those `v`; slots ↔ the C activation's blocks (equal
   block identifiers); index `i` = the number of Lc steps left before the
   next C step (instructions with no C step of their own, such as exits).
-* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf .x86_64_linux units) E)`,
-  `Lower.bsim` (`Proof/Lower/Assemble.lean`), from which
-  `Lower.correct` (`Proof/Lower/Final.lean`) proves the `Refines` of
-  `Lower.CorrectStatement` (`Proof/Lower/Statement.lean`, which gives
-  its premises). Each Lc step is matched by `Plus` C steps that reduce
-  the corresponding nodes in the chosen order (`Plug` admits it), or by
-  `Star` C steps with a smaller index (an Lc step with no C step of its
-  own, such as an exit), as `BSim.step` allows. Where C
+* **Proof shape.** A `BSim` of `Lc.lts lcs E` against the C semantics
+  (`Lower.bsim`, `Proof/Lower/Assemble.lean`; see its premises), from
+  which `Lower.correct` (`Proof/Lower/Final.lean`) proves
+  `Lower.CorrectStatement` (`Proof/Lower/Statement.lean`: see it for
+  the premises and the `Refines`). Each Lc step is matched as
+  `BSim.step` allows (see it): `Plus` C steps that reduce the
+  corresponding nodes in the chosen order (`Plug` admits it), `Star` C
+  steps with a smaller index (an Lc step with no C step of its own, such
+  as an exit), or `SilentBad`. Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
@@ -271,7 +270,7 @@ the target of its simulation).
   an unsigned byte with no explicit check: in the C semantics' model a
   `_Bool` read of a determinate byte other than 0 or 1 has no value
   (`C.Mem.Decode.bool`; C17 6.2.6.1p5), so the Lc byte load refines it
-  (see `styOf?`). *C steps that load and
+  (`Proof.Lower.step_loadBool`). *C steps that load and
   then compute in one step* (a compound assignment through a pointer
   with a signed overflow, and the like): the Lc instruction rules stay
   the shared `IR.instrSem` (lanes B to D use them unchanged), and
@@ -283,17 +282,16 @@ the target of its simulation).
   first written did not work (lane A3, see *Open points*): the C step
   chose the load's reveal existentially, so the C program could have no
   undefined behaviour where the Lc code had some. Resolved: see
-  `RedUB.placed` and `CombinedLoadUB` (`Proof/CStep/Placed.lean`), and
+  `RedUB.placed` and `CombinedLoadUB` (`Proof/CStep/SimCombined.lean`;
+  proved by `combinedLoadUB`, `Proof/CStep/Placed.lean`), and
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
-  `Frontend.Bounds` and `Bounds.check` for the whole definition): among
-  its checks, every function the unit defines, or declares and uses, and
-  every call in it, has at most six parameters (the first slice passes arguments in the six integer
-  argument registers, from which the target lifting's `extCall` takes
-  the declared arguments, `Boundary.arity`; the varargs/ABI slice
-  removes this check); for each global the unit defines, or declares and
-  uses, a size and an initialiser of fewer than `2 ^ 62` bytes and no
-  volatile part; and power-of-two alignments of all globals (above).
+  `Frontend.Bounds` and `Bounds.check`, the definition): the first
+  slice's implementation limits, among them at most six parameters of
+  the function types it checks (the first slice passes arguments in the
+  six integer argument registers, `Boundary.arity`; the varargs/ABI
+  slice removes this check), sizes below `2 ^ 62`, and power-of-two
+  global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
 
@@ -416,8 +414,9 @@ the target of its simulation).
   source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
   environment's contracts are not checked there, as on the machine;
   contract violations are `envBad` on the block side, which `Improves`
-  permits. The flat semantics has its own boundary checks, whose
-  failures are `envWrong`, also `envBad` (see `Flat.EnvWrong`).
+  permits. The flat semantics has its own boundary checks: the
+  violations `Cfg.EnvWrong` defines are `envWrong`, also `envBad` (see
+  it).
 * **Relation** (generalising `Spike/Bridge/Invariant.lean`): a target
   address map `TA : BlockId → Option Nat` putting each block where the
   flat machine keeps it (globals at their symbol's address, a slot
@@ -459,7 +458,7 @@ the target of its simulation).
   takes `E` with `E.imageArea` covering the loaded image's footprint
   (`Open.footprint`), so `ImageAreaOK` is discharged from the link
   layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` from
-  emission, `Proof.Emit.symsInFootprint_of`). The former
+  `Proof.Emit.symsInFootprint_of`: see their premises). The former
   gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
   block semantics (`Step.envIdle`, unconditional since PR 21's second
   review; the call in at an address,
@@ -838,7 +837,7 @@ Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 `NoStuckStatement` takes `Main.Intake` of each unit, which adds `Typed`
 and `Scoped`: `InSlice` alone is not enough, `ScopeTests.checkGap`;
 and it starts from the same `ImageStart` state, `C.progress_units`
-covering a `.wait` start and `ProgressStatement.of_units` the rest): the same `m₀`, and every
+covering a `.wait` start and `ProgressStatement.of_units` the rest): the proof reuses refinement's `ImageStart` witness, and every
 target behaviour is permitted by a source behaviour that is not
 `.stuck` (the spike's `spike_no_stuck`), so a stuck target is possible
 only after a prefix at which the source is `BadAfter`. Uses lane A's
@@ -1113,11 +1112,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (TARGET-SEMANTICS.md, *Known gaps*). Lane E's `RetNotExt` is
   `ForeignRet`'s second half.
 * The target's interface ties `Image.ext` to the units' declarations
-  (lane G3): `Open.extOf` takes the used external declarations that no
-  unit defines, prototyped and not variadic, whose signature fits the
-  argument registers (see its definition), and `Open.extOf_lookup`
-  proves that for well-formed units such a declaration's signature is
-  the one intercepted (see its premises). That a compiled call's
+  (lane G3): `Open.extOf` takes some of the units' declarations (see
+  its definition), and `Open.extOf_lookup` gives, under its premises
+  (see it), the `Image.ext` entry of such a declaration. That a compiled call's
   argument widths are its callee's declared parameter widths is the
   lowering's and selection's (lanes A, D, E: the chain from the C call
   through `Mx.callExt`'s `abiArgs`).
@@ -1174,7 +1171,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 * `Bounds` and `Names` are the named source predicates beyond the slice
   (`Frontend.Bounds`, `Frontend.Names`); any further one needs a
   stated reason here and in `docs/COMPLETENESS.md`. (`Typed` and
-  `Scoped` are facts of the frontend's output, checked by the pipeline:
+  `Scoped` are decidable facts of the AST, checked by the intake and
+  the pipeline:
   they are premises of `Lower.total` and, through `Intake`, of
   `TotalIntakeStatement`, while `TotalWTStatement` takes `WellTyped`
   and `InSlice` instead, which imply them, `WellTyped.typed_of` and
@@ -1287,8 +1285,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     emission's checks (`unitChecks`, an internal error of `emit`, a
     premise of `Emit.total'`, discharged in `Main.total_intake`, see
     it). Not derivable from `EmitCorrectStatement`'s premises as first
-    stated (it now takes `IfaceMx`, from which `emitGaps_of` and
-    `linkGaps_of` derive these):
+    stated (it now takes the interface premise `IfaceMx`, and
+    `emitGaps_of` and `linkGaps_of` derive these: see their premises):
     the interface `F` against the units (`ExtIntercepted.direct`,
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to
@@ -1318,8 +1316,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
     their declared widths), the one gap it shares with `.direct`, proved
-    with `F := ifaceOf .x86_64_linux units` (`extDecl_of_iface`). `ExtDecl` ranges over the declarations a
-    unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
+    with `F := ifaceOf .x86_64_linux units` (`extDecl_of_iface`). `ExtDecl` ranges over the unit's
+    declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
     unused or uncalled seven-parameter prototype does not falsify

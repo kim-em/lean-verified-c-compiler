@@ -11,8 +11,8 @@ import LeanCFrontend.Frontend
 
 Every program of `tests/intake/accept` that is in the first slice and
 `Typed` is `Scoped` (the frontend uses each local inside its scope),
-so `C.progress` applies to it (of the programs that parse and
-elaborate without error). A program whose inner block's binding is
+of the programs that parse and elaborate without error: a check of the
+predicates (`C.progress` takes `UnitsAt` and `InitMem`, see it). A program whose inner block's binding is
 dropped is still `InSlice` but neither `Typed` nor `Scoped`
 (`checkGap`): `InSlice` alone is not enough for progress.
 
