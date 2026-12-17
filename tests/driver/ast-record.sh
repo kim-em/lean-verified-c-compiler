@@ -529,6 +529,14 @@ if ! XDG_CACHE_HOME=$PWD/xdg2/ "$cc" -c fnv1a.c -o xh2.o -fvcc-ast-record="xdg2/
    && [ ! -e xh2.o ] && [ ! -e xdg2 ] && has "the frontend writes its own headers into" < r.log; then
   pass "record: refused in a header directory not yet made, before the compile"
 else fail "record: a fresh header directory: $(tail -2 r.log)"; fi
+# The cache spelled through a directory not yet made and `..`, with an
+# earlier record at a header's name there: refused before the compile,
+# the record's bytes intact.
+rm -rf xdg4; mkdir -p "xdg4/cfrontend/$hn"; cp fnv1a.rec "xdg4/cfrontend/$hn/stddef.h"; cp fnv1a.rec x4.keep; rm -f x4.o
+if ! XDG_CACHE_HOME=$PWD/xdg4/missing/.. "$cc" -c fnv1a.c -o x4.o -fvcc-ast-record="xdg4/cfrontend/$hn/stddef.h" > r.log 2>&1 \
+   && [ ! -e x4.o ] && [ ! -e xdg4/missing ] && cmp -s "xdg4/cfrontend/$hn/stddef.h" x4.keep && has "the frontend writes its own headers into" < r.log; then
+  pass "record: a cache spelled with missing/.. refused before the compile, the record intact"
+else fail "record: a cache spelled with missing/..: $(tail -2 r.log)"; fi
 # Long header paths under a small argument limit (a 512 KiB stack gives
 # 128 KiB): the file identities are taken in batches small enough.
 rm -rf long; d=long
@@ -549,6 +557,17 @@ if "$cc" -c many.c -o many.o -fvcc-ast-record=many.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=many.rec many.o > /dev/null 2>&1; then
   pass "record: a unit of 300 headers rebuilt over its earlier record"
 else fail "record: 300 headers: $(tail -2 r.log)"; fi
+# A unit that embeds standard input from a pipe: rebuilt over its earlier
+# record (a pipe is no file the record could be).
+printf 'unsigned char d3[] = {\n#embed "/dev/stdin"\n};\nint pip(void) { return d3[0]; }\n' > pipe.c
+# (The object is removed before each compile: with an existing object, the
+# host gcc's dependency scan, which has no #embed, would run.)
+rm -f pipe.o pipe.rec
+if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 && rm -f pipe.o \
+   && printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=pipe.rec pipe.o > /dev/null 2>&1; then
+  pass "record: a unit embedding piped standard input rebuilt over its earlier record"
+else fail "record: piped standard input: $(tail -2 r.log)"; fi
 # Only a file the compile read counts: a record probed by __has_include
 # but not read is replaced as usual.
 cp fnv1a.rec probed.rec; rm -f probed.o

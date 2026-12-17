@@ -49,7 +49,9 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   lean-c-frontend's preprocessor read its contents (`Intake.reads`: an
   `#include`, `#embed` or `__has_embed` of an earlier record, say; checked before the record is
   written, after the object). So the record never replaces another file,
-  nor an earlier record the compile read. `FILE` may not be in the
+  nor an earlier record whose contents lean-c-frontend's preprocessor
+  read (with host preprocessing of the unit, no existing record is
+  replaced). `FILE` may not be in the
   directory where the frontend manages its own headers (under
   `$XDG_CACHE_HOME/cfrontend`, or `$HOME/.cache/cfrontend` when
   `XDG_CACHE_HOME` is unset or empty), which the frontend creates and writes
@@ -117,7 +119,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 |---|---|
 | `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `1`, `1.0` and `10e-1` are the same. |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, `/proc/PID/exe`, or `IO.appPath` where there is no `/proc`; hashed by the host's `sha256sum`). |
-| `toolchain` | `pinned`, the contents of `lean-toolchain`; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
+| `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of the file names on tokens the preprocessor flagged as from a system header (`sysFile`, `Syntax.parseTextFull`; presumed names, which `#line` can change, C17 6.10.4p4), which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
@@ -324,6 +326,11 @@ user.
 7. **Intake** (`compile_no_stuck` only). For the record's unit this
    follows from its compile (`Main.intake_of_compileObj`,
    `Main/Total.lean`). Every other unit of the link needs it too.
+8. **Source safety** (`compile_safe` only). No source execution from any
+   matching start reaches undefined behaviour in the chosen `E`
+   (`SafeAt`'s premise, `∀ c₀, ImageStart … c₀ → Safe …`). This is about
+   all the units and every behaviour `E` allows, not something a file
+   check establishes.
 
 ### What they do not give
 
@@ -346,8 +353,8 @@ trusted here too, including the record writer and its check. The
 record's check compares the object's digest with the record, and the
 note's FNV-1a hash with the replayed assembly. It does not compare the
 object's code with the assembly. That rests on the asm library's
-printer and the host assembler, and `--check-image` compares the loaded
-code with the model where it applies.
+printer and the host assembler, and `--check-image` compares the code in the linked
+ELF file with the model where it applies.
 
 The consumer's proof and the compiler must use the same definitions of
 `VerifiedCCSpec`. Use one `lean-verified-c-compiler` revision for both

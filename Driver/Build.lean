@@ -2043,7 +2043,8 @@ time report), nor may the linker derive an auxiliary output from the
 staging name (`checkStagedLink`; PR 21's sixth review). The writes
 `deferredUnread` (the AST record) are deferred writes too, checked
 against the build's writes, but not against its reads: the caller makes
-sure they replace no file the build reads (`astRecordDestRefusal?`: only
+sure they replace no file whose contents lean-c-frontend's preprocessor
+read, nor, with host preprocessing, any existing record (`astRecordDestRefusal?`: only
 a file with the AST record's prefix is replaced; `writeAstRecord`: not one
 whose contents lean-c-frontend's preprocessor read), so that an existing one does not make
 the host's dependency scan a condition of the build. A link to `/dev/null` is staged

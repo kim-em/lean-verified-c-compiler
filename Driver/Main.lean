@@ -227,27 +227,25 @@ def astRecordRefusal? (o : Options) : Option String := do
     if o.timeReport.isSome then no "not supported with --time-report" else none
   | _ => no "only with exactly one input, a C file"
 
-/-- The real path `p` would have: that of its longest existing ancestor,
-with the rest of `p`'s components after it (so that two spellings of a
-directory not yet made compare equal). -/
-partial def resolveProspective (p : String) : IO String := do
-  -- Empty and `.` components dropped (a trailing or doubled `/`), `..`
-  -- kept for the real-path resolution of an existing ancestor.
-  let abs := p.startsWith "/"
-  let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
-  let p := (if abs then "/" else "") ++ "/".intercalate cs
-  let p := if p.isEmpty then "." else p
-  if ← System.FilePath.pathExists p then
-    return (← IO.FS.realPath p).toString
-  let fp := System.FilePath.mk p
-  -- A relative name of one component has no parent: it is in `.`.
-  let par := (fp.parent.map (·.toString)).getD (if fp.isAbsolute then "" else ".")
-  match fp.fileName with
-  | some base =>
-    if par.isEmpty || par == p then return p
-    let par := if par.isEmpty then "." else par
-    return (System.FilePath.mk (← resolveProspective par) / base).toString
-  | none => return p
+/-- The real path `p` would have once its missing directories are made:
+its components resolved left to right, each existing prefix by its real
+path (so symbolic links are followed), `..` as the parent of what is
+resolved so far, and empty and `.` components dropped. Two spellings of
+a directory not yet made (`a/missing/../b`, `a/b/`) compare equal. -/
+def resolveProspective (p : String) : IO String := do
+  let real (q : String) : IO (Option String) := do
+    try pure (some (← IO.FS.realPath (System.FilePath.mk q)).toString) catch _ => pure none
+  let start ← if p.startsWith "/" then pure "/" else pure ((← real ".").getD ".")
+  let mut cur := start
+  for c in p.splitOn "/" do
+    if c == "" || c == "." then continue
+    if c == ".." then
+      cur := ((System.FilePath.mk cur).parent.map (·.toString)).getD "/"
+      if cur.isEmpty then cur := "/"
+    else
+      let next := (System.FilePath.mk cur / c).toString
+      cur := (← real next).getD next
+  return cur
 
 /-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
 object, or the record) cannot be written, if it cannot: it must be absent
@@ -360,7 +358,10 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     | some rs =>
       -- Resolved in this process, so that a name such as `/dev/stdin`
       -- means this process's file, not the `stat` child's.
-      let rs ← rs.mapM fun (r : String) => do try pure (← IO.FS.realPath (System.FilePath.mk r)).toString catch _ => pure r
+      -- A read with no real path (a pipe on standard input) is no file the
+      -- record could replace.
+      let rs ← rs.filterMapM fun (r : String) => do
+        try pure (some (← IO.FS.realPath (System.FilePath.mk r)).toString) catch _ => pure none
       if ← isOneOf f rs then
         die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor read its contents: an #include, #embed or __has_embed of it); it is not replaced"
   -- The object, read once: its one unit record must be this compile's

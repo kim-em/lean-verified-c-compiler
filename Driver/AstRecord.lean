@@ -19,11 +19,12 @@ version and every member are documented in docs/LVCC-COMPILE.md, *The
 record*; the frozen-AST compile API (#293) emits the same format, with
 `producer.input` `"frozen-ast"`.
 
-The record is not trusted for soundness. `check` (`lean-cc
+The record is not trusted for soundness. `checkWith` (`lean-cc
 --check-ast-record=REC OBJ`) recomputes everything in it that the object
 and the embedded post-intake unit determine: the object's digest, the
 unit's digest and canonical encoding, the unit's compilation
-(`CUnit.compileProgram`, the function the main theorems are about) and
+(`CUnit.compileProgram`, which returns `Compile.compileObj`'s object,
+the function the main theorems are about, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
 (`.note.vcc.unit`, `UnitRecord`), whose hash and tag must be those of the
 replayed compilation.
@@ -159,15 +160,23 @@ def toJson (s : Source) : Except String Json := do
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
 
-/-- SHA-256 of the running `lean-cc` executable (`/proc/PID/exe`, the
+/-- SHA-256 of the running `lean-cc` executable (`/proc/self/exe`,
+through the process directory `/proc/self` resolves to, so that a `/proc`
+of another PID namespace names this process too; the
 file the process runs even if its path was replaced meanwhile; else
 `IO.appPath`), by the
 host's `sha256sum` (coreutils): the executable is large (about 150 MB),
 which `Sha256.hashBytes` takes seconds for. Not trusted for soundness:
 the record names the compiler, and the check compares it with its own. -/
 def executableSha256 : IO String := do
-  let self := s!"/proc/{← IO.Process.getPID}/exe"
-  let exe ← if ← System.FilePath.pathExists self then pure self else pure (← IO.appPath).toString
+  let procSelf : Option System.FilePath ←
+    try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self"))) catch _ => pure none
+  let app := (← IO.appPath).toString
+  let exe : String ← match procSelf with
+    | some d =>
+      let e : System.FilePath := d / "exe"
+      if ← e.pathExists then pure e.toString else pure app
+    | none => pure app
   let out ← IO.Process.output { cmd := "sha256sum", args := #["--", exe], env := #[("LC_ALL", some "C")] }
   -- GNU sha256sum escapes a name with a backslash or newline, and then
   -- starts its line with a backslash.
