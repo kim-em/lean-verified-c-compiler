@@ -97,6 +97,8 @@ def driver_cases():
          "a failed probe quoting an error diagnostic is a checker error, not a rejection"),
         ([f"lean-cc: {P}:1:1: {REM}", f"lean-cc: {P}: {PROBE}", "lean-cc: 2 of 2 C inputs rejected"], "error",
          "a subset refusal next to a tool failure is a checker error"),
+        ([f"lean-cc: {P}:1:1: {REM}", "lean-cc: 1 of 2 C inputs rejected"], "error",
+         "a refusal with a summary of two C inputs (another input in the checker's command) is a checker error"),
         ([f"lean-cc: {P}:1:1: {REM}", f"lean-cc: {P}:2:1: {REM}", SUM], "error",
          "two refusals of one unit (the driver stops at the first) are a checker error"),
         ([f"lean-cc: /x/outside the verified subset/a.c: {PROBE}", SUM], "error",
@@ -509,6 +511,11 @@ def run(d):
                  'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
     t("slice check: a rejection of a path holding a driver failure's words is a rejection",
       harness.slice_check([chk], icp)[0] == "out")
+    chk = script(d, "chk-lclinename", 'echo "lean-cc: internal compiler error.c:42:7: error: function pointer [slice.type]" >&2\n'
+                 'echo "lean-cc: $2: outside the slice (1 reason above)" >&2\n'
+                 'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: a diagnostic at a #line name 'lean-cc: internal compiler error.c' is a rejection",
+      harness.slice_check([chk], good)[0] == "out")
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
                  'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",

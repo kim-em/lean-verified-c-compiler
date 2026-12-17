@@ -190,8 +190,11 @@ mutations of the definitions one changed (by identifier) or a shard.
 
 CI runs it weekly, off the critical path (no pull request or push runs
 it): `.github/workflows/mutation-weekly.yml` (hosted `ubuntu-latest`, on
-`schedule` and `workflow_dispatch` only, with read-only permissions) sets
-up elan and the Lake cache as `ci.yml` does, runs `lake build`, then
+`schedule` and `workflow_dispatch` only, with read-only permissions) runs on
+the runner itself, not in `ci.yml`'s container, so it keeps its own
+cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
+`ci.yml`'s image digest); a hosted CI run does not warm it. It runs
+`lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
 about 90 mutants takes about 15 minutes on a hosted runner's four cores,

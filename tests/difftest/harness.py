@@ -241,7 +241,8 @@ def rejection_ids(text):
 # any text, a newline included: the rules below are such that no name
 # can make a checker error look like a refusal (each case is in
 # harness_test.py).
-DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
+# slice_check gives the driver one C input: its summary is "1 of 1".
+DRIVER_REFUSED = re.compile(r"^lean-cc: 1 of 1 C inputs rejected$")
 DRIVER_FAILURE = ("this is a bug in", "a bug in lean-cc", "preprocessor probe failed",
                   "internal compiler error")
 # The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
@@ -278,19 +279,22 @@ NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
 
 
 def driver_failed(err, path=None):
-    """Does one of lean-cc's lines, other than a whole subset refusal,
-    name a driver failure in its message (after `lean-cc: PATH: `, so
-    that the input's path cannot)? Then the
+    """Does one of lean-cc's `lean-cc: PATH: ` lines, other than a whole
+    subset refusal, name a driver failure in its message (after the
+    path, so that the path cannot)? Then the
     run is a checker error, whatever diagnostics it quotes (a failed
     preprocessor probe's message may be a `file:line:col: error:` one)."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     for l in text.split("\n"):
-        # A whole subset refusal is no failure, whatever its location
-        # (a #line name) holds.
+        # The driver locates its failures at the input's path; a line
+        # at any other location (a #line name may start "lean-cc: ") is
+        # a diagnostic, and a whole subset refusal is no failure.
         if not l.startswith("lean-cc: ") or subset_reason(l, path):
             continue
         msg = l[len("lean-cc: "):]
-        if path and msg.startswith(path + ": "):
+        if path:
+            if not msg.startswith(path + ": "):
+                continue
             msg = msg[len(path) + 2:]
         if any(f in msg for f in DRIVER_FAILURE):
             return True

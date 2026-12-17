@@ -115,7 +115,8 @@ A file is out of the slice only if the checker exits 1 with at least one
 may contain spaces), or exits 1 with lean-cc's own refusal. A refusal is
 the frontend's warnings and notes, if any, then exactly one
 `lean-cc: LOCATION: MESSAGE` line (the driver stops at a unit's first
-refusal), then the summary `lean-cc: N of M C inputs rejected`. The line
+refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
+harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
 text in `Driver/Frontend.lean` (`harness.subset_reason`). These are
 refusals of units that lean-c-frontend accepted (`frontendSlice`), and
@@ -137,11 +138,12 @@ the check fails closed and the run is a checker error:
 - anything other than the summary follows the refusal.
 
 The driver's other errors are checker errors, and so is any run where
-a `lean-cc: ` line other than a whole subset refusal names a driver
-failure in its message (after `lean-cc: PATH: `, so the input's path
-cannot count) (`harness.driver_failed`,
-checked before the diagnostic rule). The frontend's warnings may quote
-any words. Those errors include a failed
+a `lean-cc: PATH: ` line, other than a whole subset refusal, names a
+driver failure in its message after the path (`harness.driver_failed`,
+checked before the diagnostic rule). The driver locates its failures at
+the input's path, so a diagnostic at a `#line` name that starts
+`lean-cc: ` is not one, and the frontend's warnings may quote any
+words. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
 frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
