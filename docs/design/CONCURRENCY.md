@@ -6779,8 +6779,8 @@ simulation proof, not of a particular pass:
   in the assembly), and, compiled and run, both writes survive.
 - **Thread and process end**: the last thread ends through `thrd_exit`
   with a TSS destructor and an `atexit` handler registered (2.1); a
-  thread writes to a heap object and frees it at once (5.5); a volatile
-  load and store on two threads (5.2).
+  thread writes to a heap object and frees it at once (5.5); a volatile load and store on two threads, to distinct objects so the run has no race, asserting each event's thread tag, access kind, width and value on both machines (5.2).
+- **Generic-helper fixtures**: every fixture of this note that reaches a generic helper (the cast-hidden generic load, the generic pointer-publication and runtime-order store cases, the positive final-link fixture) is a contract-level fixture or a driver run after kim-em/lean-c-frontend#228 (1.2.13), since intake refuses the generic symbols until then; a sized-helper control covers exact-width behaviour before it.
 - **End to end**: `lean-c-frontend`'s two-thread TLS and atomics
   programs (its milestone 9) through `lean-cc`, and the milestone-12
   multithreaded application (Redis up to 7.2, or curl).
