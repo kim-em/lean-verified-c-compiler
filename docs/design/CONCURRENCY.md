@@ -1035,8 +1035,7 @@ acquires B's value and reads the buffer; both reads are race-free in
 the machine and not in C17, a regression checks the machine's verdict
 and its exclusion from the corollary), executions with **any compare-exchange whose comparison covers padding
 or other undefined bytes**, successful or failing (the settled
-exclusion: `AByte.undef` is unchanged, and C17's value comparison over
-padding is not what the machine compares), among them those in which a
+exclusion, with `AByte.undef` unchanged in this PR), among them those in which a
 strong generic compare-exchange fails only because the comparison
 resolved undefined bytes of a representation copy independently (2.6:
 the over-approximation that lets the first such attempt fail, which
