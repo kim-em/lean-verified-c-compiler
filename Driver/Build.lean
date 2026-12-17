@@ -790,9 +790,11 @@ def depOptionNames : List String := ["-M", "-MM", "-MD", "-MMD", "-MF", "-MT", "
 this build, without any of the user's dependency outputs: the target
 baseline, the macro- and diagnostic-affecting flags, the preprocessor
 arguments (the words forwarded with `-Wp,`/`-Xpreprocessor` but their
-dependency options) and the dialect. -/
-def cppReadArgs (o : Options) : Array String :=
-  hostBaseline o ++ o.cppFlags ++ direct o.cppArgs.toList ++
+dependency options) and the dialect. `prof` (the profile's macros, for
+C) goes after the baseline, where `hostCpp` puts it, so that the user's
+`-D` and `-U` apply over it in both (#187's eleventh review). -/
+def cppReadArgs (o : Options) (prof : Array String := #[]) : Array String :=
+  hostBaseline o ++ prof ++ o.cppFlags ++ direct o.cppArgs.toList ++
     ((cppFwdArgs o).filter (fun a => !depOptionNames.contains (a.name?.getD ""))).toArray.flatMap
       (fun a => a.words.toArray.flatMap (#["-Xpreprocessor", ·])) ++
     (match o.std with | some s => #[s!"-std={s}"] | none => #[])
@@ -855,9 +857,13 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
   let mut reads : List String := []
   if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
-    -- For C, with the profile's macros, as `hostCpp` (#187's tenth review).
+    -- For C, with the profile's macros where `hostCpp` puts them (#187's
+    -- tenth and eleventh reviews), and the user's `-MD` or `-MMD`, which
+    -- `-M` overrides, so that a `specs` file selecting by one sees it.
     let prof := if i.lang == .c then profileCppArgs else #[]
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ prof ++ #["-w", "-M"] ++
+    let md := ((depArgsParsed o).filterMap fun a =>
+      if a.name? == some "-MD" || a.name? == some "-MMD" then a.name? else none).toArray
+    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o prof ++ md ++ #["-w", "-M"] ++
       (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
   if assembled then
@@ -2055,7 +2061,12 @@ of the invocation's host preprocessing step of C (`hostCpp`:
 `hostBaseline`, the profile's macros, `profileCppArgs`, #187's ninth
 review, the user's preprocessing flags and arguments, `-std=`), so that a
 `specs` file selecting the code model by one of them selects it for the
-probe too (#187's fifth review), but no dependency output, the files
+probe too (#187's fifth review), and the user's dependency options
+(`-M`, `-MD`, …, but `-MG`, which gcc takes only with `-M` or `-MM`)
+with a last `-MF /dev/null`, so that a `specs` file selecting by one of
+them selects it for the probe too but no dependency file is written
+(gcc writes the last `-MF`, and prints `-dM`'s macros under `-M` too;
+#187's eleventh review), the files
 of `-include` and `-imacros` replaced by `/dev/null`, so that a `specs`
 file selecting by those options sees them but no file is read (#187's
 eighth review), and none that forwards words unread
@@ -2087,7 +2098,9 @@ def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run d
       unless a.startsWith "-Wp," || ((a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString) do
         out := out.push a
       i := i + 1
-  return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++ (match o.std with
+  let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
+  return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
+    (if deps.isEmpty then #[] else deps ++ #["-MF", "/dev/null"]) ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with
       | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
       | none => #[s!"-std={s}"]

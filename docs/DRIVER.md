@@ -338,7 +338,13 @@ otherwise `lean-cc` fails listing every problem:
   as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
   The driver does not read it: the check reads the kind from the ELF
   type of the image gcc produced (`ET_DYN` is a PIE, `ET_EXEC` is not;
-  `docs/design/CODE-MODELS.md`, section 6, #187's sixth review). The image is
+  `docs/design/CODE-MODELS.md`, section 6, #187's sixth review). The
+  check supports an `ET_DYN` image only as GNU ld links a PIE: with
+  `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
+  `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
+  segment at 0 (CODE-MODELS.md, section 4). An `ET_DYN` image without
+  them (a shared object, a static PIE, one another linker made) is
+  refused, even if it runs (#187's eleventh review). The image is
   eagerly bound, with its relocations, which the check reads (*Dynamically
   linked executables* in `docs/design/LINKING.md`; the environment's
   return label is glibc's `_start`, `CheckImage.envRetFor`). The user's

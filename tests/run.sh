@@ -186,6 +186,19 @@ for m in -pie -no-pie; do
     pass "code model: a host gcc defaulting to $m gives its macros and a checked $kind link"
   else fail "code model: a host gcc defaulting to $m: $(head -3 "$out/fakepie/err")"; fi
 done
+#     The documented fallback for the address of a weak copied object
+#     (CODE-MODELS.md, section 2; #187's eleventh review): under a PIE
+#     default the check refuses a unit holding &environ, leaving the
+#     existing output, and -no-pie links it, checked, and it runs.
+printf 'extern char **environ;\nchar ***pe = &environ;\nint main(void) { return *pe == environ ? 3 : 4; }\n' > "$out/fakepie/envw.c"
+echo old > "$out/fakepie/envw"
+if ! PATH="$out/fakepie:$PATH" FAKE_PIE=-pie "$cc" -fvcc-require-image-check "$out/fakepie/envw.c" -o "$out/fakepie/envw" 2>"$out/fakepie/err" \
+   && grep -q 'which meets our pieces' "$out/fakepie/err" && [ "$(cat "$out/fakepie/envw")" = old ] \
+   && PATH="$out/fakepie:$PATH" FAKE_PIE=-pie "$cc" -no-pie -fvcc-require-image-check "$out/fakepie/envw.c" -o "$out/fakepie/envw" 2>"$out/fakepie/err" \
+   && LC_ALL=C readelf -h "$out/fakepie/envw" > "$out/fakepie/h" 2>&1 && grep -q 'Type: *EXEC' "$out/fakepie/h" \
+   && { "$out/fakepie/envw"; [ $? = 3 ]; }; then
+  pass "code model: under a PIE default, &environ is refused (the output kept) and -no-pie links it, checked"
+else fail "code model: the -no-pie fallback for &environ: $(head -3 "$out/fakepie/err")"; fi
 #     The level a unit was compiled with is replayed (#187's first
 #     review): a unit branching on __PIE__, compiled with -c and linked
 #     apart, is checked from its record whatever the default at the check;
@@ -351,6 +364,30 @@ if FAKE_SEL_PIE=-D__STDC_NO_THREADS__=1 fp -no-pie "$cc" -c "$out/fakepie/pt/pt.
    && cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
   pass "code model: the probe and the alias scan get the profile's macros, so the branch compiled, the dependency file and the reads agree"
 else fail "code model: the probe and the profile's macros: $(head -3 "$out/fakepie/err")"; fi
+#     The scan gets them before the user's options, as the preprocessing
+#     pass does, so -U__STDC_NO_THREADS__ applies over them in both: with
+#     an existing output, a header only the profile's branch includes is
+#     neither compiled nor scanned (#187's eleventh review).
+printf '#ifdef __STDC_NO_THREADS__\n#include "nothere.h"\n#endif\nint u;\n' > "$out/fakepie/pt/nt.c"
+echo old > "$out/fakepie/pt/nt.i"
+if "$cc" -E -U__STDC_NO_THREADS__ "$out/fakepie/pt/nt.c" -o "$out/fakepie/pt/nt.i" 2>"$out/fakepie/err" \
+   && grep -q 'int u;' "$out/fakepie/pt/nt.i"; then
+  pass "code model: the alias scan puts the profile's macros before the user's -U, as the preprocessing pass does"
+else fail "code model: the alias scan and -U of a profile macro: $(head -3 "$out/fakepie/err")"; fi
+#     The user's dependency options reach the probe, with a last
+#     -MF /dev/null, and the scan, -MD or -MMD (#187's eleventh review):
+#     with specs selecting by -MD, the branch compiled, the dependency
+#     file and the reads agree on level 1, and no other dependency file
+#     is written.
+rm -f "$out/fakepie/pt/pm.d" "$out/fakepie/pt/pm.o" null.d
+if FAKE_SEL_PIE=-MD fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pm.o" -MD -MF "$out/fakepie/pt/pm.d" 2>"$out/fakepie/err" \
+   && fp -no-pie "$cc" "$out/fakepie/pt/pm.o" -o "$out/fakepie/pt/pm" 2>>"$out/fakepie/err" \
+   && { "$out/fakepie/pt/pm"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pm.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pm.d" \
+   && [ ! -e null.d ] && [ ! -e "$out/fakepie/pt/null.d" ] \
+   && ! FAKE_SEL_PIE=-MD fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pm.o" -MD -MF "$out/fakepie/pt/pm.d" --time-report="$out/fakepie/pt/one.h" 2>/dev/null \
+   && cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
+  pass "code model: the probe and the alias scan get the dependency options (-MD), so the branch compiled, the dependency file and the reads agree"
+else fail "code model: the probe and -MD: $(head -3 "$out/fakepie/err")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
 #     is written, with a note, over the source or a header it includes

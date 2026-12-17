@@ -1120,6 +1120,10 @@ theorem pie_probes : True := by
   run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA"])))
   run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-std=gnu17"]))
+  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
+  -- (#187's eleventh review).
+  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null"])))
   trivial
 
 theorem pthread_reentrant : True := by
