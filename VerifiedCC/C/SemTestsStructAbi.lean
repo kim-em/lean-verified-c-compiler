@@ -617,6 +617,8 @@ theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0]]) (mObj 24) r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | defer hs => simp [storeLhs] at hs
   | load _ hacc =>
     have e : accessOf X.L.target (lv wTy).ty = none := rfl
     rw [e] at hacc; cases hacc
