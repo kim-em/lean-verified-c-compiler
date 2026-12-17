@@ -6178,7 +6178,7 @@ def make_copy(dest):
 # never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|r#*\")")
+                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|r#*\"|deriving(?=[.'!?]))")
 # A line beginning with `deriving` (in column 0 or indented) is judged
 # alone: the commands `deriving instance` and `deriving noncomputable
 # instance`, with only spaces between the words, end the span; a clause
@@ -6279,8 +6279,8 @@ def raw_opener(line, i):
     return None
 
 
-def lex_state(line, depth, in_str, murky=False, raw=True, raw_seen=False):
-    """The (block-comment depth, string state, murky) after LINE, given
+def lex_state(line, depth, in_str, murky=False, raw_seen=False, opens=None):
+    """The (block-comment depth, string state, murky, raw_seen) after LINE, given
     those before it. The string state is False outside string literals,
     True in an ordinary one, or the closing delimiter of a raw one. Nested
     `/- -/` comments, `--` line comments, string literals with escapes (a
@@ -6295,12 +6295,11 @@ def lex_state(line, depth, in_str, murky=False, raw=True, raw_seen=False):
     after it may be text instead: an escaped identifier `«` or a syntax
     quotation `` `( `` anywhere (in comments and strings too), or a `{`
     inside an ordinary string as the toggling reads it (an interpolation;
-    not in a raw string). A raw-string opener after such
-    text, on an earlier line or earlier on LINE, raises LexUncertain.
-    Without RAW, raw strings are not recognised (main's lexer before
-    #411, used once a scan has its span and only looks for duplicates).
-    RAW_SEEN, the fourth result, says whether a raw string has been lexed
-    in the file so far: from there the lexer state may differ from main's."""
+    not in a raw string). In such a file the span is refereed by main's
+    parser (see decl_span_lines). RAW_SEEN says whether a raw string has been lexed in
+    the file so far: from there the lexer state may differ from main's.
+    OPENS, if a list, gets the index of each block comment opened at
+    depth 0 on LINE."""
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6329,14 +6328,14 @@ def lex_state(line, depth, in_str, murky=False, raw=True, raw_seen=False):
         elif line.startswith("--", i):
             break
         elif line.startswith("/-", i):
+            if opens is not None:
+                opens.append(i)
             depth += 1
             i += 2
             continue
         elif c == '"':
             in_str = True
-        elif raw and c == "r" and raw_opener(line, i):
-            if murky or "\u00ab" in line[:i] or "`(" in line[:i]:
-                raise LexUncertain()
+        elif c == "r" and raw_opener(line, i):
             in_str = raw_opener(line, i)
             raw_seen = True
             i += 1 + len(in_str)
@@ -6390,42 +6389,105 @@ def unknown_word(eff):
     return m.group(1)
 
 
-def plain_command(tok):
-    """TOK (a line's first token onward) plainly starts a command: a
-    command keyword (COMMAND), a token that may start one (AMBIGUOUS) or
-    a `deriving instance` command; no term or clause continues with it."""
-    return bool(COMMAND.match(" " + tok) or AMBIGUOUS.match(" " + tok) or DERIVING_COMMAND.match(tok))
+# Main's span parser before #411, verbatim but for the names (`_MAIN_`,
+# `_main_`): the referee for files whose text the quote toggling may
+# misplace (see decl_span_lines). #417 replaces both with Lean's parser.
+_MAIN_CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
+                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
+NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
+ATTRS = r"(?:@\[[^\]]*\]\s*)*"
+_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                     r"local|scoped)\s+)*"
+                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
+                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
+                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
+                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
 
 
-def decl_span_lines(lines, name, _legacy=False):
+_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                     r"local|scoped)\s+)*"
+                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
+                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
+                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+
+
+def _main_lex_state(line, depth, in_str):
+    """The (block-comment depth, inside a string literal) after LINE, given
+    those before it. Nested `/- -/` comments, `--` line comments, string
+    literals with escapes, and character literals such as '"' (so that
+    they open no string) are recognised."""
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif depth > 0:
+            if line.startswith("/-", i):
+                depth += 1
+                i += 2
+                continue
+            if line.startswith("-/", i):
+                depth -= 1
+                i += 2
+                continue
+        elif line.startswith("--", i):
+            break
+        elif line.startswith("/-", i):
+            depth += 1
+            i += 2
+            continue
+        elif c == '"':
+            in_str = True
+        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
+            if m:
+                i += m.end()
+                continue
+        i += 1
+    return depth, in_str
+
+
+def _main_unknown_word(eff):
+    """The first token of the indented line EFF if it is shaped like a
+    command keyword, is not a known term or tactic word and is not
+    followed by an operator or closing bracket; otherwise None."""
+    m = FIRST_WORD.match(eff)
+    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
+        return None
+    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
+        return None
+    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
+        return None
+    return m.group(1)
+
+
+def _main_decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    in LINES (see _MAIN_CONTINUATION, _MAIN_COMMAND), or None if there is none. Raises
     SpanError if `name` is declared more than once, an AMBIGUOUS line
     occurs inside its span, or the span runs into a block comment that is
     never closed. A line that begins with plain block comments is judged
     by its first token after them (review 23: `/- c -/ opaque o` starts a
     command), as if that token began the line: in column 0 if the line (or
-    the line where the comments began) does, indented otherwise.
-
-    The rules #411 added (raw strings, resuming after a comment, the
-    `deriving` rules) are refused where they may act on text the quote
-    toggling misplaces (see lex_state). A second scan with _LEGACY, which
-    lexes no raw strings and resumes after no comment, as main's parser
-    before #411 did, decides whether `name` is declared more than once."""
+    the line where the comments began) does, indented otherwise."""
     pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
                      + re.escape(name) + r"(?![\w'!?.])")
     depth, in_str, span, start = 0, False, None, None
     # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come, or
-    # "resume" for a comment opened after a token on its line.
+    # end of the previous line, whose first token is still to come.
     pending = None
-    after_clause = False  # the previous judged line (comments aside) was a `deriving` clause
-    murky = False  # see lex_state: the lines before this one may hide text from the lexer
-    raw = not _legacy  # raw strings are lexed (see the LexUncertain handler below)
-    raw_seen = False  # a raw string has been lexed: the lexer state may differ from main's
     for i, l in enumerate(lines):
         eff = None  # the line as judged, or None (nothing to judge)
-        resumed = False
         if depth == 0 and not in_str:
             pos, d = first_token(l, 0)
             col0 = l[:1] not in ("", " ", "\t")
@@ -6439,15 +6501,134 @@ def decl_span_lines(lines, name, _legacy=False):
             pos, d = first_token(l, depth)
             if pos is not None:
                 eff = l[pos:] if pending == "0" else " " + l[pos:]
-                resumed = pending == "resume"
                 pending = None
             elif d == 0:
                 pending = None
-        if murky and (resumed or raw_seen) and eff is not None and pat.match(eff):
-            raise SpanError(f"line {i + 1} declares {name} after a block comment opened on an "
-                            f"earlier line or after a raw string, where an escaped identifier, "
-                            f"interpolation or syntax quotation before it may hold the line; "
-                            f"cannot determine whether {name} is declared there")
+        if eff is not None and pat.match(eff):
+            if span is not None or start is not None:
+                raise SpanError(f"{name} is declared more than once (lines "
+                                f"{(span or (start + 1,))[0]} and {i + 1})")
+            start = i
+        elif start is not None and eff is not None:
+            if (eff[:1] not in ("", " ", "\t") and not _MAIN_CONTINUATION.match(eff)) or _MAIN_COMMAND.match(eff):
+                span, start = (start + 1, i + 1), None
+            elif AMBIGUOUS.match(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
+                                f"command; cannot determine where {name} ends")
+            elif _main_unknown_word(eff):
+                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
+                                f"{_main_unknown_word(eff)!r}, which may start a command and is not a "
+                                f"known term or tactic word (CONT_WORDS); cannot determine "
+                                f"where {name} ends")
+        depth, in_str = _main_lex_state(l, depth, in_str)
+    if start is not None:
+        if depth > 0 or in_str:
+            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
+                            f"end of the file; cannot determine where {name} ends")
+        span = (start + 1, len(lines) + 1)
+    return span
+
+
+def definite_command(tok):
+    """TOK (a line's first token onward) starts a command and continues no
+    term or clause: a command keyword (COMMAND), a `deriving instance`
+    command, a doc comment, an attribute or a `#` command. (`open ... in`
+    and `set_option ... in` may be terms: not definite.)"""
+    return bool(COMMAND.match(" " + tok) or DERIVING_COMMAND.match(tok)
+                or tok.startswith(("/--", "/-!", "@[")) or re.match(r"#[a-z_]", tok))
+
+
+# A command keyword anywhere in a text (after a raw string's closer).
+CMD_WORD = re.compile(r"(?<![\w'.!?])(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|"
+                      r"inductive|class|example|namespace|section|end|mutual|universe|variable|omit|"
+                      r"include|export|attribute|initialize|builtin_initialize|deriving|macro|"
+                      r"macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|elab|"
+                      r"elab_rules|declare_syntax_cat|open|set_option|#[a-z_]+)(?![\w'!?.])")
+# Tokens after which a comment's next token is a name: `|` and a
+# constructor's modifiers (`| /- c -/ theorem` and `| private /- c -/
+# theorem` declare a constructor named `theorem`).
+NAME_BEFORE = re.compile(r"(?:\||(?<![\w'.!?])(?:private|protected|noncomputable|partial|unsafe|nonrec|"
+                         r"local|scoped))$")
+
+
+def decl_span_lines(lines, name):
+    """The 1-based line range [start, end) of top-level declaration `name`
+    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
+    SpanError if `name` is declared more than once, an AMBIGUOUS line
+    occurs inside its span, or the span runs into a block comment that is
+    never closed. A line that begins with plain block comments is judged
+    by its first token after them (review 23: `/- c -/ opaque o` starts a
+    command), as if that token began the line: in column 0 if the line (or
+    the line where the comments began) does, indented otherwise.
+
+    Main's parser before #411 (`_main_decl_span_lines`) referees: its
+    refusal of a duplicate declaration stands, and in a file whose text
+    the quote toggling may misplace (see lex_state: an escaped identifier,
+    a syntax quotation or an interpolation, or a raw-string opener whose
+    token boundary is not told), a result other than its result is
+    refused. So the rules #411 adds give a span of their own only in files
+    the toggling reads as Lean does."""
+    try:
+        main = ("span", _main_decl_span_lines(lines, name))
+    except SpanError as e:
+        if "is declared more than once" in str(e):
+            raise
+        main = ("refused", e)
+    murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
+    if murky and main != ("span", span):
+        raise SpanError(f"the file holds text the span parser's quote toggling may misplace (an "
+                        f"escaped identifier, a syntax quotation, an interpolation or an uncertain "
+                        f"raw-string opener), and the rules #411 adds give {name} another span "
+                        f"than main's parser ({span} against "
+                        f"{main[1] if main[0] == 'span' else 'a refusal'}); cannot determine "
+                        f"where {name} ends")
+    return span
+
+
+def _head_span_lines(lines, name):
+    """(murky, span) for decl_span_lines: the scan with #411's rules, and
+    whether the file holds text the quote toggling may misplace."""
+    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
+                     + re.escape(name) + r"(?![\w'!?.])")
+    depth, in_str, span, start = 0, False, None, None
+    # Column mode ("0" or "indent") of a leading comment still open at the
+    # end of the previous line, whose first token is still to come;
+    # "resume" for a comment opened after a token on its line, whose next
+    # token is judged; "uncertain" for one opened after another token or
+    # not the line's only one, whose next token is refused if it may start
+    # a command.
+    pending = None
+    after_clause = False  # the previous judged line (comments aside) was a `deriving` clause
+    murky = False  # see lex_state
+    raw_seen = False  # a raw string has been lexed: the lexer state may differ from main's
+    for i, l in enumerate(lines):
+        eff = None  # the line as judged, or None (nothing to judge)
+        resumed = uncertain = False
+        if depth == 0 and not in_str:
+            pos, d = first_token(l, 0)
+            col0 = l[:1] not in ("", " ", "\t")
+            if pos is None:
+                pending = ("0" if col0 else "indent") if d > 0 else None
+            elif pos == 0 or not l[:pos].strip():
+                eff = l
+            else:
+                eff = l[pos:] if col0 else " " + l[pos:]
+        elif pending is not None and not in_str:
+            pos, d = first_token(l, depth)
+            if pos is not None:
+                eff = l[pos:] if pending == "0" else " " + l[pos:]
+                resumed, uncertain = pending == "resume", pending == "uncertain"
+                pending = None
+            elif d == 0:
+                pending = None
+        if uncertain:
+            tok = eff.lstrip()
+            if pat.match(eff) or (start is not None and not CONTINUATION.match(tok) and (
+                    definite_command(tok) or AMBIGUOUS.match(" " + tok) or unknown_word(" " + tok))):
+                raise SpanError(f"line {i + 1} ({tok[:40]!r}) follows a block comment opened after "
+                                f"a token that may be followed by a name, or not plainly opened; "
+                                f"cannot determine whether it starts a command (scan for {name})")
+            eff = None  # as main's parser: the line is inside the comment
         if eff is not None and pat.match(eff):
             if span is not None or start is not None:
                 raise SpanError(f"{name} is declared more than once (lines "
@@ -6458,33 +6639,21 @@ def decl_span_lines(lines, name, _legacy=False):
             was_clause = after_clause and not tok.startswith("--")
             after_clause = after_clause and tok.startswith("--")
             # After a `deriving` clause, the next line must plainly start a
-            # command: anything else (`, BEq`, `$ 0`, an argument) may
-            # continue the clause's class list.
-            if was_clause and not (DERIVING.match(tok) or COMMAND.match(" " + tok)
-                                   or AMBIGUOUS.match(" " + tok)):
+            # command: anything else (`, BEq`, `$ 0`, an argument, `open X
+            # in`) may continue the clause's class list.
+            if was_clause and not (DERIVING.match(tok) or definite_command(tok)):
                 raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may continue a "
                                 f"`deriving` clause on a new line; cannot determine where "
                                 f"{name} ends")
-            dc = DERIVING.match(tok) and DERIVING_COMMAND.match(tok)
-            new_end = (dc and dc.group(1)) or (
-                resumed and not CONTINUATION.match(tok)
-                and ((eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff)))
-            if new_end and murky:
-                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may be text in an escaped "
-                                f"identifier, interpolation or syntax quotation earlier in the file; "
-                                f"cannot determine where {name} ends")
             # After a raw string the lexer state may differ from main's: a
-            # span ends only at a line that plainly starts a command, and
-            # only if no escaped identifier, interpolation or quotation
-            # since may hold the line.
+            # span ends only at a line that plainly starts a command.
             ends = (DERIVING.match(tok) and DERIVING_COMMAND.match(tok)) or (
                 not DERIVING.match(tok) and not (resumed and CONTINUATION.match(tok))
                 and ((eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff)))
-            if ends and raw_seen and (murky or not plain_command(tok)):
+            if ends and raw_seen and not definite_command(tok):
                 raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} would end the span after "
-                                f"a raw string, but does not plainly start a command or may be held "
-                                f"by an escaped identifier, interpolation or syntax quotation; "
-                                f"cannot determine where {name} ends")
+                                f"a raw string but does not plainly start a command; cannot "
+                                f"determine where {name} ends")
             if DERIVING.match(tok):
                 if DERIVING_COMMAND.match(tok):
                     span, start = (start + 1, i + 1), None
@@ -6507,52 +6676,46 @@ def decl_span_lines(lines, name, _legacy=False):
                                 f"{unknown_word(eff)!r}, which may start a command and is not a "
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
-        closer = in_str if isinstance(in_str, str) else None  # a raw string open at the line's start
+        d0, closer, opens = depth, (in_str if isinstance(in_str, str) else None), []
+        line_start_code = depth == 0 and not in_str
         try:
-            depth, in_str, murky, raw_seen = lex_state(l, depth, in_str, murky, raw, raw_seen)
+            depth, in_str, murky, raw_seen = lex_state(l, depth, in_str, murky, raw_seen, opens)
         except LexUncertain:
-            # A span already found stands; the rest of the file is scanned
-            # for a second declaration as by main's parser before #411
-            # (no raw strings, no resuming after comments).
+            # Main's parser referees the file (decl_span_lines): a span
+            # already found stands if it is main's; the scan stops.
             if span is None:
                 raise SpanError(f"line {i + 1} has a raw-string opener whose token boundary the "
                                 f"span parser does not tell (see raw_opener); the scan for {name} "
                                 f"cannot be completed")
-            raw = False
-            depth, in_str, murky, raw_seen = lex_state(l, depth, in_str, murky, raw, raw_seen)
+            return True, span
         # A raw string closing on this line, opened on an earlier one: a
-        # command after its closer, on the same line, is not judged as a
-        # line, so it is refused.
-        if closer is not None and start is not None and l.find(closer) >= 0:
-            rest = l[l.find(closer) + len(closer):]
-            p2, _ = first_token(rest, 0)
-            if p2 is not None and (plain_command(rest[p2:]) or unknown_word(" " + rest[p2:])):
-                raise SpanError(f"line {i + 1} ({rest.strip()[:40]!r}) inside {name} may start a "
-                                f"command after a raw string's closer; cannot determine where "
-                                f"{name} ends")
-        # A block comment opened after a token and still open at the end of
-        # the line: the first token after it, on a later line, is judged
-        # as indented, after the clauses CONTINUATION names (`trivial /- c`
-        # then `-/ theorem u` ends the span; `-/ termination_by n` does not).
-        # Only after an identifier, a literal or a closing bracket: after
-        # `|`, `(` or `.` the next token may be a name (`| /- c -/ theorem`
-        # is a constructor named `theorem`), and the line is not judged.
-        if depth > 0 and pending is None and raw and l.count("/-") == 1:
-            before = l[:l.index("/-")].rstrip()
-            if before and (before[-1].isalnum() or before[-1] in "_'!?)]}\u27e9\""):
-                pending = "resume"
+        # command keyword after its closer on the line is not judged as a
+        # line, so it is refused inside a span.
+        if closer is not None and start is not None and l.find(closer) >= 0 \
+                and CMD_WORD.search(l[l.find(closer) + len(closer):]):
+            raise SpanError(f"line {i + 1} ({l.strip()[:40]!r}) inside {name} may start a command "
+                            f"after a raw string's closer; cannot determine where {name} ends")
+        # A block comment opened after a token on a line that began in
+        # code, still open at the end of the line: the first token after
+        # it, on a later line, is judged as indented, after the clauses
+        # CONTINUATION names (`trivial /- c` then `-/ theorem u` ends the
+        # span; `-/ termination_by n` does not) if the comment is the
+        # line's only one and follows an identifier, a literal or a
+        # closing bracket. After `|` or a modifier the token is a name and
+        # the line is not judged, as by main's parser; after anything else
+        # that token is refused if it may start a command or declares
+        # `name`.
+        if depth > 0 and pending is None and line_start_code and d0 == 0 and opens:
+            before = l[:opens[-1]].rstrip()
+            if before and not (len(opens) == 1 and NAME_BEFORE.search(before)):
+                plain = len(opens) == 1 and (before[-1].isalnum() or before[-1] in "_'!?)]}⟩\"")
+                pending = "resume" if plain else "uncertain"
     if start is not None:
         if depth > 0 or in_str:
             raise SpanError(f"{name} runs into an unterminated block comment or string at the "
                             f"end of the file; cannot determine where {name} ends")
         span = (start + 1, len(lines) + 1)
-    if not _legacy:
-        try:
-            decl_span_lines(lines, name, _legacy=True)
-        except SpanError as e:
-            if "is declared more than once" in str(e):
-                raise
-    return span
+    return murky, span
 
 
 def decl_span(path, name):
