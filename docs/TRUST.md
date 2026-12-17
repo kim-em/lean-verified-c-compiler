@@ -1350,10 +1350,12 @@ concurrency PRs land.
   accesses' origins (3.3), so the theorem's guarantee does not depend on
   it.
 - **Named entry points bind to the pinned runtime**: every direct call
-  that gets a named entry point's contract (the generic and sized
-  helpers, the lock-free query, the flag functions and the fences)
-  resolves, in the linked image, to that entry point's definition in the
-  pinned `libatomic` below. A call through an environment-supplied
+  that gets a named entry point's contract (the sized helpers, the
+  lock-free query, the flag functions and the fences) resolves, in the
+  linked image, to that entry point's definition in the pinned
+  `libatomic` below. The four generic helpers' generated calls are not
+  in this premise: Part B's `HelperRefsOK` checks their binding (behind
+  #228). A call through an environment-supplied
   pointer keeps the generic foreign-call contract.
 - **An unmapping finds no other thread's pending store to the page**
   (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
