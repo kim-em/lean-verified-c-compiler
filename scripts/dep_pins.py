@@ -437,17 +437,34 @@ def alternates_problems(name, d):
     return []
 
 
+LAKE_HOOKS = ("post-checkout", "reference-transaction", "pre-auto-gc", "post-index-change")
+
+
+def inside_dir(base, path):
+    """Whether PATH is BASE or below it (both resolved)."""
+    return path == base or path.startswith(base.rstrip("/") + "/")
+
+
 def checkout_config_problems(name, d):
     """What git's checkout of the pin would run or leave out in D: hooks
     (a post-checkout hook can rewrite sources) and sparse checkout."""
-    # The hooks directory git uses: core.hooksPath (git-path resolves it), or .git/hooks.
+    # The hooks directory git uses: core.hooksPath (git-path resolves it),
+    # or .git/hooks. Not in the work tree, where the pin could bring one.
+    rc, hp = git(d, "config", "--path", "--get", "core.hooksPath")
+    if rc == 0 and hp and (not os.path.isabs(hp) or inside_dir(os.path.realpath(d), os.path.realpath(hp))):
+        return [f"{name}: core.hooksPath {hp!r} is in the work tree, where checking out the pin could bring a hook"]
     rc, hooks = git(d, "rev-parse", "--git-path", "hooks")
     hd = os.path.join(d, hooks)
     if rc == 0 and os.path.isdir(hd):
-        live = sorted(f for f in os.listdir(hd) if not f.endswith(".sample")
-                      and os.path.isfile(os.path.join(hd, f)) and os.access(os.path.join(hd, f), os.X_OK))
+        # The hooks git runs for Lake's init, fetch, checkout, clean and gc.
+        live = sorted(f for f in LAKE_HOOKS if os.path.isfile(os.path.join(hd, f)) and os.access(os.path.join(hd, f), os.X_OK))
         if live:
             return [f"{name}: the repository has an active hook, {live[0]!r}, which git would run while checking out the pin"]
+    # (The last value is this check's own -c core.fsmonitor=false.)
+    rc, fsm = git(d, "config", "--get-all", "core.fsmonitor")
+    fsm = fsm.splitlines()[:-1][-1:] if rc == 0 else []
+    if fsm and fsm[0].lower() not in ("false", "no", "off", "0", ""):
+        return [f"{name}: core.fsmonitor is set, so git would run a monitor while checking out the pin"]
     rc, sparse = git(d, "config", "--type=bool", "--get", "core.sparseCheckout")
     rc2, sf = git(d, "rev-parse", "--git-path", "info/sparse-checkout")
     if rc == 0 and sparse == "true" or rc2 == 0 and os.path.lexists(os.path.join(d, sf)):
@@ -690,7 +707,8 @@ def check(root, checkouts=True, tests_dir=False):
                         # At the pin the checkout's bytes are compared with the
                         # blobs; before Lake's checkout, attributes could change them.
                         problems += pin_tree_problems(name, pin_tree, cfg, read if at_pin else
-                                                      lambda oid: read(oid) or b"", before_checkout=not at_pin, known=known)
+                                                      lambda oid: read(oid) or b"", before_checkout=not at_pin, known=known,
+                                                      batch=batch_reader(d))
                     if not at_pin:
                         problems += attribute_source_problems(name, d)
                         # Any .gitattributes in the working tree, ignored ones
@@ -782,6 +800,7 @@ def check(root, checkouts=True, tests_dir=False):
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
             else:
                 problems += inputs_problems(name, sel, blob_reader(d)(tracked[os.fsencode(rel)][1]), tracked, known)
+                problems += imports_problems(name, tracked, batch_reader(d))
         problems += check_checkout(name, d, rev, url)
     if requires is not None:
         # A direct entry of the manifest with no requirement left: Lake
@@ -985,13 +1004,16 @@ def attribute_source_problems(name, d):
             or not git_true(os.environ.get("GIT_ATTR_NOSYSTEM")) and os.path.lexists(system):
         return [f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes, info/attributes "
                 "or the system gitattributes), which could change the bytes a checkout writes"]
+    rc, at = git(d, "config", "--get", "attr.tree")
+    if rc == 0 and at or os.environ.get("GIT_ATTR_SOURCE"):
+        return [f"{name}: attr.tree or GIT_ATTR_SOURCE takes attributes from another tree, which could change the bytes a checkout writes"]
     rc, crlf = git(d, "config", "--type=bool", "--get", "core.autocrlf")
     if rc == 0 and crlf == "true":
         return [f"{name}: core.autocrlf is true, so a checkout would convert line endings"]
     return []
 
 
-def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True, known=None):
+def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True, known=None, batch=None):
     """The pinned commit's TREE ({path: (mode, oid)}), as Lake will load
     it: no symlink or submodule, and the configuration it selects for CFG
     a regular file, whose source directories are pinned (READ: an
@@ -1009,9 +1031,64 @@ def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True, known=No
         problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
     elif read is not None:
         problems += inputs_problems(name, sel, read(oid), tree, known)
+    if batch is not None:
+        problems += imports_problems(name, tree, batch)
     if before_checkout:
         problems += attributes_problems(name, tree)
     return problems
+
+
+IMPORT_NAME = re.compile(r"(?:«[^»]*»|[^\s.«»]+)(?:\.(?:«[^»]*»|[^\s.«»]+))*")
+
+
+def imports_problems(name, tree, batch):
+    """Lake makes a path of each imported module's name components: an
+    import in a pinned Lean file whose quoted component holds a path
+    separator, or is empty, . or .., or which starts at .lake or .git,
+    would read a file outside the pinned ones. BATCH: {oid: bytes} for
+    oids (an absent one is not read)."""
+    lean = {p: oid for p, (mode, oid) in tree.items() if p.endswith(b".lean") and mode in ("100644", "100755")}
+    texts = batch(sorted(set(lean.values())))
+    for path, oid in sorted(lean.items()):
+        text = texts.get(oid)
+        if text is None:
+            continue
+        for line in text.decode("utf-8", "replace").splitlines():
+            m = re.match(r"\s*(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?(.*)", line)
+            if not m:
+                continue
+            for mod in IMPORT_NAME.findall(m.group(1).split("--")[0]):
+                comps = [c[1:-1] if c.startswith("«") else c for c in re.findall(r"«[^»]*»|[^.«»]+", mod)]
+                if not comps or any(c in ("", ".", "..") or "/" in c or "\\" in c for c in comps) or comps[0] in (".lake", ".git"):
+                    return [f"{name}: {path.decode(errors='replace')!r} imports {mod!r}, whose path leaves the pinned files"]
+    return []
+
+
+def batch_reader(cwd, env=None):
+    """{oid: bytes} for OIDS, read with one git cat-file --batch in CWD."""
+    def batch(oids):
+        if not oids:
+            return {}
+        args = ["git", "cat-file", "--batch"]
+        if env is None:
+            r = subprocess.run(["git", "-C", cwd, "cat-file", "--batch"], input=b"".join(o.encode() + b"\n" for o in oids),
+                               capture_output=True, env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG")},
+                                                         "GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0"})
+        else:
+            r = subprocess.run(args, cwd=cwd, env={**env, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True,
+                               input=b"".join(o.encode() + b"\n" for o in oids))
+        out, res, i = r.stdout, {}, 0
+        while i < len(out):
+            nl = out.index(b"\n", i)
+            head = out[i:nl].split(b" ")
+            if len(head) == 2 and head[1] == b"missing":
+                i = nl + 1
+                continue
+            size = int(head[2])
+            res[head[0].decode()] = out[nl + 1:nl + 1 + size]
+            i = nl + 1 + size + 1
+        return res
+    return batch
 
 
 def blob_reader(d):
@@ -1072,7 +1149,8 @@ def public_problems(root, protocols="https"):
                 b = subprocess.run(["git", "cat-file", "blob", oid], cwd=home, env={**env, "GIT_NO_LAZY_FETCH": "1"},
                                    capture_output=True)
                 return b.stdout if b.returncode == 0 else None
-            problems += pin_tree_problems(name, tree, cfg, read, known={lean_name(q.get("name")) for q in pkgs if isinstance(q.get("name"), str)})
+            problems += pin_tree_problems(name, tree, cfg, read, known={lean_name(q.get("name")) for q in pkgs if isinstance(q.get("name"), str)},
+                                          batch=batch_reader(home, env))
     return problems
 
 
@@ -1113,11 +1191,13 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH", "GIT_ATTR_NOSYSTEM") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH", "GIT_ATTR_NOSYSTEM",
+                "GIT_ATTR_SOURCE") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
     saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in isolated}
     for k in saved:
         del os.environ[k]
-    os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    # No system attributes either (the dedicated case turns them back on).
+    os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"})
     # No user attributes file (XDG_CONFIG_HOME/git/attributes).
     saved_xdg = os.environ.get("XDG_CONFIG_HOME")
     xdg = tempfile.mkdtemp(prefix="dep-pins-xdg-")
@@ -2094,6 +2174,7 @@ def selftest_cases():
         real_git = globals()["git"]
         globals()["git"] = lambda path, *a, **k: (0, sysattr) if a == ("var", "GIT_ATTR_SYSTEM") else real_git(path, *a, **k)
         try:
+            del os.environ["GIT_ATTR_NOSYSTEM"]
             got = check(root, checkouts=False)
             ok = any("system gitattributes" in x for x in got)
             for v in ("0", "false", "no", ""):
@@ -2103,7 +2184,7 @@ def selftest_cases():
             ok = ok and check(root, checkouts=False) == []
         finally:
             globals()["git"] = real_git
-            os.environ.pop("GIT_ATTR_NOSYSTEM", None)
+            os.environ["GIT_ATTR_NOSYSTEM"] = "1"
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a system attributes file, unless GIT_ATTR_NOSYSTEM" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(sysattr)
@@ -2131,6 +2212,35 @@ def selftest_cases():
         expect("an active hook in core.hooksPath fails", root, "active hook")
         g("config", "--unset", "core.hooksPath")
         subprocess.run(["rm", "-rf", hp], check=True)
+        hooks_dir = os.path.dirname(hook)
+        for hookname in ("pre-commit", "pre-push"):
+            with open(os.path.join(hooks_dir, hookname), "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(os.path.join(hooks_dir, hookname), 0o755)
+        ok = not any("active hook" in x for x in check(root, checkouts=False))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: hooks Lake's git never runs (pre-commit, pre-push) pass")
+        fails += not ok
+        for hookname in ("pre-commit", "pre-push"):
+            os.remove(os.path.join(hooks_dir, hookname))
+        g("config", "core.hooksPath", "hooks-in-tree")
+        expect("a relative core.hooksPath (in the work tree) fails", root, "is in the work tree")
+        g("config", "core.hooksPath", os.path.join(pkg, "sub"))
+        expect("a core.hooksPath under the checkout fails", root, "is in the work tree")
+        g("config", "--unset", "core.hooksPath")
+        g("config", "core.fsmonitor", "true")
+        expect("core.fsmonitor set fails", root, "core.fsmonitor is set")
+        g("config", "--unset", "core.fsmonitor")
+        g("config", "attr.tree", "HEAD")
+        got = check(root, checkouts=False)
+        ok = any("attr.tree or GIT_ATTR_SOURCE" in x for x in got)
+        g("config", "--unset", "attr.tree")
+        os.environ["GIT_ATTR_SOURCE"] = "HEAD"
+        try:
+            ok = ok and any("attr.tree or GIT_ATTR_SOURCE" in x for x in check(root, checkouts=False))
+        finally:
+            del os.environ["GIT_ATTR_SOURCE"]
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses attr.tree and GIT_ATTR_SOURCE before Lake's checkout" + ("" if ok else f" (got {got})"))
+        fails += not ok
         g("config", "core.sparseCheckout", "true")
         expect("a sparse checkout fails", root, "sparse checkout")
         g("config", "--unset", "core.sparseCheckout")
@@ -2143,6 +2253,39 @@ def selftest_cases():
         ok = check(root, checkouts=False) == []
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes the cached checkout at another commit once those are gone")
         fails += not ok
+        with open(os.path.join(pkg, "B.lean"), "w") as fh:
+            fh.write("module\npublic import «.lake».build.Gen -- local\nimport A\n")
+        g("add", "B.lean")
+        g("commit", "-qm", "bad import")
+        g("tag", "badimport")
+        bic = git(pkg, "rev-parse", "HEAD")[1]
+        g("reset", "-q", "--hard", new)
+        write(bic, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = any("'B.lean' imports '«.lake».build.Gen'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses an import whose path leaves the pinned files" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(bic)
+        got = check(root, checkouts=False)
+        ok = any("imports '«.lake».build.Gen'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses it in a cached checkout's pin" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("checkout", "-q", bic)
+        expect("the full check refuses it at the pin", root, "imports '«.lake».build.Gen'")
+        for imp in ("import «a/b».C", "import A.«..».B", "import «.git».X"):
+            with open(os.path.join(pkg, "B.lean"), "w") as fh:
+                fh.write(imp + "\n")
+            g("commit", "-qam", imp)
+            write(git(pkg, "rev-parse", "HEAD")[1])
+            expect(f"{imp!r} is refused", root, "whose path leaves the pinned files")
+        with open(os.path.join(pkg, "B.lean"), "w") as fh:
+            fh.write("import A «A».«B c» Std.Data\n-- import «a/b» in a comment line is not an import\n")
+        g("commit", "-qam", "fine imports")
+        write(git(pkg, "rev-parse", "HEAD")[1])
+        expect("ordinary and quoted imports pass", root, None)
+        g("checkout", "-q", new)
+        g("tag", "-d", "badimport")
+        write(new)
         g("tag", "-a", "-m", "t", "annotated", new)
         tag = git(pkg, "rev-parse", "annotated")[1]
         write(tag, url=pkg, lake_url=pkg)
