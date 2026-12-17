@@ -1,0 +1,374 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Ssa.Calls
+
+/-!
+# Every step of the constructed units is matched
+
+docs/design/SSA.md, section 3.3. `step_back`: a step of the constructed
+units from related states is a step of the originals with the same
+label to related states, or, at an added entry, its jump, which the
+originals match by no step (the index decreases). Also here: inversions
+of the rewriting (`RunAt.op_inv` and the like) and edges in both
+directions (`RunAt.take_back`, `RunAt.take_fwd`).
+-/
+
+namespace VerifiedCC.Proof.Ssa
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile.Ssa
+open VerifiedCC.Compile (ssa)
+
+variable {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+namespace RunAt
+
+variable {a' a : Act} {body' : List Inst} {term' : Term} {body : List Inst} {term : Term} {l : Label} {b : Block}
+  {done : List Inst}
+
+/-! ### Inversions -/
+
+theorem op_inv {i' : Instr} {rest' : List Inst} (h : RunAt a' (.op i' :: rest') term' a body term l b done) :
+    ∃ i rest, body = .op i :: rest ∧
+      i' = renI (uRen (cf a.fn).N (σAt a.fn l done))
+        (uRen (cf a.fn).N (updEnv (σAt a.fn l done) ((cf a.fn).baseOf l + done.length) (.op i))) i ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.op i])) ((cf a.fn).baseOf l + (done ++ [Inst.op i]).length)
+        rest := by
+  have hc := h.cbody
+  cases body with
+  | nil => cases hc
+  | cons j rest =>
+    cases j with
+    | op i =>
+      simp only [rwBody, rwInst, List.cons.injEq, Inst.op.injEq] at hc
+      refine ⟨i, rest, rfl, hc.1.trans (dRen_eq _ _ _ i), ?_⟩
+      rw [hc.2, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+    | alloc _ => cases hc
+    | free _ => cases hc
+
+theorem alloc_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.alloc ss :: rest') term' a body term l b done) :
+    ∃ rest, body = .alloc ss :: rest ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.alloc ss]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.alloc ss]).length) rest := by
+  have hc := h.cbody
+  cases body with
+  | nil => cases hc
+  | cons j rest =>
+    cases j with
+    | op i => cases hc
+    | alloc _ =>
+      simp only [rwBody, rwInst, List.cons.injEq, Inst.alloc.injEq] at hc
+      obtain ⟨rfl, hc⟩ := hc
+      refine ⟨rest, rfl, ?_⟩
+      rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+    | free _ => cases hc
+
+theorem free_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.free ss :: rest') term' a body term l b done) :
+    ∃ rest, body = .free ss :: rest ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.free ss]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.free ss]).length) rest := by
+  have hc := h.cbody
+  cases body with
+  | nil => cases hc
+  | cons j rest =>
+    cases j with
+    | op i => cases hc
+    | alloc _ => cases hc
+    | free _ =>
+      simp only [rwBody, rwInst, List.cons.injEq, Inst.free.injEq] at hc
+      obtain ⟨rfl, hc⟩ := hc
+      refine ⟨rest, rfl, ?_⟩
+      rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
+
+theorem nil_inv (h : RunAt a' [] term' a body term l b done) : body = [] := by
+  have hc := h.cbody
+  cases body with
+  | nil => rfl
+  | cons j rest => cases hc
+
+theorem jump_inv {e' : Edge} (h : RunAt a' body' (.jump e') a body term l b done) :
+    ∃ e, term = .jump e ∧ e' = rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e := by
+  have hc := h.cterm
+  cases term with
+  | jump e => cases hc; exact ⟨e, rfl, rfl⟩
+  | branch => cases hc
+  | ret => cases hc
+  | trap => cases hc
+
+theorem branch_inv {w : Bits} {s : Bool} {c' : Expr (.int w s)} {t' f' : Edge}
+    (h : RunAt a' body' (.branch c' t' f') a body term l b done) :
+    ∃ (c : Expr (.int w s)) (t f : Edge), term = .branch c t f ∧ c' = renE (uRen (cf a.fn).N (σAt a.fn l b.body)) c ∧
+      t' = rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) t ∧
+      f' = rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) f := by
+  have hc := h.cterm
+  cases term with
+  | jump e => cases hc
+  | branch c t f => cases hc; exact ⟨c, t, f, rfl, rfl, rfl, rfl⟩
+  | ret => cases hc
+  | trap => cases hc
+
+theorem ret_inv {r' : Option AExpr} (h : RunAt a' body' (.ret r') a body term l b done) :
+    ∃ r, term = .ret r ∧ r' = r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body))) := by
+  have hc := h.cterm
+  cases term with
+  | jump e => cases hc
+  | branch => cases hc
+  | ret r => cases hc; exact ⟨r, rfl, rfl⟩
+  | trap => cases hc
+
+theorem trap_inv (h : RunAt a' body' Term.trap a body term l b done) : term = .trap := by
+  have hc := h.cterm
+  cases term with
+  | trap => rfl
+  | _ => cases hc
+
+/-! ### Slot instructions -/
+
+/-- After an instruction that defines nothing, with the same slot state on
+both sides. -/
+theorem skip {i : Inst} {rest : List Inst} (hi : i.defs = []) (h : RunAt a' body' term' a (i :: rest) term l b done)
+    {a₁' a₁ : Act} (hs : Same a₁' a₁) (hfn : a₁.fn = a.fn) (ht' : a₁'.temps = a'.temps) (ht : a₁.temps = a.temps) :
+    RunAt a₁'
+      (rwBody (cf a.fn).N (σAt a.fn l (done ++ [i])) ((cf a.fn).baseOf l + (done ++ [i]).length) rest) term'
+      a₁ rest term l b (done ++ [i]) := by
+  rw [← hfn]
+  refine ⟨hs, hfn ▸ h.blk, by rw [h.ebody]; simp, h.eterm, rfl, hfn ▸ h.cterm, ?_⟩
+  intro x hx
+  have hnd : x ∉ i.defs := by simp [hi]
+  rw [ht', ht, RunAt.σAt_snoc, get_updEnv_ne hnd]
+  rw [hfn] at hx ⊢
+  exact h.temps x (mem_liveBefore_cons.mpr (.inr ⟨hx, hnd⟩))
+
+theorem instances_eq (h : RunAt a' body' term' a body term l b done) (ss : List SlotId) :
+    a'.instances ss = a.instances ss := by
+  simp [Act.instances, h.same.slots, h.same.live]
+
+/-! ### Edges -/
+
+theorem take_back (hG : Good) (h : RunAt a' [] term' a [] term l b done) {e : Edge} (he : e ∈ term.edges)
+    {blk' : Block} {a₁' : Act}
+    (hT : Take instrSem (gs.map ssa) a' (rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e) blk' a₁') :
+    ∃ blk a₁, Take instrSem gs a e blk a₁ ∧ RunRel a₁' blk'.body blk'.term a₁ blk.body blk.term := by
+  obtain ⟨hblk, vs', hvs, hlen, rfl⟩ := hT
+  change a'.fn.block e.target = some blk' at hblk
+  rw [h.same.fn, func_block h.same.ok] at hblk
+  cases hcb : (pre a.fn).block e.target with
+  | none => rw [hcb] at hblk; cases hblk
+  | some cb =>
+    rw [hcb] at hblk; cases hblk
+    obtain ⟨cb₀, hcb₀⟩ := pre_edge h.same.ok h.blk (h.eterm ▸ he)
+    have := pre_block hcb₀
+    rw [hcb] at this; cases this
+    rw [h.args_eq he] at hvs
+    cases hv : evalList instrSem (a.ctx gs) a.temps e.args with
+    | none => rw [hv] at hvs; cases hvs
+    | some vs =>
+      rw [hv] at hvs; cases hvs
+      have hl : cb.params.length = vs.length := by
+        simp only [rwBlock, List.length_map, List.length_append, RunAt.phiVals, cf] at hlen ⊢; omega
+      exact ⟨cb, _, ⟨hcb₀, vs, hv, hl, rfl⟩, _, _, _, h.enter hG he hcb hl⟩
+
+theorem take_fwd (h : RunAt a' [] term' a [] term l b done) {e : Edge} (he : e ∈ term.edges)
+    {blk : Block} {a₁ : Act} (hT : Take instrSem gs a e blk a₁) :
+    ∃ blk' a₁', Take instrSem (gs.map ssa) a' (rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e) blk' a₁' := by
+  obtain ⟨hblk, vs, hvs, hlen, rfl⟩ := hT
+  refine ⟨rwBlock (cf a.fn) e.target blk, _, ?_,
+    vs ++ RunAt.phiVals a' (cf a.fn).N ((cf a.fn).phiOf e.target) (σAt a.fn l b.body), ?_, ?_, rfl⟩
+  · change a'.fn.block e.target = _
+    rw [h.same.fn, func_block h.same.ok, pre_block hblk]; rfl
+  · rw [h.args_eq he, hvs]; rfl
+  · simp [rwBlock, RunAt.phiVals, hlen]
+
+theorem args_none (h : RunAt a' [] term' a [] term l b done) {e : Edge} (he : e ∈ term.edges) :
+    evalList instrSem (a'.ctx (gs.map ssa)) a'.temps
+      (rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e).args = none ↔
+      evalList instrSem (a.ctx gs) a.temps e.args = none := by
+  rw [h.args_eq he]
+  cases evalList instrSem (a.ctx gs) a.temps e.args <;> simp
+
+end RunAt
+
+theorem renI_call_inv {u d : ATemp → Nat} {i : Instr} {dst' : Option ATemp} {g' : Callee} {sig : Sig}
+    {args' : List AExpr} (h : renI u d i = .call dst' g' sig args') :
+    ∃ dst g args, i = .call dst g sig args ∧ dst' = dst.map (fun x => ⟨x.1, ⟨d x⟩⟩) ∧ g' = renCallee u g ∧
+      args' = args.map (renA u) := by
+  cases i <;> simp only [renI, reduceCtorEq] at h
+  case call dst g sig₀ args =>
+    simp only [Instr.call.injEq] at h
+    obtain ⟨h1, h2, h3, h4⟩ := h
+    subst h3
+    exact ⟨dst, g, args, rfl, h1.symm, h2.symm, h4.symm⟩
+
+theorem rwEdge_ite (N : Nat) (phi : Label → List ATemp) (σ : Env) (bb : Bool) (t f : Edge) :
+    (if bb = true then rwEdge N phi σ t else rwEdge N phi σ f) = rwEdge N phi σ (if bb = true then t else f) := by
+  cases bb <;> rfl
+
+theorem ite_mem_edges {w : Bits} {s : Bool} (c : Expr (.int w s)) (bb : Bool) (t f : Edge) :
+    (if bb = true then t else f) ∈ (Term.branch c t f).edges := by
+  cases bb <;> simp [Term.edges]
+
+/-! ### The simulation's steps -/
+
+/-- **Every step of the constructed units is matched** by a step of the
+originals with the same label, or is an added entry's jump. -/
+theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Option C.Event} {t' : State}
+    (hr : SR k t s) (ht : Step instrSem (gs.map ssa) E log t lb t') :
+    (∃ s' j, Step instrSem gs E log s lb s' ∧ SR j t' s') ∨ (k = 1 ∧ lb = none ∧ SR 0 t' s) := by
+  cases hr with
+  | run hrr hs =>
+    obtain ⟨l, b, done, h⟩ := hrr
+    cases ht with
+    | op hcall hx =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      change InstrStep _ _ _ _ _ _ at hx
+      rw [h.same.ctx] at hx
+      obtain ⟨ρs', hs', hw⟩ := step_ren h.uses hx
+      exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
+    | opUB hcall hno =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) ?_, .wrong⟩
+      rintro ⟨ρs', m', hx⟩
+      exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+    | call hc =>
+      obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
+      obtain ⟨dst, g, args, rfl, rfl, rfl, rfl⟩ := renI_call_inv hi.symm
+      obtain ⟨s', hcs, j, hj⟩ := callStep_back hall hs h hc
+      exact .inl ⟨_, j, .call hcs, hj⟩
+    | callUB hno =>
+      obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
+      obtain ⟨dst, g, args, rfl, rfl, rfl, rfl⟩ := renI_call_inv hi.symm
+      refine .inl ⟨_, 0, .callUB ?_, .wrong⟩
+      rintro ⟨lb', s, hcs⟩
+      exact hno ⟨_, _, (callStep_fwd hall h hcs _ _).choose_spec⟩
+    | alloc ha =>
+      obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
+      rw [h.same.fn, h.same.slots] at ha
+      have ha' := allocSlots_congr (func_slotDecl _) ha
+      refine .inl ⟨_, 0, .alloc ha', .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
+      exact ⟨h.same.unit, rfl, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+    | allocUB hsome hno =>
+      obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
+      refine .inl ⟨_, 0, .allocUB (fun s hs' => by have := hsome s hs'; rwa [h.same.fn] at this) ?_, .wrong⟩
+      rintro ⟨σ, m', bs, ha⟩
+      exact hno ⟨σ, m', bs, by rw [h.same.fn, h.same.slots]; exact allocSlots_congr (func_slotDecl _).symm ha⟩
+    | free =>
+      obtain ⟨rest, rfl, rfl⟩ := h.free_inv
+      refine .inl ⟨_, 0, .free, ?_⟩
+      rw [h.instances_eq]
+      refine .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs
+      exact ⟨h.same.unit, h.same.slots, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+    | jump hT =>
+      have := h.nil_inv; subst this
+      obtain ⟨e, rfl, rfl⟩ := h.jump_inv
+      obtain ⟨blk, a₁, hT', hr'⟩ := h.take_back hG (by simp [Term.edges]) hT
+      exact .inl ⟨_, 0, .jump hT', .run hr' hs⟩
+    | branch hc htr hT =>
+      have := h.nil_inv; subst this
+      obtain ⟨c, t, f, rfl, rfl, rfl, rfl⟩ := h.branch_inv
+      rw [h.cond_eq] at hc
+      rw [rwEdge_ite] at hT
+      obtain ⟨blk, a₁, hT', hr'⟩ := h.take_back hG (ite_mem_edges _ _ _ _) hT
+      exact .inl ⟨_, 0, .branch hc htr hT', .run hr' hs⟩
+    | branchUB hno =>
+      have := h.nil_inv; subst this
+      obtain ⟨c, t, f, rfl, rfl, rfl, rfl⟩ := h.branch_inv
+      exact .inl ⟨_, 0, .branchUB (fun v hv => hno v (by rw [h.cond_eq]; exact hv)), .wrong⟩
+    | edgeUB hn =>
+      have := h.nil_inv; subst this
+      obtain ⟨e, rfl, rfl⟩ := h.jump_inv
+      exact .inl ⟨_, 0, .edgeUB ((h.args_none (by simp [Term.edges])).mp hn), .wrong⟩
+    | branchEdgeUB hc htr hn =>
+      have := h.nil_inv; subst this
+      obtain ⟨c, t, f, rfl, rfl, rfl, rfl⟩ := h.branch_inv
+      rw [h.cond_eq] at hc
+      rw [rwEdge_ite] at hn
+      exact .inl ⟨_, 0, .branchEdgeUB hc htr ((h.args_none (ite_mem_edges _ _ _ _)).mp hn), .wrong⟩
+    | retInternal hv hind =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | internal hsu =>
+          obtain ⟨_, _, _, hsu⟩ := hsu
+          rw [h.retVal_eq] at hv
+          refine .inl ⟨_, 0, .retInternal hv hind, ?_⟩
+          rw [h.same.live]
+          exact .run ⟨_, _, _, hsu.resume hG _⟩ hs'
+    | retIndetUB hv hind =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | internal hsu =>
+          rw [h.retVal_eq] at hv
+          exact .inl ⟨_, 0, .retIndetUB hv hind, .wrong⟩
+    | retOut hni hv hab hex =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      rw [h.retVal_eq] at hv
+      rw [h.same.fn] at hab
+      rw [h.same.live] at hex
+      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex, .wait (recordEv_rel hs _)⟩
+    | retOutUB hni hv hno =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      rw [h.retVal_eq] at hv
+      exact .inl ⟨_, 0, .retOutUB ((notInternal_rel hs).mp hni) hv
+        (fun ⟨m₁, x, hab⟩ => hno ⟨m₁, x, by rw [h.same.fn]; exact hab⟩), .wrong⟩
+    | retUB hv =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      rw [h.retVal_eq] at hv
+      exact .inl ⟨_, 0, .retUB hv, .wrong⟩
+    | trap =>
+      have := h.nil_inv; subst this
+      have := h.trap_inv; subst this
+      exact .inl ⟨_, 0, .trap, .trapped⟩
+  | start hst hs =>
+    obtain ⟨rfl, _, _, _, rfl, hrr⟩ := hst.step ht
+    exact .inr ⟨rfl, rfl, .run hrr hs⟩
+  | wait hs =>
+    cases ht with
+    | extRet hal hops hof =>
+      cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | pending hsu =>
+          obtain ⟨_, _, _, hsu⟩ := hsu
+          exact .inl ⟨_, 0, .extRet hal hops hof, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
+    | callIn hc ht hops hof hbp heb' =>
+      obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
+      have hok : ok fn = true := by
+        obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht'
+        exact hall _ _ _ hfi
+      rw [contractOK_rel hs] at hc
+      obtain ⟨eb, heb⟩ := entry_of_ok hok
+      obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (recordEv_rel hs _) _
+      exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb, hj⟩
+    | callInUB hc ht hops hof hno =>
+      obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
+      rw [contractOK_rel hs] at hc
+      exact .inl ⟨_, 0, .callInUB hc ht' hops hof
+        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn).symm hb⟩), .wrong⟩
+    | exit hc hops => exact .inl ⟨_, 0, .exit ((contractOK_rel hs _).mp hc) hops, .halted⟩
+    | abort hc hops => exact .inl ⟨_, 0, .abort ((contractOK_rel hs _).mp hc) hops, .halted⟩
+    | envIdle =>
+      cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | pending hsu => exact .inl ⟨_, 0, .envIdle, .wait (.cons (.pending hsu) hs')⟩
+    | envStep hal hops =>
+      cases hs with
+      | cons hf hs' =>
+        cases hf with
+        | pending hsu => exact .inl ⟨_, 0, .envStep hal hops, .wait (.cons (.pending hsu) hs')⟩
+    | envBad hv => exact .inl ⟨_, 0, .envBad ((envViolation_rel gs hs _ _).mp hv), .envWrong⟩
+  | wrong => cases ht
+  | envWrong => cases ht
+  | halted => cases ht
+  | trapped => cases ht
+
+end VerifiedCC.Proof.Ssa
