@@ -37,6 +37,8 @@ semantics.
 | R. Cytron, J. Ferrante, B. K. Rosen, M. N. Wegman, F. K. Zadeck, *Efficiently Computing Static Single Assignment Form and the Control Dependence Graph*, TOPLAS 13(4), 1991 | all | SSA construction |
 | L. George and A. W. Appel, *Iterated Register Coalescing*, TOPLAS 18(3), 1996 | all | coalescing in the register allocator |
 | M. Braun, S. Buchwald, S. Hack, R. Leißa, C. Mallon, A. Zwinkau, *Simple and Efficient Construction of Static Single Assignment Form*, Compiler Construction (CC 2013), LNCS 7791 | section 3.1 (trivial φ-functions and their removal) | SSA construction: the removal of trivial block parameters after a maximal placement (docs/design/SSA.md, section 3.1); recorded for milestone 7, whose brief allows it as the construction algorithm. Its subject is SSA construction in an unverified compiler; later papers that verify it are excluded and not used |
+| M. N. Wegman and F. K. Zadeck, *Constant Propagation with Conditional Branches*, TOPLAS 13(2), 1991 | all | sparse conditional constant propagation (docs/design/OPT.md, M5); its subject is an unverified optimiser |
+| T. Granlund and P. L. Montgomery, *Division by Invariant Integers using Multiplication*, PLDI 1994 | all | strength reduction of division and remainder by constants as selection rules (docs/design/OPT.md, B2) |
 
 ## Textbooks
 
@@ -54,6 +56,9 @@ Chapters are recorded here as they are used.
 | Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design* (Springer, 2022, first edition) | *Standard construction and destruction algorithms* (placement, renaming, parallel-copy sequentialisation); *Liveness*; *Register allocation* (chordal interference of strict SSA, colouring in a perfect elimination order, spilling and coalescing in SSA-based allocation) | milestone 7: docs/design/SSA.md, sections 3 to 5 and 7 |
 | Appel, *Modern Compiler Implementation in ML* (Cambridge University Press, 1998) | *Liveness analysis*, *Register allocation* (interference, the copy rule, colouring), *Static single-assignment form* (dominators) | milestone 7: docs/design/SSA.md, sections 2, 5 and 7 |
 | Cooper and Torczon, *Engineering a Compiler* (Morgan Kaufmann, 2012, second edition) | *Data-flow analysis* (iterative dominators and liveness), *Instruction selection* (tiling, maximal munch) | milestone 7: docs/design/SSA.md, sections 2, 6 and 7 |
+| Muchnick, *Advanced Compiler Design and Implementation* (Morgan Kaufmann, 1997) | the chapters on early optimisations (constant folding, scalar replacement of aggregates, value numbering, copy propagation, sparse conditional constant propagation), redundancy elimination, loop optimisations (loop-invariant code motion, induction variables, strength reduction), dead-code elimination, and procedure optimisations (tail calls, inlining) | milestone 8: docs/design/OPT.md, section 3 |
+| Cooper and Torczon, *Engineering a Compiler* (Morgan Kaufmann, 2012, second edition) | the chapters on optimisation scope and value numbering, and on scalar optimisations (dead code, constant propagation, strength reduction, code motion) | milestone 8: docs/design/OPT.md, section 3 |
+| Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design* (Springer, 2022, first edition) | the chapters on propagation over SSA (constant and copy propagation) and on redundancy elimination (value numbering) | milestone 8: docs/design/OPT.md, sections 2.3 and 3 |
 
 ## Additions
 

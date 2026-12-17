@@ -1,0 +1,69 @@
+# Optimisations
+
+PLAN.md (*The compiler*, *Optimisations*) asks for every optimisation to
+be recorded here, with its expected benefit before it is implemented and
+its measured benefit afterwards. The design, with each optimisation's
+place in the pipeline and its proof approach, is
+`docs/design/OPT.md`. The numbering (M for the middle-end track, B for
+the back end) is that design's, section 3.
+
+## How benefits are measured
+
+* **Micro suite** (`bench/micro/`, from PR 1). These are six programs
+  inside the current intake. Per program it reports user-space
+  instructions and cycles (`perf stat`), and the median wall time of five
+  runs after a warm-up, for `lean-cc -O1` against `gcc -O1` and `gcc
+  -O0`. Each output is checked against `gcc -O0`'s. Instruction counts
+  are the primary figure on the shared development host, because they
+  barely depend on its load. Wall times there are indicative only.
+* **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
+  `8460710b`, both compilers run from one directory): `.text` bytes and
+  `compileUnit` time (docs/BENCHMARKS.md, *Code size and compile time on
+  the test corpus*).
+* **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
+  under the protocol, as each workload enters the intake. None does yet.
+
+Every figure names its commit, host and whether it is protocol-grade.
+Nothing below is protocol-grade yet.
+
+## The base line
+
+origin/main `892236cc0` (after milestone 7's PR 7c; SSA.md's PR 6c, the optional selection rules, is still open),
+`lean-cc -O1` against `gcc -O1` (GCC 11.5.0). The host is the shared
+development host (AMD EPYC 9R14, 192 CPUs, load average 45–95,
+unpinned), so this is **not protocol-grade**. The programs are those PR 1
+commits as `bench/micro/`.
+
+| Program | `gcc -O0` time | `lean-cc -O1` time | `lean-cc -O1` instructions, with direct branches substituted |
+|---|---|---|---|
+| `fib` | 1.12× | 3.63× | 5.1× |
+| `sieve` | 1.47× | 5.72× | 14.9× |
+| `matmul` | 2.26× | 10.82× | 20.4× |
+| `collatz` | 1.46× | 8.55× | 11.3× |
+| `interp` | 1.36× | 12.05× | 12.5× |
+| `isort` | 3.48× | 18.79× | 15.1× |
+| geometric mean | 1.72× | **8.70×** | |
+
+Compile time on five generated programs (seeds 1–5 of `gen_slice.py`,
+`+loops,+switch,+goto`, same host, also not protocol-grade): 1.7 s fixed
+start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
+-c`.
+
+## The record
+
+| # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation |
+|---|---|---|---|---|---|---|---|
+| M1 | Copy propagation of copies and identity conversions; dead copies removed | `Cfg` pass | 1 | planned | about 10 % fewer instructions and 10 % less time on the micro suite. Estimate: removing the identity conversions whose operand and result share a register took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions); the pass also removes those that do not share a register | — | none (no memory access is touched) |
+| B1 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission | 2 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. Conditional branches shrink from 21 to 11 bytes and jumps from 10 to 5. Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
+| M2 | Slot discipline and the SSA value lemma | proofs | 3, 4 | planned | none by itself; enables M3–M8 | — | none |
+| M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | none: a promotable slot is never shared |
+| M4 | Forward substitution, dead code elimination, comparisons folded into branches | `Cfg` pass | 6 | planned | medium: fused compare-and-branch, larger trees for the tiler | — | none (pure temporaries only) |
+| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 and M9 | — | none (pure temporaries only) |
+| B2 | Strength reduction (division and remainder by constants, multiplication by powers of two) | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
+| B3 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
+| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated address arithmetic | — | none until it covers loads |
+| M7 | Loop-invariant code motion, induction-variable simplification | `Cfg` pass | 10 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
+| B4 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 11 | planned | medium: fewer spills and saves | — | none |
+| M8 | Dead store elimination, scalar replacement of aggregates, unused slots removed | `Cfg` pass | 12 | planned | small to medium, after M3 | — | no store is removed across an atomic operation, fence or call unless its object is never shared |
+| M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 12 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
+| B5 | Tail calls | `Mx`, emission | 12 | planned | low | — | none |
