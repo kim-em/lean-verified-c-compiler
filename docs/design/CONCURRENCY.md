@@ -437,10 +437,13 @@ anyway; section 5.3 and 7.2 give the argument.
    does not place it) is likewise checked against the address the
    allocator returned, which is fixed once the call returns; the
    pinned glibc returns 16-byte-aligned addresses, so a helper access at
-   the base is supported for every size up to 16. Tests: a GNU
+   the base is supported for sizes 1 to 8 (inside an aligned word of at
+   most 8 bytes), exactly 16, and over 16 (the lock path), while sizes
+   9 to 15 there are in the mixed-path class and go `wrong`. Tests: a GNU
    `__atomic_load` of three bytes at the base returned by `malloc(16)`
-   is defined, and one at offset 7 of it (7 modulo 16, the mixed-path
-   class) goes `wrong`.
+   is defined, and one of nine bytes at that base, and one of three
+   bytes at offset 7 of it (7 modulo 16), both in the mixed-path class,
+   go `wrong`.
    **Ordinary storage reached through the GNU builtins** follows the
    same rule with its declared alignment, so a builtin on a 3-byte
    `char` array goes `wrong` unless the program aligns it
@@ -843,16 +846,30 @@ call into the units at `start` with argument `arg`. So:
      process with their own status. **When every handler has
      returned, the streams are cleaned up** (7.22.4.4p4: "all open
      streams with unwritten buffered data are flushed, all open streams
-     are closed"): the pinned `exit` calls `_IO_cleanup`, which takes
-     the stream-list lock and flushes as `_IO_flush_all` does, so the
-     contract performs the steps of `fflush(NULL)` (2.6) on the exiting
-     thread, each of which may block on a stream lock, or on the list
-     lock, that another thread holds, while the other threads keep
-     their steps. A regression has a worker hold the default-mode
-     `stdout` through `flockfile`, with output pending, while the last
-     handler returns, and checks that the process does not end until
-     the worker's `funlockfile`, and then writes the output. **Only
-     after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
+     are closed"): the pinned `exit` calls `_IO_cleanup`, which makes
+     **two passes**. The first is `_IO_flush_all` (the call at
+     `0x85e57`), so the contract performs the steps of `fflush(NULL)`
+     (2.6) on the exiting thread. The second retakes the stream-list
+     lock (`0x85e95`) and walks the streams again, taking each
+     default-mode stream's lock (`0x85f7a`, skipped for
+     `_IO_USER_LOCK`) and making the stream unbuffered through its
+     `setbuf` operation (the call at `0x8604e`), which writes any output
+     buffered since the first pass, and releasing the lock (`0x85f30`);
+     it releases the list lock at `0x860a6`. So the contract performs a
+     second traversal under `streamList`: for each open stream, its
+     `syncAcq` and `syncRel` in default mode and, between them, the
+     output event of its pending bytes and the switch to unbuffered
+     output, after which a write by a thread still running is written
+     at once. Every step of both passes may block on a stream lock, or
+     on the list lock, that another thread holds, while the other
+     threads keep their steps. Regressions: a worker holds the
+     default-mode `stdout` through `flockfile`, with output pending,
+     while the last handler returns, and the process does not end until
+     the worker's `funlockfile`, and then writes the output; and a
+     fixed schedule in which the first pass has visited stream `A` and
+     blocks on a later stream `B` that a worker holds, the worker writes
+     to `A` and releases `B`, and the bytes written to `A` appear before
+     the process ends. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -2424,7 +2441,20 @@ gives:
   `funlockfile`; held at depth two, it still fails after the reopen and
   succeeds after one `funlockfile`; not held, a peer's `ftrylockfile`
   and a later lock and unlock behave as on a fresh stream).
-  Regressions: a default-mode stream held through `flockfile` and
+  **The relink takes the lock in either mode.** After closing the old
+  file and resetting the locking mode, the pinned `freopen` links the
+  stream into the list again (`_IO_link_in`), which takes the
+  stream-list lock and then the stream's own lock, now in default mode.
+  So the contract's relink step performs the `syncAcq` and `syncRel` on
+  `streamList` and, between them, on the stream's `obj` key with the
+  owner rule above: it blocks while another thread owns the lock,
+  nests when the caller owns it, and then hands off as any stream
+  operation does (observed: `freopen` on a caller-managed `tmpfile`
+  that a peer holds through `flockfile` returns only after the peer's
+  `funlockfile`). Regressions: a caller-managed stream that a peer holds
+  through `flockfile`, whose `freopen` does not return before the
+  peer's `funlockfile` and then orders after the peer's earlier plain
+  write; a default-mode stream held through `flockfile` and
   reopened, whose peer's `ftrylockfile` returns nonzero until the
   original owner's `funlockfile`; a caller-managed stream held at
   depth one and reopened, whose peer's `ftrylockfile` then succeeds;
@@ -3319,7 +3349,24 @@ One requirement is new:
   `atomicBuiltin` takes three arguments and derives the width from the
   pointee type), and a test asserts that the frontend emits the
   four-argument helper call `__atomic_load(24, …)`; contract-level
-  tests construct that call directly. This goes to the
+  tests construct that call directly. **Lock-free aggregates are
+  inline, not helper calls.** For an `_Atomic struct` or `union` of
+  size 1, 2, 4 or 8 that GCC makes lock-free (a two-`short` structure,
+  aligned to 4, say), the frontend emits the inline `atomicLoad` and
+  `atomicStore` nodes, as GCC does (`movl s, %eax` for the load and
+  `xchgl` for a `seq_cst` store, GCC 11.5.0 `-O2`, observed), but the
+  sequential atomic rules take their chunk through the scalar
+  `accessOf`, so those nodes would not step. R13 therefore also covers
+  them: the inline atomic rules take the chunk from the object's size
+  when its type is such an aggregate (an access of that many bytes,
+  copied as abstract bytes, as `Red.memcpy` copies), so they step as
+  the integer access of the same width would, and the lowering is the
+  integer one of that width. **Until R13 lands, `Intake` refuses** an
+  inline atomic operation on an aggregate type, so no such program is
+  in the fragment. Tests: through the driver, a four-byte `_Atomic`
+  two-`short` structure loaded and stored by `atomic_load` and
+  `atomic_store` is refused before R13 and, after it, steps and
+  compiles to `movl` and `xchgl`. This goes to the
   coordinator for the `atomics` PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
@@ -4773,7 +4820,13 @@ simulation proof, not of a particular pass:
   so a load after joining both writers must read 2 (and the test also
   asserts the history's order of the two entries directly); it checks that a relaxed store honours
   the frontier its own thread's fence imported, which the store
-  buffering test does not.
+  buffering test does not. A third schedule covers the **second** case
+  of 7.17.3p11, a `seq_cst` modification before a fence: A does a
+  `seq_cst` store `x = 1`; B, after it in S, does a `seq_cst` fence and
+  then a relaxed store `x = 2`, again with no read that publishes A's
+  entry to B. The test asserts that B's entry follows A's in the
+  modification order and that a load after joining both reads 2, which
+  a fence that imported only earlier fences' entries would not give.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
   *Memory Ordering* section, each with its stated allowed and forbidden
   outcomes, checked by the same kind of enumeration (PR C5b).
@@ -4858,7 +4911,13 @@ simulation proof, not of a particular pass:
   run with no synchronisation, which must race even when the fields
   occupy different bytes; and two fields separated by a zero-width
   bit-field, which must not race. The second is also compiled and run,
-  and both writes must survive, which catches a widened store.
+  and both writes must survive, which catches a widened store. A third
+  fixture shares a storage unit between a bit-field and an ordinary
+  member, `struct { unsigned a : 4; unsigned char b; }`, which are
+  distinct memory locations (3.14): one thread writes `a` and another
+  `b`, with no synchronisation; the source reports no race, the
+  emitted store for `a` touches only the byte that holds `a` (checked
+  in the assembly), and, compiled and run, both writes survive.
 - **Thread and process end**: the last thread ends through `thrd_exit`
   with a TSS destructor and an `atexit` handler registered (2.1); a
   thread writes to a heap object and frees it at once (5.5); a volatile
