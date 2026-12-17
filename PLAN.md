@@ -534,7 +534,7 @@ change to the documentation.
      semantics. The source side is a precise C11-fragment memory model:
      sequentially consistent, release and acquire orders, fences, RMW
      operations and compare-exchange. The target side is a shared-memory
-     x86-TSO semantics for Kraken, built on the Kraken fork. The proof must cover:
+     x86-TSO semantics for Kraken, built on the Kraken fork's semantics. The proof must cover:
      - the supported orders, fences and RMWs, and their widths and
        alignment;
      - calls to atomic helpers;
