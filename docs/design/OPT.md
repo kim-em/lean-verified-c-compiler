@@ -778,9 +778,11 @@ size would depend on the layout. B2 has three steps:
    Kim, and this one leaves it unchanged): the object model admits exactly those forced-near
    branches, with the encoder's near size, and still refuses the
    relaxable ones and `jrcxz`. Its layout also checks reach: it admits
-   a forced-near branch only when the label it resolves in the same
-   section lies within a signed 32-bit displacement of the branch's end,
-   and refuses the object otherwise, so the checked artifact cannot
+   a forced-near branch only when its target is a bare local label (no
+   addend, not a global, weak or otherwise preemptible symbol, so no
+   relocation remains for the linker) in the same section, and that
+   label lies within a signed 32-bit displacement of the branch's end.
+   It refuses the object otherwise, so the checked artifact cannot
    contain a branch that GNU `as` could not encode, whoever produced it.
    (The emitter's size bound below is what makes that check pass for
    this compiler's output.) It gets one mutation entry
@@ -848,7 +850,12 @@ type, the one `Cfg.BindParams` binds it at, and it is then read once per activat
 block that the pass inserts before the entry and that has no
 predecessors. A valid `Cfg` may have back edges to its entry block, so a
 load placed in the entry block itself could run again after a store
-without a write-back. A load is not free of effects in general: loading pointer
+without a write-back. The prologue load is unconditional where the
+source's loads may not have been, so it must not fail: PR 5 proves it
+succeeds on every entry from the successful parameter binding (the slot
+is live, of the parameter's size, and the load's alignment requirement
+is the slot's own, which `BindParams` met), and declines a slot where
+the load could require more alignment than the binding did. A load is not free of effects in general: loading pointer
 bytes at an integer type exposes the pointee (`Mem.Decode.int`,
 `ExposeFrags`), which a later contract can see. So the promoted loads,
 including the one moved to the entry, must leave all of memory
