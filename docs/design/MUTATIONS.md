@@ -5282,7 +5282,7 @@ ImageTests, which ElfTests imports, is built first and fails first.
 | `d5-relro-label` | Target/X64/Link | relroCandidates: a label-only piece of another component drops a range around it | LinkTests `relro_label_piece_kept` | not measured |
 | `d5-relro-reversed` | Target/X64/Link | relroCandidates: a reversed range is kept | LinkTests `relro_reversed_dropped` | not measured |
 | `d5-relro-closed` | Target/X64/Link | relroCandidates: a piece meets a range at its endpoints | LinkTests `relro_piece_endpoints_kept` | not measured |
-| `d5-relro-empty-writable` | Target/X64/Link | relroKept: a zero-length writable extent drops a range containing its address | LinkTests `relro_empty_writable_kept` | not measured |
+| `d5-relro-empty-writable` | Target/X64/Link | relroKept: a zero-length writable extent drops a range with its address strictly inside | LinkTests `relro_empty_writable_kept` | not measured |
 | `d5-relro-foreign` | Target/X64/Link | relroCandidates: only our components' pieces drop a range | LinkTests `relro_other_foreign_dropped` | not measured |
 | `d5-relro-foreign-writable` | Target/X64/Link | writableExtents: a foreign component's writable entries drop ranges too | LinkTests `relro_foreign_writable_kept` | not measured |
 | `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |

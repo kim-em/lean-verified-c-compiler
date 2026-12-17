@@ -689,9 +689,8 @@ object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
 a non-`const` object (C17 6.7.3p6; a declaration and its definition have
-one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
-foreign definition in the `.rodata` hull satisfies does not link (this
-check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+one type, 6.2.7p2) must not fault, so a link where such an object's
+extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
 successful: a candidate range meeting a byte of the resolved, nonempty
 extent of such a declaration is dropped (`Linked.relroKept`,
@@ -711,7 +710,7 @@ pieces do not overlap and come in section order (`.text`, `.rodata`,
 `.data`, `.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
 `2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
 not bounded here: that every read-only range `(lo, hi)` has `hi ≤ 2^47`
-and `hi ≤ guardLo ∨ top ≤ lo` is `X64.Loaded.readOnly`'s, part of the
+and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the
 loader premise); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign

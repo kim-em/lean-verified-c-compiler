@@ -1134,8 +1134,8 @@ its boundary assumes of the other code in the process:
   `--c-unit`, a standalone `--check-image=FILE` replaying the file's
   unit records, and the driver's), whatever the foreign symbols' recorded
   sizes; `--loader-only` builds no model, so has no kept ranges to
-  compare. Two other checks refuse most such images
-  already, but neither covers every dropped range alone:
+  compare. Two other checks can refuse such images too, but neither
+  covers every dropped range alone:
   `ImageCheck.dynamicProblems` (the `relro` problem; its predicate is
   in *The dynamic loader* below), and
   `Open.objsFit` checks that each object symbol named by an object the

@@ -15623,7 +15623,7 @@ MUTATIONS += [
          hunks=[("p.base < p.hi && lo < p.hi && p.base < hi", "p.base < p.hi && lo ≤ p.hi && p.base ≤ hi")],
          test=(LINKTESTS, "relro_piece_endpoints_kept")),
     dict(id="d5-relro-empty-writable",
-         what="relroKept: a zero-length writable extent drops a range containing its address",
+         what="relroKept: a zero-length writable extent drops a range with its address strictly inside",
          file=LINK,
          hunks=[("    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a\n",
                  "    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ lo || hi ≤ a\n"),

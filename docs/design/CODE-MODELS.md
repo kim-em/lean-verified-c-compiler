@@ -679,8 +679,8 @@ linked-image check (`--unit`, `--c-unit`, a standalone `--check-image`
 replaying the file's unit records, the driver's; `--loader-only` builds
 no model) refuses every image whose model dropped a range (`ImageCheck.modelWith`,
 `Problem.relroDropped`), so a checked image drops none (docs/TRUST.md, *What the open target
-semantics assumes of the environment*). `ImageCheck.dynamicProblems` refuses most such
-images already, but reads the objects' extents from the file's symbols,
+semantics assumes of the environment*). `ImageCheck.dynamicProblems` can refuse such
+images too, but reads the objects' extents from the file's symbols,
 which in `--unit` (no `Open.objsFit`) may be shorter than our units'
 declarations.
 
@@ -1476,8 +1476,8 @@ exception or keeps the old interception rule alive.
   symbol by its address in the range, a mentioned one, of unknown
   extent, whenever it starts below the range's end, and a PIE's
   unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
-  dynamic loader*; and every page is mapped); the header is optional,
-  and nothing need lie in it: the shared-object check (PR 4) is to require the
+  dynamic loader*; and every page is mapped); the header is optional:
+  the shared-object check (PR 4) is to require the
   protection its rules ask for, the `JUMP_SLOT` slots a modelled call
   uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
   protected or initially read-only pages (section 10, *The PR

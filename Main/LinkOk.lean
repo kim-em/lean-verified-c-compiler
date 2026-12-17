@@ -798,8 +798,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     · rw [hb]; rfl
 
 /-- **Our modifiable objects are after the `.rodata` hull**: at a
-`.data` or `.bss` piece of the link (a later foreign `PT_GNU_RELRO` page
-can follow them; `Linked.relroKept` keeps none that meets them). -/
+`.data` or `.bss` piece of the link. -/
 theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
     (hwf : L.wfErrors = []) {c : Link.Component} (hc : c ∈ ours) {x : Label × Nat} (hx : x ∈ c.writable)
