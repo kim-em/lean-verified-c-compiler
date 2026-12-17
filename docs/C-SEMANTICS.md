@@ -2029,7 +2029,18 @@ results are those of a GCC-compiled program in the profile's dialect.
   `*` and `/` and the mixed real/complex operations (a real operand
   taking part as a real value: `(∞ + 1i)·2.0` is `∞ + 2i`, while `(∞ +
   1i)·(2 + 0i)` is `∞ + NaN i`, `mixed_vs_complex`), in C and compares
-  it with the compiler's results. With
+  it with the compiler's results. These are cross-checks against a host
+  compiler, not lvcc's reference compiler (the pinned GCC 11 of decision
+  43, which divides without the scaling, so the profile is not its
+  arithmetic). Which division lvcc's compiled code follows is decided
+  when complex arithmetic reaches the compiler (the slice refuses complex
+  types until then), under three constraints: decision 43 points to the
+  pinned GCC 11, but C17 Annex G does not fix the algorithm, so a
+  semantics permitting the outcomes of both GCC 11's and the scaled
+  algorithm would be faithful too; lvcc's runtime routine, like this
+  semantics, is clean-room (libgcc is GPL: neither may be derived from
+  its source, only from public papers and black-box behaviour); and the
+  compiled routine must refine the semantics. With the host's
   GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
   quadruples (special values, the ends of the range, these boundaries,
   random bit patterns and random powers of two; the `float` operands
@@ -2047,7 +2058,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   raw binary32 patterns were added. Since the C restatement could
   agree with GCC while the Lean computation does not, the compiler's
   bits on the first 48 quadruples of each format (`profile.c --corpus`,
-  GCC 14 at `-O0`) are checked in as `gccCorpus64` and `gccCorpus32`,
+  the host's GCC 14 at `-O0`, a cross-check as above) are checked in as `gccCorpus64` and `gccCorpus32`,
   and `gcc_corpus` runs the semantics' `cmul` and `cdiv` on them
   (`FComp.runX86`) and compares, every NaN one value. The corpus records
   a NaN result as the default quiet NaN and draws each operand in its

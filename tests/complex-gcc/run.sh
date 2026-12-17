@@ -3,7 +3,10 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # Build tests/complex-gcc/profile.c with a GCC of 12 or later (CC, default
-# gcc) at -O0 and run it on N operand quadruples (default 20000000).
+# gcc) at -O0 and run it on N operand quadruples (default 20000000). This
+# is a cross-check against a host compiler, not lvcc's reference compiler
+# (the pinned GCC 11 of decision 43, which divides without the scaling,
+# so the profile does not describe it).
 set -euo pipefail
 cc=${CC:-gcc}
 n=${1:-20000000}
@@ -25,14 +28,6 @@ major=$("$cc" -dumpversion | cut -d. -f1)
 if ! [[ "$major" =~ ^[0-9]+$ ]] || (( major < 12 )); then
   echo "$cc is GCC $("$cc" -dumpversion); the profile check needs GCC 12 or later: set CC (e.g. CC=gcc14-gcc)" >&2
   exit 2
-fi
-# The reference build (docs/TOOLCHAIN.md, *Complex arithmetic reference*).
-reference='gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)'
-version=$("$cc" --version | sed -n 1p)
-if [[ "${version#* }" == "${reference#* }" ]]; then
-  echo "$cc: $version (the reference build)"
-else
-  echo "$cc: $version (not the reference build, $reference: a comparison)"
 fi
 dir=$(mktemp -d "${TMPDIR:-/var/tmp}/complex-gcc.XXXXXX")
 trap 'rm -rf "$dir"' EXIT

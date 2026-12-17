@@ -25,7 +25,9 @@
    semantics against (print_corpus).
 
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
-   GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
+   GCC 11 divides without the scaling). The results are host-compiler
+   cross-checks (GCC 14.2 here), not lvcc's reference compiler, the
+   pinned GCC 11 of decision 43. Exits non-zero on a mismatch. */
 #include <errno.h>
 #include <float.h>
 #include <math.h>
