@@ -4998,6 +4998,7 @@ was run once and killed by its named test.
 | `m4vc1-bind-params-flt` | C/Step | BindParams.consFlt: a K&R volatile float parameter's block has no volatile bytes | C/SemTestsVolatile `knr_volatile_float_bind` | not measured |
 | `m4vc1-ptrobj-pend` | C/Expr | ptrObj: a conversion above `&e` is not judged | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
 | `m4vc1-voltable-deps` | C/Volatile | volTable: the structures and unions a member holds are not computed | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-compmemo-base` | C/Volatile | compMemo: the fallback past the levels is not kept, so the entry that needs it reads none | C/SemTestsVolatile `volRanges_cyclic` | not measured |
 | `m4vc1-voltable-fuel` | C/Volatile | volTable: no levels, so every structure and union is volatile at all its bytes | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-accessed-intptr` | C/Expr | accessed: GNU `i += p` makes no access | C/SemTestsVolCases `intPtrAdd_vol_ub` | not measured |
 | `m4vc1-volaccess-nullptr` | C/Expr | volAccessOf: a `nullptr_t` access has no chunk | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |

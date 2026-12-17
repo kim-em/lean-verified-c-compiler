@@ -1501,6 +1501,13 @@ deep, with `2 ^ 40` paths to `v`, is evaluated. -/
 theorem volRanges_chain_vol_deep : volRanges T (chainV 40).toArray 4 (.mk (.composite 40) {} none) = [(0, 4)] := by
   decide +kernel
 
+/-- A table whose union holds itself by value (no C program has one) is
+judged volatile at all its bytes past the levels (`compMemo` keeps the
+fallback, `wholeRange`, for the entry that needs it). -/
+theorem volRanges_cyclic :
+    volRanges T #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] 4
+      (.mk (.composite 0) {} none) = [(0, 4)] := by decide
+
 /-- A structure the object does not hold is not looked at: `struct sv`
 in the table, with a volatile member of its own, is not among the
 structures and unions a `union uv` holds (`volTable`, `heldComps`), and

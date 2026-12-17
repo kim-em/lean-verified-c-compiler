@@ -2342,7 +2342,7 @@ def fmCount (X : Ctx) (dst : QualType) (t : QualType) : Nat :=
   let cs := X.L.comps X.act.unit
   fmCountTy dst (fun c => (compMemo cs fmDeps
     (fun d tab => min 2 ((fmCands d).foldl (fun n mb => n + fmCountTy dst tab mb.type) 0))
-    (fun _ => 0) 0 (cs.size + 1) c (compMemoInit cs)).1) t
+    (fun _ => 0) 0 (cs.size + 1) c .nil).1) t
 
 /-- The objects a pointer to the object `o` may designate, converted to
 the pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its

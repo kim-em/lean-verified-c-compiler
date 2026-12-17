@@ -677,8 +677,9 @@ with `p + k`, `&p[k]` and `&*p` taken as what `p` points to, so `a + 0`,
 `memcpy_member_not_volCopy`, and one of `s.a`'s bytes from `&s` meets no
 volatile member of `s`, while one byte of `volatile int a[1]` meets `a`,
 `memcpy_named_partial`, `memcpy_named_one_byte`; otherwise by the bytes,
-`VolHit`),
-passed through a cast to `void *`, is undefined
+`VolHit`) is undefined, whatever the operands' pointer types: the
+rule judges the bytes the copy reads and writes, through a pointer
+converted at the call or already a `void *` or `const void *`
 (`RedUB.volCopy`, `memcpy_volatile_dst_ub`, reached from the call in
 `memcpy_volatile_dst_wrong`, `memcpy_volatile_src_ub`): the
 semantics models the copy as accesses to the bytes through non-volatile
@@ -4340,7 +4341,7 @@ out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
 `tests/intake/reject/union-flex-volatile-copy.c`); so is a `memcpy`
 or overflow-builtin operand converted from `&u`, which names the whole
 union, `addrObjP` having no composite table to pick a member
-(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`), or
+(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`; reject test `memcpy-union-whole.c`), or
 converted from `&m` of a member to a pointer to the structure or union it
 is in, which names nothing, `addrObjP` not knowing the member's offset
 (`(struct fs *)&u.s.x`, `first_member_deref_back`), or from a pointer to

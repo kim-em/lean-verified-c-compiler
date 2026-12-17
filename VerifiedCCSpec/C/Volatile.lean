@@ -117,30 +117,63 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × N
   if d.isUnion then each.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else each.flatten.foldr pushRange []
 
+/-- A finite map from natural numbers, a binary trie on their bits
+(`compMemo`'s memo): a lookup or an insertion costs the key's bit
+length, and an empty map nothing, whatever the keys may be. -/
+inductive NatMap (α : Type) where
+  | nil
+  | node (v : Option α) (zero one : NatMap α)
+
+/-- The value at `n`, within `fuel` bits (`NatMap.get?`). -/
+def NatMap.getGo {α : Type} : Nat → NatMap α → Nat → Option α
+  | _, .nil, _ => none
+  | 0, .node v _ _, _ => v
+  | fuel + 1, .node v z o, n =>
+    if n = 0 then v else if n % 2 = 0 then getGo fuel z (n / 2) else getGo fuel o (n / 2)
+
+/-- `m` with `a` at `n`, within `fuel` bits (`NatMap.insert`). -/
+def NatMap.insertGo {α : Type} : Nat → NatMap α → Nat → α → NatMap α
+  | fuel, m, n, a =>
+    let (v, z, o) := match m with
+      | .nil => (none, NatMap.nil, NatMap.nil)
+      | .node v z o => (v, z, o)
+    match fuel with
+    | 0 => .node (some a) z o
+    | fuel + 1 =>
+      if n = 0 then .node (some a) z o
+      else if n % 2 = 0 then .node v (insertGo fuel z (n / 2) a) o
+      else .node v z (insertGo fuel o (n / 2) a)
+
+/-- The value at `n` (`n + 1` bits bound its length). -/
+def NatMap.get? {α : Type} (m : NatMap α) (n : Nat) : Option α := m.getGo (n + 1) n
+
+/-- `m` with `a` at `n`. -/
+def NatMap.insert {α : Type} (m : NatMap α) (n : Nat) (a : α) : NatMap α := m.insertGo (n + 1) n a
+
 /-- The value of entry `c` of the composite table `cs`, by `f` from the
 values of the entries `deps d` it needs, each computed once and kept in
-`memo`, indexed by entry (`compMemoInit`): work in the entries reached,
+`memo` (a `NatMap`, empty at the start): work in the entries reached,
 not in the table. `base d` past
-`fuel` levels (a table whose entries held themselves by value, which no
+`fuel` levels, kept in the memo too, so the entry that needs it reads it (a table whose entries held themselves by value, which no
 C program has; `cs.size + 1` levels reach every entry otherwise), and
 `dflt` for an entry outside the table. -/
 def compMemo {α : Type} (cs : Array Composite) (deps : Composite → List Nat)
     (f : Composite → (Nat → α) → α) (base : Composite → α) (dflt : α) :
-    Nat → Nat → Array (Option α) → α × Array (Option α)
-  | 0, c, memo => ((cs[c]?.map base).getD dflt, memo)
+    Nat → Nat → NatMap α → α × NatMap α
+  | 0, c, memo =>
+    match cs[c]? with
+    | some d => (base d, memo.insert c (base d))
+    | none => (dflt, memo)
   | fuel + 1, c, memo =>
-    match memo[c]?.join with
+    match memo.get? c with
     | some a => (a, memo)
     | none =>
       match cs[c]? with
       | none => (dflt, memo)
       | some d =>
         let memo' := (deps d).foldl (fun m c' => (compMemo cs deps f base dflt fuel c' m).2) memo
-        let a := f d fun c' => (memo'[c']?.join).getD dflt
-        (a, memo'.setIfInBounds c (some a))
-
-/-- An empty memo for `compMemo` over the table `cs`. -/
-def compMemoInit {α : Type} (cs : Array Composite) : Array (Option α) := Array.replicate cs.size none
+        let a := f d fun c' => (memo'.get? c').getD dflt
+        (a, memo'.insert c a)
 
 /-- The structures and unions a whole read or assignment of `d` needs the
 ranges of (`aggCopyOne`): a union's members'. -/
@@ -185,7 +218,7 @@ bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
 all `sizeof` bytes, a flexible array member's within them too
 (6.7.2.1p25). -/
 def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
-  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c (compMemoInit cs)).1
+  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c .nil).1
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/
@@ -207,7 +240,7 @@ structure cannot contain itself (C17 6.7.2.1p3), so `cs.size + 1` levels
 reach every entry; a table whose entries held themselves would be judged
 volatile at all their bytes past them. -/
 def volTable (T : Target) (cs : Array Composite) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
-  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c (compMemoInit cs)).1
+  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c .nil).1
 
 /-- The bytes of an object of type `t` and `size` bytes that belong to a
 volatile-qualified subobject, as ranges `[lo, hi)`: all of it when `t` is
