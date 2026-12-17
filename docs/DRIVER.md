@@ -161,8 +161,9 @@ reads it as it does.
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
-itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps the
-executable, `-c` the object and `-S` the dependency file. In a link
+itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps its
+output (`Driver.depNamesLinkOutput` has the cases), `-c` the object and
+`-S` the dependency file. In a link
 the driver does not write the dependency file there
 (`Driver.depNamesLinkOutput`), so a staged link that fails leaves an
 earlier file of that name as it was, while an unstaged one, outside the
@@ -605,7 +606,8 @@ scripts/codegen-baseline.sh) and does not fail the build, which has already succ
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`) or with
+by a directory (`-Wl,-Map=DIR`, which would be `DIR/` and the staging name's basename
+with `.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
 would name the staged file) and `--force-exe-suffix`. A map named by a
 file (`-Wl,-Map=app.map`) is written where it names, but not by ld for a
@@ -738,9 +740,9 @@ hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check
 (`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
-they start from the user's level when one is given and otherwise from
-gcc's own default, the one the probe read: both passes have the same
-initial predefined PIE macros, but for the known
+GCC's C preprocessing pass starts from the user's level when one is
+given and otherwise from gcc's own default, the one the probe read: it
+and the frontend have the same initial predefined PIE macros, but for the known
 restriction above (a `specs` file keyed to another option, or a header
 gcc alone includes, `stdc-predef.h` on `CPATH` say, that changes the
 value or the definedness of one of the macros). What a unit does with

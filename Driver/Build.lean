@@ -346,15 +346,44 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- The linker options that are pure queries (issue #39): the linker
+prints its answer and exits with status 0 before it reads an input or
+writes an output, whatever else the command line says. GNU ld's
+`--version` and `--help` (either dash; ld exits at once, as gold and
+lld do). Not `-v` or `-V`: ld prints its version and goes on to link
+(gcc's startup files are inputs, so it writes the output), and not
+`--target-help`, `--print-*` and the like. -/
+def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- The linker options after which GNU ld writes no output, whatever
+else the command line says (Codex round 2 on PR #128): the pure queries
+(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
+dash), which ld answers and then exits without linking, as measured with
+the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
+`--print-memory-usage` and `--print-map` print and link). Only for
+deciding whether a link to `/dev/null` wrote its output
+(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
+def ldNoOutputNames : List String :=
+  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
+
+/-- The words the linker reads include an option of `ldNoOutputNames`, so
+that it writes no output (Codex round 2 on PR #128), read as
+`linkerQuery` reads them. -/
+def linkerNoOutput (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
+
 /-- Whether the dependency file the driver names itself (no user `-MF`)
 is the link's own output (`-MD x.c -o app.d`, whose file is `app.d`):
 then it is not written there (`/dev/null`, or the private copy not
 published), as the link replaces it, so that a staged link or check
 that fails leaves an earlier output as it was (#378's third review; an
 unstaged link's output is ld's, which may remove it on failure). A link
-that succeeds ends as GCC's, with the executable. -/
+that succeeds ends as GCC's, with the link's output; a linker query
+that writes none (`linkerNoOutput`) leaves the dependency file, as GCC
+does (#378's twentieth review). -/
 def depNamesLinkOutput (o : Options) (i : Input) : Bool :=
-  o.mode == .link && hasDepFile o && !userDepOpt o "-MF" &&
+  o.mode == .link && !linkerNoOutput o && hasDepFile o && !userDepOpt o "-MF" &&
     o.output.any fun out => normPath (depFileDefault o i) == normPath out
 
 /-- The refusal of a dependency-output option `w` forwarded to the
@@ -647,15 +676,6 @@ def checkOutputNotInput (o : Options) : IO Unit := do
 
 /-! ## Linker queries -/
 
-/-- The linker options that are pure queries (issue #39): the linker
-prints its answer and exits with status 0 before it reads an input or
-writes an output, whatever else the command line says. GNU ld's
-`--version` and `--help` (either dash; ld exits at once, as gold and
-lld do). Not `-v` or `-V`: ld prints its version and goes on to link
-(gcc's startup files are inputs, so it writes the output), and not
-`--target-help`, `--print-*` and the like. -/
-def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
-
 /-- A link that is a pure linker query (issue #39: Meson's probe
 `cc -Wl,--version`): an option of `ldQueryNames` among the words the
 linker reads, read with their operands (`linkerWords`,
@@ -678,24 +698,6 @@ units the driver still adds the check's arguments, and, when staged, the
 private map and the staging `-o`). -/
 def defaultLinkOut (o : Options) : Option String :=
   if o.mode == .link && o.output.isNone && !linkerQuery o then some "a.out" else none
-
-/-- The linker options after which GNU ld writes no output, whatever
-else the command line says (Codex round 2 on PR #128): the pure queries
-(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
-dash), which ld answers and then exits without linking, as measured with
-the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
-`--print-memory-usage` and `--print-map` print and link). Only for
-deciding whether a link to `/dev/null` wrote its output
-(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
-def ldNoOutputNames : List String :=
-  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
-
-/-- The words the linker reads include an option of `ldNoOutputNames`, so
-that it writes no output (Codex round 2 on PR #128), read as
-`linkerQuery` reads them. -/
-def linkerNoOutput (o : Options) : Bool :=
-  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
-    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
 /-- An entry's metadata, not followed if it is a symbolic link (the
 `lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`

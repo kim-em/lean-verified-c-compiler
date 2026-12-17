@@ -964,6 +964,12 @@ for md in "" -MD; do
     pass "solo.S ${md:+$md }-o app.d: linked, runs"
   else fail "solo.S ${md:+$md }-o app.d: $(head -1 "$out/sd.err")"; fi
 done
+# A linker query writes no output, so the dependency file named after it
+# is written, as by gcc, over an earlier one (#378's twentieth review).
+rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app.d"
+if (cd "$work" && "$cc" -MD solo.S -Wl,--version -o app.d > /dev/null 2>"$out/sd.err") && has 'solo\.S' < "$work/app.d"; then
+  pass "-MD solo.S -Wl,--version -o app.d: the dependency file is written"
+else fail "-MD solo.S -Wl,--version -o app.d: $(head -1 "$out/sd.err"); app.d: $(head -1 "$work/app.d")"; fi
 # The dependency file of compiled C is published only once its object
 # is assembled: an assembly that fails after the compilation (its -o in
 # a directory that does not exist) leaves no t.d, and an earlier one as
