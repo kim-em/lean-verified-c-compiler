@@ -625,11 +625,17 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'cannot identify the' < "$out/fakepie/err2" \
    && "$cc" -c -MMD -MT 'foo\: bar' "$out/fakepie/s.c" -o "$out/fakepie/colon.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MMD -MT '$(ROOT:a=b)/m.o' "$out/fakepie/s.c" -o "$out/fakepie/subst.o" 2>"$out/fakepie/err2" \
+   && "$cc" -c -MMD -MT 'build\:' -MT '/dev/null.stamp' "$out/fakepie/s.c" -o "$out/fakepie/stamp.o" 2>"$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c17.o) 2>"$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/crA" "$out/fakepie/crA$(printf '\r')B" "$out/fakepie/B" \
+   && cp "$out/fakepie/incok/keep" "$out/fakepie/crA$(printf '\r')B/stdc-predef.h" \
+   && ! CPATH="$out/fakepie/crA$(printf '\r')B" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'cannot identify the' < "$out/fakepie/err2" \
    && ! "$cc" --emit-unit=demo --c-unit="$out/fakepie/s.c" -o "$out/fakepie/incok/stdc-predef.h" 2>"$out/fakepie/err2" \
    && has 'not of --emit-unit' < "$out/fakepie/err2" && cmp -s "$out/fakepie/incok/stdc-predef.h" "$out/fakepie/incok/keep" \
    && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'000/* note */" -c "$out/fakepie/s.c" -o "$out/fakepie/sep.o" 2>"$out/fakepie/err2" \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>"$out/fakepie/err2" | has 'globl f' && [ ! -e ./- ]; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon or a substitution reference in -MT, a C23 digit separator before a -CC comment and --emit-unit's -o are handled; -CC's comments (over lines too) are no difference; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target in -MT, a C17 character constant after a number under -CC, a carriage return in a directory (refused), a C23 digit separator before a -CC comment and --emit-unit's -o are handled; -CC's comments (over lines too) are no difference; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.

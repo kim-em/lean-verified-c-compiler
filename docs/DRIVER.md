@@ -688,7 +688,10 @@ nothing is probed, and such a header is not detected; #187's fourteenth
 review). Each probe must give the four macros the frontend defines,
 as gcc prints them in a reference run (comments, which `-CC` keeps, and
 runs of white space aside): gcc's preprocessor with
-no predefined macro and no header (`-undef`, `-nostdinc`), given the
+none of gcc's own predefined macros, so none of the four code-model
+ones (`-undef`, which keeps only the standard ones, `__STDC__`,
+`__STDC_VERSION__` and the like; #187's twenty-fifth review), and no
+header (`-nostdinc`), given the
 baseline's level and the user's `-D` and `-U` of them over it, in order,
 as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
 #187's eighteenth to twentieth reviews), so a function-like and an

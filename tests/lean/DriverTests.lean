@@ -1194,20 +1194,24 @@ theorem pie_probes : True := by
   -- dump's definitions one line each (#187's twenty-second review).
   run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
     "x: /dev/null \\\n /i/stdc-predef.h")
-  run_tac (expectEq (joinCommentLines "#define A 1/* x\r y\n z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
+  run_tac (expectEq (joinCommentLines false "#define A 1/* x\r y\n z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
     "#define A 1/* x  y  z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
   -- A rule's prerequisites after its first unescaped colon, and C23's
   -- digit separator no character literal (#187's twenty-third review).
-  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c"].map probePrereqs)
-    [some " /dev/null b.h", some " \\\n /dev/null a.h", none])
-  run_tac expectEq (dumpCanon " 1'000/* note */") " 1'000"
-  run_tac expectEq (dumpCanon " u'/*' x/**/y") " u'/*' x y"
+  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
+      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null"].map probePrereqs)
+    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null"])
+  run_tac expectEq (dumpCanon true " 1'000/* note */") " 1'000"
+  run_tac expectEq (dumpCanon true " u'/*' x/**/y") " u'/*' x y"
+  -- Before C23 a `'` after a number begins a character constant (#187's
+  -- twenty-fifth review).
+  run_tac expectEq (dumpCanon false " 1'/*' /**/ + 2") " 1'/*' + 2"
   run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
       "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041"].map badUcn)
     [true, false, false, false, false, true, false, true, false])
   -- Compared without comments and runs of white space, literals kept
   -- (#187's twenty-first review).
-  run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map dumpCanon)
+  run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map (dumpCanon false))
     [" 1", " a b", " a b", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*' x"])
   -- The scan's `-MG` (#187's seventeenth review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))

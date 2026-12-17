@@ -623,8 +623,8 @@ def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
 /-- The prerequisites of a probe's first rule (`firstRule`): its input,
 `/dev/null`, is the first, so they are the text after the first colon
-that white space and line continuations alone separate from
-`/dev/null`; no target of the user's (`foo\:`, `$(ROOT:a=b)`) is read
+that is not escaped and that white space and line continuations alone
+separate from the word `/dev/null`; no target of the user's (`foo\:`, `$(ROOT:a=b)`) is read
 as one (#187's twenty-third and twenty-fourth reviews). None if there is
 no such colon. -/
 def probePrereqs (r : String) : Option String :=
@@ -632,8 +632,13 @@ def probePrereqs (r : String) : Option String :=
     | ' ' :: cs | '\t' :: cs | '\n' :: cs => blank cs
     | '\\' :: '\n' :: cs => blank cs
     | cs => cs
+  let isDevNull (cs : List Char) : Bool :=
+    cs.take 9 == "/dev/null".toList && (match cs.drop 9 with
+      | [] | ' ' :: _ | '\t' :: _ | '\n' :: _ | '\\' :: '\n' :: _ => true
+      | _ => false)
   let rec go : List Char → Option (List Char)
-    | ':' :: cs => if (blank cs).take 9 == "/dev/null".toList then some cs else go cs
+    | '\\' :: _ :: cs => go cs
+    | ':' :: cs => if isDevNull (blank cs) then some cs else go cs
     | _ :: cs => go cs
     | [] => none
   (go r.toList).map String.ofList
@@ -642,12 +647,13 @@ def probePrereqs (r : String) : Option String :=
 in text: the state after `c` when `c` is not white space nor starts a
 comment (2 for a string literal, 3 for a character literal, else 0), and
 whether a preprocessing number continues (`num`) and an identifier or
-number character was last (`idc`). A `'` in a number is C23's digit
-separator, not a character literal (6.4.8; #187's twenty-third
+number character was last (`idc`). With `c23`, a `'` in a number is
+C23's digit separator, not a character literal (6.4.8; #187's
+twenty-third review); before C23 it begins one (#187's twenty-fifth
 review). -/
-def litStep (num idc : Bool) (c : Char) : Nat × Bool × Bool :=
+def litStep (c23 num idc : Bool) (c : Char) : Nat × Bool × Bool :=
   if c == '"' then (2, false, false)
-  else if c == '\'' then if num then (0, true, true) else (3, false, false)
+  else if c == '\'' then if c23 && num then (0, true, true) else (3, false, false)
   else if c.isDigit then (0, num || !idc, true)
   else if c.isAlphanum || c == '_' then (0, num, true)
   else if c == '.' then (0, num || !idc, true)
@@ -656,8 +662,8 @@ def litStep (num idc : Bool) (c : Char) : Nat × Bool × Bool :=
 /-- gcc's `-dM` dump with the line breaks inside its comments (kept by
 `-CC`; a carriage return too) made spaces, so that each definition is
 one line (#187's twenty-second review). A literal ends at its line's
-end. -/
-def joinCommentLines (s : String) : String := String.ofList (go 0 false false s.toList)
+end. `c23` as in `litStep`. -/
+def joinCommentLines (c23 : Bool) (s : String) : String := String.ofList (go 0 false false s.toList)
 where
   /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
   character literal (`litStep`). -/
@@ -666,7 +672,7 @@ where
   | 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go 1 false false r
   | 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go 0 false false r
   | 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 false false r
-  | 0, num, idc, c :: r => let (st, n, i) := litStep num idc c; c :: go st n i r
+  | 0, num, idc, c :: r => let (st, n, i) := litStep c23 num idc c; c :: go st n i r
   | st, _, _, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) false false r
   | st, _, _, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
 
@@ -674,9 +680,9 @@ where
 comments (kept by `-CC`) and with each run of white space one space,
 outside string and character literals (C17 5.1.1.2p1, phase 3: a
 comment is white space; `litStep`), its trailing white space dropped
-(#187's twenty-first review). Fuel: the text's length, one character a
-step. -/
-def dumpCanon (s : String) : String :=
+(#187's twenty-first review). `c23` as in `litStep`. Fuel: the text's
+length, one character a step. -/
+def dumpCanon (c23 : Bool) (s : String) : String :=
   String.ofList ((go (s.length + 1) 0 false false false s.toList).reverse.dropWhile (· == ' ')).reverse
 where
   /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
@@ -689,15 +695,15 @@ where
   | k + 1, 1, sp, _, _, _ :: r => go k 1 sp false false r
   | k + 1, 0, sp, num, idc, c :: r =>
     if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true false false r
-    else let (st, n, i) := litStep num idc c; c :: go k st false n i r
+    else let (st, n, i) := litStep c23 num idc c; c :: go k st false n i r
   | k + 1, st, _, _, _, '\\' :: d :: r => '\\' :: d :: go k st false false false r
   | k + 1, st, _, _, _, c :: r =>
     c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false false r
 
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
 (`pieMacroList`, each the text after its name in gcc's dump: its
-parameters and replacement list, or a space and its replacement list;
-or none), given `args` (the bare baseline, or the options
+parameters and replacement list, or a space and its replacement list,
+without comments and white-space runs (`dumpCanon`); or none), given `args` (the bare baseline, or the options
 probe's `pieLevelArgs`; `pieLevelOf`), read from `gcc -E -dM`. The
 link's kind is not read: it is gcc's own link default, which a `specs`
 file may set apart from this one (`hostLinkArgs`; #187's third and sixth
@@ -714,15 +720,22 @@ def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Op
     #["-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
+  -- Whether the dialect is C23's (its `__STDC_VERSION__`, which
+  -- `-undef` keeps): digit separators (`litStep`; #187's twenty-fifth
+  -- review).
+  let c23 := (out.stdout.splitOn "\n").any fun l =>
+    match l.dropPrefix? "#define __STDC_VERSION__ " with
+    | some v => (v.toString.takeWhile Char.isDigit).toString.toNat?.any (· ≥ 202000)
+    | none => false
   -- The text after the name, as gcc prints it: a function-like
   -- definition (`#define __PIE__(x) 1`, from a header) with its
   -- parameters, an object-like one after a space (#187's sixteenth to
   -- twentieth reviews).
   let val (m : String) : Option String :=
-    ((joinCommentLines out.stdout).splitOn "\n").findSome? fun l =>
+    ((joinCommentLines c23 out.stdout).splitOn "\n").findSome? fun l =>
       (l.dropPrefix? s!"#define {m}").bind fun r =>
         let r := r.toString
-        if r.isEmpty || r.startsWith " " || r.startsWith "(" then some r else none
+        if r.isEmpty || r.startsWith " " || r.startsWith "(" then some (dumpCanon c23 r) else none
   return .ok (pieMacroList.map val)
 
 /-- The first rule of a dependency file: its lines up to the first that
@@ -2166,7 +2179,9 @@ def probeStd (o : Options) : Array String :=
   | none => #[]
 
 /-- The arguments of the **reference run** (`pieLevelOf`): gcc's
-preprocessor with no predefined macro (`-undef`) and no header, given
+preprocessor without gcc's own predefined macros, the four code-model
+ones among them (`-undef`, which keeps only the standard ones such as
+`__STDC_VERSION__`), and no header, given
 the PIE macros at `level` as the frontend defines them
 (`Frontend.pieMacros`), then the user's `-D` and `-U` of them, in order
 (`pieUserArgs`), and the dialect: its dump is the four macros the
@@ -2286,12 +2301,15 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
         | .error _ => match ← pieDump? (pieLevelArgs o false scan ++ deps) true with
           | .ok vs => pure vs
           | .error e => readErr e
-      if vs.map (·.map dumpCanon) != want.map (·.map dumpCanon) then die (pieSpecsMsg n vs)
+      if vs != want then die (pieSpecsMsg n vs)
       if ← System.FilePath.pathExists d then
         let s ← IO.FS.readFile d
         let unread {α : Type} : IO α :=
           die "lean-cc: cannot identify the headers the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell, such as one with a newline); not supported"
         let r := firstRule s
+        -- gcc writes a carriage return in a name as it is, which
+        -- `makeWords` reads as white space (#187's twenty-fifth review).
+        if r.contains '\r' then unread
         let some body := probePrereqs r | unread
         let ps := makePrereqs ("lean-cc-probe-reads: " ++ body)
         -- After the first rule, only with `-MP`, its phony rule of each
