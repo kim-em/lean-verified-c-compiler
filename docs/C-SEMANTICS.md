@@ -3938,8 +3938,15 @@ incompatible type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9;
 missing value of a call, an indeterminate value or a dangling pointer
 (6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`). A call to the
 environment's function with an enumerated parameter is checked as any
-other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: `take(x)` for
-`void take(enum u)` makes the event `extCall "take" [.mk 32 7]`). An enumerated result can be
+other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
+`take(get())` for `void take(enum u)` and `enum u get(void)`, once
+`get()` has returned 7, makes the event `extCall "take" [.mk 32 7]`).
+The value flows through without an enumerated object: `get`'s 32 bits
+are read as their value and passed on as the same 32 bits
+(`get_take_roundtrip`); `take(x)` for an enumerated object `x` is stuck
+at `x`'s `lvalue` conversion, which has no rule. Calls valid by
+6.7.2.2p4 through an unprototyped type are exempt too, from their
+operands (`cb_noproto_not_ub`: `((void (*)())cb)(1u)`). An enumerated result can be
 discarded (`get();`, `(void)get()`), converted to `_Bool`
 (`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
 `_Bool f(void) { return get(); }`), and cast to a pointer type (the
@@ -6352,7 +6359,21 @@ checked for compatibility (*Type compatibility*).
   f(_Atomic short);` is accepted in one unit and refused across two;
   aligning the frontend is
   https://github.com/kim-em/lean-c-frontend/issues/159. The intake refuses enumerated
-  types wherever a unit defines or uses them.
+  types wherever a unit defines or uses them. A call into a definition
+  of the units with an enumerated parameter is outside the domain, not
+  undefined, when it is valid up to this gap (`IntEnumCall`, *Enumerated
+  types at the boundary*); every other call the gap touches is
+  undefined where C defines it. Two such calls (Codex round 5 on PR
+  #205; queued with the `tyCompatIn` follow-up):
+  `((void (*)(unsigned))take)(7u)` for the environment's `void
+  take(enum E)` with `E`'s compatible type `unsigned int` (`ExtDefOK`
+  compares the definition with the declaration `void take(enum E)` and
+  `ExtTypeOK` with the call's type, both by `Linked.CompatTy`, so no
+  definition passes both), and a call of `void cb(enum E, struct S *)`
+  from another unit through `void (*)(unsigned, struct S *)`, where the
+  caller's `struct S { unsigned x; }` and the callee's `struct S { enum
+  E x; }` are compatible (6.2.7p1), but `CompMatch` compares their
+  members by `tyCompatIn` and `eraseEnums` does not enter structures.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is

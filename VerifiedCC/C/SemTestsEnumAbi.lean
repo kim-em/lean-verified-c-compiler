@@ -43,7 +43,10 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   (a call from the units into a definition with an `enum` parameter
   that could be valid is not undefined, `IntEnumCall` in `CallUBGuard`),
   `int_enum_incompat_ub` (one through an incompatible type is, and
-  `int_enum_arity_ub` one with too few arguments),
+  `int_enum_arity_ub` one with too few arguments), `cb_noproto_not_ub`
+  (a concrete call through an unprototyped type that the guard leaves
+  out), `take_ext_call_ok`, `take_enum_step` and `get_take_roundtrip`
+  (an external `take(get())`),
   `int_enum_param_missing_ub` (as is one passing the missing value of a
   call),
   `callIn_enum_param_no_ub` (nor is such a callback, `Step.callInUB`).
@@ -275,7 +278,8 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
 
 /-- **The environment's `void take(enum u)` matches unit 1's declaration**
 (`ExtCallOK`: its definition read in unit 1's table, the call
-`take(x)` for an `enum u x` compatible with it and its argument agreeing),
+`take(get())` for an `enum u` operand compatible with it and its
+argument agreeing),
 before any call has fixed the definition. -/
 theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
     ExtCallOK L2e EnvSpec.any m 1 "take" cbTy [.enum 0] [.int 7] 1 cbTy false := by
@@ -289,7 +293,8 @@ theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
     exact Linked.compatTy_none (by decide +kernel)
   · rw [hm] at hd; cases hd
 
-/-- **So `take(x)` from unit 1 with `x` of value 7 makes the event
+/-- **So `take(get())` from unit 1, once `get()` has returned 7 (an
+operand value, not an enumerated object: `get_take_roundtrip`), makes the event
 `extCall "take" [.mk 32 7]`** (`CallStep.external`, with the concrete
 `ExtCallOK` above), and fixes the definition. -/
 theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ : Mem}
@@ -304,6 +309,22 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
       (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₂.bindExt "take" 1 cbTy false)) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
     trivial hcl
+
+/-- **`take(get())` passes on the bits `get` returned** (`void take(enum
+u)`, `enum u get(void)`, unit 1's `enum u` of compatible type `unsigned
+int`): any 32 bits returned are read as their value (`OfAbi.enum`, as
+`Step.extRet` reads them, `extRet_enum_unit_table`) and that value is
+passed as the same 32 bits (`ToAbi.enum`, as `CallStep.external` passes
+it, `take_enum_step`), with no enumerated object in between. -/
+theorem get_take_roundtrip (m : Mem) (x : BitVec 32) :
+    OfAbi L2e.target (L2e.comps 1) (L2e.enums 1) m (.enum 0) (.mk 32 x) m (.int x.toNat) ∧
+      ToAbi L2e.target (L2e.comps 1) (L2e.enums 1) m (.enum 0) (.int x.toNat) m (.mk 32 x) := by
+  refine ⟨.enum rfl (OfAbi.int (n := 4) (v := x) (by decide) rfl rfl), ?_⟩
+  have h := ToAbi.int (T := L2e.target) (cs := L2e.comps 1) (es := L2e.enums 1) (m := m) (k := .uint)
+    (v := (x.toNat : Int)) (n := 4) rfl
+  have hx : BitVec.ofInt (8 * 4) (x.toNat : Int) = x := by simp
+  rw [hx] at h
+  exact .enum rfl h
 
 /-- **A callback into unit 1's `cb` reads its `enum u` argument with
 unit 1's table** (`EnvViolation`, `ArgsReadable`): 8 bits, the width of
@@ -413,6 +434,28 @@ theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
     (hx : IntEnumCall L u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids :=
   fun ⟨_, h⟩ => h hx
+
+/-- **Concretely: `((void (*)())cb)(1u)` from unit 1 is not undefined**
+(C17 6.5.2.2p6, 6.7.6.3p15: `cb`'s `enum u` has compatible type `unsigned
+int`, which the promotions leave alone, and the `unsigned int` argument
+agrees with it): for a live block of `cb` and these operands,
+`IntEnumCall` holds and the guard of `Step.callUB` fails. -/
+theorem cb_noproto_not_ub (E : EnvSpec) {m args kids p fps b blk}
+    (hargs : args.toList.map (·.ty.ty) = [.int .uint])
+    (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hk : blk.kind = .function (some 1) "cb") :
+    IntEnumCall L2e 1 m args npTy kids ∧ ¬ CallUBGuard L2e E log 1 m args npTy kids := by
+  have hx : IntEnumCall L2e 1 m args npTy kids := by
+    refine ⟨p, [.int 1], fps, b, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, enum_fun_compat.2.2.2.2.1, ?_⟩
+    · intro v hv'
+      simp only [List.mem_singleton] at hv'
+      subst hv'
+      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
+    · rw [hargs]
+      exact .cons (.inl enum_compat_ty.2.1) .nil
+  exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
 /-- But one through an incompatible function type
 (`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `EnumCompatTy` fails,
