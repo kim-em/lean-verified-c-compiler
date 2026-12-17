@@ -298,7 +298,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- What compiling C is known to refuse, refused before the startup
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
-  if free then cPreflight o fo
+  -- Before the alias checks, so a refusal here writes no time report
+  -- (`Timing.readsKnown`; Codex round 9 on PR #155: `--time-report=x.c`
+  -- over the source refused for a prefix map).
+  if free then
+    let known := (← ref.get).readsKnown
+    ref.modify fun t => { t with readsKnown := false }
+    cPreflight o fo
+    ref.modify fun t => { t with readsKnown := known }
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into

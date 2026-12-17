@@ -111,10 +111,14 @@ inputs as ld does, so it waits on a FIFO as ld would). Under an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
 `--target-help`, `--print-sysroot`) the default script and the inputs
 are not read and not checked, nor the driver's `-T` (which GCC puts after
-the linker words), but the scripts and files the forwarded options name
-are, as ld may read them before it meets the query. Remapped inputs
+the linker words), nor what the forwarded options after the query name
+(ld exits when it meets the query), but the scripts and files the
+forwarded options before it name are, as ld reads them first. The check
+that no output names a file the build reads still counts all of them. Remapped inputs
 (`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
-operand is scanned even when it names a source the driver compiles. This
+operand is scanned even when it names a source the driver compiles,
+and each word binds to the option ld binds it to over the whole link
+line (in `-Wl,-e f.o`, `f.o` is the entry symbol, not an input). This
 search and scan skip a default script ld does not read; the check that
 no output names a file the build reads does not: every named
 `--default-script` counts there. With several `-T`
@@ -323,7 +327,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps (the macro and file maps refused with C input); `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=`; `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 

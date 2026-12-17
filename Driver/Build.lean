@@ -943,9 +943,15 @@ followed (a known gap: docs/DRIVER.md). -/
 def refuseLinkSearch (o : Options) : IO Unit := do
   unless runsLinker o do return
   let query := linkerNoOutput o
-  unless (ldOperandsOf o ldMriNames false).isEmpty do
-    die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
+  -- Under a query, ld exits when it meets it, so only the words before it
+  -- are read (as measured: `ld --version -T absent.ld` answers, `ld -T
+  -- absent.ld --version` fails; Codex round 9 on PR #155).
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs
+  let opsOf (names : List String) : List String :=
+    ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
+  unless (opsOf ldMriNames).isEmpty do
+    die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
   if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
     die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
   -- An input remapped (`--remap-inputs`, `--remap-inputs-file`) is another
@@ -957,7 +963,8 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   -- BEFORE` command, `UnitRecord.scriptInserts`; also a script it cannot
   -- read or that is no UTF-8 text, conservatively). Under a query, the
   -- driver's own `-T`, which GCC puts after the linker words, is not read.
-  let explicit := ldOperandsOf o ["-T", "-script", "--script"] (driverT := !query)
+  let explicit := (if query then [] else (driverLinkArgs o.items).filterMap fun (a, v) => if a == "-T" then v else none) ++
+    opsOf ["-T", "-script", "--script"]
   let augments ← explicit.allM fun (f : String) => do
     try
       if (← System.FilePath.metadata f).type != .file then return true
@@ -966,19 +973,24 @@ def refuseLinkSearch (o : Options) : IO Unit := do
       | none => return true
     catch _ => return true
   let defaults := if query then [] else if explicit.isEmpty || augments then
-    (ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false).getLast?.toList else []
-  let searched := ldOperandsOf o (ldSearchNames.filter (!ldScriptNames.contains ·)) false ++ explicit ++ defaults
+    (opsOf ["-dT", "--dT", "-default-script", "--default-script"]).getLast?.toList else []
+  let searched := opsOf (ldSearchNames.filter (!ldScriptNames.contains ·)) ++ explicit ++ defaults
   for f in searched do
     unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
-  -- The inputs that reach ld: the linker inputs given to the driver and
-  -- every operand of the forwarded linker words (`-Wl,`, `-Xlinker`),
-  -- read without the driver's inputs, so that a forwarded word naming a
-  -- source the driver also compiles is still scanned (a C or assembly
-  -- input reaches ld as its object).
-  let fwdArgs := (parseLdForwarded ((linkerWords o.items).filter (·.2.startsWith "-"))).toOption.getD []
-  let positional := (o.inputs.toList.filter fun i => i.lang == .object || i.lang == .archive || i.lang == .sharedObject).map (·.path) ++
-    fwdArgs.filterMap fun | .operand w => some w | _ => none
+  -- The inputs that reach ld: every operand of the whole link line, the
+  -- driver's inputs and the forwarded linker words (`-Wl,`, `-Xlinker`)
+  -- in order, so each word binds to the option ld binds it to (Codex
+  -- round 9 on PR #155: `-Wl,-e f.o` makes `f.o` an entry name). A C or
+  -- assembly input reaches ld as its object, not by its name: it stands
+  -- as a word that names no file, so a forwarded word naming the same
+  -- source is still scanned.
+  let compiledAsObj : LinkItem → LinkItem
+    | .input i => if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then .input i
+      else .input { i with path := "\x00" }
+    | a => a
+  let fwdArgs := (parseLdForwarded (linkerWords (o.items.map compiledAsObj))).toOption.getD []
+  let positional := fwdArgs.filterMap fun | .operand w => if w == "\x00" then none else some w | _ => none
   let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
@@ -1828,6 +1840,10 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     match planBuild o cpp tmp pre with
     | .error e => die e
     | .ok p =>
+      -- A refusal of the preflight comes before the alias checks, so the
+      -- reads are not known then and no time report is written (Codex
+      -- round 3 on PR #213: `--time-report=x.c x.c` under a refused C23).
+      ref.modify fun t => { t with readsKnown := false }
       preflight
       -- The final output is written too, by the rename (PR 21's fifth
       -- review), and the time report and the driver's `deferred` writes

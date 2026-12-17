@@ -1798,6 +1798,10 @@ theorem link_enum_signature_gap : True := by
   -- restriction.
   run_tac expectEq ((elabUnit? "enum e { M = -1 }; enum e f(void); int main(void) { return 0; }").map
     (·.enums.toList.map (·.compatible))) (some [.int])
+  -- Both units pass intake (Codex round 9 on PR #155), so the refusal is
+  -- the link check's.
+  run_tac expectEq (sliceIds? "enum e { M = -1 }; enum e f(void); int main(void) { return 0; }") (some [])
+  run_tac expectEq (sliceIds? "int f(void) { return 0; }") (some [])
   run_tac expectEq (links? ["enum e { M = -1 }; enum e f(void); int main(void) { return 0; }", "int f(void) { return 0; }"]) (some false)
   -- A documented gap (docs/C-SEMANTICS.md, *Known imprecisions*): unused
   -- declarations of a function no unit defines are not symbols of the
