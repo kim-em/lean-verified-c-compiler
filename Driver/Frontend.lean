@@ -707,36 +707,43 @@ def markerFiles (text : String) : List String :=
 or the trigraph `??/` (C17 5.1.1.2p1 phase 1; in every dialect,
 conservatively; Codex round 10 on PR #213), then any blanks (a GNU
 extension), then a line end: `\n`, `\r\n` or a bare `\r` (Codex round 11). -/
-def removeSplices (src : String) : String := Id.run do
-  let cs := src.toList.toArray
-  let mut out : Array Char := #[]
+def removeSplices (cs : ByteArray) : ByteArray := Id.run do
+  -- (Bytes, not characters: a file is read whole, and a list of
+  -- characters per byte would cost several times its size; Codex round 17
+  -- on PR #213.)
+  let mut out : ByteArray := ByteArray.emptyWithCapacity cs.size
   let mut i := 0
   while i < cs.size do
-    let bs := if cs[i]! == '\\' then 1
-      else if cs[i]! == '?' && i + 2 < cs.size && cs[i + 1]! == '?' && cs[i + 2]! == '/' then 3 else 0
+    let bs := if cs[i]! == 92 then 1
+      else if cs[i]! == 63 && i + 2 < cs.size && cs[i + 1]! == 63 && cs[i + 2]! == 47 then 3 else 0
     if bs > 0 then
       let mut j := i + bs
-      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t' || cs[j]! == '\x0c' || cs[j]! == '\x0b') do j := j + 1
-      if j < cs.size && (cs[j]! == '\n' || cs[j]! == '\r') then
-        i := if cs[j]! == '\r' && j + 1 < cs.size && cs[j + 1]! == '\n' then j + 2 else j + 1
+      while j < cs.size && (cs[j]! == 32 || cs[j]! == 9 || cs[j]! == 12 || cs[j]! == 11) do j := j + 1
+      if j < cs.size && (cs[j]! == 10 || cs[j]! == 13) then
+        i := if cs[j]! == 13 && j + 1 < cs.size && cs[j + 1]! == 10 then j + 2 else j + 1
         continue
     out := out.push cs[i]!
     i := i + 1
-  return String.ofList out.toList
+  return out
+
+/-- Whether the byte `c` is a hexadecimal digit. -/
+def hexByte (c : UInt8) : Bool := (48 ≤ c && c ≤ 57) || (97 ≤ c && c ≤ 102) || (65 ≤ c && c ≤ 70)
 
 /-- The length of the universal character name at `j` in `cs` (C17
 6.4.3: `\u` and four hexadecimal digits, `\U` and eight), or 0. -/
-def ucnLen (cs : Array Char) (j : Nat) : Nat :=
-  let hex (k : Nat) : Bool := k < cs.size && (cs[k]!.isDigit || ('a' ≤ cs[k]! && cs[k]! ≤ 'f') || ('A' ≤ cs[k]! && cs[k]! ≤ 'F'))
-  if j + 1 < cs.size && cs[j]! == '\\' then
-    if cs[j + 1]! == 'u' && (List.range 4).all (hex <| j + 2 + ·) then 6
-    else if cs[j + 1]! == 'U' && (List.range 8).all (hex <| j + 2 + ·) then 10
+def ucnLen (cs : ByteArray) (j : Nat) : Nat :=
+  let hex (k : Nat) : Bool := k < cs.size && hexByte cs[k]!
+  if j + 1 < cs.size && cs[j]! == 92 then
+    if cs[j + 1]! == 117 && (List.range 4).all (hex <| j + 2 + ·) then 6
+    else if cs[j + 1]! == 85 && (List.range 8).all (hex <| j + 2 + ·) then 10
     else 0
   else 0
 
-/-- Whether `c` can continue a C identifier: an extended character too
-(any above ASCII; `élifdef` is another name; Codex round 12 on PR #213). -/
-def identChar (c : Char) : Bool := c.isAlphanum || c == '_' || c.toNat ≥ 128
+/-- Whether the byte `c` can continue a C identifier: a byte of an extended
+character too (any above ASCII; `élifdef` is another name; Codex round 12
+on PR #213). -/
+def identByte (c : UInt8) : Bool :=
+  (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122) || c == 95 || c ≥ 128
 
 /-- A use in the source text `src` of what the host preprocessor does not
 take as lean-c-frontend's own did in every dialect lean-cc accepts (Codex
@@ -747,25 +754,32 @@ lean-c-frontend's command removes. Any occurrence of one of those names
 as a whole identifier counts, after line splices are removed: in
 comments, skipped lines and strings too, and whatever spells the `#`
 (`#/**/elifdef`, `%:elifdef`; Codex round 9), conservatively. -/
-def gnuDirectiveUse? (src : String) : Option String := Id.run do
-  let cs := (removeSplices src).toList.toArray
+def gnuDirectiveUseBytes? (src : ByteArray) : Option String := Id.run do
+  let cs := removeSplices src
+  let pre := "__STDC_EMBED_".toUTF8
   let mut i := 0
   while i < cs.size do
-    if identChar cs[i]! && (i == 0 || !identChar cs[i - 1]!) then
+    if identByte cs[i]! && (i == 0 || !identByte cs[i - 1]!) then
       -- The whole identifier, universal character names in it too (C17
       -- 6.4.2.1: `elifdef\u00e9` is another name, `__STDC_EMBED_\u00e9`
       -- still starts with the prefix; Codex rounds 11 and 12), complete
       -- ones only (`elifdef\unrelated` is `elifdef`; Codex round 13).
       let mut j := i
-      while j < cs.size && (identChar cs[j]! || ucnLen cs j > 0) do
-        j := if identChar cs[j]! then j + 1 else j + ucnLen cs j
-      let w := String.ofList (cs.extract i j).toList
-      if w == "elifdef" then return some "#elifdef"
-      if w == "elifndef" then return some "#elifndef"
-      if w == "__has_embed" || w.startsWith "__STDC_EMBED_" then return some w
+      while j < cs.size && (identByte cs[j]! || ucnLen cs j > 0) do
+        j := if identByte cs[j]! then j + 1 else j + ucnLen cs j
+      let w := cs.extract i j
+      let name : Unit → String := fun _ =>
+        (String.fromUTF8? w).getD (String.ofList (w.toList.map fun c => Char.ofNat c.toNat))
+      if w == "elifdef".toUTF8 then return some "#elifdef"
+      if w == "elifndef".toUTF8 then return some "#elifndef"
+      if w == "__has_embed".toUTF8 then return some "__has_embed"
+      if w.size ≥ pre.size && w.extract 0 pre.size == pre then return some (name ())
       i := j
     else i := i + 1
   return none
+
+/-- `gnuDirectiveUseBytes?` of a string's UTF-8 bytes. -/
+def gnuDirectiveUse? (src : String) : Option String := gnuDirectiveUseBytes? src.toUTF8
 
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
@@ -831,8 +845,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
           -- (Codex round 15 on PR #213): a NUL byte anywhere is refused.
           if b.data.contains 0 then
             return .error s!"lean-cc: {path}: {f}, a file the unit read, has a NUL byte, which the check for directives the host preprocessor does not take in every dialect does not read as GCC 11 does; not supported"
-          let t := String.ofList (b.toList.map fun c => Char.ofNat c.toNat)
-          if let some w := gnuDirectiveUse? t then
+          if let some w := gnuDirectiveUseBytes? b then
             return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"
         -- A file the unit read that cannot be read here is not passed
         -- over (a marker name with an escape, a header removed since, or a

@@ -2329,11 +2329,16 @@ for pr in 'L"note"' 'u8"note"'; do
   if "$cc" -std=c17 -c "$r14/pr.c" -o "$r14/pr.o" 2>"$out/s1.err"; then fail "intake: #pragma $pr must be refused"
   else grep -q "which starts with a string literal" "$out/s1.err" && pass "intake: #pragma $pr is refused" || fail "intake: #pragma $pr: $(head -2 "$out/s1.err")"; fi
 done
+# unblock_fifo FIFO: open FIFO for reading and writing (which does not
+# block on Linux) and close it, so that a preprocessor left blocked on it
+# by a regression, in a session of its own that timeout does not reach,
+# reads end of file and exits (Codex round 17 on PR #213).
+unblock_fifo() { [ -p "$1" ] && python3 -I -c 'import os, sys; os.close(os.open(sys.argv[1], os.O_RDWR | os.O_NONBLOCK))' "$1"; return 0; }
 mkfifo "$r14/g.h"; printf '#include "g.h"\nint main(void) { return g; }\n' > "$r14/f.c"; : > "$r14/f.o"
 { printf 'int g;\n' > "$r14/g.h"; } & fpid=$!
 if (cd "$r14" && timeout 120 "$cc" -std=c17 -c f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header with an existing output must be refused"
 else grep -q "g.h, a file the unit reads, is not a regular file" "$out/s1.err" && pass "intake: a FIFO header read by the reads pre-pass is refused" || fail "intake: fifo pre-pass: $(head -2 "$out/s1.err")"; fi
-kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"
 # Codex round 15 on PR #213: a FIFO header on a first build with a
 # dependency file (the preprocessing pass consumes it), and a NUL byte.
 rm -f "$r14/f.o" "$r14/g.h"; mkfifo "$r14/g.h"
@@ -2341,7 +2346,7 @@ rm -f "$r14/f.o" "$r14/g.h"; mkfifo "$r14/g.h"
 if (cd "$r14" && timeout 120 "$cc" -std=c17 -c -MD f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header on a first -MD build must be refused"
 else grep -q "g.h, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
   && pass "intake: a FIFO header consumed by the preprocessing pass is refused" || fail "intake: fifo -MD: $(head -2 "$out/s1.err")"; fi
-kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"
 # Codex round 16: -save-temps -P (a .i with no line markers) and a
 # header named in UTF-8.
 for v in "g.h:-save-temps -P" "gén.h:-MD"; do
@@ -2352,7 +2357,7 @@ for v in "g.h:-save-temps -P" "gén.h:-MD"; do
   if (cd "$r14" && timeout 120 "$cc" -std=c17 -c $fl f2.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header $hn with $fl must be refused"
   else grep -q "$hn, a file the unit reads, is not a regular file" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
     && pass "intake: a FIFO header $hn with $fl is refused after the preprocessing pass" || fail "intake: fifo $hn $fl: $(head -2 "$out/s1.err")"; fi
-  kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; rm -f "$r14/$hn"
+  kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/$hn"; rm -f "$r14/$hn"
 done
 printf '#if 0\n#elif\\\0\ndef X\n#endif\nint main(void) { return 0; }\n' > "$r14/nul.c"
 if "$cc" -std=c17 -c "$r14/nul.c" -o "$r14/nul.o" 2>"$out/s1.err"; then fail "intake: a NUL byte in a splice must be refused"
@@ -2372,7 +2377,7 @@ printf '#include "gen.h"\nint main(void) { return g; }\n' > "$ffd/f.c"
 if (cd "$ffd" && timeout 120 "$cc" -std=c17 -fsyntax-only f.c 2>"$out/s1.err"); then fail "intake: a header read from a FIFO must be refused"
 else grep -q "gen.h, a file the unit read, is not a regular file" "$out/s1.err" && pass "intake: a header read from a FIFO is refused, not read again" \
   || fail "intake: fifo: $(head -2 "$out/s1.err")"; fi
-kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$ffd/gen.h"
 # A name continued by a universal character name is another identifier
 # (Codex round 11 on PR #213).
 printf '#define elifdef\\u00e9 1\nint main(void) { return 0; }\n' > "$out/elifu.c"
@@ -2655,8 +2660,8 @@ printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' >
 # takes the #else arm): otherwise -std=c23 is refused before the frontend.
 # Probed as the driver probes it: no implicit headers, no include-path
 # variables (Codex round 5 on PR #213).
-{ env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c23 -nostdinc -dM -E -x c /dev/null 2>/dev/null \
-  || env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c2x -nostdinc -dM -E -x c /dev/null; } > "$out/c23.dm"
+{ env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES gcc -std=c23 -nostdinc -dM -E -x c /dev/null 2>/dev/null \
+  || env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES gcc -std=c2x -nostdinc -dM -E -x c /dev/null; } > "$out/c23.dm"
 c23v=$(sed -n 's/^#define __STDC_VERSION__ \([0-9]*\)L$/\1/p' "$out/c23.dm")
 # A C23 host that implements #embed is refused too (its result macros
 # would be removed; Codex round 7 on PR #213).

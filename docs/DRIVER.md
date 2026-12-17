@@ -968,9 +968,13 @@ is theirs, and C23 is refused. A file the unit reads that has a NUL byte
 is refused too (GCC 11 reads one between a backslash and a line end as
 padding of a line splice, which the scan does not follow). After the
 preprocessing pass of compiled C (a dependency file, `-save-temps`,
-`-H`), a file its line markers name that is no regular file is refused
-before the frontend opens it again, so that a FIFO the pass consumed
-does not block the build.
+`-H`), a file the pass read that is no regular file is refused before
+the frontend opens it again, so that a FIFO the pass consumed does not
+block the build. The files are those of the pass's dependency file (the
+user's, or a private one written for this check), so no `#line` name is
+taken for one: under the user's `-MMD`, which
+leaves system headers out, a FIFO among system headers is not detected
+(a documented restriction: such a build can block, never miscompile).
 Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
 user's options.
 
@@ -1401,8 +1405,11 @@ else in the driver depends on it. Compiled C is preprocessed by
 lean-c-frontend's own command only (its own predefined macros and
 feature header, `docs/PREPROCESSING.md` there): the frontend's run, which
 produces the program compiled, and the driver's passes for its
-dependency file, `.i`, `-H` list and reads, so that these describe
-exactly what is compiled. `-C` and `-CC` are refused when compiling C (a
+dependency file, `.i`, `-H` list and reads, so that these have the
+same macros and search paths as what is compiled. Each is its own run,
+though, so `__TIME__` (and `__DATE__` at midnight) can expand differently
+in the saved `.i` than in the frontend's run when the two straddle a
+second boundary. `-C` and `-CC` are refused when compiling C (a
 comment kept as a token can change which headers the pass reads).
 Preprocessing alone (`-E`, `-E -dM`, `-M`) is the host gcc's.
 
