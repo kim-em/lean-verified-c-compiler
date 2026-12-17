@@ -1235,7 +1235,7 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   say whether the overwritten object still represents one, 7.1.4p1),
   as is a call on a byte copy of one before an initialisation (7.26.1p4);
   blocking, on #414, which relaxes it only if a real program needs it.
-- planned (milestone 10, #149): a successful `free`'s `errno` restore
+- planned (milestone 10, #149): a successful `free`'s or `realloc(p, 0)`'s `errno` restore
   follows its allocator release, as in the pinned glibc, so the 7.22.3p2
   edge does not order it (CONCURRENCY.md 2.2); blocking, on #428.
 

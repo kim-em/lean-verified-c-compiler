@@ -1351,8 +1351,8 @@ with the concurrency statements.
   deallocation of an unregistered block is `envBad`.
 - **Foreign code hands units no pointer into private thread-local
   storage** (CONCURRENCY.md, 2.3): a foreign operation that gives a unit a
-  pointer into a thread-local object no unit declares, by a response or by
-  publishing it in memory a unit reads, is `envBad`,
+  pointer into a thread-local object no unit declares, by a response, by
+  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`,
   except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it (exposing an unregistered slot is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
@@ -1369,7 +1369,7 @@ with the concurrency statements.
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
   - **stdio at exit**: units make no stream call (CONCURRENCY.md 2.6;
-    the stream model is docs/design/CONCURRENCY-STDIO.md's);
+    the stream model is docs/design/CONCURRENCY-STDIO.md's), and foreign code hands a unit no pointer to a stream function (a `putchar` supplied as a callback) or into a stream's storage (a `const void *` into a `FILE`): doing so is `envBad`;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
   - **C++ runtimes**: foreign C++ code makes no callback into the units
@@ -1515,12 +1515,14 @@ concurrency PRs land.
   11.1.1–11.1.2 and the x86-TSO properties of SDM 11.2.2–11.2.4 that
   5.2 and 5.4 rely on are a
   hardware premise too.
-- **Not a `libatomic` premise: the lock-free-query fold.** The frontend
-  folds `__atomic_is_lock_free` and `atomic_is_lock_free` to a constant
-  without evaluating the argument (CONCURRENCY.md 1.2.15), so no helper
-  call occurs. The driver's pre-fold gate on the typed operand refuses
-  an argument with side effects, an atomic access or a pointer-to-integer
-  conversion; that the dropped evaluation is otherwise unobservable is a
+- **Not a `libatomic` premise: the lock-free-query fold.** When the
+  frontend folds `__atomic_is_lock_free` or `atomic_is_lock_free` to a
+  constant, it does not evaluate the argument (CONCURRENCY.md 1.2.15)
+  and no helper call occurs; a query that does not fold is an emitted
+  helper call under the named query contract and the named-entry-point
+  binding premise above. The driver's pre-fold gate on the typed operand refuses
+  an argument with side effects, an atomic access, a pointer-to-integer
+  conversion or a read of an object of non-pointer type; that the dropped evaluation is otherwise unobservable is a
   frontend premise, established by that gate, not by this section.
 
 
