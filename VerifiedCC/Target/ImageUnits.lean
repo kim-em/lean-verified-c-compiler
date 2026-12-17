@@ -38,8 +38,8 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   not (`LinkError.readOnlyObject`).
 * `alignedData`: a `.data` piece needing a 64-byte alignment, printed
   without one (the misaligned placement the check refuses).
-* `dynMain`: `main` calls `labs` and reads `environ`, both the C
-  library's: linked against the shared `libc.so.6` (`gcc -no-pie
+* `dynMain`: `main` returns `labs(-5)` and reads through `environ`, both
+  the C library's: linked against the shared `libc.so.6` (`gcc -no-pie
   -Wl,-z,now`), the call reaches `labs`'s PLT entry and `environ` is the
   executable's copy of the library's object (`R_X86_64_COPY`; lane D).
 
@@ -140,13 +140,40 @@ def alignedData : CompiledUnit where
   pieces := [{ kind := .data, align := 64, dirs := alignedDirs }]
   defs := [{ name := "aval", func := false, size := 4 }]
 
-/-- `main` calls the C library's `labs` and reads its `environ` (lane D:
-a dynamically linked executable). -/
+/-- `sub rsp, 8`. -/
+def subRsp8 : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
+
+/-- `add rsp, 8`. -/
+def addRsp8 : Instr := .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
+
+/-- `mov rdi, -5`. -/
+def movRdiM5 : Instr := .regular .W64 .W64 (.mov (.reg (.low .rdi .W64)) (.imm (.int64 (-5)))) false
+
+/-- `mov rcx, [rip + l]`. -/
+def loadRipRcx (l : Label) : Instr := .regular .W64 .W64 (.mov (.reg (.low .rcx .W64)) (.regOrMem (.mem
+    { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction, seg := none }))) false
+
+/-- `mov rcx, [rcx]`. -/
+def derefRcx : Instr := .regular .W64 .W64 (.mov (.reg (.low .rcx .W64)) (.regOrMem (.mem
+    { base := some (.reg .rcx), idx := none, disp := .int64 0, seg := none }))) false
+
+/-- `main` returns `labs(-5)` and reads the C library's `environ`, then
+the first word it points to (lane D: a dynamically linked executable).
+So the status is 5, and a run that exits shows that `main` was reached
+through the C library's startup with `labs`'s PLT entry bound and
+`environ` usable (a startup and PLT smoke test). It is no evidence that
+`R_X86_64_COPY` ran: the library's startup stores the environment in
+`environ`, the executable's copy, either way; `tests/link-image.sh`'s
+`opt.c` checks a copied object's initial value (#169's fourteenth
+review). `main` enters with `rsp` 8 past a multiple of 16, so it moves
+`rsp` down 8 around the call, which `labs` enters with the alignment the
+SysV ABI requires (#169's sixteenth review). -/
 def dynMain : CompiledUnit where
   name := "dynMain"
-  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (callTo "labs"), 5⟩,
-    ⟨.instr (loadRip "environ"), 7⟩, ⟨.instr retI, 1⟩] }]
-  defs := [{ name := "main", size := 13 }]
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr subRsp8, 4⟩, ⟨.instr movRdiM5, 7⟩,
+    ⟨.instr (callTo "labs"), 5⟩, ⟨.instr (loadRipRcx "environ"), 7⟩, ⟨.instr derefRcx, 3⟩, ⟨.instr addRsp8, 4⟩,
+    ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 31 }]
 
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=

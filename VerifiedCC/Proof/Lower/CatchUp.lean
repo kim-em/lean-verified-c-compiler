@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Progress.Inv
 An operand whose lowering emits no code (a constant, a local or global
 designator, a decay, `&`, `*`, a conversion that keeps its value, a
 comma of such) is evaluated by the lowered code at no step, while C
-evaluates it by redex steps. `MR.catchUp` (and `ML.catchUp`): from a
+evaluates it by redex steps. `MRAt.catchUp` (and `MLAt.catchUp`): from a
 match `MR … k n [] r n'`, C reaches by redex steps, with its memory
 unchanged, a value related to the lowered result (`CU`), or reaches an
 undefined redex (`Wrongs`).
@@ -274,11 +274,21 @@ theorem cu_deref {sb : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.deref e s
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) : CUL L a G ρ (.op (.deref e sb) ty [k]) m p :=
   CUL.node1 hn hk fun _ _ _ _ hv hr => by cases hr; exact ⟨rfl, _, _, rfl, hv.1⟩
 
+/-- No enumerated-floating conversion (`C.Red.convEnumFlt`) is to an
+integer or a pointer type. -/
+theorem enumFltConvTys_int {es : Array EnumInfo} {s : CType} {k : IntKind} : C.enumFltConvTys es s (.int k) = none := by
+  cases s <;> rfl
+
+theorem enumFltConvTys_ptr {es : Array EnumInfo} {s : CType} {q : QualType} :
+    C.enumFltConvTys es s (.pointer q) = none := by
+  cases s <;> rfl
+
 theorem cu_toVoid {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .toVoid e cf fe) ty)
     (hk : CU L a G ρ k m r₁) : CU L a G ρ (.op (.conv .toVoid e cf fe) ty [k]) m none :=
   CU.node1 hn hk fun _ _ _ _ _ hr => by
     cases hr with
     | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, rfl⟩ | simp_all
+    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_nullPtr {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .nullToPointer e cf fe) ty)
     (hk : CU L a G ρ k m r₁) (hr₁ : ∀ p, r₁ ≠ some ⟨.ptr, p⟩) :
@@ -297,6 +307,7 @@ theorem cu_nullPtr {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.c
     | nullInt => exact ⟨rfl, _, _, rfl, rfl, fun z h => by cases h⟩
     | nullPtr => exact absurd rfl (hnp _ hv _)
     | _ => simp_all
+  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_nullKeep {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv .nullToPointer e cf fe) ty)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
@@ -308,6 +319,7 @@ theorem cu_nullKeep {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.con
       | nullInt => exact absurd rfl (hv.2 0)
       | nullPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
+    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_ptrPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv .pointerToPointer e cf fe) ty)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
@@ -318,6 +330,7 @@ theorem cu_ptrPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv 
       cases hc with
       | ptrToPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
+    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ (.src y) m r) :
     CU L a G ρ (.op (.comma x y) ty [k]) m r :=
@@ -349,6 +362,7 @@ theorem cu_castPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv
       | castPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
     | castAgg _ hty => rw [hq] at hty; cases hty
+    | convEnumFlt _ hs => rw [hq, enumFltConvTys_ptr] at hs; cases hs
 
 /-! ### Inversions -/
 
@@ -374,7 +388,7 @@ theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
 
 theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
   cases h with
-  | seqd h => exact h
+  | seqd _ h => exact h
 
 theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
   cases h with
@@ -571,6 +585,11 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf | fltToWide _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
         | _ => rcases hkk with h | h <;> cases h
+      | convEnumFlt _ hs =>
+        cases t with
+        | int k₂ => rw [show (QualType.mk (CType.int k₂) qs wr).ty = .int k₂ from rfl, enumFltConvTys_int] at hs; cases hs
+        | pointer q => rw [show (QualType.mk (CType.pointer q) qs wr).ty = .pointer q from rfl, enumFltConvTys_ptr] at hs; cases hs
+        | _ => simp [Frontend.Slice.CType.slice?] at hct
       | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/
@@ -613,47 +632,47 @@ theorem kid1 {n ty k} (hg : GR L a (.op n ty [k])) (ht : TR Y (.op n ty [k])) :
 
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
-theorem MR.catchUp (hA : AtomR X G L a) :
+theorem MRAt.catchUp (hA : AtomR X G L a) :
     ∀ {k n code r n'}, MR X G ρ m₀ k n code r n' → code = [] → GR L a k → TR Y k → CU L a G ρ k m r
   | _, _, _, _, _, .src h, hc, hg, ht => LowR.catchUp hA h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
   | _, _, _, _, _, .trap, hc, _, _ => by simp at hc
   | _, _, _, _, _, .arrayDecay h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_arrayDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (ML.catchUp hA h hc hg' ht')
+    exact cu_arrayDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .funDecay h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_funDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (ML.catchUp hA h hc hg' ht')
+    exact cu_funDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .addrOf h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_addrOf (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (ML.catchUp hA h hc hg' ht')
+    exact cu_addrOf (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .toVoid h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_toVoid (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MR.catchUp hA h hc hg' ht')
+    exact cu_toVoid (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .nullPtr h hr, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MR.catchUp hA h hc hg' ht') hr
+    exact cu_nullPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht') hr
   | _, _, _, _, _, .nullKeep h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullKeep (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MR.catchUp hA h hc hg' ht')
+    exact cu_nullKeep (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .ptrPtr h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_ptrPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MR.catchUp hA h hc hg' ht')
+    exact cu_ptrPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .convPtr hck h hs, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
     have hn' := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
-    exact cu_castPtr hn' (ptr_of_styOf hs) (MR.catchUp hA h hc hg' ht')
+    exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .comma (b := y) ha hb, hc, hg, ht => by
     obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
     obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
-    exact cu_comma (MR.catchUp hA ha hca hg' ht')
+    exact cu_comma (MRAt.catchUp hA ha hca hg' ht')
       (LowR.catchUp hA hb hcb ((gr_op hg).2.1 y (by simp [seqRest])) (srcT_seqRest hst y (by simp [seqRest])))
   | _, _, _, _, _, .commaRight _ hb, hc, hg, ht =>
-    CU.seqd (.inr ⟨_, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+    CU.seqd (.inr ⟨_, _, rfl⟩) (MRAt.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
   | _, _, _, _, _, .condVoidRight _ _ _ hb, hc, hg, ht =>
-    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MRAt.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
   | _, _, _, _, _, .valSet .., hc, _, _ | _, _, _, _, _, .load .., hc, _, _
   | _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, .intToPtr .., hc, _, _
   | _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, .unary .., hc, _, _
@@ -678,13 +697,13 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
-theorem ML.catchUp (hA : AtomR X G L a) :
+theorem MLAt.catchUp (hA : AtomR X G L a) :
     ∀ {k n code p n'}, ML X G ρ m₀ k n code p n' → code = [] → GR L a k → TR Y k → CUL L a G ρ k m p
   | _, _, _, _, _, .src h, hc, hg, ht => LowL.catchUp hA h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, .deref h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_deref (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MR.catchUp hA h hc hg' ht')
+    exact cu_deref (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
 
