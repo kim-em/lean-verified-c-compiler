@@ -147,17 +147,17 @@ example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true (srcL [dblUnit]) m [
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
 
 /-- `ParamOK` refuses a K&R `float` parameter passed as a `double`. -/
-example {T slotOf decls st} :
-    ¬ ParamOK T slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
+example {T cs slotOf decls st} :
+    ¬ ParamOK T cs slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
   fun h => by have := h.2.2.2 .double .float rfl rfl; cases this
 
 /-- And admits a `double` parameter passed as a `double`, bound to a
 slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
-    ParamOK Target.x86_64_linux (fun n => if n = "x" then some 0 else none) [{ id := 0, size := 8, align := 8 }]
-      (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl⟩, ?_⟩
+    ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
+      [{ id := 0, size := 8, align := 8, volatile := [] }] (param dblTy dblTy) (0, .flt fm) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -202,7 +202,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     subst hbody
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
-      fun p hp => by simp [jumpBody] at hp⟩
+      fun p hp => by simp [jumpBody] at hp, by decide⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -229,9 +229,9 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
 theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
-    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true }] := by
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [] }] := by
   have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
-      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true }]
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [] }]
       | .error _ => false) = true := by decide
   cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
   | ok fn =>
@@ -257,10 +257,10 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_⟩
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, (fun q h => by cases h), rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -268,6 +268,9 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       simp only [gBody, List.mem_singleton] at hp
       subst hp
       cases hn; decide
+    · -- `g` is covered: a `double` parameter and result are in the ABI
+      -- relation's domain.
+      decide
 
 /-! ### A call with a floating argument and result -/
 

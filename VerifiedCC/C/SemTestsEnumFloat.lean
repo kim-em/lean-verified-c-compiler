@@ -305,6 +305,10 @@ theorem incomplete_enum_stuck (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- `enum B : bool` from `double`: the conversion is `_Bool`'s, which
 `Conv` has by kind `toBool` only, not by `assign`, so it is outside the
@@ -325,6 +329,10 @@ theorem benum_from_double_stuck (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- A defined conversion is not undefined: `(double)e` for `e` holding
 `2` steps (`enum_to_double`), so `RedUB.enumFlt` does not apply. -/
@@ -338,6 +346,10 @@ theorem enum_to_double_not_ub (m : Mem) :
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-- Only the kinds of `Conv`'s floating rules: a node tagged
 `pointerToInt` from `double` to `enum U` (which the frontend never
@@ -380,6 +392,10 @@ theorem enumFlt_ub_kinds (m : Mem) :
       simp [ConvInSlice, IsScalar])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | bitField _ hb => cases hb
+  | volObj ha => simp [accessed, cv] at ha
+  | volBitField ha => simp [bfAccessed, cv] at ha
+  | volVa ha => simp [vaAccessed, cv] at ha
+  | volAgg ha => simp [accessed, cv] at ha
 
 /-! ### The activation's unit -/
 

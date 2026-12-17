@@ -384,7 +384,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
 `align`, holding `byte`. -/
 def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Nat) (shared : Bool)
     (byte : AByte := .int 0) : Block :=
-  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none,
+  { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
     shared, kind, owner }
 
 def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }

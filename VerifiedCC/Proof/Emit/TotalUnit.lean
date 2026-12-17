@@ -626,7 +626,7 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
 
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
 used by it, by its reference, whose type has the call's signature. -/
-theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Mx.VReg)}
+theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
       Lower.sigOf? Target.x86_64_linux d.type = some sig ∧ rs.map (·.w) = sig.params.map Mx.width ∧

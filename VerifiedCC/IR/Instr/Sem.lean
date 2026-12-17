@@ -190,9 +190,9 @@ C's `localKind`). An object no placement can hold is undefined
 inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots decls σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
-      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
+      AllocSlots decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) (m.alloc d.size d.align d.volatile (.object d.writable)).1 ss σ' m' bs →
+      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
 
 /-- Allocate the parameter slots and initialise them with the arguments,
 one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
@@ -201,10 +201,10 @@ inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId ×
     List BlockId → Prop
   | nil {σ m} : BindParams decls σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
-        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
-      BindParams decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
+        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
+      BindParams decls (σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
 
 end VerifiedCC.IR

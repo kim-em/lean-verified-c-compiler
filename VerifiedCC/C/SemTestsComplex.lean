@@ -1632,7 +1632,11 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
         cases h with
         | placed _ hin _ => exact hin
         | nullptrAccess hn => exact hn
-        | bitField _ hb _ => cases hb), id⟩
+        | bitField _ hb _ => cases hb
+        | volObj ha => simp [accessed] at ha
+        | volBitField ha => simp [bfAccessed] at ha
+        | volVa ha => simp [vaAccessed] at ha
+        | volAgg ha => simp [accessed] at ha), id⟩
   have kidOp : ∀ (q : RExpr) n ty kids r' e', q ∈ ks → ¬ Plug q (.op n ty kids) r' e' := by
     intro q n ty kids r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
@@ -1707,6 +1711,10 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
       | bitField _ hb _ => cases hb
+      | volObj ha hv => simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; exact absurd hv (by decide)
+      | volBitField ha => simp [bfAccessed] at ha
+      | volVa ha => simp [vaAccessed] at ha
+      | volAgg ha hv => simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; exact absurd hv (by decide)
       | volCplxLoad _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1726,6 +1734,11 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | nullptrAccess hn => exact absurd hn.1 (by decide)
       | bitField _ hb _ => cases hb
       | earlyRead hc => simp [compoundLhs] at hc
+      | earlyVolObj hc => simp [compoundLhs] at hc
+      | volObj ha hv => simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; exact absurd hv (by decide)
+      | volBitField ha => simp [bfAccessed] at ha
+      | volVa ha => simp [vaAccessed] at ha
+      | volAgg ha hv => simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; exact absurd hv (by decide)
       | volCplxStore _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1988,23 +2001,36 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
       simp [Passable, Val.Indet]⟩⟩
 
 
-/-- A call into the unit from the environment (a callback) with a
-complex parameter is as one with a `long double` parameter
-(`SemTestsFloat.callIn_flt_readable`): the complex argument is not read
-(`noAbiTy`), so `[i, x]` is readable for parameters `(int, double
-_Complex)` with any `x`, and the call is outside the domain rather than
-the environment's violation; the empty list, of the wrong arity, is the
-environment's violation. -/
-theorem callIn_cplx_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .complex .double]) :
-    ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
-      EnvViolation L E log stk m (.callIn f [] ops) := by
-  refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
-  have hi : noAbiTy L.target (.int .int) = false := rfl
-  have hc : noAbiTy L.target (.complex .double) = true := rfl
-  simp only [ArgsReadable, hi, hc, Bool.false_eq_true, ↓reduceIte, and_true]
-  exact ⟨_, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)⟩
+/-- **A call in to a function with a complex parameter is outside the
+ABI relation's domain**, as one with a `long double` parameter
+(`SemTestsFloat.callIn_flt_uncovered`; `DefCovered`: a complex type is
+no `abiScalar` until its SysV classes come): its event is
+`callInUncovered`, the environment's violation, with operations it
+keeps; a `callIn` there is impossible, of any arguments (`CallInShape`),
+and no step takes one. -/
+theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m f u d body)
+    (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
+    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) :
+    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops) ∧
+      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) s := by
+  have hnc : ∀ u' d' body', CallInTarget L m f u' d' body' →
+      DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
+    intro u' d' body' h
+    obtain ⟨rfl, rfl⟩ := huniq u' d' body' h
+    simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+    exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.complex .double) = false from rfl]⟩
+  have hns : ¬ CallInShape L m f args := by
+    rintro (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht⟩
+    · rw [hnc _ _ _ h] at hc; cases hc
+  refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  cases h with
+  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | envBad h => exact hns h.1
+  | asmBad h => cases h
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless
@@ -2058,6 +2084,10 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
     | placed _ hin _ => simp [RedInSlice] at hin
     | nullptrAccess hn => exact hn.elim
     | bitField _ hb _ => cases hb
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
   | atomicUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicVolUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicUBSome hp hu => cases hp; cases hu
@@ -2422,7 +2452,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
       Step Lx E log (.ret (.c64 one64 two64) k a (.internal (.hole []) c k' a' :: stk) m) none
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) := by
   refine ⟨?_, .retInternal (by simp [Passable, Val.Indet]) .here⟩
-  have hc : Mem.Consistent (Mem.empty.alloc 16 8 (localKind cdTy)).1 (fun _ => 16) := by
+  have hc : Mem.Consistent (Mem.empty.alloc 16 8 [] (localKind cdTy)).1 (fun _ => 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · by_cases h0 : b = 0
@@ -2435,7 +2465,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
         · exact absurd (h0.trans h1.symm) hne
         · simp [Mem.alloc, Mem.update, Mem.empty, h1] at hb'
       · simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
-  refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) ?al) rfl rfl) .nil, ?_⟩
+  refine ⟨_, _, .cons rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) ?al) rfl rfl) .nil, ?_⟩
   case al => intro pl hc; exact (hc.1 0 _ rfl).1
   have hx : ∀ (m : Mem) (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
     intro m ns
@@ -2444,7 +2474,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
     | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
   have hv : cplxOfBytes .f64 (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat) = .c64 one64 two64 := by
     decide
-  refine .mk (.blk rfl rfl rfl (by decide) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
+  refine .mk (.blk rfl rfl rfl (Nat.le_of_ble_eq_true rfl) fun pl hc => (hc.1 0 _ rfl).1) rfl ?_
   rw [← hv]
   exact .cplx (by exact hx _ (bytesOfInt 8 one64.toNat ++ bytesOfInt 8 two64.toNat)) rfl
 
@@ -2508,7 +2538,7 @@ theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     ∃ s k' a' stk', CallStep LVC E log (.op (callFC (exI (.intConst 5))) cdTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk SemTestsVarargs.mF none
         (.stmt s k' a' stk' SemTestsVarargs.mE) ∧ a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
-  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16).1.alloc 1 16).1 →
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -2606,7 +2636,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     ∃ a' m', Step LC E log (.expr (.op callC cdTy [.val (.ptr (.blk 0 0)) [], .val (.c64 one64 two64) []])
         c k actC stk mF) none (.stmt cidBody.body (.endBlock [1] .stop) a' (.internal (.hole []) c k actC :: stk) m') ∧
       a'.locals "z" = some 1 := by
-  have hc : Mem.Consistent (mF.alloc 16 8 (localKind cdTy)).1 (fun b => if b = 0 then 8 else 16) := by
+  have hc : Mem.Consistent (mF.alloc 16 8 [] (localKind cdTy)).1 (fun b => if b = 0 then 8 else 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, mF] at hc⟩
     · by_cases h0 : b = 0
@@ -2620,7 +2650,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
           subst hb
           exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
         · simp [Mem.alloc, Mem.update, mF, h0, h1] at hb
-    · have hb0 : ∀ x bk, (mF.alloc 16 8 (localKind cdTy)).1.blocks x = some bk → x = 0 ∨ x = 1 := by
+    · have hb0 : ∀ x bk, (mF.alloc 16 8 [] (localKind cdTy)).1.blocks x = some bk → x = 0 ∨ x = 1 := by
         intro x bk h
         by_cases h0 : x = 0
         · exact .inl h0
@@ -2636,7 +2666,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb'
         subst hb'; decide
       · exact absurd rfl hne
-  have hal : ((mF.alloc 16 8 (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
+  have hal : ((mF.alloc 16 8 [] (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
     have h := (hc'.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)

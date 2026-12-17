@@ -133,6 +133,24 @@ inductive Event where
   `envStep` for an `asm` block, whose operations are checked against the
   block's memory permissions (`Mem.AsmOps`), not the external calls'. -/
   | asmStep (ops : List EnvOp)
+  /-- **The environment calls, at address `fa`, a definition outside the
+  ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
+  section 4), after `ops`: a definition the environment may call
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
+  result, a `long double`, a `va_list` parameter, ...). It carries no
+  arguments: the semantics does not read them, as the call is the
+  environment's violation at once (`EnvViolation`), and the theorems give
+  such a call no guarantee. A call in to a covered definition is a
+  `callIn`, never this event. -/
+  | callInUncovered (fa : Nat) (ops : List EnvOp)
+  /-- **An access the compiled code must not make** (decision 50,
+  docs/design/ABI-MATCH.md, section 4): the source side of a target
+  access matched by no source event that touches a static volatile
+  object (`Abi.AccsMatch.forbidden`). No C step makes this event, so no
+  execution of the source has it in its trace: it only lets a target
+  event with such an access chop into a block of source events that ends
+  there, keeping the prefix of matched accesses before it. -/
+  | forbidden
   deriving DecidableEq, Repr
 
 namespace Mem
@@ -146,7 +164,9 @@ program occupies, at which the environment never allocates):
 * an allocation creates an object owned by the environment (`.envHeap`),
   of positive size, outside the image's area, at an address valid for it,
   shared and exposed from the start: the units can reach it only through
-  the addresses the environment gives them;
+  the addresses the environment gives them; not volatile (allocated
+  storage has no declared type, so it is no object defined with a
+  volatile type, C17 6.7.3p6, 6.5p6);
 * a free ends the lifetime of a live object the environment allocated,
   given its address. -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
@@ -155,9 +175,9 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
@@ -180,12 +200,12 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+      ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ¬ ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 (.object true) .envHeap).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 (.object true) .envHeap).1 m.next blk a →
-      EnvBadOps A ((m.alloc n 1 (.object true) .envHeap).1.update m.next
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →

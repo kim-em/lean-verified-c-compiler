@@ -262,7 +262,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | retOut _ hr hx => cases hm'; exact objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))
   | extRet _ hops hv _ => cases hm'; exact objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl))
-  | callIn _ ht hops hv _ hb | callInVol _ ht hops hv _ hb =>
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)

@@ -247,7 +247,7 @@ theorem lc_fconv_same_exact (m : Mem) :
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none }
+    born := 0, died := none, volatile := [] }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -504,7 +504,7 @@ theorem lc_init_not_slot :
 object) is allocated as a read-only object, as the C semantics'
 `localKind` allocates it. -/
 theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, false⟩] (fun _ => none) memArr [0] σ' m' bs) :
+    (h : AllocSlots [⟨0, 4, 4, false, []⟩] (fun _ => none) memArr [0] σ' m' bs) :
     ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
   cases h with
   | cons hd _ h =>
@@ -572,7 +572,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, true⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, true, []⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := ⟨params.map (·.2), none⟩, slots := [slot0], params,
@@ -639,7 +639,7 @@ theorem lc_contract_sees_log (m : Mem) (a : Act) :
 /-- A live 4-byte object, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none }
+    born := 0, died := none, volatile := [] }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -708,7 +708,7 @@ def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], g
 /-- `f`'s function block, shared, revealed at address 100. -/
 def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
-    born := 0, died := none, shared := true, kind := .function (some 0) "f" }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
 
 def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 

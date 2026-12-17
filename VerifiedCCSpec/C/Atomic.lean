@@ -391,7 +391,7 @@ def AtomicRedex (T : Target) : RExpr → Prop
   | _ => False
 
 /-- An atomic operation that may be undefined although it has a step
-(`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are two
+(`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
 cases. The first is a floating read-modify-write where `FltArith`
 permits several results and one of them does not convert back to the
 object's type (6.3.1.4p1: a NaN, an infinity or an out-of-range value to
@@ -400,7 +400,9 @@ operator. It applies only to conversions of the slice
 (`FltCompoundInSlice`): one outside it has no result for any value, and
 the operation is stuck, not undefined. The second is a compare-exchange
 with a failure branch whose write-back is undefined, or with write-back
-and a success branch whose copy is. -/
+and a success branch whose copy is. The third is a compare-exchange whose
+`*expected` is an object defined `volatile`, accessed through a
+non-volatile lvalue. -/
 inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | farithBack {o k ct tc fc obj val old ord ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k obj.ty.ty.nonAtomic ct.ty tc fc →
@@ -428,5 +430,22 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
       m.Load (casChunk c) al p b off m₁ v → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ true → (¬ ∃ m₃', m₃.CasWriteBack b off c.size be oe m₃') →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false true) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+  /-- A compare-exchange whose `*expected`, read, and on failure written,
+  through the non-volatile lvalue `expected`, touches an object defined
+  `volatile` (`VolTouch`, at the bytes `Mem.Load` would resolve), as
+  `RedUB.volObj` has an ordinary access (C17 6.7.3p6): the generic
+  function's `expected` is a `C *`, not a pointer to volatile
+  (7.17.7.4p1). The object operand is not judged so: the generic
+  functions take it as a `volatile A *` (7.17.7), so an object defined
+  `volatile` is accessed through a volatile lvalue there, and the nodes
+  do not tell a load or read-modify-write of theirs from the operators'
+  on an `_Atomic` lvalue; a store's type does (the assignment's is the
+  value's, `__c11_atomic_store`'s `void`), and stores are left unjudged
+  alike, by choice (docs/C-SEMANTICS.md, *Atomics*, *Volatile*). -/
+  | volExpected {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al al' be oe blk} :
+      atomicAccessNV X.L.target obj.ty = some (c, al) → ex.ty.quals.volatile = false →
+      accessOf X.L.target ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
+      VolTouch X (some ex) blk oe c.size →
+      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
 
 end VerifiedCC.C

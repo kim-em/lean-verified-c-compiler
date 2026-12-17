@@ -244,10 +244,10 @@ def selArgs (T : ETiler) : List AExpr → Nat → List Mx.Instr × List Mx.Arg �
       let (is, rs, k₂) := selArgs T es k₁
       (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
 
-/-- The register of the destination of a call, with its width. -/
-def selDst : Option ATemp → Option (Bits × Mx.VReg)
-  | none => none
-  | some ⟨t, x⟩ => some (Mx.width t, tempReg x)
+/-- The result of a call of result type `r`: its width, with the
+register of the destination `dst` if the result is used. -/
+def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Option Mx.VReg) :=
+  r.map fun t => (Mx.width t, dst.map fun d => tempReg d.2)
 
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=

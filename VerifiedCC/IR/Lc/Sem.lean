@@ -255,17 +255,41 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
     blk.kind = .function (some u) f ∧ funcIn us u f = some fn
 
+/-- The shape rule for a return (`C.RetShape`): with a pending call, its
+result type's (`Cfg.RetFits`); with none, any result but an `unread`
+one. -/
+def RetShape : List Frame → Option AbiVal → Prop
+  | _, some (.unread ..) => False
+  | .pending _ _ _ rt _ _ _ :: _, r => Cfg.RetFits rt r
+  | _, _ => True
+
+/-- At a pending call, a result of its type's shape fits. -/
+theorem retShape_pending {f args hist rt dst k a stk} {r : Option AbiVal} (h : Cfg.RetFits rt r) :
+    RetShape (.pending f args hist rt dst k a :: stk) r := by
+  match r, h with
+  | none, h => exact h
+  | some (.mk ..), h | some (.sse ..), h | some (.agg ..), h => exact h
+  | some (.unread ..), h => cases rt <;> exact h.elim
+
+/-- The shape rule for a call in (`C.CallInShape`): where no function may
+be called, any arguments; at a function, its parameters' shapes. -/
+def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
+  (¬ ∃ u fn, CallInTarget us m fa u fn) ∨
+    ∃ u fn, CallInTarget us m fa u fn ∧ Cfg.ArgsFit (fn.params.map (·.2)) args
+
 /-- The environment broke its contract with `ev`, after the trace `log`
-(`C.EnvViolation`). An `envStep` needs a pending call. -/
+(`C.EnvViolation`). A response without the shapes of the pending call's
+result or the callee's parameters is none (`RetShape`, `CallInShape`).
+An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | .extRet r ops => RetShape stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
-          ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v)
-  | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+          ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v))
+  | .callIn f args ops => CallInShape us m f args ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m f u fn) ∨
-        ∃ u fn, CallInTarget us m f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+        ∃ u fn, CallInTarget us m f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs))
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨

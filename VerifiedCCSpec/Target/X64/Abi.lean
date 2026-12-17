@@ -68,23 +68,25 @@ structure Ctx where
 
 /-- The classifier's type of a C-level ABI value: an INTEGER value of 1,
 2, 4, 8 or 16 bytes (its signedness does not change its class), or an SSE
-value of 4 or 8 bytes; none for another (an aggregate). -/
+value of 4 or 8 bytes; none for another: an aggregate, or an argument the
+environment did not pass (`AbiVal.unread`), which no case matches yet. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
   | .mk w _ =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))
     else if w = 32 then some (.scalar (.int .b4 false)) else if w = 64 then some (.scalar (.int .b8 false))
     else if w = 128 then some (.scalar (.int128 false)) else none
   | .sse w _ => if w = 32 then some (.scalar .float) else if w = 64 then some (.scalar .double) else none
-  | .agg _ => none
+  | .agg _ | .unread .. => none
 
 /-- The `n` little-endian bytes of the number `x`. -/
 def leBytes (x : Nat) (n : Nat) : List (BitVec 8) := (List.range n).map fun i => BitVec.ofNat 8 (x / 256 ^ i)
 
 /-- The bytes of an ABI value, little-endian (its object representation
-on x86-64). -/
+on x86-64). An argument the environment did not pass has none. -/
 def valBytes : AbiVal → List (BitVec 8)
   | .mk w v | .sse w v => leBytes v.toNat (w / 8)
   | .agg bs => bs
+  | .unread .. => []
 
 /-- The value and width in bytes of a register the classifier names: an
 INTEGER register's 64 bits, an argument or result `%xmm` register's low
@@ -122,7 +124,7 @@ def piecesBytes (d : MachineData) : List Piece → Nat → Option (List (BitVec 
 
 /-- The width in bits of an ABI value. -/
 def valWidth : AbiVal → Nat
-  | .mk w _ | .sse w _ => w
+  | .mk w _ | .sse w _ | .unread _ w => w
   | .agg bs => bs.length * 8
 
 /-- The `n` bytes of the data memory at `a`, if mapped. -/
@@ -191,9 +193,10 @@ psABI's registers. The environment's operations and an exit status are
 equal. The closed model's return from `main` is the C call `exit(status)`.
 
 The cases for a definition the domain does not cover
-(`callInUncovered`), the canonical payload of a call in to no callable
-definition, and `AbiVal.unread` come with PR C, which adds their
-constructors. -/
+(`C.Event.callInUncovered`), for an argument the environment did not pass
+(`AbiVal.unread`), whose stack slot is unreadable, and for a forbidden
+access (`C.Event.forbidden`) come with the switch to machine events (PR
+C2). Until then no case matches them. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0
@@ -214,11 +217,15 @@ def Touches (rs : List (Nat × Nat)) (a : Access) : Prop :=
 /-- **One instruction's accesses perform the volatile events `cs`**, in
 order: each access is the next volatile event, of the same kind, address
 and bytes (as many as the value's width, and its little-endian bytes,
-`valBytes`), or performs none and touches no volatile range of `X`. -/
+`valBytes`), or performs none and touches no volatile range of `X`. A
+volatile event's value is never `unread`: only a call in's arguments may
+be (`AbiVal.unread`), and an `unread` of width 0 would otherwise match an
+empty access. -/
 inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X as cs → AccsMatch X (a :: as) cs
-  | vol {a as cs v} : AccsMatch X as cs → a.bytes.length * 8 = valWidth v → a.bytes = valBytes v →
+  | vol {a as cs v} : AccsMatch X as cs → v.isUnread = false → a.bytes.length * 8 = valWidth v →
+      a.bytes = valBytes v →
       AccsMatch X (a :: as) (.vol a.isWrite a.addr v :: cs)
 
 /-- **A machine event against a block of C events** (the relation of

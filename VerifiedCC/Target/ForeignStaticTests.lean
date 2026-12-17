@@ -67,9 +67,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap }
+    died := none, kind := .object true, owner := .envHeap, volatile := [] }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 (.object true) .envHeap).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -176,7 +176,7 @@ theorem unannounced_envBad (m : Mem) :
     Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) .envWrong ∧
       ∀ s', Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
-  refine ⟨.envBad (.inr ⟨m, .nil, .inr (.inl ?_)⟩), fun s' h => ?_⟩
+  refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
   · simp [ContractOK, getFrame, getSpec, announceOps]
   · cases h with
     | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
