@@ -252,11 +252,17 @@ theorem frontend_vla_typename : True := by
   trivial
 
 /-- A `goto` or a `switch` into the scope of a variable length array is a
-constraint violation. -/
+constraint violation, and so is one into the scope of a pointer to one
+(`vmDecl`, no bound saved or array allocated at the declaration, C17
+6.8.6.1p1) or of a block-scope `static` one (`vmStatic`). -/
 theorem frontend_jump_into_vla : True := by
   run_tac do
     expectRejected {} "int f(int n) { goto l; { int a[n]; l: a[0] = 1; } return 0; }" "stmt.jump-into-vm-scope"
     expectRejected {} "int f(int n) { switch (n) { int a[n]; case 1: return 0; } return 0; }"
+      "stmt.jump-into-vm-scope"
+    expectRejected {} "int f(int n) { typedef int Row[n]; goto l; Row *p; l: return 0; }"
+      "stmt.jump-into-vm-scope"
+    expectRejected {} "int f(int n) { goto l; static int (*q)[3]; int (*p)[n]; l: return 0; }"
       "stmt.jump-into-vm-scope"
   trivial
 
@@ -622,7 +628,8 @@ addition whose operand is `(long)(void *)` of the `unsigned long` product
 of the index and the stride, so a negative index reaches an out-of-range
 pointer-to-`long` conversion, undefined (C17 6.3.2.3p6), where C17
 defines the update (6.5.16.2p3, 6.5.6p8): spurious undefined behaviour,
-a Known imprecision (lean-c-frontend#186, the mechanism of #146). -/
+refused at the intake for itself (`vmAtomicPtrAdd`, docs/C-SEMANTICS.md,
+*Intake refusals for VLAs*; lean-c-frontend#186, the mechanism of #146). -/
 theorem frontend_atomic_vm_ptr_add : True := by
   run_tac expectOk do
     let (_, b) ← fnOf {} "f"

@@ -624,6 +624,126 @@ def isPlainVoidPtrTy : QualType → Bool
   | .mk (.pointer (.mk .void pq _)) q _ => plainQuals q && plainQuals pq
   | _ => false
 
+mutual
+/-- Does evaluating the expression read no object and have no side
+effect? Built from constants (integer and floating), objects designated but not read (no
+lvalue conversion), and the operators other than assignments, `++`,
+`--` and calls, which the slice admits; every other form is taken to
+read memory. Its value is then fixed for the whole initialiser. -/
+def Expr.readsNothing : Expr → Bool
+  | .mk node _ _ _ => ExprNode.readsNothing node
+
+def ExprNode.readsNothing : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
+  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
+  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
+    Expr.readsNothing a && Expr.readsNothing b
+  | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
+  -- The byte swap and the bit counts compute on their operand alone.
+  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
+  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
+  | _ => false
+
+def Expr.argsReadNothing : Array Expr → Bool
+  | ⟨es⟩ => Expr.listReadsNothing es
+
+def Expr.listReadsNothing : List Expr → Bool
+  | [] => true
+  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
+end
+
+/-- A variably modified type (C17 6.7.6p3): a run-time length at some
+depth, through arrays, pointers, `_Atomic` types and function return
+types (parameter types are adjusted, and their lengths not compared,
+docs/C-SEMANTICS.md). -/
+def vmType : CType → Bool
+  | .array (.mk t _ _) len => C.lenRuntime len || vmType t
+  | .pointer (.mk t _ _) => vmType t
+  | .atomic t _ _ => vmType t
+  | .function (.mk (.mk t _ _) _ _ _) => vmType t
+  | _ => false
+
+/-- An ordinary pointer subtraction (`ptrDiff`, of a fixed stride) whose
+pointee type is variably modified behind a pointer (`Row **p`, `Row
+*(*q)[2]` for `typedef int Row[n]`): C17 asks the pointee types
+compatible (6.5.6p3), and lengths that evaluate unequal make them not
+(6.7.6.2p6), so the subtraction is undefined, but `Red.ptrDiff` does
+not compare the lengths. Refused (`slice.vla`) until it does. -/
+def ExprNode.vmPtrDiffFixed : ExprNode → Bool
+  | .ptrDiff (.mk _ (.mk (.pointer (.mk t _ _)) _ _) _ _) (.mk _ (.mk (.pointer (.mk t' _ _)) _ _) _ _) _ =>
+    vmType t || vmType t'
+  | _ => false
+
+/-- An atomic pointer addition on an object of pointer to variably
+modified type (`p += -1` for `int (*_Atomic p)[n]`): the frontend's
+operand is `(long)(void *)` of the `unsigned long` product of the index
+and the stride, out of range for a negative index (6.3.2.3p6), where
+C17 defines the update (6.5.16.2p3, 6.5.6p8; lean-c-frontend#186).
+Refused (`slice.vla`), apart from the refusal of atomics. -/
+def ExprNode.vmAtomicPtrAdd : ExprNode → Bool
+  | .atomicRMW (.ptrAdd ..) obj _ _ _ => vmType obj.ty.ty
+  | _ => false
+
+mutual
+/-- The expression has a statement expression somewhere (its value
+computation can then jump, `({ goto out; 0; })`). -/
+def Expr.hasStmtExpr : Expr → Bool
+  | .mk n _ _ _ => ExprNode.hasStmtExpr n
+
+def ExprNode.hasStmtExpr : ExprNode → Bool
+  | .stmtExpr _ _ _ => true
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => Expr.hasStmtExpr e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      Expr.hasStmtExpr a || Expr.hasStmtExpr b
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+      Expr.hasStmtExpr c || Expr.hasStmtExpr t || Expr.hasStmtExpr e
+  | .call f args _ => Expr.hasStmtExpr f || Expr.argsHaveStmtExpr args
+  | .builtin _ args _ _ => Expr.argsHaveStmtExpr args
+
+def Expr.argsHaveStmtExpr : Array Expr → Bool
+  | ⟨es⟩ => Expr.listHasStmtExpr es
+
+def Expr.listHasStmtExpr : List Expr → Bool
+  | [] => false
+  | e :: es => Expr.hasStmtExpr e || Expr.listHasStmtExpr es
+end
+
+/-- A `return` in the scope of a variable length array (the frontend's
+`vlaExit` around it) whose value has a statement expression: the
+statement expression can jump (`goto`, `break`, `continue`) to a place
+still in the scope (`int a[n]; a[0] = 42; return ({ goto out; 0; });
+out: return a[0];`), but `Step.vlaExitS` has put the arrays on a block
+frame before the value is evaluated, so the jump frees them, and a later
+access is undefined where C17 and GCC return 42 (docs/C-SEMANTICS.md,
+*Not covered, stuck*). Refused (`slice.vla`) until the pending return's
+cleanup has a frame of its own. A compound literal in the value has no
+statements of its own and is not refused by this. -/
+def vlaExitRetStmtExpr : Stmt → Bool
+  | .vlaExit _ (.ret (some e)) => Expr.hasStmtExpr e
+  | _ => false
+
+/-- The frontend's form of `p op= e`, `p++`, `p--`, `++p` and `--p` for
+a pointer `p` to a variable length array: the store to `p` of a
+`vmPtrAdd` whose left operand is a load of `p` the frontend inserts.
+C17 evaluates the compound assignment's update after a call in `e` and
+the store of `p` in `e`'s argument before it (6.5.16.2p3, 6.5.2.2p10),
+but in the assignment the inserted load and `e` are unsequenced operands,
+so a side effect of `e` on `p` makes it undefined where C17 defines it
+(`p += one(p = a + 1)`; lean-c-frontend#142). Refused when the index
+may have a side effect or read an object (`Expr.readsNothing`); a
+constant index, as `p++` and `p += 1` have, is kept. The plain
+assignment `p = q + e` has the same form and is refused with it. -/
+def ExprNode.vmRmwUnsafe : ExprNode → Bool
+  | .assign _ (.mk (.vmPtrAdd _ i _ _) ..) => !Expr.readsNothing i
+  | _ => false
+
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. A string literal is reported as such also
 under its decay. -/
@@ -634,7 +754,9 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
   | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _ =>
     some ("slice.expr", "string literals are outside the slice")
-  | .ptrDiff _ _ _ => some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
+  | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
+      some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
+    else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
     some ("slice.expr", "the varargs builtins are outside the slice")
@@ -654,10 +776,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.vla", "pointer arithmetic on a pointer to a variable length array is outside the slice")
   | .intPtrAddAssign .. =>
     some ("slice.expr", "a compound assignment adding a pointer to an integer (GNU) is outside the slice")
-  | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
+  | n@(.atomicRMW ..) => if ExprNode.vmAtomicPtrAdd n then
+      some ("slice.vla", "an atomic addition to a pointer to a variable length array is outside the slice: the frontend's operand overflows for a negative index (lean-c-frontend#186)")
+    else some ("slice.atomic", "atomic operations are outside the slice")
+  | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicCompareExchange ..
   | .atomicFence _ | .atomicSignalFence _ => some ("slice.atomic", "atomic operations are outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
+    else if ExprNode.vmRmwUnsafe n then
+      some ("slice.vla", "a compound assignment or '++'/'--' of a pointer to a variable length array whose index may have a side effect or read an object is outside the slice: the frontend's form 'p = p + e' makes its load of p unsequenced with e (lean-c-frontend#142)")
     else none
 
 /-- An expression whose value is discarded (an expression statement,
@@ -881,34 +1008,6 @@ values GCC cannot give them (found while writing PR #174). The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`). -/
 
-mutual
-/-- Does evaluating the expression read no object and have no side
-effect? Built from constants (integer and floating), objects designated but not read (no
-lvalue conversion), and the operators other than assignments, `++`,
-`--` and calls, which the slice admits; every other form is taken to
-read memory. Its value is then fixed for the whole initialiser. -/
-def Expr.readsNothing : Expr → Bool
-  | .mk node _ _ _ => ExprNode.readsNothing node
-
-def ExprNode.readsNothing : ExprNode → Bool
-  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
-  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
-    Expr.readsNothing a && Expr.readsNothing b
-  | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
-  -- The byte swap and the bit counts compute on their operand alone.
-  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
-  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
-  | _ => false
-
-def Expr.argsReadNothing : Array Expr → Bool
-  | ⟨es⟩ => Expr.listReadsNothing es
-
-def Expr.listReadsNothing : List Expr → Bool
-  | [] => true
-  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
-end
 
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
@@ -1261,7 +1360,16 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .label _ s, fl => checkStmt loc s fl
   | .goto _, _ => ok
   | .break, _ | .continue, _ => ok
-  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ =>
+  -- Lifting this refusal: keep the dedicated refusals of the VLA cases
+  -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
+  -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmRmwUnsafe`,
+  -- `vmPtrDiffFixed`, `vmAtomicPtrAdd`, and `compShallowOk`'s).
+  | st@(.vlaExit ..), _ =>
+    (if vlaExitRetStmtExpr st then
+      reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
+     else ok) ++
+    reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
+  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
   | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"

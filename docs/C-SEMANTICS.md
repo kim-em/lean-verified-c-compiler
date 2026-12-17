@@ -2951,9 +2951,13 @@ The semantics covers variably modified types as lean-c-frontend gives
 them (its `docs/AST.md`, *Variably modified types*), and GCC's
 `__builtin_alloca`. PLAN.md places VLAs and `alloca` in milestone 9
 (*Further language slices*); this is their semantics, landing ahead of
-the compiler's support. The intake still refuses both (`Frontend/Slice`:
-`slice.vla`, and `slice.builtin` for an embedder builtin;
-`vla_nodes_rejected`), so no
+the compiler's support. The intake still refuses both: the source
+profile refuses VLA syntax before elaboration (`profile.vla`), which also
+catches what elaboration erases (a parameter `int a[static n]` is
+adjusted to `int *`, with no VLA node left), and the AST slice check
+refuses the VLA constructs the elaborated program keeps
+(`Frontend/Slice`: `slice.vla`, and `slice.builtin` for an embedder
+builtin; `vla_nodes_rejected`), so no
 proof covers them yet: the rules below are the specification a later
 slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
 `SemTestsVlaFrontend.lean` on C source through the pinned frontend.
@@ -3247,9 +3251,9 @@ Not covered, stuck:
   undefined behaviour of the source semantics. Keeping the pending
   return's cleanup apart from the scopes jumps leave needs a frame of
   its own, a queued follow-up (a dedicated `Cont` frame for a
-  `return`'s VLA cleanup). The intake refuses these programs
-  (tests/lean/IntakeTests.lean: the `goto` and `break` forms are
-  `slice.vla`), so no program it accepts reaches it;
+  `return`'s VLA cleanup). The intake refuses these programs for
+  themselves (*Intake refusals for VLAs*), so no program it accepts
+  reaches it;
 * a statement expression of `void` value that allocates a variable
   length array (`({ int a[n]; a[0] = 42; (void)(r = a[0]); })`): the
   frontend lists a result temporary of type `void` among its locals and
@@ -3294,6 +3298,126 @@ null, dangling or indeterminate (6.5.3.2p4). Any other operand, such as
 
 Frontend issues are filed; until they are fixed, the intake must keep
 refusing such programs, as it refuses all VLAs.
+
+### Intake refusals for VLAs
+
+Each case below is one where the semantics, or the frontend's form of the
+program, is more undefined than C17 (or, for the fixed-stride
+subtraction, does not check what C17 asks), and each has an intake
+refusal of its own, so that lifting the blanket `slice.vla` refusal
+cannot expose it. Each refusal has a test and a mutant
+(docs/design/MUTATIONS.md).
+
+**Lifting `slice.vla`.** The PR that admits VLAs into the slice must
+keep every refusal in this list, or fix its cause and drop the refusal
+with its entry here: all VLA more-UB cases have dedicated refusals,
+`ExprNode.vmRmwUnsafe`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
+and `ExprNode.vmAtomicPtrAdd` (`Frontend/Slice.lean`), the packed and
+flexible-member refusals of `Slice.compShallowOk`, and the `void`
+statement-expression refusal below. `Frontend/Slice.lean`'s `slice.vla`
+rule points here.
+
+* **A `return` with a statement expression in a VLA's scope**
+  (`vlaExitRetStmtExpr`; tests/lean/IntakeTests.lean
+  `vla_ret_stmt_expr_rejected`, mutant `vla-ret-stmtexpr-refused`):
+  `int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0];`
+  frees the arrays at the jump (*Not covered, stuck* above), where GCC
+  returns 42. Every `vlaExit` around a `return` whose value has a
+  statement expression is refused, jump or not.
+* **VLA pointer updates with an effectful index** (mutant
+  `vla-rmw-effect-refused`). The frontend
+  gives `p += e`, `p -= e`, `++p`, `--p`, `p++` and `p--` for a pointer
+  `p` to a VLA (and `*q += e` through a saved address) as an assignment
+  to `p` of a `vmPtrAdd` whose left operand is a load of `p` it inserts.
+  With `e` writing `p`, as in `p += one(p = a + 1)` where `one` returns
+  1, C17 sequences the argument's store before the call and the compound
+  update after it, so `p == a + 2` (6.5.2.2p10, 6.5.16.2p3); in the
+  frontend's form the inserted load and the store are unsequenced
+  operands of `vmPtrAdd`, a conflict (6.5p2), so the semantics would make
+  a defined program undefined. The intake refuses the form whenever its
+  index may have a side effect or read an object (`ExprNode.vmRmwUnsafe`,
+  by `Expr.readsNothing`; `slice.vla`, tests/lean/IntakeTests.lean
+  `vm_rmw_effect_rejected`), with the plain assignment `p = q + e` of
+  the same form. A constant index (`p++`, `p += 1`) is not refused by
+  this rule. The frontend's dedicated node for the update
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)) lifts
+  the refusal. Like every VLA construct, all of these are also refused
+  as `slice.vla` already.
+* **A fixed-stride pointer subtraction with a variably modified pointee**
+  (`ExprNode.vmPtrDiffFixed`; `vm_ptr_diff_fixed_rejected`, mutants
+  `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
+  **p, **q` (`typedef int Row[n]`) is the ordinary `ptrDiff`, which does
+  not compare the rows' lengths (C17 6.5.6p3, 6.7.6.2p6; *Known
+  imprecisions*). Refused as `slice.vla` (any pointer subtraction is
+  refused too, as `slice.expr`).
+* **An atomic addition to a pointer to a VLA**
+  (`ExprNode.vmAtomicPtrAdd`; `vm_atomic_ptr_add_rejected`, mutant
+  `vla-atomic-ptradd-refused`). A compound assignment of an `_Atomic` pointer to
+  a VLA type with a negative index (`p += -1` for `int (*_Atomic p)[n]`)
+  is, from the frontend, an atomic byte addition whose operand is
+  `(long)(void *)` of the `unsigned long` product of the index and the
+  stride, a pointer-to-integer conversion out of range, undefined
+  (6.3.2.3p6), where C17 defines the update (6.5.16.2p3, 6.5.6p8):
+  spurious undefined behaviour, the mechanism of the atomics' frontend
+  gap kim-em/lean-c-frontend#146, here from the C operator
+  (lean-c-frontend issue
+  [#186](https://github.com/kim-em/lean-c-frontend/issues/186),
+  `frontend_atomic_vm_ptr_add`). Refused as `slice.vla`, besides the refusal of atomics.
+* **Packed and under-aligned members** (mutant
+  `vla-decay-packed-refused`). A decay asks the
+  designator type's natural alignment whatever the structure's layout,
+  so a designator that a packed or under-aligned member places below it
+  is not modelled: its decay is undefined here where GCC reads it. In
+  `struct __attribute__((packed)) P { char c; int a[1]; R r[1]; }` for
+  `typedef char R[32] __attribute__((aligned(32)))`, GCC places `a` at
+  offset 1 and `r` at 5, but `s.a` asks `int`'s 4, and `s.r` and its row
+  `s.r[0]` ask `R`'s kept 32 (`packed_member_decay_natural`). This is a
+  fail-closed refusal, not a model of packed layouts: the semantics
+  promises less than GCC gives, never more. Modelling these layouts
+  (the least member alignment along the access path, through
+  subscripts, pointer additions, comma expressions and addresses) is the
+  follow-up [#263](https://github.com/kim-em/lean-verified-c-compiler/issues/263).
+  The intake refuses packed structures, also combined with VLAs
+  (tests/lean/StructsTests.lean: `struct __attribute__((packed)) s {
+  char c; int a; } g;` is `slice.type`, and so are a VLA pointer into a
+  packed member and a packed row's decay), as
+  well as VLAs.
+* **An empty flexible array member's decay through a pointer or a
+  conditional** (`Slice.compShallowOk`: every structure with a flexible array
+  member is `slice.type`; tests/lean/StructsTests `comp_ok`, mutant
+  `m4s-compok-fam`). The member itself asks nothing (`decayExtent`:
+  a member of incomplete array type; `flex_member_decay_extent`,
+  `frontend_flex_and_incomplete_rows`), so for `struct S { long n; int
+  r[]; } s;` (size 8, `r` at 8) or `struct S { long n; char c; int
+  rows[][3]; } s;` (size 16, `rows` at 12), `s.r` and `s.rows` decay,
+  as C17 6.7.2.1p18 allows (the member behaves as an array of one
+  element whose pointer may be formed; only its access, and a pointer
+  past it, are undefined). But `*p` for `int (*p)[] = &s.r` is a `deref`
+  of incomplete array type, which the decay cannot tell from `*p` for
+  `int (*p)[] = &a + 1`, one past an object (which designates no array,
+  6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
+  the member is empty. (`*(&s.data)`, a `deref` of the member's
+  address in the frontend, is the member, C17 6.5.3.2p3, and asks
+  nothing, `derefAddr`; `flex_member_decay_deref_addr`,
+  `frontend_flex_and_incomplete_rows`. A pointer to the member held in
+  an object is not.) Less defined than C. The intake refuses every
+  structure with a flexible array member (`Slice.compShallowOk`;
+  tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
+  { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
+  `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
+  &s.data; return *p != 0; }`, are `slice.type`, as is `int *q =
+  *(&s.data);`), so the spurious
+  undefined behaviour is unreachable from accepted programs. The fix
+  needs a pointer value to remember that it points to a flexible array
+  member (its provenance), which no pointer value has; it is queued.
+  Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
+  commas, not conditionals, so it asks one element where C17 6.7.2.1p18
+  allows forming the pointer.
+* **A statement expression of `void` value that allocates a VLA**
+  (lean-c-frontend#173; *Not covered, stuck* above): refused by rules
+  independent of `slice.vla`, for the `void` result temporary
+  (`slice.type`) and for statement expressions (`slice.expr`).
 
 `alloca` through the libc name (a macro for `__builtin_alloca` in
 glibc's `<alloca.h>`) is the builtin once the embedder declares it.
@@ -8102,32 +8226,6 @@ checked for compatibility (*Type compatibility*).
   {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
   intake and the link check: a difference from C17 that reaches the
   compiler.
-* The decay of an empty flexible array member through a pointer asks
-  for one whole element. The member itself asks nothing (`decayExtent`:
-  a member of incomplete array type; `flex_member_decay_extent`,
-  `frontend_flex_and_incomplete_rows`), so for `struct S { long n; int
-  r[]; } s;` (size 8, `r` at 8) or `struct S { long n; char c; int
-  rows[][3]; } s;` (size 16, `rows` at 12), `s.r` and `s.rows` decay,
-  as C17 6.7.2.1p18 allows (the member behaves as an array of one
-  element whose pointer may be formed; only its access, and a pointer
-  past it, are undefined). But `*p` for `int (*p)[] = &s.r` is a `deref`
-  of incomplete array type, which the decay cannot tell from `*p` for
-  `int (*p)[] = &a + 1`, one past an object (which designates no array,
-  6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
-  the member is empty. (`*(&s.data)`, a `deref` of the member's
-  address in the frontend, is the member, C17 6.5.3.2p3, and asks
-  nothing, `derefAddr`; `flex_member_decay_deref_addr`,
-  `frontend_flex_and_incomplete_rows`. A pointer to the member held in
-  an object is not.) Less defined than C; the intake refuses every
-  structure with a flexible array member (`Slice.compShallowOk`;
-  tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
-  { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
-  `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
-  &s.data; return *p != 0; }`, are `slice.type`, as is `int *q =
-  *(&s.data);`), so the spurious
-  undefined behaviour is unreachable from accepted programs. The fix
-  needs a pointer value to remember that it points to a flexible array
-  member (its provenance), which no pointer value has; it is queued.
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
@@ -8609,9 +8707,9 @@ checked for compatibility (*Type compatibility*).
   pointers in it (`int (*(*)[2])[n]`, whose stride is the fixed size of
   two pointers), is the ordinary `ptrDiff`, and the lengths behind the
   pointers are not compared there: there the semantics is more defined
-  than C (6.7.6.2p6). The compiler's intake refuses VLAs, so no compiled
-  program is affected; checking it needs a premise on `Red.ptrDiff`,
-  which the lowering proofs use (a queued follow-up).
+  than C (6.7.6.2p6). The intake refuses such a subtraction for itself
+  (*Intake refusals for VLAs*); checking it needs a premise on
+  `Red.ptrDiff`, which the lowering proofs use (a queued follow-up).
   Pointer arithmetic and
   subtraction are bounded by the whole VLA object, not by the subarray
   the operand points into (6.5.6p8, p9: in `int a[2][2][n]`,
@@ -8622,8 +8720,7 @@ checked for compatibility (*Type compatibility*).
   block. This is the same whole-object bounding as for the subobjects of
   structures and character views (*Pointer operations*); a model choice.
   It holds for a flexible array member too: for `struct S { int tag; int
-  data[]; } s = {5};`, `s.data` decays (it asks no size, *Known
-  imprecisions*), and `s.data[-1]` reads `s.tag` here, undefined in C
+  data[]; } s = {5};`, `s.data` decays (it asks no size, *Intake refusals for VLAs*), and `s.data[-1]` reads `s.tag` here, undefined in C
   (6.5.6p8, 6.7.2.1p18); so does an access to the structure's tail
   padding through the decayed member (`*(int *)s.rows = 7` for `struct
   S { long tag; char c; int rows[][3]; } s;`, `rows` at offset 12 of 16
@@ -8692,28 +8789,14 @@ checked for compatibility (*Type compatibility*).
   admits `p == a + 1` besides C's `a + 2` and `a + 3`. That is an extra
   outcome of a defined program, not undefined behaviour: the semantics
   has one more behaviour than C, so a compiled program refining it could
-  produce `a + 1`, which C forbids. The same lowering also makes some
-  defined programs undefined (spurious undefined behaviour, MORE
-  restrictive than C): in `p += one(p = a + 1)`, with `one` returning 1,
-  C17 sequences the argument's store to `p` before the call and the
-  compound update after it, so `p == a + 2` (6.5.2.2p10, 6.5.16.2p3);
-  from the frontend it is `p = p + one(p = a + 1)`, whose load of `p`
-  and the argument's store are unsequenced operands of `vmPtrAdd`, a
-  conflict (6.5p2), so the semantics says undefined. The fix for both needs a
+  produce `a + 1`, which C forbids. (With an index that may have a side
+  effect the same lowering would be undefined where C17 is defined; that
+  form is refused, *Intake refusals for VLAs*.) The fix needs a
   dedicated frontend node (lean-c-frontend issue
   [#142](https://github.com/kim-em/lean-c-frontend/issues/142)). The
   compiler's intake refuses VLAs (*Restrictions of the supported domain*), so no compiled
-  program is affected. A compound assignment of an `_Atomic` pointer to
-  a VLA type with a negative index (`p += -1` for `int (*_Atomic p)[n]`)
-  is, from the frontend, an atomic byte addition whose operand is
-  `(long)(void *)` of the `unsigned long` product of the index and the
-  stride, a pointer-to-integer conversion out of range, undefined
-  (6.3.2.3p6), where C17 defines the update (6.5.16.2p3, 6.5.6p8):
-  spurious undefined behaviour, the mechanism of the atomics' frontend
-  gap kim-em/lean-c-frontend#146, here from the C operator
-  (lean-c-frontend issue
-  [#186](https://github.com/kim-em/lean-c-frontend/issues/186),
-  `frontend_atomic_vm_ptr_add`). The intake refuses atomics and VLAs. A
+  program is affected (with an `_Atomic` pointer, see *Intake refusals
+  for VLAs*). A
   `goto` out of a statement expression in an `asm` operand, from a VLA's
   scope (`{ int a[n]; asm volatile("" : : "r" (({ goto out; 0; }))); }
   out: ;`), gets no `vlaExit` from the frontend, which places them in
@@ -8742,29 +8825,12 @@ checked for compatibility (*Type compatibility*).
   is kept by the frontend on the type (`Quals.align`,
   `frontend_aligned_row`), and the VLA checks ask it at every depth: at a
   conversion to `Row *` (`ptrAlign`, `innerAlign`) and at a decay
-  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), members included.
-  **Refused: packed and under-aligned members.** A decay asks the
-  designator type's natural alignment whatever the structure's layout,
-  so a designator that a packed or under-aligned member places below it
-  is not modelled: its decay is undefined here where GCC reads it. In
-  `struct __attribute__((packed)) P { char c; int a[1]; R r[1]; }` for
-  `typedef char R[32] __attribute__((aligned(32)))`, GCC places `a` at
-  offset 1 and `r` at 5, but `s.a` asks `int`'s 4, and `s.r` and its row
-  `s.r[0]` ask `R`'s kept 32 (`packed_member_decay_natural`). This is a
-  fail-closed refusal, not a model of packed layouts: the semantics
-  promises less than GCC gives, never more. Modelling these layouts
-  (the least member alignment along the access path, through
-  subscripts, pointer additions, comma expressions and addresses) is the
-  follow-up [#263](https://github.com/kim-em/lean-verified-c-compiler/issues/263).
-  The intake refuses packed structures, also combined with VLAs
-  (tests/lean/StructsTests.lean: `struct __attribute__((packed)) s {
-  char c; int a; } g;` is `slice.type`, and so are a VLA pointer into a
-  packed member and a packed row's decay), as
-  well as VLAs. A conversion to a
+  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), members included. A conversion to a
   pointer to a type of fixed size asks `alignOf` of the type, without
   `Quals.align` (`typedef int A __attribute__((aligned(32))); (A *)p`
-  asks 4): more defined than GCC's model, as before this change, and
-  outside the VLA rules. A VLA designator's decay asks its
+  asks 4): more defined than GCC's model, and outside the VLA rules.
+  Packed and under-aligned members are refused (*Intake refusals for
+  VLAs*). A VLA designator's decay asks its
   exact size from the saved bounds (`decayExtent`, `vlaExact`;
   `vla_decay_exact_extent`, `vla_decay_short_no_step`), and an array of
   unknown length of VLA rows (`Row (*p)[]` for `typedef int Row[n]`)

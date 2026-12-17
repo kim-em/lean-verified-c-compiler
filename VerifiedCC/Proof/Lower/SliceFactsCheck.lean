@@ -58,6 +58,16 @@ theorem foldl_empty' {α : Type} (st : Result → α → Result)
 theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
   rfl
 
+/-- A result ending in a rejection has a rejection. -/
+theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String) :
+    (a ++ reject id loc msg).rejections.isEmpty = false := by
+  cases h : (a ++ reject id loc msg).rejections.isEmpty
+  · rfl
+  · rw [rej_append] at h
+    have := (isEmpty_append.1 h).2
+    rw [reject_ne] at this
+    cases this
+
 /-- The definitions of an accepted unit pass `checkFunction`. -/
 theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true := by

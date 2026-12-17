@@ -576,5 +576,10 @@ theorem link_structural :
   (·.contains "slice.type") == some true
 #guard (ids? "typedef char R[32] __attribute__((aligned(32))); struct __attribute__((packed)) P { char c; R r[1]; } s; int f(void) { return s.r[0][0]; }").map
   (·.contains "slice.type") == some true
+-- An empty flexible member's decay through a conditional of its
+-- addresses (docs/C-SEMANTICS.md, *Intake refusals for VLAs*): refused
+-- with the structure (`compShallowOk`).
+#guard (ids? "struct S { int tag; int data[]; } s; int f(int flag) { int *q = *(flag ? &s.data : &s.data); return q != 0; }").map
+  (·.contains "slice.type") == some true
 
 end VerifiedCC.StructsTests
