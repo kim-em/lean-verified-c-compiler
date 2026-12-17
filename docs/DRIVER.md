@@ -244,10 +244,10 @@ options, which both tools accept (`--noexec` for `--noexecstack`) but the
 tables do not list (in a link, or its plan under `-###`, a one-dash abbreviation of a long option
 ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
 as that option, or refuses a prefix several options share, and the table
-as `-e ntr`: spell it `-entry`; so is one of the long options left
-out above that ld reads with one dash, `-aux` or `-auxiliary` for
-`--auxiliary`, `-arch` for `--architecture`, `-fil` for `--filter`,
-which the table would read as `-a ux` or `-f il`;
+as `-e ntr`: spell it `-entry`; a one-dash spelling of the long options
+left out above, `-aux` or `-auxiliary` for `--auxiliary` (which the
+table would read as `-a uxiliary`), `-arch` or `-architecture`, `-fil`
+or `-filter`, is refused as that option, which is not supported;
 `Driver.ldAbbreviationRefusal`, `Driver.ldExcludedOneDash`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
@@ -711,7 +711,9 @@ or one that reaches the image, which fails the check
 (`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
 they have gcc's own default, the one the probe read, and both passes
-agree. For the same preprocessed translation unit the
+agree, but for the known restriction above (a `specs` file keyed to
+another option, or a header gcc alone includes, `stdc-predef.h` on
+`CPATH` say, that defines one of the macros). For the same preprocessed translation unit the
 code is the same under every level (docs/design/CODE-MODELS.md, section
 1); a source that branches on these macros compiles the branch its level
 selects.

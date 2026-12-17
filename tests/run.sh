@@ -1304,6 +1304,9 @@ plans() { grep -c -- ' -### ' "$sl/cnt/log" 2>/dev/null; }
 # the host (-dM -E with no baseline) are not the driver's.
 probes() { grep -- ' -dM ' "$sl/cnt/log" 2>/dev/null | grep -c -- ' -march=x86-64 '; }
 mreads() { grep -Ec -- ' -MM? ' "$sl/cnt/log" 2>/dev/null; }
+# The calls that name WORD (a link's input, a compile's source): there
+# must be some, so that a count of none is not a trace that missed them.
+calls() { grep -cF -- " $1 " "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; : > "$sl/cnt/log"
 #     Each must also succeed and write what it was asked to (Codex round 6
 #     on PR 61), so that a count of one is not a build that stopped early.
@@ -1313,7 +1316,7 @@ PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.
   || fail "separate link: a plain -c: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 : > "$sl/cnt/log"
 PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; rc=$?; n=$(plans); probes=$(probes)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ "$n" -eq 0 ] && [ "$probes" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ "$(calls "$sl/a.o")" -ge 1 ] && [ "$n" -eq 0 ] && [ "$probes" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$sl/cnt/t.json" 2>/dev/null \
   && pass "separate link: a checked link with a map and a time report asks gcc for no plan and runs no code-model probe" \
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
@@ -1323,7 +1326,8 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
+  && grep -F -- " -MD " "$sl/cnt/log" | has -F "mm.c" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
   || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
@@ -1654,6 +1658,12 @@ done
 TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" && [ ! -e "$r12/none" ] \
   && check_run "delivery: a TMPDIR that does not exist is passed over for /tmp, as by gcc" "$r12/tn" \
   || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"
+#     An output below a regular file is refused before the link: a seeded
+#     map is left as it was (#378's ninth review).
+printf x > "$r12/regout"; echo 'seeded map' > "$r12/ro.map"; cp "$r12/ro.map" "$r12/ro.map.seed"
+if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-Map="$r12/ro.map" -o "$r12/regout/app" 2>"$r11/err"; then fail "delivery: an output below a regular file: linked"
+elif grep -q "is not a directory" "$r11/err" && cmp -s "$r12/ro.map" "$r12/ro.map.seed"; then pass "delivery: an output below a regular file is refused before the link, the map left as it was"
+else fail "delivery: an output below a regular file: $(head -3 "$r11/err")"; fi
 printf x > "$r12/reg"
 TMPDIR="$r12/reg/c" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tf" 2>"$r11/err" && [ "$(cat "$r12/reg")" = x ] \
   && check_run "delivery: a TMPDIR below a regular file is passed over for /tmp, as by gcc" "$r12/tf" \

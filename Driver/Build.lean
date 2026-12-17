@@ -923,7 +923,11 @@ def resolveOutput (out : String) : IO (String × String) := do
   let odir := (fp.parent.map (·.toString)).getD ""
   let odir := if odir.isEmpty then "." else odir
   match ← (IO.FS.realPath odir).toBaseIO with
-    | .ok r => pure (r.toString, base)
+    | .ok r =>
+      -- A directory: one that is a file (`README.md/app`) is refused
+      -- here, before the link and the map's copy (#378's ninth review).
+      unless ← r.isDir do die s!"lean-cc: {out}: the output's directory {odir} is not a directory"
+      pure (r.toString, base)
     | .error e => die s!"lean-cc: {out}: the output's directory {odir} cannot be resolved: {e}"
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
