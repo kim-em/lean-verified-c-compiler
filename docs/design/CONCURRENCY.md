@@ -2492,7 +2492,7 @@ SDM 11.2.2).
     acting thread's buffer. The acting thread's own releases in `R` need
     not have drained: they add nothing that program order does not
     already give, and its own buffer is forwarded to it. An in-place
-    `realloc` acquires, per byte of its new region, the last release not
+    `realloc` acquires, per byte of its new region, every release not
     yet consumed by an allocation (2.2), retained bytes included, so it
     acquires an earlier in-place `realloc`'s release; it publishes its
     own releases last, so it never acquires its own new markers. When
