@@ -4316,6 +4316,52 @@ were not run against the mutants.
 | `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
 | `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
 
+## Decision 53, item 3: the model is the program's
+
+`Object.Models` (`Target/X64/Obj.lean`) states that an object's model
+(`sections`, `defs`) is its asm program's. One mutation per clause, each
+run once (`scripts/mutation_check.py`, `LAKE_ARTIFACT_CACHE=false`) and
+killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
+| `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
+| `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
+| `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
+| `m53-sec-dirs` | Target/X64/Obj | ObjSection.Models: the directives are not the items' | Target/ObjModelsTests `dirs_rejected` | not measured |
+| `m53-sec-align` | Target/X64/Obj | ObjSection.Models: the alignment is not the items' | Target/ObjModelsTests `align_rejected` | not measured |
+| `m53-sym-name` | Target/X64/Obj | SymDef.Models: the symbol's name is not the definition's | Target/ObjModelsTests `name_rejected` | not measured |
+| `m53-sym-binding` | Target/X64/Obj | SymDef.Models: the symbol's binding is not the definition's | Target/ObjModelsTests `binding_rejected` | not measured |
+| `m53-sym-type` | Target/X64/Obj | SymDef.Models: the symbol's type is not the definition's | Target/ObjModelsTests `type_rejected` | not measured |
+| `m53-sym-bytes` | Target/X64/Obj | SymDef.Models: a symbol's byte size is not the definition's | Target/ObjModelsTests `bytes_rejected` | not measured |
+| `m53-sym-until` | Target/X64/Obj | SymDef.Models: a size up to an end label needs no end label | Target/ObjModelsTests `until_rejected` | not measured |
+| `m53-sym-until-size` | Target/X64/Obj | SymDef.Models: a size up to an end label is not the size between the labels | Target/ObjModelsTests `until_size_rejected` | not measured |
+| `m53-obj-length` | Target/X64/Obj | Object.Models: the model may have fewer sections than the program | Target/ObjModelsTests `length_rejected` | not measured |
+| `m53-obj-secs` | Target/X64/Obj | Object.Models: the sections are not the program's | Target/ObjModelsTests `secs_rejected` | not measured |
+| `m53-obj-syms` | Target/X64/Obj | Object.Models: a definition need not be a symbol of the program | Target/ObjModelsTests `syms_rejected` | not measured |
+| `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |
+| `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
+| `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
+| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-layout-jmp` | Target/X64/Obj | layoutBranch: a jmp to a label is not refused, so it gets its near size | Target/ObjModelsTests `jmp_refused` | not measured |
+| `m53-layout-jcc` | Target/X64/Obj | layoutBranch: a jcc is not refused, so it gets its near size | Target/ObjModelsTests `jcc_refused` | not measured |
+| `m53-layout-jrcxz` | Target/X64/Obj | layoutBranch: a jrcxz is not refused, whatever its reach | Target/ObjModelsTests `jrcxz_refused` | not measured |
+| `m53-wordok-pcrel` | Target/X64/Obj | wordOk: a word relative to its own address is kept | Target/ObjModelsTests `word_pcrel_refused` | not measured |
+| `m53-obj-anchors-local` | Target/X64/Obj | Object.Models: a weak symbol may anchor a section | Target/ObjModelsTests `anchors_weak_rejected` | not measured |
+| `m53-wordok` | Target/X64/Obj | wordOk: every word is kept, a difference of labels the assembler folds included | Target/ObjModelsTests `word_diff_refused` | not measured |
+| `m53-itemsmodel-pos` | Target/X64/Obj | itemsModel: the offset does not advance over the items | Target/ObjModelsTests `align_after_items` | not measured |
+| `m53-obj-anchors` | Target/X64/Obj | Object.Models: a section's start label need not be a symbol | Target/ObjModelsTests `anchors_rejected` | not measured |
+| `m53-sym-until-self` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label needs the label twice | Target/ObjModelsTests `until_self_models` | not measured |
+| `m53-sym-until-self-size` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label may be any size | Target/ObjModelsTests `until_self_size_rejected` | not measured |
+| `m53-addr64` | Target/X64/Obj | dirSize?: an instruction at the 32-bit address size is kept | Target/ObjModelsTests `addr32_refused` | not measured |
+| `m53-word-zero` | Target/X64/Obj | dirSize?: a word of no bytes is kept | Target/ObjModelsTests `word_zero_refused` | not measured |
+| `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
+| `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
+| `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |
+
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 
 Each block records the byte ranges of its volatile-qualified subobjects

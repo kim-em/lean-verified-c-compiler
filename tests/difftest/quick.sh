@@ -89,6 +89,34 @@ py "$here/gen_slice.py" --seed 3 --features +memcpy --size large > "$out/memcpy.
 if grep -q '__builtin_memcpy' "$out/memcpy.c" && ! py "$here/check_slice.py" "$out/memcpy.c" >/dev/null \
    && py "$here/check_slice.py" --allow memcpy "$out/memcpy.c" >/dev/null
 then pass "feature memcpy: __builtin_memcpy, admitted lexically only with --allow memcpy"; else fail "feature memcpy: generator or lexical check"; fi
+py "$here/gen_slice.py" --seed 3 --features +const --size large > "$out/const.c"
+if grep -q 'const int \*' "$out/const.c" && grep -q 'restrict' "$out/const.c" && ! py "$here/check_slice.py" "$out/const.c" >/dev/null \
+   && py "$here/check_slice.py" --allow const "$out/const.c" >/dev/null
+then pass "feature const: const and restrict, admitted lexically only with --allow const"; else fail "feature const: generator or lexical check"; fi
+# A cast to a qualified pointer other than `const int *` (here `const void
+# *`, outside the slice) stays a lexical violation with --allow const.
+# Nor a cast of a nonzero integer constant to `const int *`, however
+# parenthesised or signed, nor a qualified function-pointer declarator.
+# A cast of a zero literal, a null pointer constant however spelt, passes.
+printf 'int f(int *p) { return (const void *)p == 0; }\nint g(int *p) { return *(int *const)p; }\nint h(void) { return (const int *)1 == 0; }\nint h2(void) { return (const int *)(1) == 0; }\nint h3(void) { return (const int *)-1 == 0; }\nint h4(void) { return (const int *)(0 + 1) == 0; }\nint h5(int *p) { return (const int *)(!0) == p; }\nint h6(int *p) { return (const int *)(p != 0) == p; }\nint h7(int *p) { return (const void (*))p != 0; }\nint h8(int *p) { return (const int *)(0)[p] == 0; }\nint h9(int *p) { return (const int (*)[1])p != 0; }\nint a[2];\nint h10(int *p) { return (const int (*)[a[0]])p != 0; }\n' > "$out/constcast.c"
+printf 'int z(void) { return (const int *)0x0 == (const int *)(0) && (const int *)-0 == (const int *)00; }\n' > "$out/constnull.c"
+printf 'int f(void);\nint g(void) { int (*const p)(void) = f; return 0; }\nint g2(void) { int (*const (p))(void) = f; return 0; }\nint g3(void) { int (*const p[1])(void) = {f}; return 0; }\nint g4(void) { int (*const p[1 + 1])(void) = {f, f}; return 0; }\nint g5(void) { int ((*const p))(void) = f; return 0; }\nint (*const factory(void))(void);\nint g6(int (*const)(void));\nint *restrict ((*const fp))(int n);\n' > "$out/constfp.c"
+if [ "$(py "$here/check_slice.py" --allow const "$out/constcast.c" | grep -c ': cast$')" -eq 12 ] \
+   && py "$here/check_slice.py" --allow const "$out/constnull.c" \
+   && [ "$(py "$here/check_slice.py" --allow const "$out/constfp.c" | grep -c 'function-pointer declarator')" -eq 8 ] \
+   && printf 'int f(int *p) { if ((*p)) (p = 0); while ((*p)) (p = 0); return 0; }\n' > "$out/wrapcond.c" \
+   && py "$here/check_slice.py" "$out/wrapcond.c" && py "$here/check_slice.py" --allow const "$out/wrapcond.c"
+then pass "feature const: the lexical check refuses casts to qualified pointer types other than const int *, of a nonzero integer to const int *, and qualified function-pointer declarators, and admits null pointer constants cast to const int *"
+else fail "feature const: the lexical check on qualified casts and function pointers"; fi
+# A malformed number after the cast is reported, not a crash of the check,
+# and so is a decimal literal too long for Python's int conversion.
+{ printf 'int *p;\nint f(void) { return (const int *).5 == p; }\nint g(void) { return (const int *)08 == p; }\n'
+  printf 'int h(void) { return (const int *)%s == p; }\n' "$(printf '1%.0s' $(seq 5000))"; } > "$out/constnum.c"
+py "$here/check_slice.py" --allow const "$out/constnum.c" > "$out/constnum.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(grep -c 'not a plain int literal' "$out/constnum.log")" -eq 2 ] \
+   && [ "$(grep -c ': cast$' "$out/constnum.log")" -eq 3 ] && ! grep -q Traceback "$out/constnum.log"
+then pass "feature const: the lexical check reports malformed numbers after a const int * cast"
+else fail "feature const: the lexical check on malformed numbers after a cast (exit $rc): $(head -3 "$out/constnum.log")"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
@@ -141,7 +169,8 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +goto,+switch,+loops > "$out/real-slice-goto.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +bits,+loops,+switch > "$out/real-slice-bits.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +memcpy,+loops,+switch > "$out/real-slice-memcpy.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "960 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch and with +memcpy,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +const,+loops,+switch > "$out/real-slice-const.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "1080 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch and with +const,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -486,6 +515,10 @@ else
   if dtc run --seeds "$SEEDS" --features +memcpy,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, __builtin_memcpy (+memcpy,+loops,+switch): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+memcpy,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-const"
+  if dtc run --seeds "$SEEDS" --features +const,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, const and restrict (+const,+loops,+switch): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+const,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

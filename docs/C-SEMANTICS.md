@@ -380,7 +380,14 @@ converted to `void *`, which converts back to a pointer equal to it
 6.3.2.3p5): `int *p = (int *)1; void *v = p; (int *)v == p` is defined
 (`void_ptr_round_trip`). This is more defined than C for a `void *` that
 did not come from the destination type, so it only restricts the
-compiler. The check is also made at the access, which a
+compiler. A qualification-only conversion (`int *` to `const int *`,
+6.3.2.3p2) is checked too, a model choice: `const int` is a type
+distinct from `int` (6.2.5p26), so the conversion is to "a different
+object type" in the letter of 6.3.2.3p7, and its alignment is the same,
+so a misaligned `int *` (from the integer 1, 6.3.2.3p5) gives undefined
+behaviour when converted, even if the result is only compared with a
+null pointer. This is stricter than GCC, which does nothing at the
+conversion (*Known imprecisions*). The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
 placement and misaligned in another has an execution with undefined
@@ -7470,8 +7477,8 @@ the judgement asks only an unsigned type of the width of each),
 `return e;` with a `void` `e` (`[slice.return-void]`; a constraint
 violation in a `void` function, C17 6.8.6.4p1, which the frontend
 refuses), a `__builtin_memcpy` size that converts an integer constant
-whose type is not an unqualified integer type of the slice (an
-enumerated, `__int128` or qualified one; `memcpyLen?`: the frontend
+whose type is not an integer type of the slice, `const` or not (an
+enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
 enumeration constant type `int`, 6.7.2.2p3; but a constant of a C23
 enumeration with a fixed underlying type has the enumerated type (C23,
@@ -8168,6 +8175,22 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* **Stricter than GCC: qualification-only pointer conversions.**
+  `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
+  for every pointer-to-pointer conversion not from `void *`, including
+  one that only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2;
+  *Alignment*). `ptrAlign` is 1, no requirement, for a structure or
+  union (as for any type without an alignment there), so `struct S *`
+  to `const struct S *` is not checked; an access through it is.
+  This follows the letter of 6.3.2.3p7 with 6.2.5p26, but GCC does
+  nothing at the conversion, and 6.3.2.3p2 can be read as defining it
+  (the result compares equal to the original). So converting a
+  misaligned `int *` (`(int *)1`, from the integer, or from a foreign
+  function) to `const int *` is undefined here though it has an
+  effect-free compiled meaning. Relaxing the rule for conversions whose
+  pointees agree after erasing qualifiers would only add defined
+  behaviour, and the lowering leaves the value unchanged; that is a
+  possible later semantics pull request.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)
