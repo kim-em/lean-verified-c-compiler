@@ -663,7 +663,7 @@ performed in one step. The sequential atomics PR does this for loads
 and stores, and still refuses `volatile` RMWs, exchanges and
 compare-exchanges (4.2).
 
-### 1.4 Known restrictions (interim refusals)
+### 1.4 Known restrictions and imprecisions (interim)
 
 These are refusals by `Intake` that last until a named later PR lifts
 them. They are not departures from C17 (1.2): a refused program is
@@ -679,6 +679,18 @@ outside the fragment, not given a different meaning.
   `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
   with the refusal's message naming the aggregate; R13 turns that test
   into the positive one of 4.2.
+
+**Known imprecisions (interim).** These are cases where the design
+makes a defined C17 program undefined, until a named fix.
+
+- **A `volatile atomic_flag` reached through a `void *`** by
+  `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
+  `_explicit` forms) goes `wrong` (R11, 4.2), though C17 defines it
+  (7.17.8.1, 7.17.8.2 take `volatile atomic_flag *`). It is spurious
+  undefined behaviour, reachable only through the concurrent machine's
+  inline atomic step, pending kim-em/lean-c-frontend#177 (the inline
+  lowering must use the parameter's qualified type); C4c records it in
+  `docs/C-SEMANTICS.md`, *Known imprecisions*, when it adds the check.
 
 ## 2. Threads in the open semantics
 
@@ -3526,12 +3538,19 @@ which is a trusted change:
   check here too**: a `volatile atomic_flag` passed through a `void *`
   variable reaches the inline lowering with no qualifier in sight, and
   7.17.8.1 and 7.17.8.2 take `volatile atomic_flag *`, so the call is
-  defined in C17. The concurrent machine's inline atomic step (3.3, not
-  a sequential `Step` rule) checks the `volatile` range metadata of
-  `Mem.Block` (6.2) for the bytes it accesses, and goes `wrong` when
-  they are in a `volatile` range and the access's lvalue type is not
-  `volatile`, a restriction alongside R11's refusal, since the
-  compiled byte access makes no `Event.vol`. A regression stores
+  defined in C17. The root cause is the frontend: its inline lowering
+  drops the qualifier of the parameter type, which C17 makes part of
+  the access (kim-em/lean-c-frontend#177). **As an interim measure**,
+  until the frontend lowers with the qualified type, the concurrent
+  machine's inline atomic step (3.3, not a sequential `Step` rule)
+  goes `wrong` when **the bytes it accesses are `volatile`** and the
+  access's lvalue type is not, since the compiled byte access makes no
+  `Event.vol`. That is spurious undefined behaviour for a defined
+  program (1.4, *Known imprecisions*). The step asks only whether the
+  bytes are `volatile`: today that is read from the `volatile` range
+  metadata of `Mem.Block` (6.2), and once decision 51 (a), typed blocks,
+  lands, from `volatileAt`, which derives it from the block's type; the
+  rule is not tied to the range metadata's shape. A regression stores
   `&vflag` into a `void *`, passes it to `atomic_flag_clear` and to
   `atomic_flag_test_and_set`, and expects `wrong` for each. This is the first item of the frontend request (11).
 
@@ -5011,7 +5030,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
