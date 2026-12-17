@@ -931,6 +931,17 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
 else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
+#     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
+#     compiles at -O0 and -O1 and prints what gcc -O0's build prints.
+mok=1
+for p in fib sieve matmul collatz interp isort; do
+  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && "$lv/$p-ref" > "$lv/$p.ref" || { mok=0; fail "micro suite: gcc -O0 of $p"; continue; }
+  for l in -O0 -O1; do
+    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && "$lv/$p$l" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
+      || { mok=0; fail "micro suite: $p at $l: $(head -2 "$out/stage.err")"; }
+  done
+done
+[ $mok = 1 ] && pass "micro suite: the six programs compile at -O0 and -O1 and print what gcc -O0's builds print"
 #     The replay enters each record's directory and returns (CUnit.withRecordedCwd):
 #     a link whose output path is relative, and a --check-image of it from a
 #     third directory by a relative path, both still find the output and the
