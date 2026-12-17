@@ -84,7 +84,13 @@ BUG = re.compile(
 # diagnostic split over lines by a newline in a #line name (C17 6.10.4)
 # that merely begins `PANIC at ` is not one; a name crafted to reproduce
 # the whole format still would be (as in codegen-baseline.sh, looser).
-PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: )")
+# The runtime's own panics, which may also return a default value and
+# let lean-cc go on to exit 0: `INTERNAL PANIC: MESSAGE`, `PANIC: MESSAGE`
+# (lean_internal_panic, the promise's), and the messages of its bounds
+# checks, matched in full (`Error: index out of bounds`, lean_array_get_panic
+# and lean_array_set_panic; String.get!'s).
+PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
+                   r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)")
 DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
 
 
@@ -117,36 +123,75 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
                               r"\(checked in system headers too\)$")
 
 
+# The known start of the driver's located refusals (DRIVER_LOCATED), after
+# the presumed name and its position: on the record's last line, since
+# their message holds no newline.
+LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser )")
+
+
 def join_refusals(lines):
     """LINES with each driver rejection that a newline in a `#line` name
     (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
-    put back together: a `lean-cc: ` line (even one that is itself one
-    of REJECTED), and the lines after it, up to the last that completes a
-    REJECTED rejection, if none of them starts another `lean-cc: ` line
-    or shows a failure; after an OPEN_REFUSAL opening, up to the last
-    line with its ending, whatever the lines between hold. Other lines
-    are kept as they are."""
+    put back together. Other lines are kept as they are. A record starts
+    at a `lean-cc: ` line and runs to the last line of it that completes
+    a rejection (the longest wins: a `#line` name may itself hold
+    `: rejected by lean-c-frontend` before one of its newlines):
+      - after an OPEN_REFUSAL opening, to the last line with its ending,
+        whatever the lines between hold;
+      - after any other `lean-cc: ` line, to the last line with REJECTED's
+        ending before the next `lean-cc: ` line or failure;
+      - but after a line that is incomplete (no rejection, no diagnostic,
+        no failure: it may be the start of a name, such as `lean-cc:
+        chapter` of `chapter\\nlean-cc: part.c`), across `lean-cc: `
+        lines to a located refusal (LOCATED_REFUSAL_TAIL, whose name is
+        the presumed one), if it ends the record so read: to the last line
+        with REJECTED's ending before the first failure or `lean-cc: `
+        diagnostic, or before the first `lean-cc: ` line after a line with
+        that ending. A separate message (`lean-cc: DEPENDENCIES_OUTPUT is
+        set`) before a summary or a file-only refusal (which names the
+        unit as given, not a presumed name) stays separate.
+    (From a `lean-cc: ` line to a line with that ending is a REJECTED
+    match, so no join need be tested.) Linear: each record's end is read
+    from tables of the next and last such lines."""
+    n = len(lines)
+    lcc = [x.startswith("lean-cc: ") for x in lines]
+    fail = [failure_line(x) for x in lines]
+    rend = [bool(REJECTED_END.search(x)) for x in lines]
+    ldiag = [lcc[j] and bool(DIAG.match(lines[j])) for j in range(n)]
+    loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
+    # next_*[j]: the first index >= j with the property (n if none);
+    # last_rend[j]: the last index <= j with REJECTED's ending (-1 if none).
+    next_lcc, next_fail, next_rend, next_ldiag = ([n] * (n + 1) for _ in range(4))
+    for j in range(n - 1, -1, -1):
+        next_lcc[j] = j if lcc[j] else next_lcc[j + 1]
+        next_ldiag[j] = j if ldiag[j] else next_ldiag[j + 1]
+        next_fail[j] = j if fail[j] else next_fail[j + 1]
+        next_rend[j] = j if rend[j] else next_rend[j + 1]
+    last_rend, k = [-1] * n, -1
+    for j in range(n):
+        k = j if rend[j] else k
+        last_rend[j] = k
+    last_open_end = max((j for j in range(n) if OPEN_REFUSAL_END.search(lines[j])), default=-1)
     out, i = [], 0
-    while i < len(lines):
+    while i < n:
         x, end = lines[i], None
-        if x.startswith("lean-cc: "):
-            # Even a line that is a whole rejection, or a later line with a
-            # rejection's ending, may be only part of one: a `#line` name
-            # may itself hold `: rejected by lean-c-frontend` before one of
-            # its newlines. The longest rejection wins: the last line with
-            # REJECTED's ending before the next `lean-cc: ` line or
-            # failure. (From a `lean-cc: ` line to a line with that ending
-            # is a REJECTED match, so no join need be tested: linear.)
-            opening = OPEN_REFUSAL.match(x) and not REJECTED.search(x)
-            for j in range(i + 1, len(lines)):
-                if opening:
-                    if OPEN_REFUSAL_END.search(lines[j]):
-                        end = j
-                    continue
-                if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
-                    break
-                if REJECTED_END.search(lines[j]):
-                    end = j
+        if lcc[i]:
+            complete = bool(REJECTED.search(x)) or bool(DIAG.match(x)) or fail[i]
+            if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
+                end = last_open_end if last_open_end > i else None
+            else:
+                stop = min(next_lcc[i + 1], next_fail[i + 1])
+                e = last_rend[stop - 1] if stop - 1 > i else -1
+                if not complete:
+                    # Across `lean-cc: ` lines, to a located refusal only.
+                    stop2 = min(next_fail[i + 1], next_ldiag[i + 1])
+                    first = next_rend[i + 1]
+                    if first < stop2:
+                        stop2 = min(stop2, next_lcc[first + 1])
+                    e2 = last_rend[stop2 - 1] if stop2 - 1 > i else -1
+                    if e2 > e and loc[e2]:
+                        e = e2
+                end = e if e > i else None
         if end is None:
             out.append(x)
             i += 1

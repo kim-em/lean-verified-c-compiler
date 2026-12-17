@@ -97,7 +97,16 @@ lines, blank ones too), if no line in between starts another `lean-cc: `
 line or shows a failure, except after the opening of the folded
 constant's refusal (`a constant expression overflows (C11 6.6p4) at `,
 which names its position after its known text): there every line up to
-its ending is the name's, whatever it holds. Here `collect.py` is more
+its ending is the name's, whatever it holds; and except after a
+`lean-cc: ` line that is incomplete (no rejection, diagnostic or failure:
+perhaps the start of a name, `lean-cc: chapter` of
+`chapter\nlean-cc: part.c`), which runs on across `lean-cc: ` lines to
+one of the driver's located refusals (whose name is the presumed one),
+but not to a summary or a file-only refusal (which name the unit as
+given), so that a separate message such as
+`lean-cc: DEPENDENCIES_OUTPUT is set` stays separate. Every record's end
+is found in constant time from tables of the lines, so the joining is
+linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
 time), and no line shows a failure. Failures are looked for in the
 lines so put back together, so a fragment of a name in a refusal is not
@@ -109,7 +118,12 @@ which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
 an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
 exception (Lean's formats in full, `PANIC at [DECL ]MODULE:LINE:COL: ` and
-`uncaught exception: `; a rendered diagnostic whose file name begins so,
+`uncaught exception: `, and the runtime's own, `INTERNAL PANIC: `,
+`PANIC: ` and its bounds checks' whole lines `Error: index out of bounds`
+and ``Error: invalid `String.Pos` at `String.get!` ``, after which it
+returns a default value and lean-cc may still exit 0: these
+`scripts/codegen-baseline.sh` does not yet recognise; a rendered
+diagnostic whose file name begins so,
 or a fragment of one split over lines by a newline in a `#line` name, is
 not one, unless the fragment itself has the full format, as
 `uncaught exception: x.c` does: such a line cannot be told from a real

@@ -846,6 +846,21 @@ try:
     check("collect: an uncoded failure line is kept ahead of the message cap",
           any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
           and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
+    # The runtime's bounds-check panic: it prints its message, returns a
+    # default value, and lean-cc may still exit 0.
+    for tag_, msg_ in (("c41", "Error: index out of bounds"),
+                       ("c42", "INTERNAL PANIC: unreachable code has been reached"),
+                       ("c43", "PANIC: Promise.result!: promise has been dropped without ever being resolved")):
+        _, cp_ = run_collect(f'echo {shlex.quote(msg_)} >&2\nexec {host_gcc} "$@"\n', f"{tag_}.json")
+        rp_ = cp_["programs"][0]
+        check(f"collect: the Lean runtime's {msg_.split(':')[0]!r} panic with exit status 0 is an error, and is published",
+              rp_["results"]["lean-cc"]["-O1"]["status"] == "error"
+              and any(msg_ in x for x in rp_["other_errors"]))
+    check("failure_line: the runtime's bounds messages in full only, and not in a rendered diagnostic",
+          collect.failure_line("Error: index out of bounds")
+          and collect.failure_line("Error: invalid `String.Pos` at `String.get!`")
+          and not collect.failure_line("Error: index out of bounds, said x.c")
+          and not collect.failure_line("PANIC: x.c:1:2: error: m [slice.a]"))
     # A level whose executable cannot be started (no #! line: ENOEXEC):
     # recorded as such, and the collection goes on.
     noexec = ('case " $* " in *" -c "*|*" --version "*|*" -O1 "*) exec ' + host_gcc + ' "$@";; esac\n'
@@ -878,13 +893,15 @@ try:
           p27["results"]["lean-cc"]["-O1"]["status"] == "refused" and p27["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p27["diagnostics"]]
           == [("driver.refusal", "part\nname.c", 10, 31)])
-    check("join_refusals: only a split rejection is joined; a failure or another lean-cc line stops it",
+    check("join_refusals: only a split rejection is joined; a failure, or a lean-cc line after a complete one, stops it",
           collect.join_refusals(["lean-cc: a", "b: outside the slice (1 reason above)", "x"])
           == ["lean-cc: a\nb: outside the slice (1 reason above)", "x"]
           and collect.join_refusals(["lean-cc: a", "PANIC at X.y X:1:2: b", "c: outside the slice (1 reason above)"])
           == ["lean-cc: a", "PANIC at X.y X:1:2: b", "c: outside the slice (1 reason above)"]
-          and collect.join_refusals(["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"])
-          == ["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"]
+          and collect.join_refusals(["lean-cc: a.c:1:2: error: m [slice.a]", "lean-cc: b: outside the slice (1 reason above)"])
+          == ["lean-cc: a.c:1:2: error: m [slice.a]", "lean-cc: b: outside the slice (1 reason above)"]
+          and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"])
+          == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b: rejected by lean-c-frontend"]
           and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
@@ -937,6 +954,40 @@ try:
               "lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a\nlean-cc: b:1:2" + fold_, "x"]
           and collect.join_refusals(["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a", "b"])
           == ["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a", "b"])
+    # A located refusal whose #line name holds `lean-cc: ` before its last
+    # part (`chapter\nlean-cc: part.c`): the incomplete first line is the
+    # start of the name, not a message of its own.
+    _, c40 = run_collect('printf \'lean-cc: chapter\\nlean-cc: part.c:25:1: a %s (or %s) that the program does not '
+                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c40.json")
+    p40 = c40["programs"][0]
+    check("collect: a located refusal whose #line name holds `lean-cc: ` keeps the whole name",
+          p40["results"]["lean-cc"]["-O1"]["status"] == "refused" and p40["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p40["diagnostics"]]
+          == [("driver.refusal", "chapter\nlean-cc: part.c", 25, 1)])
+    loc_ = ":25:1: a '%' (or '%=') that the program does not evaluate at run time: x (as of sizeof), which is discarded"
+    check("join_refusals: an incomplete lean-cc line runs on through lean-cc lines to a located refusal only, "
+          "not to a summary, nor past a lean-cc diagnostic or a failure",
+          collect.join_refusals(["lean-cc: a", "lean-cc: b" + loc_]) == ["lean-cc: a\nlean-cc: b" + loc_]
+          and collect.join_refusals(["lean-cc: a", "m", "lean-cc: b" + loc_, "x"]) == ["lean-cc: a\nm\nlean-cc: b" + loc_, "x"]
+          and collect.join_refusals(["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"])
+          == ["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"]
+          and collect.join_refusals(["lean-cc: a", "lean-cc: b.c:1:2: error: m [slice.a]", "lean-cc: b" + loc_])
+          == ["lean-cc: a", "lean-cc: b.c:1:2: error: m [slice.a]", "lean-cc: b" + loc_]
+          and collect.join_refusals(["lean-cc: a", "uncaught exception: x", "lean-cc: b" + loc_])
+          == ["lean-cc: a", "uncaught exception: x", "lean-cc: b" + loc_]
+          and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b" + loc_])
+          == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b" + loc_])
+    # Unmatched openings and incomplete lines, each a scan to the end of
+    # the output if done naively.
+    for what_, many_ in (("folded-constant openings", ["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a"]),
+                         ("incomplete lean-cc lines", ["lean-cc: a"])):
+        many_ = many_ * 20000
+        t0_ = time.perf_counter()
+        jm_ = collect.join_refusals(many_)
+        t1_ = time.perf_counter() - t0_
+        check(f"join_refusals: linear with 20000 unmatched {what_} (under 2 s)" + ("" if t1_ < 2 else f": {t1_:.2f} s"),
+              jm_ == many_ and t1_ < 2)
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)
