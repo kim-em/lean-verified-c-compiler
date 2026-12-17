@@ -351,6 +351,9 @@ Requirements:
   - Exception (decision 26, 2026-12-16): the order of the volatile
     accesses within a single volatile read-modify-write (`v += w`, `v++`,
     `v--`) is fixed to GCC's, recorded in `docs/C-SEMANTICS.md`.
+  - Direction principle (decision 72, 2026-12-17): `Allowed` must match
+    C17; σ_gcc must satisfy `Allowed`; no proof may rely on determinism
+    (docs/design/CHOICE-ORACLE.md).
   - NaN payloads are chosen at the producing operation, as
     `lean-x86-float`'s C view allows. They are then preserved exactly.
   - Payload freedom justifies reordering the operands of commutative
