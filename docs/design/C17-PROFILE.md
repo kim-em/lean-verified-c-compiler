@@ -306,6 +306,11 @@ entry less defined than C17 with no tested intake refusal):
   source before elaboration (`frontendProfile` without atomics), for
   c17-69's folded lock-free query; blocking, in the decision-72 audit
   PR (to be opened).
+- planned (milestone 10, #149): a program write that reaches a static
+  `once_flag`'s bytes after `call_once` is `wrong` in the concurrency
+  profile; blocking, on the intake PR's write-to-`once_flag` check
+  (CONCURRENCY.md 2.2, PR C4c) or a memory-model representation of the
+  flag.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
