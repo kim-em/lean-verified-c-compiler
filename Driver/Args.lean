@@ -395,7 +395,7 @@ where
     else if a == "-Xpreprocessor" then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
-      throw (rejectMsg a "lean-c-frontend accepts the C11, C17 and C23 dialects and their GNU forms (-std=)")
+      throw (rejectMsg a "lean-c-frontend accepts the C99, C11, C17 and C23 dialects and their GNU forms (-std=)")
     -- Text of `-E` output only.
     else if ["-dM", "-dD", "-dN", "-dI", "-dU", "-C", "-CC", "-P", "-H"].contains a then
       next { o with cppOutArgs := o.cppOutArgs.push a }

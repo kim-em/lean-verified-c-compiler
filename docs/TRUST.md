@@ -105,6 +105,12 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
+- the frontend's private header cache (`CFrontend.Headers.directory`,
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
+  headers: the frontend rewrites each bundled header whose text differs
+  from its own on every run (`Headers.materialiseIn`), but it does not
+  remove other files there, which its include search finds, at a compile
+  and at the linked-image check's replay alike;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text

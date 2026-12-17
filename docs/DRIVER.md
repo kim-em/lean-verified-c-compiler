@@ -1174,18 +1174,33 @@ members it included after it (`build`'s `postLink` gets the check,
 read, so the plan of a link of objects says it is conditional: with
 records, it would get the check and its flags.
 
-**The working directory of the replay.** The replay's preprocessor runs
-in the recorded directory, with the source path and the arguments
-spelled as they were, so `-include config.h` finds the header as it did
-(GCC looks in the working directory first, then the `-I` path) and
-`__FILE__` is the same. `lean-c-frontend`'s options have no working
-directory, so the program it runs is a script in a private directory
+**The working directory of the replay.** The replay runs in the
+recorded directory, with the source path and the arguments spelled as
+they were, so `-include config.h` finds the header as it did (GCC's
+`-include` looks in the working directory first, then along the
+quoted-include search chain; but the frontend's own header cache is the
+caller's, so an `-I` naming the compile's cache can select another header,
+and the replay is then refused as stale if the assembly differs,
+`CUnit.callerDirVars`) and `__FILE__` is the
+same. `lean-c-frontend`'s options have no working directory, and its
+built-in preprocessor, its default, which supplies the text the replay
+elaborates, reads
+against the process's own directory, so the driver enters the recorded
+directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
+a directory that cannot be entered is refused). The frontend's external
+preprocessor, its probe of the host compiler and the dependency listing
+of the replay, runs there too: it is a script in a private directory
 (`CUnit.replayCppScript`; the directory made in the stable root, as every
-scratch directory, `Driver.mkTempDir`) that changes to the recorded
-directory, clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that
-the replay writes no dependency file, in a link and under
-`--check-image=FILE`), and runs gcc; the driver's own directory does not
-change. The frontend's guard against those two variables
+scratch directory, `Driver.mkTempDir`) that inherits that directory,
+clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
+writes no dependency file, in a link and under `--check-image=FILE`), and
+runs gcc. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
+its own headers) or `TZDIR` (the time zone database of `__DATE__` and
+`__TIME__`) is the caller's: it is read against the driver's directory
+meanwhile. A record's working directory must be absolute
+(`UnitRecord.decode`). The replays run one after the other. A limit: a
+directory replaced or renamed during the build is outside what lean-cc
+defends against. The frontend's guard against those two variables
 (`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
