@@ -1747,9 +1747,9 @@ format has no rule). -/
   than `_Bool` is undefined if the truncated result is out of range
   (6.3.1.4p1), or if it is a NaN or an infinity (outside 6.3.1.4p1's
   finite values; C17 4p2) (`Conv.fltToInt`): `int i = 0; i += 3e9;`; to
-  `_Bool` it is a comparison with 0, always defined (6.3.1.2). Where `FltArith`
-  permits several results and some of them do not convert back, the step
-  is undefined although others take it (`RedUB.fcompoundBack`). The read
+  `_Bool` it is a comparison with 0, always defined (6.3.1.2). Where a result
+  `FltArith` permits does not convert back, the step is undefined, even
+  where another result takes it (`RedUB.fcompoundBack`). The read
   of `l` takes part in the conflict check, and the store in the write
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :

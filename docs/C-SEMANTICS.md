@@ -2832,7 +2832,7 @@ C view permits several results (a NaN of either sign, anything for a
 signalling-NaN operand), the step may take any of them (*Floating
 point*). The choice is the implementation's, not the program's, so it
 is not angelic: if some permitted result of the operation has no
-conversion back, the compound assignment is undefined, even though a
+conversion back, the compound assignment is undefined, even where a
 step takes another result (`RedUB.fcompoundBack`, used through
 `Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
 branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
