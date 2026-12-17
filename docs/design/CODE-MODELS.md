@@ -1144,7 +1144,14 @@ call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 `Open`'s `extCall` intercepts the call at the entry with the import's
 contract. That is the first slice's exit criterion for the lowering
 theorem: the direct `call_correct` instance and the existing PLT-entry
-bridge, with no GOT lowering and no change to `Open`.
+bridge, with no GOT lowering and no change to `Open`. It holds for
+either boundary. With today's `Open`, the machine's `extCall` at the
+PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
+emits an address-based `callOut` at that entry instead, and `AbiMatch`
+relates it to the source's `extCall` through `Ctx.addr`, whose address
+for an import in a PIE or a library is its PLT entry
+(docs/design/ABI-MATCH.md). Neither version needs a PLT-specific
+exception or keeps the old interception rule alive.
 
 ### Decisions
 
@@ -1433,7 +1440,17 @@ Each PR is reported before it starts.
    executable's own definition of the name. A version script can hide an
    external `helper` from `.dynsym`. It stays a model symbol and, with
    an escaped address, a call-in target, so the ELF list neither narrows
-   the call-in boundary nor `TotalStatement`'s. `dynExport` no longer refuses our
+   the call-in boundary nor `TotalStatement`'s. GNU ld 2.41 makes such a
+   hidden definition `STB_LOCAL` in `.symtab` and drops it from
+   `.dynsym`, and the same happens to an external data definition
+   hidden to comply with D2. `Elf.File.rawSymbols` discards local
+   definitions today, so `LinkCheck.symErrors` would report the model
+   symbol missing. The shared profile therefore validates localised
+   definitions separately from the dynamic exports. A model symbol of
+   ours that is not in `.dynsym` must be a `.symtab` definition, local
+   or global, under its own name, at its checked address, in our
+   pieces. A library without `.symtab` (stripped) is refused.
+   `dynExport` no longer refuses our
    own function symbols in `.dynsym`, but still refuses our exported
    objects (D2). Each `.dynsym` symbol defined in our pieces must be an
    entry: a definition of our units with external linkage (a
@@ -1518,6 +1535,13 @@ Each PR is reported before it starts.
    the `DT_INIT_ARRAY` table are kept until `ld.so` has run this
    library's initialisers. The checked `JUMP_SLOT` slots and the lookup
    metadata are kept until the library is unloaded, or the trace ends.
+   So are the PLT entries (`.plt`, `.plt.sec`) that a modelled call
+   goes through: their bytes, their mapping and their execute
+   permission, through their last modelled use. `Open` records a call
+   out at the entry without fetching the stub, so a host that removed
+   execute permission from a PLT page would make the hardware fault
+   where the model records a normal call. The premise excludes that
+   (PLAN.md's linked-bytes requirement covers resolved branch targets).
    So is what glibc rereads when `dlclose` unloads it: `.dynamic`, with
    its `DT_FINI`, `DT_FINI_ARRAY` and `DT_FINI_ARRAYSZ` tags, and the
    `DT_FINI_ARRAY` table. The check validates the targets of both
