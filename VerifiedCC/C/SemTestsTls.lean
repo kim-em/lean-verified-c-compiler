@@ -383,11 +383,11 @@ macro "agg_wf_tac" : tactic => `(tactic| (
     | exact fun _ => .inl rfl
     | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
         fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩
     | exact ⟨trivial, ⟨fun a b => a == 1 && b == 1, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
+        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
         fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩))
 
 /-- **Only `tlsNoRef` refuses them**: each is correctly sized and laid
@@ -837,6 +837,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
+    | sqrtOperand => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
       exact hno ⟨_, _, .addrOf⟩
