@@ -76,7 +76,9 @@ replaces a short distinctive piece of text in one definition, runs
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
-  normally refused as a setup error before any mutant runs).
+  normally refused as a setup error before any mutant runs);
+* `NOTEST`: the named test is declared nowhere in its file, or the file
+  cannot be read (likewise normally a setup error).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -100,8 +102,7 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause (not `deriving instance` or `deriving noncomputable instance`,
-  which are commands), `with`, `by`, `:=`, a closing bracket, a `--` comment or a
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--` comment or a
   plain `/-` comment). Any other column-0 line starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
@@ -111,8 +112,7 @@ commands, so two kinds of line end a span:
   modifiers, is a keyword that only starts a command: `theorem`, `def`,
   `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
   `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, `deriving instance`,
-  `deriving noncomputable instance`, ...
+  `macro`, `syntax`, `notation`, `elab`, ...
   (`COMMAND` in the script). No term, tactic or clause of a declaration
   starts with one (twenty-second review: an indented `opaque` after the
   named theorem used to stay in its span, so an error there was
@@ -149,11 +149,30 @@ comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
 that is only comments continues it. A block comment opened after a
-token and closed on a later line is judged the same way, as indented:
-`trivial /- note` followed by `-/ theorem u` ends the span. Raw string
-literals (`r"..."`, `r#"..."#`) have no escapes and end only at a quote
-followed by as many `#` as opened them, so a quote inside one ends
-nothing. A span that runs into a block
+token and closed on a later line is judged the same way, as indented,
+after the column-0 continuations: `trivial /- note` followed by
+`-/ theorem u` ends the span, `-/ termination_by n` does not.
+
+A line beginning with `deriving`, in column 0 or indented, is judged
+alone: `deriving instance` and `deriving noncomputable instance`, with
+only spaces between the words, are commands and end the span; a clause
+`deriving C, ...`, with a class name after spaces, continues it; any
+other spelling (a comment or a line break after `deriving` or
+`noncomputable`) is refused.
+
+Strings are lexed as Lean does, so that a quote or a command-like line
+inside one is not taken for code. A raw string literal (`r"..."`,
+`r#"..."#`, opened where `r` begins a token) has no escapes and ends at
+a quote immediately followed by exactly as many `#` as opened it (none
+for `r"`). An escaped identifier `«...»` is one token. A string literal
+is read as interpolated (`{` opens a term, lexed as code up to its `}`)
+after `s!`, `m!`, `f!` or another `word!`, `throwError` or `dbg_trace`
+on the same line, and as plain otherwise. A string on a line naming a
+keyword that takes a term before an interpolated string
+(`throwErrorAt`, `throwNamedError`, `logNamedError`, ...,
+`Macro.trace[`, `trace_goal[`) may be either: if a quote occurs in it
+while a `{` is open, the two readings disagree, and the span is
+refused. A span that runs into a block
 comment (or string) never closed by the end of the file has no
 determinable end and is refused like an ambiguous line.
 
@@ -163,9 +182,10 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, or its file cannot be read, the script refuses to run (setup error, exit 2,
+once or not at all, or its file is missing, unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
-`NOSPAN`. The test files are written so that this does not happen (none
+`NOSPAN` (`NOTEST` for a name declared nowhere or a file that cannot be
+read). The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following
 declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span

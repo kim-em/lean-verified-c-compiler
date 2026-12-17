@@ -182,33 +182,81 @@ try:
            "opaque o : Nat\n")
     check("an argument line beginning with `ha` continues the span", span(tha) == (1, 6))
 
-    # --- #410's forms. Each ended no span (or was refused) before its fix,
-    #     so an error in the next command could be credited to `t`, or a
-    #     missing test file stopped the setup check with a traceback.
+    # --- #410's forms. The new checks below fail with the parser before
+    #     the fix (an error in the following command or in the literal
+    #     could be misattributed, or the setup check stopped with a
+    #     traceback); those marked "still" check that the fix keeps a
+    #     continuation that already worked.
     def tryspan(text, name="t"):
         try:
             return span(text, name)
         except mc.SpanError:
             return "refused"
-    tder = "theorem t : True := trivial\nderiving noncomputable instance Repr for S\nopaque o : Nat\n"
-    check("a column-0 `deriving noncomputable instance` ends the span", tryspan(tder) == (1, 2))
-    check("an indented `deriving noncomputable instance` ends the span",
-          tryspan(body + "  deriving noncomputable instance Repr for S\n") == (1, 3))
-    check("a column-0 `deriving Repr` clause still continues the span",
-          tryspan("inductive t where\n  | a\nderiving Repr\nopaque o : Nat\n", "t") == (1, 4))
-    tcom = "theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n"
-    check("a command after a comment opened after a token ends the span", tryspan(tcom) == (1, 3))
-    tcom2 = "theorem t : True := by\n  trivial /- a\n  b\n  -/ exact h\nopaque o : Nat\n"
-    check("a tactic after such a comment continues the span", tryspan(tcom2) == (1, 5))
+    pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
+    for ind in ("", "  "):
+        for cmd in ("deriving noncomputable instance Repr for S", "deriving noncomputable  instance Repr for S"):
+            check(f"{'an indented' if ind else 'a column-0'} {cmd!r} ends the span",
+                  tryspan(pre + ind + cmd + "\nopaque o : Nat\n") == (3, 4))
+        check(f"still: {'an indented' if ind else 'a column-0'} `deriving instance` ends the span",
+              tryspan(pre + ind + "deriving instance Repr for S\nopaque o : Nat\n") == (3, 4))
+        for cmd in ("deriving noncomputable /- note -/ instance Repr for S",
+                    "deriving /- note -/ noncomputable instance Repr for S",
+                    "deriving /- note -/ instance Repr for S",
+                    "deriving noncomputable\ninstance Repr for S",
+                    "deriving\nnoncomputable instance Repr for S",
+                    "deriving -- note\ninstance Repr for S"):
+            check(f"{'an indented' if ind else 'a column-0'} {cmd!r} is refused",
+                  tryspan(pre + ind + cmd + "\nopaque o : Nat\n") == "refused")
+    check("still: a column-0 `deriving Repr` clause continues the span",
+          tryspan("inductive t where\n  | a\nderiving Repr\nopaque o : Nat\n") == (1, 4))
+    check("an indented `deriving Repr, BEq` clause continues the span",
+          tryspan("inductive t where\n  | a\n  deriving Repr, BEq\nopaque o : Nat\n") == (1, 4))
+    # A block comment opened after a token, closed on a later line.
+    check("a command after a comment opened after a token ends the span",
+          tryspan("theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n") == (1, 3))
+    check("still: a tactic after such a comment continues the span",
+          tryspan("theorem t (h : True) : True := by\n  skip /- a\n  b\n-/exact h\nopaque o : Nat\n") == (1, 5))
+    check("still: a clause after such a comment continues the span",
+          tryspan("def t : Nat → Nat\n  | 0 => 0\n  | n + 1 => t n /- note\n-/ termination_by n => n\n"
+                  "opaque o : Nat\n") == (1, 5))
+    for w in ("run_cmd pure ()", "#guard true"):
+        check(f"an undecidable {w.split()[0]!r} after such a comment is refused",
+              tryspan("theorem t : True := by\n  trivial /- note\n-/ " + w + "\nopaque o : Nat\n") == "refused")
+    # Raw string literals.
     traw = ('theorem t : True := trivial\n'
             'def s : String := r#"a "quote\n'
             'opaque inside the string"#\n'
             'theorem u : True := by\n'
             '  trivial\n'
             'opaque o : Nat\n')
-    check("a quote inside a raw string does not end the string", tryspan(traw, "u") == (4, 6))
-    check("a raw string without hashes is closed by its quote",
-          tryspan('def u : String := r"a\\"\nopaque o : Nat\n', "u") == (1, 2))
+    check("a quote inside a raw string does not end it", tryspan(traw, "s") == (2, 4))
+    check("a declaration after a raw string is found", tryspan(traw, "u") == (4, 6))
+    check("a raw string closes only at a quote with as many `#` as opened it",
+          tryspan('def t : String := r##"a "# b\nopaque inside"##\nopaque o : Nat\n') == (1, 3))
+    check("a raw string without hashes is closed by its quote, with no escapes",
+          tryspan('def t : String := r"a\\"\nopaque o : Nat\n') == (1, 2))
+    check("a raw string after the operator `!` is one",
+          tryspan('def t : Bool := !r#"a "quote\nopaque inside the string"#.isEmpty\nopaque o : Nat\n') == (1, 3))
+    check("a raw string inside an interpolation is one",
+          tryspan('def t : String := s!"value: {r#"a "quote"\nopaque inside"#}"\nopaque o : Nat\n') == (1, 3))
+    check("a raw string beginning a column-0 line is one",
+          tryspan('def t : String :=\nr#"a "quote\nopaque inside"#\nopaque o : Nat\n') == (1, 4))
+    check("a raw string beginning an indented line continues the span",
+          tryspan('def t : String :=\n  r"value"\nopaque o : Nat\n') == (1, 3))
+    check("still: a raw-string lookalike inside an escaped identifier is not one",
+          tryspan('def t : Nat := let «raw r#"sample"» := 1; «raw r#"sample"»\n'
+                  'def u : String := r#"literal"#\n') == (1, 2))
+    check("a string whose quote may end it or open an interpolated one is refused",
+          tryspan('def t (r : Syntax) : MetaM Unit := throwErrorAt r "a {b" ++ "c"\nopaque o : Nat\n')
+          == "refused")
+    check("still: a plain string with an unclosed brace ends at its quote",
+          tryspan('def t (k : String) : String := "{" ++ k ++ "}"\nopaque o : Nat\n') == (1, 2))
+    check("an interpolated string with a string inside a term continues past it",
+          tryspan('def t (f : String → String) : String := s!"a {f "x}"} b\nopaque inside"\n'
+                  'opaque o : Nat\n') == (1, 3))
+    check("still: a string with balanced braces and no quote inside them is not refused",
+          tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
+    # A named-test file that cannot be read.
     try:
         errs = mc.test_span_errors(work, [dict(test=("T/Gone.lean", "t"))])
     except OSError:
@@ -220,6 +268,14 @@ try:
     except OSError:
         st = None
     check("classify reports a missing named-test file as NOTEST", st == "NOTEST")
+    with open(os.path.join(work, "T", "Bad.lean"), "wb") as f:
+        f.write(b"theorem t : True := trivial\n\xff\n")
+    try:
+        errs = mc.test_span_errors(work, [dict(test=("T/Bad.lean", "t"))])
+    except ValueError:
+        errs = None
+    check("a named-test file that is not UTF-8 is a setup error, not a traceback",
+          errs is not None and len(errs) == 1 and "cannot be read" in errs[0])
 
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"
@@ -1004,6 +1060,15 @@ try:
         mc.MUTATIONS = [dict(id="r", file="T/H.lean", hunks=[("theorem gone", "")], test=("T/H.lean", "t"), what="")]
         rc = mc.main(["r"])
         check("main: a stale repository hunk stops the run before the baseline build (status 2)",
+              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
+        calls.clear()
+        mc.MUTATIONS = [dict(id="g", file="T/H.lean", hunks=[("trivial", "trivial")], test=("T/Gone.lean", "t"),
+                             what="")]
+        try:
+            rc = mc.main(["g"])
+        except OSError:
+            rc = None
+        check("main: a missing named-test file stops the run before the baseline build (status 2)",
               rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()

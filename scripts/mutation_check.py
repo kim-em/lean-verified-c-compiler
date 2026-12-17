@@ -21,7 +21,9 @@ test's module, and reports
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
-  normally refused as a setup error before the mutants run).
+  normally refused as a setup error before the mutants run);
+* `NOTEST`   the named test is declared nowhere in its file, or the file
+  cannot be read (likewise normally a setup error).
 
 The copies never share files with the working tree or each other:
 symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
@@ -6031,7 +6033,16 @@ def make_copy(dest):
 # never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"deriving\b(?!\s+(?:noncomputable\s+)?instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|r#*\"|\")")
+# A line beginning with `deriving` (in column 0 or indented) is judged
+# alone: the commands `deriving instance` and `deriving noncomputable
+# instance`, with only spaces between the words, end the span; a clause
+# `deriving C, ...`, with a class name after spaces, continues it; any
+# other (a comment or a line break after `deriving` or `noncomputable`)
+# is refused.
+DERIVING = re.compile(r"deriving(?![\w'!?.])")
+DERIVING_COMMAND = re.compile(r"deriving[ \t]+(?:noncomputable[ \t]+)?instance(?![\w'!?.])")
+DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))[A-Za-z_«]")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6074,28 +6085,103 @@ class SpanError(Exception):
     pass
 
 
+class LexUncertain(Exception):
+    """A string literal whose end depends on whether it is interpolated."""
+
+
+def raw_opener(line, i):
+    """The closing delimiter of a raw string literal (`r"`, `r#"`, ...)
+    opened at LINE[i], or None. The `r` must begin a token: it is not the
+    continuation of an identifier (`expr"` is not one), but may follow an
+    operator such as `!` (`!r"x"`)."""
+    m = re.match(r'r(#*)"', line[i:])
+    if not m:
+        return None
+    j = i
+    while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?"):
+        j -= 1
+    if j < i and (line[j].isalpha() or line[j] == "_"):
+        return None
+    return '"' + m.group(1)
+
+
+# Lean's syntax that reads a string literal as interpolated
+# (`interpolatedStr`): `s!`, `m!`, `f!`, `println!` and other macros named
+# `word!` written before the string, `throwError` and `dbg_trace` (INTERP).
+# Others take a term between the keyword and the string, so where the
+# string begins cannot be told from the line: a string on a line that
+# names one of them (MAYBE_INTERP) may or may not be interpolated.
+INTERP = re.compile(r"(?:[\w'!?.]*[A-Za-z_][\w'?.]*!|(?<![\w'!?.])(?:throwError|dbg_trace))\s*$")
+MAYBE_INTERP = re.compile(r"(?<![\w'!?.])(?:throwErrorAt|throwNamedError|throwNamedErrorAt|logNamedError|"
+                          r"logNamedErrorAt|logNamedWarning|logNamedWarningAt|Macro\.trace\[|"
+                          r"trace_goal\[)")
+
+
+def interp_kind(before):
+    """Whether a string literal after BEFORE (its line up to the quote) is
+    interpolated: "yes", "maybe" or "no"."""
+    if INTERP.search(before):
+        return "yes"
+    return "maybe" if MAYBE_INTERP.search(before) else "no"
+
+
 def lex_state(line, depth, in_str):
-    """The (block-comment depth, inside a string literal) after LINE, given
-    those before it. Nested `/- -/` comments, `--` line comments, string
-    literals with escapes, raw string literals (`r"..."`, `r#"..."#`: no
-    escapes, closed by a quote and as many `#` as opened them; IN_STR is
-    then that closing delimiter), and character literals such as '"' (so
-    that they open no string) are recognised."""
+    """The (block-comment depth, string state) after LINE, given those
+    before it. The string state is () outside string literals, otherwise a
+    stack of frames, innermost last:
+
+    * ("s", interp, braces, plain): a string literal (escapes skipped).
+      interp: it is interpolated (interp_kind "yes": `s!"`, `throwError
+      "`), so `{` opens an interpolated term. plain: it is not (interp_kind
+      "no": `"int f() { return 0; }"`), so braces are characters.
+      Otherwise (interp_kind "maybe") braces counts the `{` not yet
+      closed, and a quote while one is open would end the literal if it
+      is not interpolated and open a nested one if it is, so LexUncertain
+      is raised; plain is set by a backslash after a `{` (no term
+      contains one), after which the braces no longer matter;
+    * ("r", closer): a raw string literal (`r"..."`, `r#"..."#`): no
+      escapes, closed by a quote followed by exactly as many `#` as
+      opened it, none for `r"`;
+    * ("e", braces): the term of an interpolation in an interp literal,
+      lexed as code, up to its unmatched `}`.
+
+    In code, nested `/- -/` comments, `--` line comments, escaped
+    identifiers `«...»` (whose contents are not lexed), and character
+    literals such as '"' (so that they open no string) are recognised."""
+    stack = list(in_str or ())
     i, n = 0, len(line)
     while i < n:
         c = line[i]
-        if isinstance(in_str, str):
-            if line.startswith(in_str, i):
-                i += len(in_str)
-                in_str = False
+        top = stack[-1] if stack else None
+        if top is not None and top[0] == "r":
+            if line.startswith(top[1], i):
+                stack.pop()
+                i += len(top[1])
                 continue
-        elif in_str:
+            i += 1
+            continue
+        if top is not None and top[0] == "s":
+            _, interp, braces, plain = top
             if c == "\\":
+                if braces and not interp:
+                    stack[-1] = ("s", interp, 0, True)
                 i += 2
                 continue
             if c == '"':
-                in_str = False
-        elif depth > 0:
+                if braces and not interp and not plain:
+                    raise LexUncertain()
+                stack.pop()
+            elif c == "{":
+                if interp:
+                    stack.append(("e", 0))
+                elif not plain:
+                    stack[-1] = ("s", interp, braces + 1, plain)
+            elif c == "}" and braces and not interp and not plain:
+                stack[-1] = ("s", interp, braces - 1, plain)
+            i += 1
+            continue
+        # Code: at top level, or in an interpolated term (top is "e").
+        if depth > 0:
             if line.startswith("/-", i):
                 depth += 1
                 i += 2
@@ -6104,27 +6190,41 @@ def lex_state(line, depth, in_str):
                 depth -= 1
                 i += 2
                 continue
-        elif line.startswith("--", i):
+            i += 1
+            continue
+        if line.startswith("--", i):
             break
-        elif line.startswith("/-", i):
+        if line.startswith("/-", i):
             depth += 1
             i += 2
             continue
-        elif c == '"':
-            in_str = True
-        elif c == "r" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?.")) \
-                and re.match(r'r#*"', line[i:]):
-            hashes = re.match(r'r(#*)"', line[i:]).group(1)
-            in_str = '"' + hashes
-            i += 2 + len(hashes)
+        if c == '"':
+            kind = interp_kind(line[:i])
+            stack.append(("s", kind == "yes", 0, kind != "maybe"))
+        elif c == "r" and raw_opener(line, i):
+            closer = raw_opener(line, i)
+            stack.append(("r", closer))
+            i += 1 + len(closer)
+            continue
+        elif c == "\u00ab":
+            k = line.find("\u00bb", i + 1)
+            i = n if k < 0 else k + 1
             continue
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
                 i += m.end()
                 continue
+        elif top is not None and top[0] == "e":
+            if c == "{":
+                stack[-1] = ("e", top[1] + 1)
+            elif c == "}":
+                if top[1] == 0:
+                    stack.pop()
+                else:
+                    stack[-1] = ("e", top[1] - 1)
         i += 1
-    return depth, in_str
+    return depth, tuple(stack)
 
 
 def first_token(line, depth):
@@ -6162,6 +6262,8 @@ def unknown_word(eff):
         return None
     if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
         return None
+    if m.group(1) == "r" and m.group(2) == '"':  # a raw string literal
+        return None
     return m.group(1)
 
 
@@ -6176,12 +6278,14 @@ def decl_span_lines(lines, name):
     the line where the comments began) does, indented otherwise."""
     pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
                      + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, span, start = 0, False, None, None
+    depth, in_str, span, start = 0, (), None, None
     # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come.
+    # end of the previous line, whose first token is still to come, or
+    # "resume" for a comment opened after a token on its line.
     pending = None
     for i, l in enumerate(lines):
         eff = None  # the line as judged, or None (nothing to judge)
+        resumed = False
         if depth == 0 and not in_str:
             pos, d = first_token(l, 0)
             col0 = l[:1] not in ("", " ", "\t")
@@ -6195,6 +6299,7 @@ def decl_span_lines(lines, name):
             pos, d = first_token(l, depth)
             if pos is not None:
                 eff = l[pos:] if pending == "0" else " " + l[pos:]
+                resumed = pending == "resume"
                 pending = None
             elif d == 0:
                 pending = None
@@ -6204,7 +6309,18 @@ def decl_span_lines(lines, name):
                                 f"{(span or (start + 1,))[0]} and {i + 1})")
             start = i
         elif start is not None and eff is not None:
-            if (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
+            tok = eff.lstrip()
+            if DERIVING.match(tok):
+                if DERIVING_COMMAND.match(tok):
+                    span, start = (start + 1, i + 1), None
+                elif not DERIVING_CLAUSE.match(tok):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
+                                    f"`deriving` not followed on the line by `instance`, "
+                                    f"`noncomputable instance` or a class name; cannot "
+                                    f"determine where {name} ends")
+            elif resumed and CONTINUATION.match(tok):
+                pass
+            elif (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
                 span, start = (start + 1, i + 1), None
             elif AMBIGUOUS.match(eff):
                 raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
@@ -6214,12 +6330,20 @@ def decl_span_lines(lines, name):
                                 f"{unknown_word(eff)!r}, which may start a command and is not a "
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
-        depth, in_str = lex_state(l, depth, in_str)
+        try:
+            depth, in_str = lex_state(l, depth, in_str)
+        except LexUncertain:
+            if span is not None:
+                break
+            raise SpanError(f"line {i + 1} has a string literal with a quote inside an open `{{`, "
+                            f"which ends it unless it is interpolated; cannot determine where "
+                            f"{name} ends")
         # A block comment opened after a token and still open at the end of
         # the line: the first token after it, on a later line, is judged
-        # as indented (`trivial /- c` then `-/ theorem u` ends the span).
+        # as indented, after the clauses CONTINUATION names (`trivial /- c`
+        # then `-/ theorem u` ends the span; `-/ termination_by n` does not).
         if depth > 0 and pending is None:
-            pending = "indent"
+            pending = "resume"
     if start is not None:
         if depth > 0 or in_str:
             raise SpanError(f"{name} runs into an unterminated block comment or string at the "
@@ -6438,8 +6562,8 @@ def test_span_errors(base, muts):
                 bad.append(f"no declaration {tdecl} in {tfile}")
         except SpanError as e:
             bad.append(f"{tfile}: {e}")
-        except OSError as e:
-            bad.append(f"{tfile}: cannot be read ({e.strerror or e})")
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
     return bad
 
 
@@ -6452,8 +6576,8 @@ def classify(scratch, m, rc, out):
         span = decl_span(os.path.join(scratch, tfile), tdecl)
     except SpanError as e:
         return "NOSPAN", f"{tfile}: {e}"
-    except OSError as e:
-        return "NOTEST", f"{tfile}: cannot be read ({e.strerror or e})"
+    except (OSError, UnicodeDecodeError) as e:
+        return "NOTEST", f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})"
     if span is None:
         return "NOTEST", f"no declaration {tdecl} in {tfile}"
     errs = []
