@@ -1735,7 +1735,7 @@ corrupted gcc-linked images (not measured as mutation kills).
 | `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-jmprel` | Elf | dynamicErrors: DT_RELA/DT_JMPREL need name no section | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-tags` | Elf | dynamicErrors: unknown tags accepted | ElfTests `dyn_tables` | not measured |
-| `elf-dynreloc-type` | Elf | dynRelocErrors: R_X86_64_RELATIVE accepted | ElfTests `dyn_relocs` | not measured |
+| `elf-dynreloc-type` | Elf | retired (milestone 6, PR 2): R_X86_64_RELATIVE is accepted in a PIE; `m6-relative-nonpie` mutates the non-PIE rule | — | — |
 | `elf-dynreloc-field` | Elf | dynRelocErrors: a field in a section that is not writable | ElfTests `dyn_relocs` | not measured |
 | `elf-plt-disp` | Elf | pltSlot: displacement from the jmp's start | ElfTests `plt_symbols` | tests/link-image.sh (not measured) |
 | `elf-plt-gotcheck` | Elf | pltSymbols: GOT slot not checked against the lazy stub | ElfTests `plt_got` | tests/link-image.sh (not measured) |
@@ -2380,6 +2380,62 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
+## builtins2: object sizes, overflow predicates, the checking functions, fabs and sqrt
+
+`__builtin_object_size` and `__builtin_dynamic_object_size`
+(`objSizeUnknown`, `Red.objectSize`), the overflow predicates
+(`FitsBits`, `Red.overflowP`, `builtinKids`, `NodeInSlice`), the
+contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
+`Contract.chk`), and `__builtin_fabs` and `__builtin_sqrt`
+(`fltBuiltinOp`, `Red.fltBuiltin`), each killed by a test in
+`VerifiedCC/C/SemTestsBuiltins2.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `b2-os-max` | C/Builtins | objSizeUnknown: types 0 and 1 answer 0 | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-min` | C/Builtins | objSizeUnknown: types 2 and 3 answer (size_t)-1 | C/SemTestsBuiltins2 `objsize_values` | not measured |
+| `b2-os-type1` | C/Builtins | objSizeUnknown: type 1 is a lower bound | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-os-type-kind` | C/Expr | Red.objectSize: (size_t)-1 is computed in long, not the type of the node | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-unfold` | C/Expr | builtinKids: the operand of an object size is evaluated | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-ovfp-flag` | C/Expr | Red.overflowP: the value is whether the result fit | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-settle` | C/Expr | Red.overflowP: the operands' accesses stay unsettled | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-noconflict` | C/Expr | Red.overflowP: the operands may conflict | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-ovfp-eval-c` | C/Expr | builtinKids: an effect-free c of an overflow predicate is evaluated | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-effect-c` | C/Expr | builtinKids: a c with a side effect is dropped, not stuck | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-nis` | C/Expr | NodeInSlice: an overflow predicate is not in the slice | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-fits-unsigned` | C/Builtins | FitsBits: a negative result fits an unsigned range | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-fits-signed` | C/Builtins | FitsBits: the signed range has one bit more | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-chk-fires-le` | C/Builtins | ChkSpec.Fires: the check fires when the copy just fits | C/SemTestsBuiltins2 `chk_fits_no_abort` | not measured |
+| `b2-chk-firesv` | C/Builtins | ChkSpec.FiresV: a call whose check fires is not credited | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-abort-ops` | C/Builtins | ChkAbort: the abort may write memory | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-content-unknown` | C/Builtins | ChkSpec.MayFire: a content check may fire with the unknown size | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-flag` | C/Builtins | ChkSpec.MayFire: a zero flag may abort | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-fired-only-abort` | C/Builtins | Contract.chk: a check that fired may respond as the unchecked function | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-diverge` | C/Builtins | Contract.chk: a check that fired may diverge | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-pre` | C/Builtins | Contract.chk: the precondition is the unchecked function's on all the arguments | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-type` | C/Builtins | Contract.chk: no prototype | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-baseargs` | C/Builtins | ChkSpec.baseArgs: os and flag are kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-extra-flag` | C/Builtins | ChkSpec.extra: the flag is kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-table-memcpy` | C/Builtins | chkSpec?: __memcpy_chk checks its os against d | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-chk-table-snprintf` | C/Builtins | chkSpec?: __snprintf_chk has no flag | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-flt-fabs-op` | C/Builtins | fltBuiltinOp: __builtin_fabs negates | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-sqrt-op` | C/Builtins | fltBuiltinOp: __builtin_sqrt is fabs | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-settle` | C/Expr | Red.fltBuiltin: the operand's accesses stay unsettled | C/SemTestsBuiltins2 `fabs_step` | not measured |
+| `b2-flt-kids` | C/Expr | builtinKids: __builtin_fabs and __builtin_sqrt do not unfold | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs is not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
+| `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
+| `b2-chk-strcpy-early` | C/Builtins | ChkSpec.FiresV: a string function refuses an os of 0 before it reads the source | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-table-strncat` | C/Builtins | chkSpec?: __strncat_chk reads its strings before it refuses an os of 0 | C/SemTestsBuiltins2 `chk_strcat_zero` | not measured |
+| `b2-chk-content-zero` | C/Builtins | ChkSpec.Fires: an os of 0 does not fire a check decided by the formatted output | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-content-zero-v` | C/Builtins | ChkSpec.FiresV: an os of 0 does not make a check decided by the formatted output defined | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-ovfp-order` | C/Expr | builtinKids: an overflow predicate evaluates its first two operands swapped | C/SemTestsBuiltins2 `ovfp_kids_order` | not measured |
+| `b2-sqrt-indet` | C/Expr | RedUB.sqrtOperand: sqrt on an indeterminate operand is not undefined (stuck) | C/SemTestsBuiltins2 `sqrt_indet_ub` | not measured |
+| `b2-sqrt-indet-all` | C/Expr | RedUB.sqrtOperand: every sqrt redex is undefined, a domain error included | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may make operations (envStep) before it aborts, which the call does not remember | C/SemTestsBuiltins2 `chk_content_known` | not measured |
+| `b2-chk-proj-ev` | C/Builtins | chkProjEv: the call of a checking function is kept as it is | C/SemTestsBuiltins2 `chk_proj` | not measured |
+| `b2-chk-proj-log` | C/Builtins | Contract.chk: the unchecked function's contract sees the trace unprojected | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+
 ## `int main(int argc, char *argv[])`: the semantics (semantics first)
 
 The program's arguments (`ProgArgs`, `ArgStrs`, `ArgsMem`, `Mem.allocArg`,
@@ -2897,8 +2953,17 @@ compare unions, atomic, complex and variable length array types as C17
 `ok_atomic_ptr`, `ok_complex_ptr` and `ok_vla_fn_ptr` now hold by
 `Linked.CompatTy`, the first case of `VaArgOK`, and `not_ok_union_ptr` and
 `not_ok_atomic_int_long` check that incompatible ones are not read.
-`VaInexact` reaches through an atomic type to the cases it keeps
-(`va-inexact-atomic-base`).
+`VaInexact` reached through an atomic type to the cases it kept
+(`va-inexact-atomic-base`). Those cases, and `VaInexact` with them, were
+retired by the PR that makes `tyCompatIn` relate an enumerated type to
+its compatible integer type, ignore an aligned typedef's alignment and
+the flexible-array flag (*The last gaps of type compatibility*):
+`va-arg-enum`, `va-inexact-aligned`, `va-inexact-member-aligned`,
+`va-inexact-flexible` and `va-inexact-atomic-base` are gone (and #165's
+`atom-vainexact-atomic`, of the same constructor, with them), and
+`ok_enum_ptr`, `ok_aligned_ptr`, `ok_struct_enum_ptr`,
+`ok_struct_aligned_member_ptr`, `ok_flexible_ptr` and
+`ok_atomic_flexible_ptr` hold by `Linked.CompatTy`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2909,6 +2974,7 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-start-gp` | C/Varargs | vaListBytes: `gp_offset` starts at 0 | C/SemTestsVarargs `vaListBytes_frame` | not measured |
 | `va-exc-range` | C/Varargs | VaArgOK: the signed/unsigned exception does not ask the value representable in the signed type | C/SemTestsVarargs `not_ok_neg_as_uint` | not measured |
 | `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
+| `va-exc-align` | C/Varargs | isCharPtr, isVoidPtr: an aligned typedef's alignment counts as a qualifier | C/SemTestsVarargs `ok_aligned_char_void` | not measured |
 | `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
 | `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
@@ -2928,14 +2994,10 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
 | `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
-| `va-arg-enum` | C/Varargs | VaArgOK: the `VaInexact` fallback removed (pointers naming an enumerated type compared by `Linked.CompatTy` alone) | C/SemTestsVarargs `ok_enum_ptr` | not measured |
 | `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
 | `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
-| `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
-| `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
-| `va-inexact-atomic-base` | C/Varargs | VaInexact: does not reach through an atomic type (added by #183) | C/SemTestsVarargs `ok_atomic_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
@@ -2945,7 +3007,6 @@ compare unions, atomic, complex and variable length array types as C17
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
-| `va-inexact-aligned` | C/Varargs | VaInexact: aligned typedefs not covered | C/SemTestsVarargs `ok_aligned_ptr` | not measured |
 | `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
 | `va-init-slots` | C/Program | InitMem: variadic slots may exist at startup | C/SemTestsVarargs `init_no_va` | not measured |
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
@@ -3518,6 +3579,113 @@ initialisation steps), each killed by a test of
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
 
+## Milestone 6, PR 2 (PIEs)
+
+The rules that let the check read a position-independent executable
+(`docs/design/CODE-MODELS.md`, sections 3 to 5): the reader's PIE rules,
+the bias relocations and the loader's view at bias 0 in `Target/Elf`,
+and the check's four PIE rules (`absCode`, `relative`, `biasAlign`,
+`beyondLoads`) and the RELRO rule for objects of size 0 in
+`Target/ImageCheck`. `m6-rel-width` is also rejected by the proof of
+the transfer (`Target/PieTransfer/Data`), which needs every address word
+to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
+and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
+came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
+with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
+`m6-lookup-gnu-hash`, `m6-lookup-sysv`, `m6-self-value`, `m6-pie-align`
+and `m6-bias-align-decl` with its fourth, which also moved
+`m6-self-lookup` to the lookup walk, and `m6-versym-gap`,
+`m6-vernaux-hash`, `m6-verdef-hash` and `m6-gnu-shift` with its fifth,
+which also moved `r7-dyn-versym-ndx` to the defined-index rule, and
+`m6-verdef-base`, `m6-load-order` and `m6-lookup-sysv-bucket` with its
+sixth, and `m6-versym-array` with its seventh, which also moved
+`m6-bias-nobits` to the array-taking test, and `m6-lookup-candidate`
+with its ninth, which also moved `m6-versym-gap`'s replacement to the
+highest index, and `m6-lookup-abs` with its tenth, which also moved
+`m6-verdef-hash` into the non-base branch, and `m6-nobits-empty` and
+`m6-sweep-fit` with its eleventh, and `m6-walk-cache` with its twelfth,
+which also moved `m6-lookup-sysv-bucket`, `m6-lookup-candidate`,
+`m6-lookup-bloom`, `m6-lookup-gnu-hash`, `m6-lookup-sysv` and
+`m6-self-lookup` to the walk split at its bucket (`lookupStart`,
+`lookupWalk`) and retired `m6-self-value`: the walk passes over an entry
+of `st_value` 0 (`lookupCandidate`), so `selfObjectIn`'s own test of it
+was redundant and is gone, and `m6-chains-sysv` and `m6-chains-gnu`
+with its thirteenth, and `m6-zero-hash-self` with its fourteenth, which
+allowed a zero version hash (a name's true hash, which GNU ld emits) and
+moved `m6-vernaux-hash` and `m6-verdef-hash` to `zeroHashVersions`,
+where such a version makes an object no bias relocation's target. Its
+seventeenth review moved `m6-bias-nobits` and `m6-nobits-empty` to the
+`@nobits` ranges built once, and its eighteenth added
+`m6-relro-dso-name` and moved `m6-relro-objects` to the exemption of
+`__dso_handle` alone, and its nineteenth added `m6-dso-size` (the model
+gives `__dso_handle` its 8 bytes) and `m6-bloom-wrap`, and its
+twenty-first `m6-bss-page`, and its twenty-second `m6-relro-dso-pie`
+(the exemption is a PIE's alone), and its twenty-fourth
+`m6-relro-dso-used`. The
+first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
+and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
+All 57, and those four, were run once locally: 61 KILLED.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m6-df1-pie` | Target/Elf | dynamicErrors: an ET_DYN without DF_1_PIE (a shared library) is read as a PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-nonpie` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE is allowed in a non-PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-sym` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE may name a symbol | Target/ElfTests `pie_reader` | |
+| `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
+| `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
+| `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
+| `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
+| `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
+| `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
+| `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
+| `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
+| `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
+| `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
+| `m6-lookup-sysv-bucket` | Target/Elf | lookupStart: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-lookup-candidate` | Target/Elf | lookupWalk: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-abs` | Target/Elf | lookupFinds: an absolute entry of value 0 (a match for glibc) is passed over | Target/ElfTests `pie_bias_relocs` | |
+| `m6-nobits-empty` | Target/Elf | dynRelocErrors: an empty @nobits section within a bias relocation's field refuses it | Target/ElfTests `pie_reader` | |
+| `m6-sweep-fit` | Target/Elf | relocsBySection: a bias relocation straddling its section's end is given to the section | Target/ElfTests `relocs_by_section` | |
+| `m6-walk-cache` | Target/Elf | selfObjects: every name is looked up in the walk of bucket 0, whatever its bucket | Target/ElfTests `pie_bias_relocs` | |
+| `m6-chains-sysv` | Target/Elf | lookupTableErrors: a PIE's DT_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-chains-gnu` | Target/Elf | lookupTableErrors: a PIE's DT_GNU_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-zero-hash-self` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an object whose version has a zero hash (looked up unversioned) is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
+| `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-vernaux-hash` | Target/Elf | zeroHashVersions: a DT_VERNEED auxiliary entry's zero version hash is not read as unversioned | Target/ElfTests `pie_bias_relocs` | |
+| `m6-verdef-hash` | Target/Elf | zeroHashVersions: a DT_VERDEF entry's zero version hash is not read as unversioned | Target/ElfTests `dyn_versym_needed` | |
+| `m6-bss-page` | Target/Elf | parseSegment: a segment with no file contents at an unaligned address may have its file page beyond the file | Target/ElfTests `seg_bss_unaligned` | |
+| `m6-bloom-wrap` | Target/Elf | lookupTableErrors: DT_GNU_HASH may have 2^31 Bloom words (glibc's 2 * nwords wraps in 32 bits) | Target/ElfTests `dyn_gnu_bloom_wrap` | |
+| `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-bloom` | Target/Elf | lookupStart: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-gnu-hash` | Target/Elf | lookupWalk: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv` | Target/Elf | lookupWalk: the DT_HASH walk follows bucket 0's chain, which reaches a symbol its own bucket's does not | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
+| `m6-self-global` | Target/Elf | selfObjectIn: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-abs` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-pie-only` | Target/Elf | biasRelocs: a non-PIE's relocations are bias relocations | Target/ElfTests `pie_bias_relocs` | |
+| `m6-symbolic-targets` | Target/Elf | symbolicTargets: an R_X86_64_64 that is not a bias relocation is left out | Target/ElfTests `pie_bias_relocs` | |
+| `m6-with-bias` | Target/Elf | RawSection.withBias: the view at bias 0 keeps the file's bytes in a bias relocation's field | Target/ElfTests `raw_with_bias` | |
+| `m6-abscode-instr` | Target/ImageCheck | absCodeProblems: an instruction of ours may have an absolute relocation | Target/ElfTests `pie_abs_code` | |
+| `m6-abscode-word` | Target/ImageCheck | absCodeProblems: an address word may be in our .text | Target/ElfTests `pie_abs_code` | |
+| `m6-rel-value` | Target/ImageCheck | relativeProblems: a bias relocation of our address word may have another value | Target/ElfTests `pie_relative` | |
+| `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
+| `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
+| `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
+| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
+| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+
 ## Milestone 9, atomics: the C semantics
 
 
@@ -3716,7 +3884,6 @@ each batch was run once on its own.
 | `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
 | `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
 | `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
-| `atom-vainexact-atomic` | C/Varargs | VaInexact: every atomic type covered, whatever its base | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `atom-vacallout-ret-nonatomic` | C/Step | VaCallOut: an atomic structure result not outside | C/SemTestsAtomics `call_va_atomic_struct_ret_out` | not measured |
@@ -3788,13 +3955,38 @@ compiler's proofs.
 | `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
 | `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
 | `tc-atomic` | C/Value | tyCompatIn: an atomic type compatible with nothing | C/SemTestsCompat `compat_atomic` | not measured |
-| `tc-atomic-promo` | C/Value | promoChanges: an atomic parameter never changed by the promotions | C/SemTestsCompat `compat_atomic_promo` | not measured |
+| `tc-atomic-promo` | C/Value | promoChanges: an atomic parameter never changed by the promotions | C/SemTestsCompat `compat_same_unit` (`funCompatIn` now asks `promoChangesIn`, so `compat_atomic_promo` no longer reaches it) | not measured |
 | `tc-vla` | C/Value | arrayLenCompat: a variable or `[*]` length only with itself | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
 | `tc-packed` | C/Value | CompMatch: whether `packed` was written compared, not only the layout | C/SemTestsCompat `compat_packed_layout` | not measured |
 | `tc-member-align` | C/Value | memberMatch: a member's recorded alignment compared, not only the layout | C/SemTestsCompat `compat_member_align` | not measured |
 | `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |
+
+## The last gaps of type compatibility
+
+One mutation per rule of docs/C-SEMANTICS.md, *Type compatibility*, that
+the PR closing `tyCompatIn`'s last departures adds: an enumerated type
+with its compatible integer type (C17 6.7.2.2p4), read in its own unit's
+table and only when complete, and the default argument promotions of an
+enumerated parameter (`promoChangesIn`); the C qualifiers alone, without
+an aligned typedef's alignment (`Quals.cvr`, in `qtCompatIn` and
+`Linked.WF.sameObjType`); and the flexible-array flag left out of
+`CompMatch`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tc-enum-int-left` | C/Value | tyCompatIn: an enumerated type not compatible with its compatible integer type (on the left) | C/SemTestsCompatGaps `compat_enum_int` | not measured |
+| `tc-enum-int-right` | C/Value | tyCompatIn: the same, the enumerated type on the right | C/SemTestsCompatGaps `compat_enum_int` | not measured |
+| `tc-enum-int-incomplete` | C/Program | Linked.enumInt: an incomplete enumerated type has its recorded compatible type | C/SemTestsCompatGaps `compat_enum_int` | not measured |
+| `tc-enum-int-table` | C/Program | Linked.enumRel: the right type's enumerated types read in the left unit's table | C/SemTestsCompatGaps `compat_enum_int` | not measured |
+| `tc-enum-promo` | C/Value | promoChangesIn: an enumerated type always changed by the promotions | C/SemTestsCompatGaps `compat_enum_promo` | not measured |
+| `tc-enum-promo-incomplete` | C/Value | promoChangesIn: an incomplete enumerated type never changed | C/SemTestsCompatGaps `compat_enum_promo` | not measured |
+| `tc-enum-promo-atomic` | C/Value | promoChangesIn: an atomic enumerated type always changed | C/SemTestsCompatGaps `compat_enum_promo` | not measured |
+| `tc-align-qual` | C/Value | qtCompatIn: an aligned typedef's alignment compared with the qualifiers | C/SemTestsCompatGaps `compat_aligned_typedef` | not measured |
+| `tc-align-cvr` | C/Value | qtCompatIn: the qualifiers not compared | C/SemTestsCompatGaps `compat_aligned_typedef` | not measured |
+| `tc-align-objtype` | C/Program | Linked.WF.sameObjType: an aligned typedef's alignment compared with the qualifiers | C/SemTestsCompatGaps `aligned_typedef_links` | not measured |
+| `tc-flexible` | C/Value | CompMatch: whether a structure has a flexible array member compared | C/SemTestsCompatGaps `compat_flexible` | not measured |
 
 ## Milestone 4, structures and unions as values (the ABI step)
 
@@ -4099,3 +4291,27 @@ killed by the named test.
 | `bfp-initfoot-read` | C/Expr | bfInitFoot: a literal's bit-field initialisation is a read, so a read of the field through an earlier instance does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_settled` | not measured |
 | `bfp-aggbitwrites-read` | C/Expr | aggBitWrites: a whole write's bits are reads, so it does not conflict with a read of a bit-field member | VerifiedCC/C/SemTestsBitFoot `agg_bf_conflict` | not measured |
 | `bfp-assignagg-nobits` | C/Expr | Red.assignAgg: the footprint has no bit writes, so a whole store does not conflict with a bit-field read | VerifiedCC/C/SemTestsStructAbi `assign_agg_stores` | not measured |
+
+## Enumerated types and the floating types (semantics first)
+
+One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
+types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
+`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
+of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+(`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
+killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
+`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
+were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
+| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
+| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
+| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
+| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
+| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
+| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
+| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
+| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
+| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |

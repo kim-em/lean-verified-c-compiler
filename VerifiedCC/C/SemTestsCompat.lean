@@ -45,6 +45,10 @@ namespace VerifiedCC.C.SemTestsCompat
 open CFrontend CFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 
+/-- No enumerated types: no entries related, none with a compatible
+integer type. -/
+def E0 : EnumCmp := ⟨fun _ _ => false, fun _ => none, fun _ => none⟩
+
 def P : Program where
   target := "x86_64-linux"
   composites := #[]
@@ -106,7 +110,7 @@ theorem compat_union_any_order :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨uAB, uBA, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+    refine ⟨uAB, uBA, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
     show MembersCorrespond _ _ [mA, mB] [mB, mA]
     exact ⟨[mA, mB], .swap mB mA [], rfl, by decide⟩
   · intro a b h
@@ -114,11 +118,11 @@ theorem compat_union_any_order :
     obtain ⟨rfl, ha⟩ := h
     match a, ha with
     | 0, _ =>
-      refine ⟨uXY, uYX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+      refine ⟨uXY, uYX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
       show MembersCorrespond _ _ [mAnon 1 4, mAnon 2 8] [mAnon 2 8, mAnon 1 4]
       exact ⟨[mAnon 1 4, mAnon 2 8], .swap _ _ [], rfl, by decide⟩
-    | 1, _ => exact ⟨sX, sX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
-    | 2, _ => exact ⟨sY, sY, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
+    | 1, _ => exact ⟨sX, sX, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩
+    | 2, _ => exact ⟨sY, sY, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩
     | n + 3, h => omega
   · rintro ⟨R, hR, -, h⟩
     simp only [tyCompatIn] at h
@@ -126,7 +130,7 @@ theorem compat_union_any_order :
     have e1 : (LU.comps 0)[0]? = some uAB := rfl
     have e2 : (LU.comps 2)[0]? = some uAC := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mA, mB] [mA, mC] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     match σ, hp, hl, ha with
@@ -142,7 +146,7 @@ theorem compat_union_any_order :
     have e1 : (LU.comps 3)[0]? = some uXY := rfl
     have e2 : (LU.comps 5)[0]? = some uYX := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mAnon 1 4, mAnon 2 8] [mAnon 2 8, mAnon 1 4] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     -- `struct { long y; }` (entry 2 of unit 3) corresponds to entry 2 of
@@ -184,7 +188,7 @@ theorem compat_packed_layout : LPk.CompatTy 0 1 (.composite 0) (.composite 0) :=
   refine ⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨rfl, rfl⟩ := h
-  refine ⟨uPk true, uPk false, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+  refine ⟨uPk true, uPk false, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
   exact ⟨(uPk false).members.toList, .refl _, rfl, by decide⟩
 
 /-! ### One to one: repeated unnamed members -/
@@ -206,8 +210,8 @@ Members that differ only in an alignment specifier match too, where C17
 6.2.7p1 makes the types incompatible (docs/C-SEMANTICS.md, *Known
 imprecisions*; the driver refuses such specifiers). -/
 theorem compat_member_align :
-    memberMatch (fun _ _ => false) (fun _ _ => false) (mBf 3) { mBf 3 with align := 1 } = true ∧
-      memberMatch (fun _ _ => false) (fun _ _ => false) mA { mA with align := 1 } = true := by decide
+    memberMatch (fun _ _ => false) E0 (mBf 3) { mBf 3 with align := 1 } = true ∧
+      memberMatch (fun _ _ => false) E0 mA { mA with align := 1 } = true := by decide
 
 def LB : Linked :=
   { target := T, units := [{ P with composites := #[uBfs 3 3 4] }, { P with composites := #[uBfs 4 3 3] },
@@ -225,7 +229,7 @@ theorem bitField_eq_of_beq : ∀ {a b : Option BitFieldLayout}, (a == b) = true 
   | some _, none, h => by cases h
 
 /-- Members that correspond have the same bit-fields. -/
-theorem bitFields_of_zip {R E : Nat → Nat → Bool} :
+theorem bitFields_of_zip {R : Nat → Nat → Bool} {E : EnumCmp} :
     ∀ {ms σ : List Member}, ms.length = σ.length → (ms.zip σ).all (fun mm => memberMatch R E mm.1 mm.2) = true →
       ms.map (·.bitField) = σ.map (·.bitField)
   | [], [], _, _ => rfl
@@ -242,7 +246,7 @@ theorem compat_union_one_to_one :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨uBfs 3 3 4, uBfs 4 3 3, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+    refine ⟨uBfs 3 3 4, uBfs 4 3 3, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
     show MembersCorrespond _ _ [mA, mBf 3, mBf 3, mBf 4] [mA, mBf 4, mBf 3, mBf 3]
     exact ⟨[mA, mBf 3, mBf 3, mBf 4], .cons _ ((List.Perm.cons (mBf 3) (.swap (mBf 4) (mBf 3) [])).trans (.swap (mBf 4) (mBf 3) [mBf 3])), rfl, by decide⟩
   · rintro ⟨R, hR, -, h⟩
@@ -251,7 +255,7 @@ theorem compat_union_one_to_one :
     have e1 : (LB.comps 0)[0]? = some (uBfs 3 3 4) := rfl
     have e2 : (LB.comps 2)[0]? = some (uBfs 3 4 4) := rfl
     rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
-    obtain ⟨-, -, -, hc⟩ := hm rfl
+    obtain ⟨-, -, hc⟩ := hm rfl
     change MembersCorrespond R _ [mA, mBf 3, mBf 3, mBf 4] [mA, mBf 3, mBf 4, mBf 4] at hc
     obtain ⟨σ, hp, hl, ha⟩ := hc
     have hmap := bitFields_of_zip hl ha
@@ -281,8 +285,8 @@ promotions, and under GCC's reading, which the semantics follows,
 `_Atomic short` is not self-promoting); one with an `_Atomic int`
 parameter is, as GCC has it. -/
 theorem compat_atomic_promo :
-    funCompatIn (fun _ _ => false) (fun _ _ => false) (.mk intTy [.mk (.atomic (.int .short) 2 2) {} none] false true) (.mk intTy [] false false) = false ∧
-      funCompatIn (fun _ _ => false) (fun _ _ => false) (.mk intTy [.mk atomicInt {} none] false true) (.mk intTy [] false false) = true := by
+    funCompatIn (fun _ _ => false) E0 (.mk intTy [.mk (.atomic (.int .short) 2 2) {} none] false true) (.mk intTy [] false false) = false ∧
+      funCompatIn (fun _ _ => false) E0 (.mk intTy [.mk atomicInt {} none] false true) (.mk intTy [] false false) = true := by
   decide
 
 /-! ### Arrays of variable or unspecified length -/
@@ -349,7 +353,7 @@ compatible, yet the units do not link: `knrProto` refuses an atomic
 incoming type that the promotions could change (`_Atomic short`), which
 is then not the promoted type of an argument. -/
 theorem knr_atomic_unlinkable :
-    paramsCompatIn (fun _ _ => false) (fun _ _ => false) [atomicShortQ] [atomicShortQ] = true ∧ ¬ LKA.WF := by
+    paramsCompatIn (fun _ _ => false) E0 [atomicShortQ] [atomicShortQ] = true ∧ ¬ LKA.WF := by
   refine ⟨by decide, fun hwf => ?_⟩
   have hdef : LKA.funDefs ⟨none, "f"⟩ = [(1, knrA, knrBodyA)] := rfl
   have hdecl : LKA.funDecls ⟨none, "f"⟩ = [(0, protoA), (1, knrA)] := rfl
