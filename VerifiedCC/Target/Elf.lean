@@ -988,8 +988,9 @@ each refusal names its program or section header, or its symbol):
 * every defined thread-local symbol of nonzero size in a thread-local
   section, or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in a thread-local section, in the symbol
-  table or the dynamic one, but a section or file symbol and GNU ld's
-  markers `tlsBound` lists, left out of the view; and no symbol the
+  table or the dynamic one, but GNU ld's markers `tlsBound` lists, left
+  out of the view, and, in the symbol table, a section or file symbol;
+  and no symbol the
   view keeps, whatever its section index, labelling a byte of the
   initialization image.
 
@@ -1011,16 +1012,24 @@ C identifier), at its first address and at its end; its default
 script's `__tdata_start`, at `PT_TLS`'s `p_vaddr` (whatever section
 index ld gives it); and an `ldArrayBounds` symbol with a thread-local
 section's index, at the address after it (the end of a `.tdata`, the
-start of a `.tbss`, whose addresses the next section shares). Foreign code takes their addresses;
+start of a `.tbss`, whose addresses the next section shares), or a
+`__start_`/`__stop_` one at a thread-local section's end (the bounds
+of an empty section ld dropped); and a size-0 `STT_NOTYPE` or
+`STT_OBJECT` symbol at the end of its own section, not thread-local,
+where a nonempty initialization image starts (`__stop_S`, `etext`, a
+zero-length array). Foreign code takes their addresses;
 they label no byte the model uses, and are left out of the view like
 the thread-local symbols (*Foreign thread-local storage*). -/
 def tlsBound (y : Symbol) : Bool :=
-  y.size == 0 && y.type == STT_NOTYPE && y.shndx < SHN_LORESERVE &&
+  y.size == 0 && y.shndx < SHN_LORESERVE &&
     match f.sections[y.shndx]? with
-    | some s => (s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
+    | some s => (y.type == STT_NOTYPE && ((s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
         (y.name == "__stop_" ++ s.name && y.value == s.addr + s.size) ||
-        (ldArrayBounds.contains y.name && y.value == (if s.nobits then s.addr else s.addr + s.size)))) ||
-        (y.name == "__tdata_start" && f.segments.any fun g => g.type == PT_TLS && g.vaddr == y.value)
+        (ldArrayBounds.contains y.name && y.value == (if s.nobits then s.addr else s.addr + s.size)) ||
+        (("__start_".isPrefixOf y.name || "__stop_".isPrefixOf y.name) && y.value == s.addr + s.size))) ||
+        (y.name == "__tdata_start" && f.segments.any fun g => g.type == PT_TLS && g.vaddr == y.value))) ||
+      ((y.type == STT_NOTYPE || y.type == STT_OBJECT) && !s.tls && y.value == s.addr + s.size &&
+        f.segments.any fun g => g.type == PT_TLS && g.filesz > 0 && g.vaddr == y.value)
     | none => false
 
 /-- Every defined symbol, local ones included, except section and file
@@ -1143,7 +1152,7 @@ def tlsErrors : R Unit := do
   -- A defined thread-local symbol, which the view leaves out
   -- (`definedSymbols`), names a thread-local section, is `SHN_ABS`
   -- (GNU ld's absolute alias of one, a TLS offset) or has size 0 (GCC's
-  -- zero-length array, whose empty section ld drops). Every symbol the
+  -- zero-length array). Every symbol the
   -- view keeps is outside the thread-local sections: `.tdata`'s bytes
   -- are the initialization image, opaque to the model, and `.tbss` is no
   -- storage of the image.

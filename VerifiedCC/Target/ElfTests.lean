@@ -2158,8 +2158,25 @@ theorem tls_sym_value : True := by
     [some ["main"], some ["main"]])
   run_tac (expectEq (tlsErr (tlsBoundF "__init_array_end" 0x401204 ".tdata"))
     (some (.badSymbol 3 "symbol __init_array_end is defined in a thread-local section but is not STT_TLS")))
-  -- A thread-local symbol of size 0 (GCC's zero-length array, whose
-  -- empty section ld drops) in another section.
+  -- A size-0 symbol at the end of its own section where the image
+  -- starts (`__stop_S`, `etext`, a zero-length array; here an empty
+  -- section's) is a marker; at `p_vaddr` under a section that does not
+  -- end there, it labels the image.
+  run_tac (expectEq ([0, 1].map fun t =>
+      (tlsView { tlsF with
+        sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".eh_frame", type := 1, flags := 2, addr := 0x401200, offset := 0x200, size := 0 }]
+        symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := t, shndx := 8, value := 0x401200, size := 0 } else y }).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 0, shndx := 1, value := 0x401200, size := 0 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- The bounds of an empty section ld dropped, under a thread-local
+  -- section's index at its end; elsewhere in it, ordinary symbols.
+  run_tac (expectEq ((tlsView (tlsBoundF "__start_before_tls" 0x401208 ".tdata")).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  run_tac (expectEq (tlsErr (tlsBoundF "__stop_before_tls" 0x401204 ".tdata"))
+    (some (.badSymbol 3 "symbol __stop_before_tls is defined in a thread-local section but is not STT_TLS")))
+  -- A thread-local symbol of size 0 (GCC's zero-length array) in
+  -- another section.
   run_tac expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 0 } else y }) none
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 4 } else y })
     (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))

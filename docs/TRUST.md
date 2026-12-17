@@ -1811,8 +1811,8 @@ whether it passes:
 - every defined thread-local symbol of nonzero size in a thread-local
   section or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in one, in the symbol table or the dynamic
-  one, but a section or file symbol and GNU ld's markers
-  `Elf.File.tlsBound` lists (left out of the view); and no symbol the view
+  one, but GNU ld's markers `Elf.File.tlsBound` lists (left out of the
+  view) and, in the symbol table, a section or file symbol; and no symbol the view
   keeps labelling a byte of the image, whatever its section index;
 - no field the reader reads (a GOT slot's lazy stub address,
   `Elf.File.readAddr`) read from a thread-local section, and no extent
