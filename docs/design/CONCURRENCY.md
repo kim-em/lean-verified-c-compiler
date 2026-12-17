@@ -5,7 +5,7 @@ ledger decision 25: finishing the C semantics includes this milestone).
 There is no Lean code yet. The note proposes the source memory model, how
 threads enter the open semantics, the target-side shared-memory model,
 the theorem statements, the compiler's obligations and a sequence of PRs.
-It changes theorem statements (section 6), so it waits for Kim's review.
+The theorem statements (section 6) are in part B (#149).
 Every decision is collected in section 10 with its resolution.
 
 **This is part B of two, and the whole note.** Part A (PR #281) is the
@@ -30,7 +30,7 @@ Inputs:
   `VerifiedCCSpec/Sem/Behaviour.lean` (`LTS`, `Behaves`, `Refines`,
   `Safe`), `VerifiedCCSpec/Target/X64/Open.lean` (`OState`, `Open.Step`)
   and `VerifiedCCSpec/Correctness.lean`, all at `a35817dd`;
-- the sequential atomics and TLS PRs in flight (slugs `atomics` and
+- the sequential atomics and TLS PRs, since merged (section 4; slugs `atomics` and
   `tls`): `VerifiedCCSpec/C/Atomic.lean` (`AtomicStep`, `AtomicAcc`),
   and `TlsMap`, `Linked.resolveIn`, `Linked.mainTls`, as the coordinator
   reported them (section 4);
@@ -121,7 +121,13 @@ contracts (#149).
   refused, 1.4), as the frontend gives them (`docs/AST.md`, *Atomic operations*): `atomicLoad`,
   `atomicStore`, `atomicExchange`, `atomicRMW`, `atomicCompareExchange`
   (strong and weak, with success and failure orders), and the plain
-  operators on `_Atomic` objects, which are `seq_cst` operations.
+  operators on `_Atomic` objects, which are `seq_cst` operations. The
+  public `<stdatomic.h>` macros that GCC 11 wraps in a statement
+  expression or a compound literal (`atomic_load`, `atomic_store`,
+  `atomic_exchange`, `atomic_compare_exchange_*`, `atomic_init`) stay
+  outside the profile while intake refuses those wrappers (`.stmtExpr`,
+  `.compoundLit`, `VerifiedCCSpec/Frontend/Slice.lean`); admitting them
+  is a frontend prerequisite (4.5), with #228.
 - **Orders**: `relaxed`, `acquire`, `release`, `acq_rel` and `seq_cst`
   (7.17.3p2–6). `consume` is accepted and treated as `acquire` (1.2).
 - **Fences**: `atomic_thread_fence` with every order (7.17.4.1; the
@@ -261,8 +267,10 @@ anyway; section 5.3 and 7.2 give the argument.
    Otherwise an access through a type the object's effective type does
    not allow is undefined (6.5p7), so any history is sound. **Unions
    with atomic members, mixed-size atomic accesses, and non-atomic
-   accesses to atomic storage while another thread is live are outside
-   the fragment** (1.4, N2 and N3). The retirement rules, the per-byte
+   accesses to a location that already has an atomic history while
+   another thread is live are outside the fragment** (1.4, N2 and N3;
+   the execution-level parts are corollary exclusions, not intake
+   refusals). The retirement rules, the per-byte
    ordering record and the overlap verdict of earlier drafts are removed
    by the 2026-12-17 narrowing ruling.
 7. **A compare-exchange needs a writable object even when it fails
@@ -332,8 +340,9 @@ anyway; section 5.3 and 7.2 give the argument.
    kim-em/lean-c-frontend#228 (1.1), so what follows is the contract for
    generated calls after that gate. (For a generic compare-exchange the
    pinned frontend drops the `weak` argument's side effects before the
-   call, kim-em/lean-c-frontend#160, a settled frontend departure that
-   2.6 records. Such a program is refused, not only documented: main's
+   call outside sizes 1, 2, 4, 8 and 16, kim-em/lean-c-frontend#160, and
+   a nonconstant `weak` with no side effects whatever the size (#158),
+   settled frontend departures that 2.6 records. Such a program is refused, not only documented: main's
    driver refuses every atomic builtin before elaboration, and the
    generic compare-exchange stays refused until a targeted refusal of a
    non-constant or side-effecting `weak` argument exists, 2.6.) Its
@@ -364,8 +373,8 @@ anyway; section 5.3 and 7.2 give the argument.
    (3.2) as the inline accesses and shares their modification order. It
    is not a mixed-size access. On the target, the sized helpers follow
    the pinned runtime's paths, not the inline mapping of 7.1:
-   `__atomic_store_4` is an `xchg` even for a relaxed store, so 5.2
-   interprets their operations by those path-specific rules. An access at another offset or width whose bytes overlap the location is mixed-size, and refused (1.4, N3); a disjoint span (`s.b` beside `s.a`) is another location. Dynamic TLS
+   `__atomic_store_4` is an `xchg` even for a relaxed store (5.2), and
+   each call is one step by the one-step premise (`docs/TRUST.md`). An access at another offset or width whose bytes overlap the location is mixed-size, outside the fragment by N3's execution-level exclusion (1.4); a disjoint span (`s.b` beside `s.a`) is another location. Dynamic TLS
    (the general- and local-dynamic models that `docs/PROFILE.md` lists
    for shared libraries, where a module's block for a thread is
    allocated on first use) is left out of the first version: the theorem
@@ -813,8 +822,8 @@ outside the fragment, not given a different meaning.
   - a non-constant or side-effecting `weak` argument of
     `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
     whatever path the call lowers to (#160 and the frontend's `weakOf`:
-    the read or the side effect is dropped; 2.6), refused before
-    elaboration.
+    the read is dropped at every size, a side effect outside sizes 1,
+    2, 4, 8 and 16; 2.6), refused before elaboration.
 
   #152 needs no refusal: the frontend keeps a non-constant order
   argument that has side effects (`memOrderOf`, and `unseqRMW` before
@@ -862,8 +871,10 @@ blocking* the follow-up that lifts the refusal.
   per-unit check sees, an atomic operation whose operand or buffer lies
   in a union object with a `volatile` member is an execution-level
   exclusion (these keep out the `*expected` case of
-  `AtomicUBSome.volExpected`, #337). A union defined
-  only in a foreign component is covered by N3.
+  `AtomicUBSome.volExpected`, #337); and an atomic access to an
+  `_Atomic` member of a union object defined only in a foreign
+  component, whatever the members' spans, is an execution-level
+  exclusion too.
 - **N3. Mixed-size and overlapping accesses to atomic storage**
   (N3 and N5 constrain object accesses; a lock-free query, which
   accesses no object, 7.17.5.1, is exempt from both): statically, the GNU `__atomic` and `__sync` builtins on an object
@@ -890,7 +901,9 @@ blocking* the follow-up that lifts the refusal.
   whose lifetime has ended before the comparison (only another thread
   can end it, 4.1).
 - **N7. Inline assembly while another thread is live**, in an
-  execution: an `asm` statement entered while another thread is live.
+  execution: a step of an `asm` statement (its entry, a resumption after
+  a callback returns into it, or its return) while another thread is
+  live, so no peer runs while an `asm` frame is pending.
   The inherited `asmEnter` invalidates write-only memory operands at
   entry and runs `AsmContract.pre` on `Mem.envView`, neither of which
   is right with a peer running; with one thread live the sequential
@@ -906,14 +919,15 @@ not go `wrong` and makes no `Event.vol` for that access, and the target
 admits the access with no volatile event (5.2). Ruled by the
 coordinator, after round 90.
 
-- **A `volatile atomic_flag` reached through a `void *`** by
-  `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
-  `_explicit` forms), from a foreign component (N1 refuses the type in
-  the units): the access is an atomic store or exchange of the flag's
-  byte with no `Event.vol`, inline (R11, 4.5) or through the
-  out-of-line function, and also when a unit calls an out-of-line flag
-  function reached through a foreign pointer, an ordinary foreign call
-  under the generic foreign-call contract (2.6).
+- **A `volatile atomic_flag` reached through a `void *`** from a
+  foreign component (N1 refuses the type in the units), by a direct call
+  of the out-of-line `atomic_flag_clear` or `atomic_flag_test_and_set`
+  (or their `_explicit` forms): the named contract's atomic store or
+  exchange of the flag's byte, with no `Event.vol`. The macro forms on a
+  `void *` operand expand to GNU builtins on a non-`_Atomic` operand,
+  which N3 refuses; a call through a foreign pointer is an ordinary
+  foreign call under the generic contract (2.6), which promises no
+  particular effect.
 
 C4c records this in `docs/C-SEMANTICS.md`, *Known imprecisions*.
 
@@ -2395,7 +2409,7 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (6.7.3p7), executions in which a
+executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (6.7.3p7), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2894,7 +2908,8 @@ happens-before. `scF` is a global view, the `seq_cst` frontier:
   joins `acqPend` and sets `relFence` from the joined state (3.5),
   then joins `t`'s view into `scF`, then `scF` into `t`'s view, so the
   release snapshot does not include the frontier import, which
-  constrains only `t`'s later reads (7.17.4p2, 7.17.3p9–11). This gives p9 (a read after a fence reads the last `seq_cst`
+  constrains `t`'s later reads and the coherence checks of its later
+  modifications (7.17.4p2, 7.17.3p9–11). This gives p9 (a read after a fence reads the last `seq_cst`
   modification before the fence in S, or later), p10 (a read in S after
   a fence reads the stores sequenced before the fence, or later), and
   the third case of p11 (fence to fence). It also gives strengthening
@@ -3511,10 +3526,8 @@ Tests for this section: deferred to PR C4a.
   `libatomic` lowering's loss of the qualifier (`genLoad` passes the
   address as `void *`) is never reached. What intake cannot see, a
   foreign `volatile atomic_flag` reached through a `void *`, is treated
-  as non-`volatile` (1.4's imprecision): the pinned frontend's inline
-  flag lowering drops the parameter type's qualifier
-  (kim-em/lean-c-frontend#177). This is the first item of the frontend
-  request (11).
+  as non-`volatile` (1.4's imprecision); its inline macro form is
+  refused by N3.
 
 Tests for this section: deferred to PR C4d.
 
@@ -4496,11 +4509,13 @@ execution only under these hypotheses, each stated in 3.1:
   rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it reaches no narrowing verdict of 1.4 (N2, N3, N4, N6 or N7: a cross-unit
-  atomic access in a union with a `volatile` member, a mixed-size or
+  atomic access in a union with a `volatile` member, an atomic access to
+  an `_Atomic` member of a union defined only in a foreign component, a mixed-size or
   overlapping access to atomic storage, or in-place reallocation or
   unmapping of it, while another thread is live, or a pointer
   compare-exchange whose saved `*expected` pointee dies between its
-  phases, or inline assembly entered while another thread is live),
+  phases, or a step of a pending `asm` frame while another thread is
+  live),
   which C17 defines and the model leaves out;
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes

@@ -1293,9 +1293,10 @@ concurrency PRs land.
   the same width and alignment are an execution premise of it.
 - **Single-copy atomicity and fast strings are abstracted**
   (CONCURRENCY.md 5.4, D7): the model performs every access, and every
-  store of a fast-string instruction, once and indivisibly. SDM 11.1.1
-  guarantees that only for naturally aligned accesses of up to 8 bytes,
-  unaligned ones within a cache line and locked instructions, and SDM
+  store of a fast-string instruction, once and indivisibly. Of SDM
+  11.1.1's guarantees the model uses only those for naturally aligned
+  accesses of up to 8 bytes, unaligned ones within a cache line and
+  locked instructions (not the AVX 16-byte moves), and SDM
   11.2.4.1 lets a fast-string store be repeated or reordered within the
   instruction. The difference is observable only to a concurrent
   conflicting access, which is a source race charged by the two
