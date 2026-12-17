@@ -103,8 +103,9 @@ the driver derives, as `-c -x c generated.o` does, and
 `--emit-c-unit`'s file are not compared). Beyond that a
 build does what its command line says, as GCC does (but for the AST
 record of `-fvcc-ast-record=`, whose destination has its own rules,
-docs/LVCC-COMPILE.md: it replaces only an earlier record, not one the
-compile read): a write over another
+docs/LVCC-COMPILE.md: it replaces only a file that begins with the
+record prefix, a record or a truncated one, and not one whose contents
+the compile read): a write over another
 of its inputs (`-c -save-temps a.S a.s`, which GCC carries out by
 overwriting `a.s`), over a header an input includes, or over a file ld
 reads is not refused, and for that the driver does not follow which
@@ -192,8 +193,9 @@ option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 driver's own, so the write could not be kept private; given directly, the
 same options work. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
-`-S` the dependency file. The names are compared as paths (`./out.o` is
-`out.o`) when planning. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+`-S` the dependency file. The names are compared lexically when
+planning, `.` and empty components dropped (`./out.o` is `out.o`, but
+`sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -548,8 +550,10 @@ is), and the one removal outside them is that of an unstaged link's own
 output found to hold a unit the pre-scan did not see (*Checking separate
 links*); a build refused before the staging stages and publishes
 nothing, and one refused after it (a check or replay that fails)
-publishes nothing, its staged image removed (another output the user
-names at the output's path, a time report say, is written as asked) (the refusal comes before
+publishes no image, its staged image removed (another output the user
+names at the output's path, a time report say, is written as asked;
+and auxiliary files earlier steps published stay, a dependency file
+`app.d` of a unit compiled in the link, say) (the refusal comes before
 the staging, not before every write: a freestanding link has already
 assembled its startup object, and a requested time report is still
 written). **Limit** (issue #324): the driver does not defend against
@@ -577,6 +581,8 @@ link, and is checked. A partial link asked of the linker (`-Wl,-r`,
 (PR 21's fifth review).
 
 The time report (`--time-report=FILE`) is appended after the build,
+once the options are validated (an AST record's refused combination,
+`-fvcc-ast-record=` with `--time-report`, writes none),
 whatever its outcome, for an invocation whose options are read (one
 refused as its options are read, and a `-###`, write none), by one `dd`
 block, which to a local regular file is one write, so that invocations
@@ -1113,8 +1119,9 @@ one archive in the map; `--check-image=FILE` from records on the
 fixtures linked by `ld`; and from PR 61's third review, a definition
 removed from a source since its compile (the link and `--check-image`
 refuse it), a member of `lib.a(debug).a` beside an `lib.a`, a
-dependency file written over a recorded unit's header (the check fails,
-nothing published), a foreign `main` beside a declaration-only unit under `-nostdlib`, `CPATH` and
+dependency file written over a recorded unit's header (the dependency
+file is published over it, byte for byte, the check fails, and the
+seeded executable is left as it was), a foreign `main` beside a declaration-only unit under `-nostdlib`, `CPATH` and
 `C_INCLUDE_PATH` set at the compile only, and `-B` against `-Wl,-L`
 libraries; from its fifth, a lean-cc object with a
 `gcc -flto` one, an explicit archive with an unused

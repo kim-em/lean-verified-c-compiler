@@ -1017,8 +1017,11 @@ theorem pie_probes : True := by
       "#define __pie__ 2\n#define __PIE__ 2\n#define __pic__ 2\n#define __PIC__ 2\n",
       "#define __x86_64__ 1\n",
       "#define __PIE__(x) 1\n",
-      "#define __PIE__X 1\n#define __pic__1 1\n"].map (pieLevelIn ∘ pieDefsIn))
-    [some 2, some 0, none, some 0])
+      "#define __PIE__X 1\n#define __pic__1 1\n",
+      -- Defined with an empty replacement list (`-D__PIE__=`): defined,
+      -- so no level, not absent (C17 6.10.3p9; #378's thirteenth review).
+      "#define __pie__ \n#define __PIE__ \n#define __pic__ \n#define __PIC__ \n"].map (pieLevelIn ∘ pieDefsIn))
+    [some 2, some 0, none, some 0, none])
   run_tac expectEq (pieDefsIn "#define __PIE__(x) 1\n") [none, some "(x) 1", none, none]
   trivial
 

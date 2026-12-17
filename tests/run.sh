@@ -906,6 +906,13 @@ printf 'INPUT("%s")\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
   && ! grep -q '"-o"' "$out/stage.err" \
   && pass "separate link: -### of a pure linker query shows no -o" \
   || fail "separate link: -### of a pure linker query: $(cat "$out/stage.err" | tail -2)"
+#     And the query run: the gcc it runs gets no -o either (a logging gcc
+#     first on PATH; #378's thirteenth review).
+mkdir -p "$sl/qlog"; printf '#!/bin/sh\necho " $* " >> "%s"\nexec %s "$@"\n' "$sl/qlog/log" "$(command -v gcc)" > "$sl/qlog/gcc"; chmod +x "$sl/qlog/gcc"; : > "$sl/qlog/log"
+(cd "$sl/outscr" && PATH="$sl/qlog:$PATH" "$cc" "$sl/ga.o" -Wl,--version > "$out/q.out" 2>"$out/stage.err") && has 'GNU ld' < "$out/q.out" \
+  && grep -F -- "-Wl,--version" "$sl/qlog/log" | has -F "ga.o" && ! grep -F -- "-Wl,--version" "$sl/qlog/log" | has -- ' -o ' \
+  && pass "separate link: a pure linker query runs gcc with no -o" \
+  || fail "separate link: a pure linker query run: $(cat "$sl/qlog/log" | tail -2) $(head -2 "$out/stage.err")"
 #     A relative TMPDIR: the replay's private directory is absolute, so it
 #     is found from the recorded directory too (#378's second review), for
 #     a link and for --check-image from records; nothing is left in it.
@@ -975,8 +982,9 @@ cmp -s "$sl/keep" "$sl/keep.orig" && pass "separate link: a linker query (-Wl,--
 #     A write of the build that clobbers a file the replay reads (here
 #     the dependency file of a unit compiled in the same link, named
 #     over a recorded unit's header) is not refused before it runs: the
-#     replay then reads the changed header, the check fails, and nothing
-#     is published (a false failure, never a false pass; docs/DRIVER.md).
+#     replay then reads the changed header, the check fails, and no
+#     image is published (the dependency file is, over the header; a
+#     false failure, never a false pass; docs/DRIVER.md).
 #     The control, the same link with the dependency file elsewhere,
 #     links checked; the output seeded before the clobbering link is
 #     left as it was, and the refusal is the replay's, of a.c. (One -MT
@@ -1545,7 +1553,15 @@ if "$cc" -Wl,-Map="$r6/hid/maps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; 
 elif grep -q "the map's directory cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then
   pass "delivery: a map name ending with / below an unsearchable directory is refused with the system's reason, nothing written"
 else fail "delivery: -Wl,-Map=hid/maps/: $(head -3 "$r6/err")"; fi
+#     With a % in either name, the same diagnostics (#378's thirteenth
+#     review: the directory is judged before the %).
+if "$cc" -Wl,-Map="$r6/hid/m%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/m%/ must be refused"
+elif grep -q "the map's directory cannot be looked up" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / below an unsearchable directory gets the lookup's reason"
+else fail "delivery: -Wl,-Map=hid/m%/: $(head -3 "$r6/err")"; fi
 chmod 0700 "$r6/hid"
+if "$cc" -Wl,-Map="$r6/nomaps%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps%/ must be refused"
+elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / of no directory gets the missing-directory diagnostic"
+else fail "delivery: -Wl,-Map=nomaps%/: $(head -3 "$r6/err")"; fi
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only

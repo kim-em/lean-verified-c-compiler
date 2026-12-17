@@ -898,6 +898,9 @@ for w in --version -r; do
   (cd "$work" && gcc -nostdlib f.s -Wl,-entr,$w -o f >/dev/null 2>&1) && file -b "$work/f" | has 'executable' \
     && pass "gcc: -Wl,-entr,$w links an executable (ld's -entry $w)" || fail "gcc: -Wl,-entr,$w: $(file -b "$work/f" 2>&1)"
 done
+# gcc's collect2 drops -flto from the linker's words, so -e would take
+# --version as its operand: refused (the guard kept by #378).
+refused_with "-Wl,-e,-flto,--version (collect2 drops -flto)" "gcc's collect2 removes the linker word '-flto'" -nostdlib f.s -Wl,-e,-flto,--version -o f
 refused_with "-Wl,-entr,--version (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-r -o f
 refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-shared -o f
