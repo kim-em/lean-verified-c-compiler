@@ -230,8 +230,10 @@ is there (C11 6.5.6p8), so the decay has no step, although the length
 of `*p`'s type is unknown. -/
 theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8) []]) intObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
     have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) derefInc.ty.ty = (4, 4) := rfl
     rw [this] at hext; cases hext
@@ -400,8 +402,12 @@ theorem compound_placement_ub :
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *
     · simp [fragMem, h0, hne] at hb
-  · rintro ⟨r', m', h⟩
+  · rintro ⟨_, _, h₀⟩
+    refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
     cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | compound _ hacc _ hl hc₁ hk har =>
       have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc

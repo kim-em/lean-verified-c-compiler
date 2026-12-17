@@ -350,8 +350,11 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> rfl
-  · rintro ⟨r', m', hr⟩
+  · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ hacc' hnc' hl' =>
       obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
       exact hnc hnc'

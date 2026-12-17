@@ -674,8 +674,11 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     .s₄ (zv := .f64 0) (zv' := .int 0) itof_zero (.f64 rfl (by decide +kernel)) (.ftoi (by decide +kernel))
   rcases fcompStage_store hty hw hpos hv hacc hnc hl .itof .ftoi ha hra hst rfl hs with ⟨-, _, -, hr⟩ | hu
   · exfalso
-    generalize C.RExpr.val _ _ = R at hr
+    generalize hR : C.RExpr.val _ _ = R at hr
     cases hr with
+    | defer => cases hR
+    | pendLift => cases hR
+    | compoundRead => cases hR
     | fcompound _ hacc' _ hl' _ _ _ _ _ hwc =>
       rw [hacc] at hacc'; cases hacc'
       obtain ⟨hb, ho⟩ := load_resolve hl hl'

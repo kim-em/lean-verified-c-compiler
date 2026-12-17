@@ -54,8 +54,10 @@ theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.REx
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
     Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m := by
   refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
-  rintro ⟨r', m'', hr⟩
+  refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .load hq (hcr.load hl)⟩
@@ -73,6 +75,7 @@ theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty :
   refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @unary _ _ _ _ xi _ _ _ _ r hk' hz =>
     rw [kindR_arith hka] at hk'; cases hk'
     cases op <;> exact h ⟨_, _, .set (v := .int r) (by simp only [Expr.eval, hx.1, IR.asInt]; exact congrArg (Option.map _) hz)⟩
@@ -88,6 +91,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @cmpInt _ _ _ _ _ _ xi yi =>
     exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
       (by simp [Expr.eval, hx.1, hy.1, IR.asInt, cmpOf_op])⟩
@@ -106,6 +110,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpInt hck => simp [C.cmpIsInt] at hck
   | ptrEq hop _ he =>
     have hb' : (cmpOf op == .eq) = (op == .eq) := by cases op <;> rfl
@@ -131,6 +136,7 @@ theorem step_intToPtr_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
   refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     cases hc with
     | intToPtr _ _ hp => exact h ⟨_, _, .intToPtr hx.1 hp⟩
@@ -151,8 +157,11 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
   refine Wrongs.op2L hkl hkr fun q fx y fy hq hy => Wrongs.of_nored
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
       hv, by rw [hacc]; rfl⟩ ?_
-  rintro ⟨r', m'', hr⟩
+  refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
   | assign _ hacc' _ hst _ =>
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)⟩

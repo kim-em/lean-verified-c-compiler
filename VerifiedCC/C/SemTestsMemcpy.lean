@@ -154,6 +154,7 @@ theorem memcpy_zero_past_ok :
 theorem memcpy_zero_beyond_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 17) (.blk 0 0) 0) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
   | memcpyZero _ _ hd =>
     cases hd with
@@ -169,6 +170,7 @@ theorem memcpy_zero_null_ub :
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ hd => cases hd
   | memcpyZero _ _ hd => cases hd
 
@@ -177,6 +179,7 @@ undefined too (7.24.1p2). -/
 theorem memcpy_zero_null_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr 0) 0) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
   | memcpyZero _ _ _ hs => cases hs
 
@@ -190,6 +193,7 @@ theorem memcpy_zero_result :
     fun r m' h => ?_⟩
   · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | memcpy _ hn => simp at hn
     | memcpyZero => exact ⟨rfl, rfl⟩
 
@@ -205,6 +209,7 @@ theorem memcpy_zero_keeps_amb :
   refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.ambHi rfl rfl rfl) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
     fun r m' h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
   | memcpyZero =>
     show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
@@ -224,6 +229,7 @@ destination (C17 7.1.4p1), even when nothing is written. -/
 theorem memcpy_zero_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcMem false) r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ hn => simp at hn
   | memcpyZero _ _ hd _ hb hw =>
     cases hd
@@ -263,6 +269,7 @@ theorem memcpy_commits_amb :
   refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl (by decide) (aligned_one _ _))
     (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy => constructor <;> rfl
   | memcpyZero _ hn => simp at hn
 
@@ -272,6 +279,7 @@ theorem memcpy_commits_amb :
 theorem memcpy_overlap_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 0 4) (.blk 0 0) 8) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ hd hs _ _ _ hov =>
     cases hd; cases hs
     rcases hov with h | h | h <;> simp at h
@@ -281,6 +289,7 @@ theorem memcpy_overlap_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 0 4) (.blk 0 0) 8) 
 theorem memcpy_oob_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 1) (.blk 0 0) 16) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ hd =>
     cases hd with
     | blk hb _ _ hsz =>
@@ -294,6 +303,7 @@ holds the bytes, is undefined (C17 7.24.1p1): `memcpy(d, s + 1, 16)`. -/
 theorem memcpy_src_oob_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 1) 16) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ _ hs =>
     cases hs with
     | blk hb _ _ hsz =>
@@ -306,6 +316,7 @@ theorem memcpy_src_oob_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 1) 16)
 theorem memcpy_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) (mcMem false) r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ hd _ hb hw =>
     cases hd
     simp only [mcMem] at hb
@@ -317,6 +328,7 @@ theorem memcpy_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4)
 theorem memcpy_dead_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) (mcMem true false) r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy _ _ hd =>
     cases hd with
     | blk hb ha =>
@@ -332,6 +344,7 @@ theorem memcpy_conflict_ub (m m' : Mem) (r : RExpr) :
     ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [⟨true, 2, 0, 4, false, false, false⟩] [⟨false, 2, 0, 4, false, false, false⟩]) m r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | memcpyZero _ hn => simp at hn
@@ -343,6 +356,7 @@ theorem memcpy_count_conflict_ub (m m' : Mem) (r : RExpr) (n : Int) :
     ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) n [⟨false, 3, 0, 4, false, false, false⟩] [] mcN [⟨true, 3, 0, 4, false, false, false⟩]) m r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | memcpy hnc =>
     exact hnc 0 2 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | memcpyZero hnc =>

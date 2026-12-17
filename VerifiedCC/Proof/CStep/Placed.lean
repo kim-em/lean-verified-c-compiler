@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.SimCombined
+import VerifiedCC.Proof.CStep.EvalOrder
 
 /-!
 # A load's placement, fixed in advance
@@ -695,8 +696,11 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
       | compound _ hacc' _ hl' hc₁ ha hi hc₂ hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
@@ -707,8 +711,11 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
       | ptrCompound _ hacc' _ hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
@@ -718,8 +725,10 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | incDec _ hacc' hl₁ hc₁ ha hl' hi hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
@@ -730,8 +739,10 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrIncDec _ hacc' hl' ha hs hwc =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
@@ -741,8 +752,11 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
       | compound _ _ _ _ _ hk' =>
         obtain ⟨-, ⟨_, _, -, -, hf⟩, -⟩ := hs
         cases k <;> simp [arithIntOf, arithFltOf] at hk' hf
@@ -755,8 +769,10 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
-    · rintro ⟨r', m', hred⟩
+    · refine Red.noStep_of_imm (by simp [RExpr.done]) (by simp) fun r' m' hred hnp => ?_
       cases hred with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | incDec _ _ _ _ hk' =>
         obtain ⟨_, _, -, -, -, hf⟩ := hs
         cases k <;> simp [arithIntOf, arithFltOf] at hk' hf
