@@ -247,14 +247,9 @@ def asmOutType (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isSome
   | _ => false
 
-/-- The operands can be given a meaning: a register output is of a
-non-volatile integer type other than a `bits` one, pointer type, or
-`float` or `double`, with an access (`asmOutType`), a register or
-immediate input (an rvalue) is of one of these types or a `bits` one
-(`asmAbiType`), and a
-memory operand (a memory output, or an input that is an lvalue) is of a
-type with a size and alignment. For other operands, see `Step.asmEnter`,
-`Step.asmUB` and `Step.asmPlaceUB`. Why they are not admitted: a register output of
+/-- The operands can be given a meaning (see `asmOutType` and
+`asmAbiType`). For other operands, see `Step.asmEnter`, `Step.asmUB` and
+`Step.asmPlaceUB`. Why they are not admitted: a register output of
 a volatile object would be a volatile store made by the block's end; a
 register operand of another type is refused by `asmOutType` and
 `asmAbiType`: most such types have no ABI value in the semantics yet,

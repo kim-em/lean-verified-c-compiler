@@ -188,11 +188,8 @@ after, so none is a startup block, which `TlsExit` never ends. Nor over
 a block: no block is at `m.next` or after (as `InitMem.noOther` and every
 allocation keep), so `Mem.allocTls` replaces none.
 The tick `m.clock` is then the new thread's alone: the blocks born at it
-are exactly its instances, which is what `TlsExit` ends. Instances that
-no placement can hold are an explicit restriction of the supported
-domain, as for automatic objects (`AllocLocals`, "object too large to
-place"): the start is not a step (issue #309: see `Mem.Consistent`).
-The relation a multi-threaded
+are exactly its instances, which is what `TlsExit` ends. For
+placement, see the premises (issue #309). The relation a multi-threaded
 semantics uses at a thread's start (giving the memory, the start time
 and the instance map); `Mem.threadStart` is the computation.
 

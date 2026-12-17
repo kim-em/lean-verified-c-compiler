@@ -157,19 +157,10 @@ namespace Mem
 
 /-- The environment's operations, applied in order, each in the memory
 the earlier ones left (the spike's `EnvAccesses`, with allocation), for
-the image's area `A` (`EnvSpec.imageArea`: the addresses the loaded
-program occupies, at which the environment never allocates):
-* a read sees a byte of a live shared object (`ReadOK`);
-* a write hits a byte of a live, shared, writable object;
-* an allocation creates an object owned by the environment (`.envHeap`),
-  of positive size, outside the image's area, at an address valid for it,
-  under `KeepsBound` (see that definition, issue #309), shared and
-  exposed from the start: the units can reach it only through
-  the addresses the environment gives them; not volatile (allocated
-  storage has no declared type, so it is no object defined with a
-  volatile type, C17 6.7.3p6, 6.5p6);
-* a free ends the lifetime of a live object the environment allocated,
-  given its address. -/
+the image's area `A` (`EnvSpec.imageArea`): see the constructors. An
+allocated object is not volatile: allocated storage has no declared
+type, so it is no object defined with a volatile type (C17 6.7.3p6,
+6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -188,8 +179,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
-/-- The environment's operations break its contract, after a permitted
-prefix: see the constructors. -/
+/-- The environment's operations break its contract: see the
+constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
@@ -228,10 +219,8 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
 
 /-- **The environment's operations fail at a read's exposure or
-closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
-operations before it are permitted, and then a read meets `readExpose`
-or `readClosure` (see those constructors). `Step.envPlaceUB` asks, in
-addition, that no `EnvOps` succeed. -/
+closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): see the
+constructors and `Step.envPlaceUB`. -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
       ByteMayRead m (blk.contents (a - base)) v →

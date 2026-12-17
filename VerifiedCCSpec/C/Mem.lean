@@ -25,8 +25,8 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   floating formats; integer values are mathematical integers (`Int`),
   their type given by the expression; floating values are bit patterns
   (`Val.f32`, `Val.f64`).
-* **Accesses** need the access's alignment in every placement that counts
-  (`Aligned`, `Placement`), and stores need a writable object.
+* **Accesses**: for alignment, see `Aligned` and `Placement`; stores
+  need a writable object.
 * **Relational comparison and subtraction** of pointers (`PtrCmp`,
   `PtrDiff`), which the spike did not have.
 * **The environment** may allocate and free objects of its own
@@ -348,21 +348,13 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
 
 /-- The bound of the address space every revealed block lies in: the
 lower canonical half `[0, 2 ^ 47)` of x86-64, which is the only memory a
-loaded image maps (`Target.X64.Canonical`). A revealed block lies below
-it, the whole block: its base plus its size is at most the bound, so the
-bound itself is an address only one past the end of a block (or as the
-base of a zero-sized one, GNU `char z[0]`). So the address a successful
-reveal gives a pointer into or one past an object is representable as a
-`long` (`2 ^ 47 ≤ 2 ^ 63 - 1`, C17 6.3.2.3p6: `RedUB.ptrToIntRange` does
-not fire); the conversion `(long)&x` itself can still fail, for want of
-an address (docs/C-SEMANTICS.md, *Restrictions*, 1 (b)). For unrevealed
-blocks see `Block.Fits` and `Consistent` (issue #309,
-docs/design/RESOURCE-FAULT.md). -/
+loaded image maps (`Target.X64.Canonical`); `2 ^ 47 ≤ 2 ^ 63 - 1`, so
+a `long` represents every address below it (C17 6.3.2.3p6). For where a
+block may lie, see `Block.Fits`, `Consistent` and `ValidAddr` (issue
+#309, docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
-/-- **A block fits the address space** on its own (issue #309). It does
-not depend on where the other blocks are, so the live automatic objects
-of an execution are not bounded in total. -/
+/-- **A block fits the address space** on its own (issue #309). -/
 def _root_.VerifiedCC.C.Block.Fits (blk : Block) : Prop :=
   0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
@@ -383,11 +375,8 @@ theorem _root_.VerifiedCC.C.Block.placed_of_le {blk : Block} {x : Nat} (h₀ : x
   ⟨h₀, h₁, Block.fits_of_le h₀ h₁ h₂ h₃, h₃⟩
 
 /-- `pl` is a placement of all the blocks of `m` consistent with
-everything observed: each block at a nonzero multiple of its own
-alignment, fitting the address space (`Block.Fits`), at its revealed
-address if it has one; blocks whose lifetimes overlap disjoint; every recorded
-comparison with its outcome. (The spike's `Consistent`, with per-block
-alignment and the target's address space for revealed addresses.) -/
+everything observed (the spike's `Consistent`, with per-block alignment
+and `Block.Fits`). -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
@@ -396,18 +385,15 @@ def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
     pl b + blk.size ≤ pl b' ∨ pl b' + blk'.size ≤ pl b) ∧
   ∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq
 
-/-- Every block of `m` lies below the bound in the placement `pl`. With
-`Consistent`, these are the placements before issue #309. -/
+/-- **A bounded placement** of `m` (`addrBound`). With `Consistent`,
+these are the placements before issue #309. -/
 def Bounded (m : Mem) (pl : BlockId → Nat) : Prop :=
   ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ addrBound
 
-/-- **The placements that observations range over** (issue #309): a
-reveal (`ValidAddr`), a comparison (`PlaceWith`) and an alignment check
-(`Aligned`) quantify over these. While a bounded consistent placement
-exists only bounded ones count, so in every memory the semantics reached
-before #309 observations mean what they meant then (decision 72). Some
-placement counts whenever some consistent one exists
-(`placement_of_consistent`). -/
+/-- **The placements that observations range over** (issue #309; see
+`ValidAddr`, `PlaceWith`, `Aligned` and `placement_of_consistent`). The
+reason is decision 72: in every memory the semantics reached before
+#309, observations mean what they meant then. -/
 def Placement (m : Mem) (pl : BlockId → Nat) : Prop :=
   Consistent m pl ∧ ((∃ pl', Consistent m pl' ∧ Bounded m pl') → Bounded m pl)
 
@@ -424,10 +410,8 @@ theorem placement_of_consistent {m : Mem} (h : ∃ pl, Consistent m pl) : ∃ pl
   · obtain ⟨pl, hc, hbd⟩ := hb; exact ⟨pl, placement_of_bounded hc hbd⟩
   · obtain ⟨pl, hc⟩ := h; exact ⟨pl, hc, fun h' => absurd h' hb⟩
 
-/-- **A step from `m` to `m'` keeps the bound** (issue #309), asked by
-the steps that are not allocations of the units' own objects
-(`EnvOps.alloc`, `ArgsMem`): without it such a step could make a bounded
-memory, defined as before #309, unbounded (decision 72). -/
+/-- **A step from `m` to `m'` keeps the bound** (issue #309; the
+reason is decision 72). -/
 def KeepsBound (m m' : Mem) : Prop :=
   (∃ pl, Consistent m pl ∧ Bounded m pl) → ∃ pl, Consistent m' pl ∧ Bounded m' pl
 
@@ -437,10 +421,7 @@ theorem keepsBound_of_bounded {m m' : Mem} (h : ∃ pl, Consistent m' pl ∧ Bou
     KeepsBound m m' :=
   fun _ => h
 
-/-- A valid address for block `b`: a nonzero multiple of its alignment,
-with the block below the bound of the address space, disjoint from every
-revealed block whose lifetime overlaps, and its address in some
-placement that counts (`Placement`). -/
+/-- A valid address for block `b` (`Reveal.fresh`). -/
 def ValidAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
   a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound ∧
   (∀ b' blk' a', b' ≠ b → m.blocks b' = some blk' → blk'.addr = some a' →
@@ -555,8 +536,7 @@ inductive PtrAdd (m : Mem) : Ptr → Int → Ptr → Prop
   | ambDown {b₁ b₂ i} {k : Int} {blk} : m.blocks b₁ = some blk → blk.alive → k < 0 → 0 ≤ (blk.size : Int) + k →
       PtrAdd m (.amb b₁ b₂ i) k (.blk b₁ ((blk.size : Int) + k).toNat)
 
-/-- Some placement that counts (`Placement`) gives `p` and `q` the
-outcome `r`. -/
+/-- The comparison outcome `r` of `p` and `q` in some `Placement`. -/
 def PlaceWith (m : Mem) (p q : Ptr) (r : Bool) : Prop :=
   ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r
 
@@ -565,11 +545,8 @@ def MayAlias (m : Mem) (p q : Ptr) : Prop := PlaceWith m p q true
 def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
   { m with constraints := ⟨p, q, r⟩ :: m.constraints }
 
-/-- Pointer equality (C11 6.5.9p6), as in the spike: within one block by
-offset; otherwise by address when both are revealed; otherwise `false`
-unless some placement that counts (`Placement`, through `MayAlias`)
-makes them equal, and then any result some placement that counts gives
-(`PlaceWith`), recorded by the step with `observe`. -/
+/-- Pointer equality (C11 6.5.9p6), as in the spike (see `MayAlias`,
+`PlaceWith` and `observe`). -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
@@ -605,21 +582,15 @@ inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat �
 
 /-! ### Alignment and resolution of accesses -/
 
-/-- `p` is aligned to `al` in every placement that counts (`Placement`).
-An access
-through a pointer that some placement that counts misaligns is
-undefined (6.5.3.2p4): the placement is unspecified, so the program
-cannot rely on any one (docs/C-SEMANTICS.md, *Alignment*;
-`SemTestsPlacement.forced_aligned`). For a pointer into an
-object whose alignment is a multiple of `al`, this is `al ∣ off`. -/
+/-- **`p` is aligned to `al`** (see `Placement`). The placement is
+unspecified, so the program cannot rely on any one (C11 6.5.3.2p4;
+docs/C-SEMANTICS.md, *Alignment*; `SemTestsPlacement.forced_aligned`). -/
 def Aligned (m : Mem) (p : Ptr) (al : Nat) : Prop :=
   ∀ pl, Placement m pl → locOf pl p % al = 0
 
-/-- Resolve a pointer for an access of `n` bytes with alignment `al`: a
-live object, in bounds, aligned in every placement that counts
-(`Aligned`). Any other
-access is undefined (C11 6.5.3.2p4, 6.2.4p2, 6.3.2.3p7; TS 6010: empty
-provenance). An unresolved ambiguous pointer can only access `b₂`. -/
+/-- Resolve a pointer for an access of `n` bytes with alignment `al`
+(see `Aligned`; C11 6.5.3.2p4, 6.2.4p2, 6.3.2.3p7; TS 6010: empty
+provenance). -/
 inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop
   | blk {b off n al blk} : m.blocks b = some blk → blk.alive → blk.isObject → off + n ≤ blk.size →
       Aligned m (.blk b off) al → Resolve m (.blk b off) n al b off
@@ -656,21 +627,17 @@ inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → ExposeFrags m bs m' → ExposeFrags m (b :: bs) m'
 
-/-- `p` passes `PtrToInt`'s offset check, if it is a block pointer
-(issue #309). -/
+/-- `PtrToInt`'s offset check (issue #309). -/
 def PtrInBlock (m : Mem) : Ptr → Prop
   | .blk b off => ∃ blk, m.blocks b = some blk ∧ off ≤ blk.size
   | _ => True
 
 /-- A premise of the resource fallbacks that a failed exposure reaches
-(issue #309), so that a fragment that fails `PtrToInt`'s offset check is
-not taken for exhaustion. -/
+(issue #309; see `PtrInBlock`). -/
 def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
   ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
 
-/-- A premise of `EnvPlaceFail.readExpose` (issue #309), so that a
-reported byte `v` that no `Consistent` placement gives stays impossible,
-not undefined. -/
+/-- A premise of `EnvPlaceFail.readExpose` (issue #309). -/
 def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
   | .frag p i, v => ∃ pl, Consistent m pl ∧ (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
   | _, _ => True
