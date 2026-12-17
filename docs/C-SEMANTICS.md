@@ -2043,7 +2043,8 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   now and hold them as a third operand. The read must have a result
   (`Mem.Load`); when it has none it is undefined (`RedUB.earlyRead`,
   `early_read_dead_ub`), as that order is. The memory is left as it
-  is: the read's exposures are made when the compound steps, and the
+  is (`compound_read_pure`): the read's exposures are made when the
+  compound steps, and the
   bytes are held undecoded, so a pointer is held only as a whole one
   (`Mem.wholePtr`), whose value does not depend on when it is decoded.
   The right operand must have no call or builtin left to evaluate

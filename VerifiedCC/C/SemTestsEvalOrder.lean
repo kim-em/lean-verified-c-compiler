@@ -34,7 +34,8 @@ before the side effects of its right operand (`Red.compoundRead`,
   right operand there is no early read (`compound_read_call_refused`),
   nor with one left in a later operand of a sequenced operator
   (`seq_rest_call`); a pointer is held only as a whole one
-  (`compound_read_ptr_ints_refused`);
+  (`compound_read_ptr_ints_refused`), and an early read exposes nothing
+  (`compound_read_pure`);
 * a held read may be given up (`held_drop`); it makes the compound
   undefined when it would be with the bytes read (`held_placement_ub`,
   `RedUB.held`), or would have no step (`held_no_step_ub`); an early
@@ -586,6 +587,16 @@ theorem held_restore : heldMem.update 0 (Mem.setBytes xb0 0 (Mem.getBytes SemTes
       all_goals first | rfl | omega
     · simp [h, SemTestsR3.frag_bytes]
   rw [hb]; unfold heldMem Mem.update SemTestsR3.fragMem; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
+
+/-- **An early read leaves the memory as it is** (`Red.compoundRead`):
+`x += _` on `SemTestsR3.fragMem`, whose `x` holds a fragment of a
+pointer to block 1, does not expose block 1 when `x` is read early; the
+read's exposures are made when the compound steps, as a late read's. -/
+theorem compound_read_pure (r : RExpr) (bs : List AByte) (m' : Mem)
+    (h : Red SemTests.ctxA (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r]) SemTestsR3.fragMem
+      (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m') : m' = SemTestsR3.fragMem := by
+  cases h with
+  | compoundRead => rfl
 
 /-- **`x += 4` with `x` read early is undefined when it would be with the
 bytes read** (`RedUB.held`): the bytes held are `SemTestsR3.fragBlk`'s,

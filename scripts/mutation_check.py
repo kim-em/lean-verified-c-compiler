@@ -10029,7 +10029,7 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("(.op n ty [.loc p f₁, r, .val (.agg (Mem.getBytes blk off c.size)) []]) m\n",
                  "(.op n ty [.loc p f₁, r, .val (.agg (Mem.getBytes blk off c.size)) []]) m₁\n")],
-         test=(C_TESTS_EO, "order_compound_early")),
+         test=(C_TESTS_EO, "compound_read_pure")),
     dict(id="eo-compoundread-wholeptr",
          what="Red.compoundRead: a pointer's bytes are held early though they are no whole pointer",
          file=C_EXPR,

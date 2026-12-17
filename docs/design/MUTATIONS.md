@@ -3865,7 +3865,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
-| `eo-compoundread-pure` | C/Expr | Red.compoundRead: the early read leaves the memory its load gives (its exposures made at once) | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-compoundread-pure` | C/Expr | Red.compoundRead: the early read leaves the memory its load gives (its exposures made at once) | C/SemTestsEvalOrder `compound_read_pure` | not measured |
 | `eo-compoundread-wholeptr` | C/Expr | Red.compoundRead: a pointer's bytes are held early though they are no whole pointer | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
 | `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `held_drop` | not measured |
 | `eo-held-nostep` | C/Expr | RedUB.heldNoStep: a compound with its read held whose step has none is not undefined | C/SemTestsEvalOrder `held_no_step_ub` | not measured |
