@@ -642,8 +642,13 @@ unreachable, and decision 52 makes it exact.
   by the volatile members' bytes (in PR 4 too), and `SimStmtMain`'s
   matching of that loop to the source prefill follows that narrowing.
   `Initialise`/`InitAgg` and the other initialisation writes above
-  still ask nothing (6.7.9: initialisation is not modification). `objKind`, `localKind` and `constObj` go: the block's
-  type says it. **const-members**: `struct { const int k; int x; } s;
+  still ask nothing (6.7.9: initialisation is not modification). `objKind` and `localKind` go: the block's
+  type says it. `constObj` stays: besides block allocation, `Correctness.writableNames`
+  uses it to tell which foreign symbols must be in writable sections
+  (`ForeignFor.writable`), where only a declaration is available, so
+  PR 3 keeps it as the declaration-level check for linking, and its
+  allocation use reads the block's type instead; replacing it there
+  would be a statement-dependency change, not PR 3's. **const-members**: `struct { const int k; int x; } s;
   s.x = 1` is defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so
   #222's refusal of `const` members can be lifted by a later intake PR.
 - **Volatility** (`Block.VolatileAt`) replaces #162's `Block.volatile`
@@ -882,7 +887,7 @@ unreachable, and decision 52 makes it exact.
 | `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
 | TLS instances (#156) | their template's type | `object true` |
-| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object true` |
+| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering as the unit-local type and tables (replaces `SlotDecl.writable`); `Compile.lower` compiles one unit without its link index, so both IRs supply `ObjType.unit` from the activation's unit when they allocate the slot, as the C side does, and the C/IR memory equality holds at any link index (PLAN.md's separate compilation) | `object true` |
 
 The environment's private static storage has `ty = unknown` because its
 type is unknown, not because it has none. The third case keeps it from
@@ -1039,8 +1044,12 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
   partly indeterminate byte is seen as 1 by the environment. The
   unknown bits are concretised by one valuation of `(UndefId, bit
-  index)` for the whole transfer (a whole `AbiBytes` list, or one
-  environment read), as `ReprSame` does for a comparison, so bits that
+  index)` for the whole transfer, as `ReprSame` does for a comparison:
+  a whole `AbiBytes` list, and, since `Mem.EnvOps.read` and the
+  assembly reads take one byte per operation and cannot show which
+  bytes form one foreign load, one valuation per foreign activation
+  (from the call event to its return, shared by every environment read
+  in it) and per assembly block, so bits that
   share an identity get the same value: a structure passed by value to
   a foreign function, holding the promoted value of an indeterminate
   `signed int x:1` in an `int` member, passes 0 or -1, never 1.
@@ -1110,7 +1119,13 @@ such a use too: `return p->b;` from a function returning `unsigned`,
 or `g(p->b)`, chooses a value consistent with the known bits when the
 value crosses the call boundary (the return's `ToAbi`, the argument's
 binding), so `Step.retOutUB` never sees a `.mixed` scalar and `ToAbi`
-needs no `.mixed` case. The C-SEMANTICS *Bit-fields* entries at
+needs no `.mixed` case. The choice is made before every passability
+check on both paths: an internal return (`Step.retInternal` checks
+`Passable`, and `Step.retIndetUB` would reject the mixed value), an
+internal call (`CallStep.internal` checks `Passable` before
+`BindParams`), a variadic argument (which may never be bound), and the
+foreign paths, so an unspecified `unsigned` bit-field value does not
+become undefined because of who calls the function. The C-SEMANTICS *Bit-fields* entries at
 lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
 determinate" to "indeterminate", which removes their "more defined"
 rows; #217's footprints are untouched (they number bits already).
@@ -1150,7 +1165,9 @@ After PR 4, with typed blocks and `ByteSame`:
   non-lock-free operation into ordinary helper calls (docs/C-SEMANTICS.md,
   *Atomics*), so no atomic node reaches these rules: PR 5b needs a
   frontend change that keeps a typed atomic node for every size (a
-  request to lean-c-frontend, a dependency of PR 5b), and until it lands
+  request to lean-c-frontend, a dependency of PR 5b, which must also
+  cover the fallbacks it makes at lock-free sizes, such as a non-constant
+  order turning `__atomic_load` into a call; Open for PR 5b), and until it lands
   no parsed program reaches them: non-lock-free atomic aggregates stay
   outside the frontend and the compiler's intake until PR 5b, though a
   typed AST with such a node has its step under PR 5's rules. PR 5 is semantics only: it adds the rules, the layout and the
@@ -1187,6 +1204,12 @@ After PR 4, with typed blocks and `ByteSame`:
   alignment, the non-atomic type) for both the atomic object and the
   non-atomic `expected` buffer, in place of its scalar access checks.
   `atomicScalarOk` stays the compiler intake's restriction.
+  Initialisation is no atomic operation (7.17.2.1) and goes through the
+  base layout: in
+  PR 5, `Step.initAggV` accepts an `.atomic` whose non-atomic type is a
+  `.composite` (`_Atomic(struct S) a = seed;`), and `subobject`
+  traverses `.atomic` as the frontend's `WellTyped.pathType` does, so a
+  brace initialiser reaches the members (Open for PR 5).
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), judged by the object, not only the lvalue's type, and
   only at an access (3.1: a read or a modification), not at the
@@ -1308,7 +1331,7 @@ final head.
 | 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` keeping `mergeable` if strings PR-A has introduced it (PR 3 does not introduce mergeable storage itself); `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7) and the CAS-over-padding corollary in CONCURRENCY.md; the intake still refuses them | PR 4; #165 merged | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
-| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7); a targeted refusal of the folded `__atomic_is_lock_free` before elaboration, or the frontend keeping its operand's evaluation (Open for PR 5b) | medium: the lowering of the new rules and its simulation, the target transition |
+| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7); a targeted refusal of the folded `__atomic_is_lock_free` before elaboration, or the frontend keeping its operand's evaluation, and typed nodes or a targeted refusal for the frontend's call fallbacks at lock-free sizes (Open for PR 5b) | medium: the lowering of the new rules and its simulation, the target transition |
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
@@ -1352,6 +1375,8 @@ where designation is known.
 
 **Open for PR 5** (atomic aggregates):
 - the atomic member check on the bit-field path (`BFAt`);
+- non-atomic initialisation through the base layout (`Step.initAggV` on
+  an `.atomic` composite, `subobject` through `.atomic`);
 - the atomic member check for allocated storage, which needs the
   effective type an atomic aggregate store gives an untyped block
   (6.5p6; section 7), so it depends on
@@ -1371,7 +1396,14 @@ where designation is known.
   (C-SEMANTICS c17-69; `Slice.check` accepts the folded AST). PR 5b
   depends on keeping a targeted refusal of that builtin before
   elaboration, or on the frontend preserving the operand's evaluation;
-  a test of the blanket refusal does not protect the new intake.
+  a test of the blanket refusal does not protect the new intake;
+- the frontend's call fallbacks at lock-free sizes too: with a
+  non-constant order, `__atomic_load(p, out, order)` on a naturally
+  aligned four-byte aggregate becomes an ordinary `__atomic_load` call
+  (docs/C-SEMANTICS.md, *Atomics*), which would pass the AST atomic
+  check and keep an external call event instead of the silent atomic
+  step; PR 5b needs typed nodes for these too, or a targeted refusal of
+  the fallback, without changing how a genuine source call is treated.
 
 **Open after decision 52**: a record of the member a union last
 stored, so a whole-union byte copy can tell an unspecified byte from a
