@@ -4558,8 +4558,9 @@ docs/design/ABI-MATCH.md, section 4), tested directly by
 (`scripts/mutation_check.py -j 4`, without the artifact cache), and
 `m50-defcov-*`, `m50-accs-rest` and `m50-accs-missing` after its
 eighth, and the `m50-sig-*`/`m50-defcov-*` rows of the restructured
-predicates and `m50-touches-range` after its ninth; each was killed by
-the named test.
+predicates and `m50-touches-range` after its ninth, and the
+`m50-defcov-*` rows again after its tenth; each was killed by the named
+test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -4629,7 +4630,7 @@ the named test.
 | `m50-sig-float-fmt` | C/AbiDomain | abiScalar: a floating type is covered by its format, long double included | Target/AbiTests `not_sigCovered_longDouble64` | not measured |
 | `m50-argbytes-slot` | Target/X64/Abi | argBytes: a stack argument is its whole 8-byte slot | Target/AbiTests `abiMatch_callOut_int_int128` | not measured |
 | `m50-accs-rest` | Target/X64/Abi | AccsMatch: accesses after the last volatile event need not be checked | Target/AbiTests `not_accsMatch_extra_vol` | not measured |
-| `m50-defcov-knr` | C/AbiDomain | DefCovered: a K&R definition is covered after a prototype | Target/AbiTests `not_defCovered_knr_body` | not measured |
 | `m50-accs-missing` | Target/X64/Abi | AccsMatch: no accesses match any remaining volatile events | Target/AbiTests `not_accsMatch_missing_vol` | not measured |
-| `m50-defcov-proto` | C/AbiDomain | DefCovered: a definition whose type has no prototype is covered | Target/AbiTests `not_defCovered_empty_list` | not measured |
 | `m50-touches-range` | Target/X64/Abi | Touches: an empty range touches an access around it | Target/AbiTests `accsMatch_empty_range` | not measured |
+| `m50-defcov-ret` | C/AbiDomain | DefCovered: any result type is covered | Target/AbiTests `not_defCovered_struct_ret` | not measured |
+| `m50-defcov-scalar` | C/AbiDomain | DefCovered: a bound parameter need not be a scalar of the slice | Target/AbiTests `not_defCovered_struct_param` | not measured |

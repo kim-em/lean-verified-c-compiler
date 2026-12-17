@@ -55,8 +55,11 @@ open X86Asm.Call (Gpr Loc Piece ArgLoc ArgInfo RetLoc classify retLocOf)
 
 /-- What `AbiMatch` needs of the link and the source: the address of each
 symbol (`Open.addrNat` of the linked program), and the byte ranges
-`[lo, hi)` of the objects defined volatile with static storage duration
-(`Open.volRangesOf`). -/
+`[lo, hi)` of the volatile objects with static storage duration
+(`Open.volRangesOf`): those the units define, and those they declare and
+use but foreign code defines (`extern volatile int device;`,
+`Open.volsOf`). An access to any of them that performs no source event
+does not match (`AccsMatch.skip`). -/
 structure Ctx where
   addr : String → Option Nat
   volRanges : List (Nat × Nat)

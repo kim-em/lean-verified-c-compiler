@@ -880,11 +880,11 @@ theorem not_defCovered_variadic :
       { (default : FunctionBody) with params := #[param (.pointer (.ofType (.int .char)))] } = false := by decide
 
 open CFrontend.Ast in
-/-- `int cb(int);` then `int cb(x) int x; { ... }`: the type has the
-prototype, but the definition is K&R, so a call in is not covered. -/
-theorem not_defCovered_knr_body :
+/-- `int cb(int);` then `int cb(x) int x; { ... }`: a K&R definition, its
+parameter passed as its promoted type, is covered. -/
+theorem defCovered_knr_body :
     DefCovered CFrontend.Target.x86_64_linux #[] es cbTy
-      { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = false := by decide
+      { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = true := by decide
 
 open CFrontend.Ast in
 /-- A definition binding an `_Atomic enum E` parameter is not covered. -/
@@ -901,14 +901,21 @@ theorem defCovered_enum_type_int_body :
       { (default : FunctionBody) with params := #[param (.int .uint)] } = true := by decide
 
 open CFrontend.Ast in
-/-- An empty-list definition `int cb() { ... }` binds nothing: covered
-when a prototype declares it (`int cb(void);`), not without one. -/
-theorem defCovered_empty_list_prototyped :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false true) default = true := by decide
+/-- An empty-list definition `int cb() { ... }` binds nothing: covered,
+with or without a prototype. -/
+theorem defCovered_empty_list :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = true := by
+  decide
 
 open CFrontend.Ast in
-theorem not_defCovered_empty_list :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = false := by
+/-- A definition binding a structure, or returning one, is not covered. -/
+theorem not_defCovered_struct_param :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType .void) [.ofType (.composite 0)] false true)
+      { (default : FunctionBody) with params := #[param (.composite 0)] } = false := by decide
+
+open CFrontend.Ast in
+theorem not_defCovered_struct_ret :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.composite 0)) [] false true) default = false := by
   decide
 
 /-- An empty volatile range touches nothing. -/
