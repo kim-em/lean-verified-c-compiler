@@ -9,37 +9,55 @@ import CFrontend.Frontend
 
 GCC has attributes that change where an object (or a function) is
 placed in the object file. The pinned lean-c-frontend keeps `section`
-and `used` (`Ast.SymbolAttrs`, which the intake refuses on every symbol
-that matters, `[slice.attribute]`), but it drops `noinit`, `persistent`
-and `retain` with only a warning (`attr.ignored`, its `processAttr`
-falls through to "attribute ignored"), at every place they can be
-written. GCC 11 and 14 on x86-64, observed:
+and `used` (`Ast.SymbolAttrs`), which the intake refuses on every
+definition and on every declaration that a definition refers to
+(`[slice.attribute]`). It discards `noinit`, `persistent` and `retain`
+wherever they are written: its `processAttr` falls through to "attribute
+ignored". That warning (`attr.ignored`) is not always shown: the frontend
+drops the warnings of system headers, gives none for an attribute on a
+label, and a C23 attribute in some positions gets a parser warning
+instead. GCC 11.5 and 14 on x86-64, observed:
 
-* `noinit` puts an uninitialised object with static storage in
-  `.noinit` (GCC ignores it, with a warning, on an initialised object);
-* `persistent` puts an initialised one in `.persistent` (ignored on an
-  uninitialised one);
-* `retain` puts the object or function in a section of its own
-  (`.data.x`, `.bss.x`, `.text.f`) flagged `SHF_GNU_RETAIN`, which
-  `--gc-sections` keeps.
+* `noinit` puts an object with static storage, no initialiser and no
+  `const` in `.noinit` (GCC ignores it, with a warning, on an initialised
+  or `const` object);
+* `persistent` puts an object with static storage, an initialiser and
+  no `const` in `.persistent` (ignored on the others);
+* `retain` flags the section of the object or function `SHF_GNU_RETAIN`,
+  which `--gc-sections` keeps; without a `section` attribute GCC gives
+  it a section of its own (`.data.x`, `.bss.x`, `.rodata.x`, `.text.f`),
+  while objects sharing a `section` share the flagged section.
 
-`lean-cc` would place such a unit's objects in `.data` or `.bss` and its
-functions in `.text`, which is a different layout from GCC's, and it
-would give no diagnostic. So the driver refuses every one of these
-attributes in the preprocessed unit (`placementAttrs`), system headers
-included (glibc and GCC's own headers use none), wherever it is
-written: in a GNU `__attribute__((...))` group (any spelling of the
-name, `retain` or `__retain__`) or in a C23 `[[...]]` one under the
-`gnu` namespace (`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). GCC
-ignores the attribute in a C23 group without that namespace
-(`[[noinit]]`, with a warning) or under another (`[[clang::noinit]]`), and
-so does the frontend, so those are not refused. The scan reads only the
-attribute names of each group, not its arguments, so an argument that
-happens to spell one (`aligned(sizeof (retain))`) is not refused. A group
-nested in another's arguments is scanned as well.
+So `lean-cc`, which places such an object or function where it places
+any other, can lay a unit out differently from GCC. The driver refuses
+every occurrence of these attributes in the preprocessed unit
+(`placementAttrs`), wherever it is written and whether or not GCC would
+honour it there, in system headers too (glibc 2.34's headers, and GCC
+11.5's and 14's own, use none). An occurrence is one in a GNU
+`__attribute__((...))` group (any spelling of the name, `retain` or
+`__retain__`) or in a C23 `[[...]]` one under the `gnu` namespace
+(`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). GCC ignores the
+attribute in a C23 group without that namespace (`[[noinit]]`, with a
+warning) or under another (`[[clang::noinit]]`), and so does the
+frontend, so those are not refused.
 
-This is a restriction, not a semantic rule (docs/C-SEMANTICS.md,
-*Restrictions of the supported domain*): `[slice.placement-attribute]`.
+The scan follows the frontend's parser (`Syntax.parse`): it reads the
+tokens after `Syntax.liftPragmas`, which takes out the pragmas that
+GCC ignores wherever they appear (so `__attribute__ #pragma ... ((noinit))`
+is still a group), and reads the attribute names of each group, not
+their arguments, so an argument that happens to spell one
+(`aligned(sizeof (retain))`) is not refused. A group inside the
+arguments of another is found too, except inside the arguments of a
+C23 attribute that the parser keeps as unparsed tokens (one neither
+under `gnu` nor the standard `deprecated` or `nodiscard`), which GCC
+ignores with its arguments. The refusals are reported in source order.
+
+The refusals are reported with the slice's reasons
+(`Driver.frontendSlice`). A unit refused by an earlier check of the
+driver (a GNU `case` range, an overflowing constant expression, ...)
+or by the frontend reports only that refusal. This is a restriction, not
+a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*): `[slice.placement-attribute]`.
 -/
 
 namespace Driver.PlacementAttr
@@ -49,9 +67,9 @@ open CFrontend CFrontend.Syntax
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/
 def placementAttrs : List (String × String) :=
-  [("noinit", "places an uninitialised object in .noinit"),
-   ("persistent", "places an initialised object in .persistent"),
-   ("retain", "places the object or function in a section of its own, flagged SHF_GNU_RETAIN")]
+  [("noinit", "puts an object with static storage, no initialiser and no const in .noinit"),
+   ("persistent", "puts an object with static storage, an initialiser and no const in .persistent"),
+   ("retain", "flags the section of the object or function SHF_GNU_RETAIN, which --gc-sections keeps (without a section attribute, a section of its own, such as .data.x or .text.f)")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/
@@ -68,66 +86,118 @@ def nameOf? (t : Token) : Option String :=
   | .kw k => some k.spelling
   | _ => none
 
-/-- The attribute names of the group whose list starts `ts` (the tokens
-after its opening `((` or `[[`), with their tokens and their namespaces
-(`ns::name`, C23). `d` is the nesting depth inside the list, `start`
-whether the next token at depth 0 begins an entry (after the opening or
-a comma). The list ends at the first closing token at depth 0. -/
-def entries : List Token → Nat → Bool → List (Token × Option String)
-  | [], _, _ => []
-  | t :: ts, d, start =>
-    match t.kind with
-    | .eof => []
-    | .punct .lparen | .punct .lbracket | .punct .lbrace => entries ts (d + 1) false
-    | .punct .rparen | .punct .rbracket | .punct .rbrace =>
-      if d = 0 then [] else entries ts (d - 1) false
-    | .punct .comma => entries ts d (d = 0)
-    | _ =>
-      if d = 0 && start then
-        match _h : ts with
-        | c :: n :: rest =>
-          if c.kind == .punct .coloncolon then
-            (n, nameOf? t) :: entries rest d false
-          else (t, none) :: entries ts d false
-        | _ => (t, none) :: entries ts d false
-      else entries ts d false
-termination_by ts => ts.length
-decreasing_by all_goals simp_all <;> omega
+/-- The kind of the token at `i`, `eof` past the end. -/
+def kindAt (toks : Array Token) (i : Nat) : TokKind :=
+  match toks[i]? with
+  | some t => t.kind
+  | none => .eof
 
-/-- A refused attribute (`placementAttrs`) named by an entry of a group:
-GNU (`std = false`), or C23 under the `gnu` namespace. -/
-def refused? (std : Bool) (e : Token × Option String) : Option (SrcPos × String × String) := do
-  let n ← nameOf? e.1
-  if std && !(e.2 == some "gnu" || e.2 == some "__gnu__") then none
-  if !std && e.2.isSome then none
+/-- The index just past the balanced group of `(`, `[` and `{` that
+opens at `j` (`d` the depth already open), or of the end of the tokens. -/
+def groupEnd (toks : Array Token) (j d : Nat) : Nat :=
+  if h : j < toks.size then
+    match toks[j].kind with
+    | .punct .lparen | .punct .lbracket | .punct .lbrace => groupEnd toks (j + 1) (d + 1)
+    | .punct .rparen | .punct .rbracket | .punct .rbrace =>
+      if d ≤ 1 then j + 1 else groupEnd toks (j + 1) (d - 1)
+    | .eof => j
+    | _ => groupEnd toks (j + 1) d
+  else j
+termination_by toks.size - j
+
+/-- An entry of an attribute group: the index of its name token, its
+namespace (`ns::name`, C23), whether the group is C23's, and the
+indices of its argument clause, from its `(` to just past its `)`. -/
+structure Entry where
+  name : Nat
+  ns : Option String
+  std : Bool
+  args : Option (Nat × Nat)
+  deriving Repr, BEq
+
+/-- The next index: `e` if it is past `i`, otherwise `i + 1`. -/
+def adv (i e : Nat) : Nat := if e > i then e else i + 1
+
+theorem adv_gt (i e : Nat) : adv i e > i := by
+  unfold adv; split <;> omega
+
+/-- The entries of the attribute list that starts at `i` (just after
+the group's `((` or `[[`), as the parser reads them
+(`Parser.attributes`, `Parser.stdAttrSpec`): separated by commas, each
+a name (in C23, possibly `ns::name`), then possibly a parenthesised
+argument clause. The list ends at a `)` or `]`. -/
+def entries (toks : Array Token) (std : Bool) (i : Nat) : List Entry :=
+  if h : i < toks.size then
+    match toks[i].kind with
+    | .punct .comma => entries toks std (i + 1)
+    | .punct .rparen | .punct .rbracket | .eof => []
+    | _ =>
+      let (ni, ns) :=
+        if std && kindAt toks (i + 1) == .punct .coloncolon then (i + 2, nameOf? toks[i])
+        else (i, none)
+      if kindAt toks (ni + 1) == .punct .lparen then
+        let e := groupEnd toks (ni + 1) 0
+        { name := ni, ns, std, args := some (ni + 1, e) } :: entries toks std (adv i e)
+      else { name := ni, ns, std, args := none } :: entries toks std (adv i (ni + 1))
+  else []
+termination_by toks.size - i
+decreasing_by
+  all_goals first
+    | omega
+    | (have := adv_gt i (groupEnd toks (ni + 1) 0); omega)
+    | (have := adv_gt i (ni + 1); omega)
+
+/-- The entries of the attribute group opening at `i`, if one does: a
+GNU `__attribute__ ( (` or a C23 `[ [`. -/
+def groupAt (toks : Array Token) (i : Nat) : List Entry :=
+  match kindAt toks i, kindAt toks (i + 1), kindAt toks (i + 2) with
+  | .kw .attribute, .punct .lparen, .punct .lparen => entries toks false (i + 3)
+  | .punct .lbracket, .punct .lbracket, _ => entries toks true (i + 2)
+  | _, _, _ => []
+
+/-- The entries of every attribute group of `toks`, nested ones too. -/
+def allEntries (toks : Array Token) : List Entry :=
+  (List.range toks.size).flatMap (groupAt toks)
+
+/-- A C23 entry whose arguments the parser keeps as unparsed tokens
+(`Parser.stdAttrSpec`: not under `gnu`, and not the standard
+`deprecated` or `nodiscard`). -/
+def opaqueArgs (toks : Array Token) (e : Entry) : Bool :=
+  e.std && e.args.isSome &&
+    !(e.ns == some "gnu" || e.ns == some "__gnu__" ||
+      (e.ns.isNone && match toks[e.name]? >>= nameOf? with
+        | some n => n == "deprecated" || n == "nodiscard"
+        | none => false))
+
+/-- The refused attribute an entry names, with what GCC does with it: a
+GNU entry, or a C23 one under the `gnu` namespace, named after one of
+`placementAttrs`. -/
+def refused? (toks : Array Token) (e : Entry) : Option (String × String) := do
+  let n ← toks[e.name]? >>= nameOf?
+  if e.std && !(e.ns == some "gnu" || e.ns == some "__gnu__") then none
   let n := normName n
   let why ← placementAttrs.lookup n
-  return (e.1.pos, n, why)
+  return (n, why)
 
-/-- The refused attributes of the tokens `ts`, in order, after those of
-`acc` (in reverse): at each `__attribute__ ( (` and each `[ [`, the
-entries of the group that opens there. The scan goes on with the next
-token, so a group in another's arguments is found too. -/
-def scanAux : List Token → List (SrcPos × String × String) → List (SrcPos × String × String)
-  | [], acc => acc.reverse
-  | t :: ts, acc =>
-    let found : List (SrcPos × String × String) := match t.kind, ts with
-      | .kw .attribute, a :: b :: rest =>
-        if a.kind == .punct .lparen && b.kind == .punct .lparen then
-          (entries rest 0 true).filterMap (refused? false)
-        else []
-      | .punct .lbracket, a :: rest =>
-        if a.kind == .punct .lbracket then (entries rest 0 true).filterMap (refused? true) else []
-      | _, _ => []
-    scanAux ts (found.reverse ++ acc)
+/-- The refused placement attributes of the tokens `toks`, in source
+order, with their positions, names and what GCC does with them: those
+of the entries of every group, except inside the arguments of an
+`opaqueArgs` entry. -/
+def scan (toks : Array Token) : List (SrcPos × String × String) :=
+  let es := allEntries toks
+  let spans := (es.filter (opaqueArgs toks)).filterMap (·.args)
+  let hidden (k : Nat) : Bool := spans.any fun (o, c) => o < k && k < c
+  let hits := es.filterMap fun e =>
+    if hidden e.name then none else
+    match toks[e.name]?, refused? toks e with
+    | some t, some (n, why) => some (e.name, t.pos, n, why)
+    | _, _ => none
+  (hits.mergeSort fun a b => a.1 ≤ b.1).map (·.2)
 
-/-- The refused placement attributes of the tokens `ts`, with their
-positions, names and what GCC does with them. -/
-def scan (ts : List Token) : List (SrcPos × String × String) := scanAux ts []
-
-/-- `scan` of the tokens of the preprocessed `text` of `file` (as the
-frontend lexes it, `Syntax.parseTextFull`). -/
+/-- `scan` of the tokens of the preprocessed `text` of `file` as the
+frontend's parser sees them (`Syntax.parseTextFull`: lexed, then without
+the pragmas that `Syntax.liftPragmas` takes out). -/
 def placementAttrsIn (d : Dialect) (file text : String) : List (SrcPos × String × String) :=
-  scan (Syntax.lex d file text).1.toList
+  scan (Syntax.liftPragmas (Syntax.lex d file text).1).1
 
 end Driver.PlacementAttr

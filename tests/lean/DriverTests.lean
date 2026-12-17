@@ -1320,15 +1320,33 @@ def placementLines (src : String) (c23 : Bool := false) : List (Nat × String) :
   (PlacementAttr.placementAttrsIn d "test.c" src).map fun (p, n, _) => (p.line, n)
 
 /-- `noinit`, `persistent` and `retain` are found in a GNU group, in any
-spelling, among other attributes, after a nested group in an argument
-and inside one; in C23, under `gnu::` or `__gnu__::` only. An argument
+spelling, among other attributes, and in a group nested in an argument,
+in source order; in C23, under `gnu::` or `__gnu__::` only. An argument
 or an identifier spelling a name, another attribute, and a C23 entry
 without the `gnu` namespace are not refused. -/
 theorem placement_attrs : True := by
   run_tac expectEq (placementLines "int x __attribute__((noinit));\nint y __attribute((__persistent__)) = 1;\n__attribute__((unused, retain)) int f(void) { return 0; }") [(1, "noinit"), (2, "persistent"), (3, "retain")]
-  run_tac expectEq (placementLines "int x __attribute__((aligned(sizeof (int)), retain));\nint z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))))) ;") [(1, "retain"), (2, "noinit")]
+  run_tac expectEq (placementLines "int z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))),\n  retain));") [(1, "noinit"), (2, "retain")]
   run_tac expectEq (placementLines "int retain(int noinit) { return noinit; }\nint x __attribute__((aligned(sizeof (retain)), section(\".s\"), used));\nint a[2]; int b = a[a[0]];") []
   run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
+  trivial
+
+/-- A pragma that the parser lifts out of the token stream (one GCC
+ignores wherever it appears) does not hide a group: between the opener's
+tokens, after a comma, or around C23's `::`. -/
+theorem placement_attrs_pragmas : True := by
+  run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__((\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
+  run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
+  run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
+  trivial
+
+/-- Inside the arguments of a C23 attribute the parser keeps as tokens
+(not under `gnu`, not `deprecated` or `nodiscard`), which GCC ignores,
+nothing is refused; inside the parsed arguments of a `gnu::` one, or of
+`deprecated`, a nested group is. -/
+theorem placement_attrs_opaque_args : True := by
+  run_tac expectEq (placementLines "[[vendor::note(__attribute__((noinit)), [[gnu::retain]])]] int x;\n[[note(__attribute__((retain)))]] int y;" (c23 := true)) []
+  run_tac expectEq (placementLines "[[gnu::aligned(sizeof (int __attribute__((noinit))))]] int x;\n[[deprecated(\"m\"), vendor::n([[gnu::retain]])]] int y;\nint z [[gnu::retain]];" (c23 := true)) [(1, "noinit"), (3, "retain")]
   trivial
 
 /-- The diagnostics of the driver's first elaboration of `src` (with the

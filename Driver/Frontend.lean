@@ -560,13 +560,13 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
 /-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
-that changes where GCC places an object or function, which the frontend
-drops (`noinit`, `persistent`, `retain`). -/
+that can change where GCC places an object or function, which the
+frontend discards (`noinit`, `persistent`, `retain`). -/
 def placementRejections (d : CFrontend.Dialect) (file text : String) :
     Array VerifiedCC.Frontend.Slice.Rejection :=
   (PlacementAttr.placementAttrsIn d file text).toArray.map fun (pos, n, why) =>
     { id := "slice.placement-attribute", loc := some pos,
-      message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend drops it (with only a warning), so lean-cc would lay the unit out differently from GCC" }
+      message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend discards it, so lean-cc could place the object or function differently from GCC" }
 
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,

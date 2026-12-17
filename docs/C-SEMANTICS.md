@@ -10464,16 +10464,21 @@ conversion) would be lost; `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
 that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
-GNU placement attribute that the frontend drops with only a warning
-(`attr.ignored`): `noinit`, `persistent` and `retain`, which GCC (11
-and 14, x86-64) honours by putting the object in `.noinit` or
-`.persistent`, or the object or function in a section of its own
-flagged `SHF_GNU_RETAIN`, where `lean-cc` would use `.bss`, `.data` or
-`.text`; `lean-cc` refuses every one in a `__attribute__((...))` group
-or a C23 `[[gnu::...]]` one of the preprocessed unit, system headers
-included, `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`;
+GNU placement attribute that the frontend discards (with an
+`attr.ignored` warning at most: none in a system header, for instance):
+`noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
+x86-64) can put an object in `.noinit` or `.persistent`, or flag the
+section of an object or function `SHF_GNU_RETAIN` (without a `section`
+attribute, a section of its own, such as `.data.x`, `.rodata.x` or
+`.text.f`), where `lean-cc` places it as it places any other; `lean-cc`
+refuses every one in a `__attribute__((...))` group or a C23
+`[[gnu::...]]` one of the preprocessed unit, system headers included,
+whether or not GCC would honour it there, `[slice.placement-attribute]`
+(`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
+unit that an earlier check of the driver refuses reports only that;
 `section` and `used`, which the frontend keeps, are refused by the
-intake, `[slice.attribute]`); a
+intake on definitions and on declarations that a definition refers to,
+`[slice.attribute]`); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) with a volatile part (`Driver/VolInit.lean`,
 issue #79): the frontend resolves designators into the object's
