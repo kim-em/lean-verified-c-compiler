@@ -645,7 +645,7 @@ class Gen:
         return [line]
 
     def observed(self, v):
-        """The elements of array `v` the final observations print: all of
+        """The elements of array `v` the observations pass to `dt_out`: all of
         them up to 16, else the first and last eight."""
         return list(range(v.size)) if v.size <= 16 else list(range(8)) + list(range(v.size - 8, v.size))
 

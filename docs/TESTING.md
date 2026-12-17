@@ -225,8 +225,11 @@ letters, digits, spaces, three-digit octal escapes and two-digit hex
 escapes (each ended by an empty literal, `"\x41" ""`). The arrays are only
 read, through `dt_idx`, so every read is in bounds; each local array's
 elements (all of them up to 16, else the first and last eight) are
-printed right after its declaration, and each global one's at the end
-of `main`, so wrong initialiser bytes always show. `sizeof` of a literal
+passed to `dt_out` right after its declaration, and each global one's at
+the end of `main`. `dt_out` folds every value into the checksum but
+prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c), so a wrong
+initialiser byte always changes the output, and is shown individually
+when it comes early enough. `sizeof` of a literal
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the

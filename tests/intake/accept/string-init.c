@@ -33,6 +33,10 @@ static struct srec gsr = { 7, "abc", -3 };
    bytes are read through a copy of the whole object. */
 struct rows { int k; char a[2][3]; short z; };
 static struct rows grw = { 9, { "ab", "c" }, -2 };
+/* A union's later member, designated (6.7.9p7): its bytes from the
+   literal, the rest of the member zero. */
+union ustr { int n; char s[6]; };
+static union ustr gus = { .s = "ab" };
 
 static int sum(char *p, int n) {
   int s = 0;
@@ -132,6 +136,9 @@ int main(void) {
   __builtin_memcpy(rb, &grw, sizeof grw);
   if (sizeof grw != 12 || rb[4] != 'a' || rb[5] != 'b' || rb[6] != 0 || rb[7] != 'c' || rb[8] != 0 || rb[9] != 0) return 30;
   if (grw.k != 9 || grw.z != -2) return 30;
+  union ustr lus = { .s = "xyz" };
+  if (gus.s[0] != 'a' || gus.s[1] != 'b' || gus.s[2] != 0 || gus.s[5] != 0) return 31;
+  if (lus.s[0] != 'x' || lus.s[2] != 'z' || lus.s[3] != 0 || lus.s[4] != 0 || lus.s[5] != 0) return 31;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;

@@ -165,21 +165,42 @@ def str_units(lit):
     return n
 
 
+# The declaration specifiers of a `char` array the fallback admits, in any
+# order (C17 6.7.2p2): exactly one `char`, at most one of `signed` and
+# `unsigned`, and the storage classes and qualifier the slice has.
+CHAR_SPECS = {"char", "signed", "unsigned", "static", "extern", "const"}
+
+
+def char_specs(vals):
+    """Whether `vals`, a run of `CHAR_SPECS` tokens, specifies a character
+    type: one `char`, at most one sign."""
+    return vals.count("char") == 1 and vals.count("signed") + vals.count("unsigned") <= 1 \
+        and all(vals.count(q) <= 1 for q in ("static", "extern"))
+
+
 def char_decl(toks, d, starts=None):
-    """Whether token `d`, just before a declarator's name, ends `char` (or
-    `unsigned char`, `signed char`, possibly `static`) declaration
-    specifiers, directly or as a later declarator after `,` of such a
-    declaration (`char a[] = "a", b[] = "b";`, also after `char *p,`):
-    the name directly follows, so the declarator has no `*`. `starts`
-    caches, per such `,`, where its declaration begins (None for a comma
-    operator), so that a declaration of many declarators is walked once."""
-    if toks[d][2] == "char":
-        return True
+    """Whether token `d`, just before a declarator's name, ends the
+    declaration specifiers of a character type (`char`, `unsigned char`,
+    `char unsigned`, possibly `static`, `extern` or `const`, in any
+    order), directly or as a later declarator after `,` of such a
+    declaration (`char a[] = "a", b[] = "b";`, also after `char *p,`, and
+    in a `for` clause): the name directly follows, so the declarator has
+    no `*`. `starts` caches, per such `,`, where its declaration begins
+    (None for a comma operator), so that a declaration of many
+    declarators is walked once."""
+    if toks[d][2] in CHAR_SPECS:
+        k = d
+        while k >= 0 and toks[k][2] in CHAR_SPECS:
+            k -= 1
+        return char_specs([t[2] for t in toks[k + 1:d + 1]])
     if toks[d][2] != ",":
         return False
     if starts is None:
         starts = {}
-    k, depth = d - 1, 0
+    # `colons` counts the `:`s seen (scanning backwards) at the
+    # declaration's level that no `?` has matched yet: a `?` without one
+    # means the comma is in a conditional's middle operand, an operator.
+    k, depth, colons = d - 1, 0, 0
     while k >= 0:
         v = toks[k][2]
         if v == "," and depth == 0 and k in starts:
@@ -205,6 +226,9 @@ def char_decl(toks, d, starts=None):
         elif v in ("(", "["):
             depth -= 1
             if depth < 0:
+                if v == "(" and k and toks[k - 1][2] == "for":
+                    # The first clause of a `for`: a declaration may start here.
+                    break
                 # Inside parentheses: a comma operator, not a declarator.
                 starts[d] = None
                 return False
@@ -214,18 +238,22 @@ def char_decl(toks, d, starts=None):
             depth -= 1
         elif v == ";" and depth == 0:
             break
-        elif v in ("?", ":") and depth == 0:
-            # A comma inside a conditional's operand is an operator.
-            starts[d] = None
-            return False
+        elif v == ":" and depth == 0:
+            colons += 1
+        elif v == "?" and depth == 0:
+            if colons == 0:
+                # A comma inside a conditional's middle operand is an operator.
+                starts[d] = None
+                return False
+            colons -= 1
         k -= 1
     starts[d] = k
     if k is None:
         return False
-    k += 1
-    while k < d and toks[k][2] in ("static", "extern", "unsigned", "signed"):
-        k += 1
-    return k < d and toks[k][2] == "char"
+    j = k + 1
+    while j < d and toks[j][2] in CHAR_SPECS:
+        j += 1
+    return char_specs([t[2] for t in toks[k + 1:j]])
 
 
 def str_context_ok(toks, i, starts=None):
@@ -504,7 +532,7 @@ def check(text, allow=()):
                     j += 1
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
-                                  or (ints and prev[2] == "sizeof"))):
+                                  or ((ints or strinit) and prev[2] == "sizeof"))):
                     # The one pointer cast in the slice the generator writes:
                     # to `const int *`, a qualification conversion of an
                     # `int *` (C17 6.3.2.3p2).

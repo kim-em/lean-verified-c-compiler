@@ -606,6 +606,17 @@ def run(d):
       and bool(check_slice.check("int f(void) { return 0; }\nint x, b[] = \"b\";\n", ("strinit",))))
     t("lexical slice check: a declaration of many string arrays is walked once",
       not check_slice.check("char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n", ("strinit",)))
+    t("lexical slice check: char specifiers in any order, const later declarators, completed conditionals, for clauses, sizeof(char) (round 12)",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "char unsigned a[] = \"ab\";\n", "unsigned static char z[] = \"q\";\n",
+          "int f(int n) { char c = n ? 1 : 2, a[] = \"x\"; return a[0] + c; }\n",
+          "int f(void) { int s = 0; for (char a[] = \"a\", b[] = \"b\"; a[0]; a[0] = 0) s += b[0]; return s; }\n",
+          "int f(void) { return sizeof(char); }\n"))
+      and not check_slice.check("const char a[] = \"ab\", b[] = \"cd\";\n", ("strinit", "const"))
+      and all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "unsigned a[] = \"x\";\n", "unsigned signed char a[] = \"x\";\n", "char *const a[1] = {\"x\"};\n",
+          "int f(char *p[1]) { int i; for (i = 0, p[0] = \"x\"; i; ) ; return 0; }\n",
+          "int f(int x) { return (char)x; }\n")))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

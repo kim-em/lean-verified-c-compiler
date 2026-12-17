@@ -716,16 +716,12 @@ place the literal's block at its label, which the main statements'
   in pieces of 8, 4, 2 and 1 bytes (`pieceLen`: the largest that fits),
   each one `init` of a constant at its offset in the object, then, when
   `count < n`, the zero loop of `initZero` over the remaining `n - count`
-  elements. The IR is unchanged. In the back end, `Select.funcTemps` (the
-temporaries a function mentions, each zeroed on entry) removes
-duplicates by a table of `length + 1` buckets indexed by the
-temporary's number, mixed by Fibonacci hashing (`mixT`, so that SSA's
-evenly spaced numbers spread out), modulo the size (`hashDedup`), instead of the
-quadratic `List.eraseDups`: a long string initialiser has a temporary
-per piece, and the table is sized by the mentions, not by the numbers,
-which may be sparse (SSA numbers a definition by its position). With
-the SSA pass in the pipeline (#210), a 512 KiB automatic literal
-compiles in 5.8 s to assembly (`-S`) and in 7.0 s to an object (`-c`).
+  elements. The IR and the back end are unchanged: a long string
+  initialiser has a temporary per piece, none live at the function's
+  entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
+  adds nothing for them. With the SSA pass (#210) and live-only entry
+  zeroing, a 512 KiB automatic literal compiles in 6.1 s to assembly
+  (`-S`) and in 6.3 s to an object (`-c`), 0.8 s at 64 KiB.
 * In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
   relational form, and `zgood_strSt` (`Proof/Lower/InitString.lean`)
   shows the stores and the zero loop write the bytes
