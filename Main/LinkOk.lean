@@ -273,6 +273,7 @@ structure OursOk (units : List (Opts × CFrontend.Ast.Program)) (ours : List Lin
   labelSize : ∀ c ∈ ours, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, ∀ l, d.directive = .label l → d.size = 0
   writable : ∀ c ∈ ours, ∀ x ∈ c.writable,
     (∃ c' ∈ ours, ∃ p ∈ c'.pieces, (p.kind = .data ∨ p.kind = .bss) ∧ x.1 ∈ p.labels) ∨ x.1 ∈ writableNames units
+  funcs : ∀ n, (∃ c ∈ ours, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔ n ∈ definedFuns units
 
 /-! ## List facts -/
 
@@ -903,10 +904,37 @@ theorem link_ok {units : List (Opts × CFrontend.Ast.Program)} {ours foreign : L
     (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     (hhi : ∀ p ∈ (ours ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47)
     (hap : ((ours ++ foreign).flatMap (·.pieces)).Pairwise Apart) :
-    ∃ L, Link.link (ours ++ foreign) envRet = .ok L := by
+    ∃ L, Link.link (ours ++ foreign) envRet = .ok L ∧ ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
   unfold Link.link
   simp only []
-  refine ⟨_, ite_eq_left_iff.mpr fun h => absurd ?_ h⟩
+  refine ⟨_, ite_eq_left_iff.mpr fun h => absurd ?_ h, ?exp⟩
+  case exp =>
+    intro n
+    simp only [List.mem_filterMap]
+    constructor
+    · rintro ⟨⟨f, d⟩, hw, hx⟩
+      obtain ⟨l, -, hl⟩ := hw
+      obtain ⟨⟨i, d'⟩, hwin, he⟩ := Option.map_eq_some_iff.mp hl
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      obtain ⟨c, hc, hd, -⟩ := mem_defsOf.mp (winner_mem hwin)
+      simp only [hc, Option.map_some, Option.getD_some] at hx
+      split at hx
+      · rename_i hfl
+        cases hx
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfl
+        rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, -, hf⟩
+        · exact (hO.funcs _).mp ⟨c, List.mem_of_getElem? hc', d', hd, hfl.2, rfl⟩
+        · rw [hf] at hfl; cases hfl.1
+      · cases hx
+    · intro hn
+      obtain ⟨c, hc, d, hd, hfn, rfl⟩ := (hO.funcs n).mpr hn
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
+      refine ⟨(false, d), ⟨d.name, List.mem_eraseDups.mpr (List.mem_map.mpr
+        ⟨d, List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, hd⟩, rfl⟩), ?_⟩, ?_⟩
+      · rw [winner_ours hO hF hi hd]
+        simp [ours_idx hi, hO.notForeign c hc]
+      · simp [hfn]
   simp only [List.isEmpty_iff, List.append_eq_nil_iff]
   refine ⟨⟨⟨⟨⟨⟨?multi, ?undef⟩, ?notLabel⟩, ?noArity⟩, ?wf⟩, ?env⟩, ?ro⟩
   case multi =>

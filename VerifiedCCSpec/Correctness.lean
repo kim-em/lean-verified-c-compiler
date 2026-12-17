@@ -279,6 +279,12 @@ def definedNames (units : List (Opts × Ast.Program)) : List Label :=
   ((srcOf Target.x86_64_linux units).syms.filter fun s =>
     s.unit.isNone && (!((srcOf Target.x86_64_linux units).objDefs s).isEmpty || !((srcOf Target.x86_64_linux units).funDefs s).isEmpty)).map (·.name)
 
+/-- The functions of external linkage the units define (with a body):
+those a link of their objects exports (`Link.Linked.exported`). -/
+def definedFuns (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && !((srcOf Target.x86_64_linux units).funDefs s).isEmpty).map (·.name)
+
 /-- **The symbols the units refer to and do not define**: every symbol
 of external linkage of the linked units (`C.Linked.syms`: defined, or
 declared and used by some unit, `C.usedSyms`, so an unused declaration
@@ -435,8 +441,9 @@ and units that satisfy them, with distinct tags the asm library accepts,
 that link as C units (`C.Linked.WF`), compile to objects that link
 (`Link.link`) with any foreign components fit for them (`ForeignFor`:
 among others, defining the symbols the units refer to and do not
-define, `foreignSyms`), at any placement apart from them (`Placed`).
-The statement takes the premise as a parameter: `TotalIntakeStatement`
+define, `foreignSyms`), at any placement apart from them (`Placed`),
+and the link exports exactly the functions the units define
+(`definedFuns`). The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
 (PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
@@ -452,7 +459,8 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
       ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
         Placed objs bases foreign → ForeignFor units foreign envRet →
-        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L
+        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+          ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and

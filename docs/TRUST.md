@@ -305,7 +305,11 @@ other, that link as C units (`C.Linked.WF`), compile together
 links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
 with any foreign components fit for them (`ForeignFor units foreign
 envRet`), at any placement apart from them (`Placed objs bases
-foreign`). Its premises are statement text, trusted the way `Accepted`
+foreign`), and that the link exports exactly the functions of external
+linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
+units`; PR #234's fourth review, the coordinator's ruling (B)): a
+compiler that marked its functions as objects would still link, but
+export none. Its premises are statement text, trusted the way `Accepted`
 is: a stronger premise makes the conjunct weaker. `ForeignFor` is stated
 of the source units and of the link model, never of the compiled
 objects, so that no compiler can make it unsatisfiable by its choice of
@@ -381,7 +385,8 @@ Both make the conjunct stronger, not weaker:
   local symbols (GCC's `u1.0` for a block-scope `static int u1`) may
   fall in it, and the components must leave them out. The rest of `__vcc_` is not
   reserved, so the driver's own startup code may define
-  `__vcc_env_ret`. `Main.Links.Setting.label_in` proves that every
+  `__vcc_env_ret`: this refines the coordinator's ruling, which
+  reserved all of `__vcc_` (PR #234's first review). `Main.Links.Setting.label_in` proves that every
   label the compiled units emit is `Reserved` or a name the units
   define.
 
@@ -411,7 +416,9 @@ linked image is usable: `Link.link` accepts an object whose functions
 are all opaque bytes, and still exports them, though such an image
 fails the refinement theorem's boundary (`Open.Boundary.entryFetch`:
 every exported label at a fetchable instruction). That the compiled
-units' entries are fetchable is not stated in Theorem 1.
+units' entries are fetchable is not stated in Theorem 1: it is left to
+the refinement theorem (the coordinator's ruling on PR #234's third
+and fourth reviews).
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :

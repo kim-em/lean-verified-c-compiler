@@ -101,6 +101,7 @@ def pair : List Link.Component :=
 theorem none_defined : definedNames [] = [] := by decide
 theorem none_foreign : foreignSyms [] = [] := by decide
 theorem none_writable : writableNames [] = [] := by decide
+theorem none_funs : definedFuns [] = [] := by decide
 
 theorem pair_defs {c : Link.Component} (hc : c ∈ pair) {d : Link.SymDef} (hd : d ∈ c.defs) :
     d.arity = some 0 ∨ d.arity = none := by
@@ -146,9 +147,11 @@ theorem pair_fit : ForeignFor [] pair "__vcc_env_ret" where
 theorem pair_placed : Placed [] [] pair :=
   ⟨rfl, by simp, by decide, by decide⟩
 
-theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L :=
+theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L ∧
+    ∀ n, n ∈ L.exported ↔ n ∈ definedFuns [] :=
   LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp⟩ pair_fit
+    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
+    fun n => by simp [none_funs]⟩ pair_fit
     pair_placed.2.2.1 pair_placed.2.2.2
 
 /-! ### Deciding the premises
@@ -316,6 +319,7 @@ theorem two_units : True := by
     let p2 ← parse src2
     let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1" }, p1), ({ unitTag := "u2" }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f"], ["w"], ["w"])
+    expectEq (definedFuns units) ["h", "f"]
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>

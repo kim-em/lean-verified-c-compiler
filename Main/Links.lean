@@ -388,12 +388,28 @@ theorem comp_def_inv (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (
     exact .inl ⟨q.1, mem_zipIdx_fst hq, hi, rfl⟩
   · exact .inr ⟨y, hy, hi, rfl⟩
 
-theorem comp_def_func (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
-    ∃ d ∈ (obj.toObject.component b).defs, d.name = f.name.name := by
+theorem comp_def_func' (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.func = true ∧ d.name = f.name.name := by
   rw [comp_defs h]
   obtain ⟨i, hfi⟩ := mem_zipIdx_of hf
   exact ⟨_, List.mem_append_left _ (List.mem_map_of_mem (List.mem_filter.mpr
-    ⟨List.mem_map_of_mem (f := fun q : Mx.Func × Nat => (q.1, emitFunc o q.2 q.1 (al q.1))) hfi, by simp [hi]⟩)), rfl⟩
+    ⟨List.mem_map_of_mem (f := fun q : Mx.Func × Nat => (q.1, emitFunc o q.2 q.1 (al q.1))) hfi, by simp [hi]⟩)),
+    rfl, rfl⟩
+
+theorem comp_def_func (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
+    ∃ d ∈ (obj.toObject.component b).defs, d.name = f.name.name := by
+  obtain ⟨d, hd, -, hn⟩ := comp_def_func' (b := b) h hf hi
+  exact ⟨d, hd, hn⟩
+
+/-- A function definition of an object is one of its unit's functions. -/
+theorem comp_def_inv_func (h : emit o m al = .ok obj) {d : Link.SymDef} (hd : d ∈ (obj.toObject.component b).defs)
+    (hfn : d.func = true) : ∃ f ∈ m.funcs, f.name.internal = false ∧ d.name = f.name.name := by
+  rw [comp_defs h] at hd
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_eq_true'] at hd
+  rcases hd with ⟨x, ⟨hx, hi⟩, rfl⟩ | ⟨y, ⟨hy, hi⟩, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := hx
+    exact ⟨q.1, mem_zipIdx_fst hq, hi, rfl⟩
+  · cases hfn
 
 theorem comp_def_obj (h : emit o m al = .ok obj) {y : DTriple} (hy : y ∈ uDefined m) (hi : y.1.name.internal = false) :
     ∃ d ∈ (obj.toObject.component b).defs, d.name = y.1.name.name := by
@@ -809,6 +825,21 @@ theorem mem_uDefined {m : Mx.Unit} {y : Lc.Global} (hy : y ∈ m.globals) {items
 
 /-- **The source of an external symbol a compiled unit defines**: a
 symbol of the linked units, of which the unit has a definition. -/
+theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
+    {f : Mx.Func} (hf : f ∈ (mOf U).funcs) (hi : f.name.internal = false) :
+    (srcOf CFrontend.Target.x86_64_linux units).funDefs ⟨none, f.name.name⟩ ≠ [] := by
+  have hP := hS.ps_get hA.unit
+  rw [mOf_funcs] at hf
+  obtain ⟨fn, hfn, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
+  have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
+  have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by rw [← hname]; exact hi
+  have hext := refOf_internal.mp hi'
+  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc [] (middleFunc fn))).name.name⟩ := by
+    rw [(funcA_lin fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+  rw [← hsym]
+  exact List.ne_nil_of_mem (a := (i, fd, bd)) (List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩)
+
 theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {l : String} (hx : ExtSym (mOf U) l) : (⟨none, l⟩ : C.Sym) ∈ (srcOf CFrontend.Target.x86_64_linux units).syms ∧
       ((∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨ (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩, x.1 = i)) := by
@@ -872,6 +903,16 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     · rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     · rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
     · rw [(funcA_lin fn).1, hname]; exact hsn.symm
+
+theorem mem_definedFuns {n : String} :
+    n ∈ definedFuns units ↔ ∃ s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
+      (srcOf CFrontend.Target.x86_64_linux units).funDefs s ≠ [] := by
+  unfold definedFuns
+  simp only [List.mem_map, List.mem_filter, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true',
+    List.isEmpty_eq_false_iff]
+  constructor
+  · rintro ⟨s, ⟨hs, hu, hf⟩, rfl⟩; exact ⟨s, hs, hu, rfl, hf⟩
+  · rintro ⟨s, hs, hu, rfl, hf⟩; exact ⟨s, ⟨hs, hu, hf⟩, rfl⟩
 
 theorem syms_cases {s : C.Sym} (hs : s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms) (hu : s.unit = none) :
     s.name ∈ definedNames units ∨ s.name ∈ foreignSyms units := by
@@ -1254,6 +1295,37 @@ theorem Setting.label_in (hS : Setting units lcs objs bases) {i o P U obj b}
     · refine .inl (.inr (.inr ⟨(o, P), List.mem_of_getElem? hA.unit, prefix_startsWith (r := g.name.toList) ?_⟩))
       rw [symLabel_toList' o g hi]; simp [String.toList_append, dot_toList]
 
+/-- **The functions the units define are those the compiled units define.** -/
+theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
+    (∃ c ∈ placedComps (objs.map Obj.toObject) bases, ∃ d ∈ c.defs, d.func = true ∧ d.name = n) ↔
+      n ∈ definedFuns units := by
+  constructor
+  · rintro ⟨c, hc, d, hd, hfn, rfl⟩
+    obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
+    obtain ⟨f, hf, hi, hn⟩ := comp_def_inv_func hA.emit hd hfn
+    obtain ⟨hs, -⟩ := hS.ext_src hA (.inl ⟨f, hf, hi, hn⟩)
+    have hfd := hS.ext_src_fun hA hf hi
+    rw [← hn] at hfd
+    exact mem_definedFuns.mpr ⟨_, hs, rfl, rfl, hfd⟩
+  · intro hn
+    obtain ⟨s, hs, hu, rfl, hd⟩ := mem_definedFuns.mp hn
+    obtain ⟨su, sn⟩ := s
+    simp only at hu; subst hu
+    obtain ⟨⟨i, f, bd⟩, hx⟩ := List.exists_mem_of_ne_nil _ hd
+    obtain ⟨hdec, hb⟩ := funDefs_inv hx
+    obtain ⟨P, hP, hf, hsym⟩ := funDecls_inv hdec
+    obtain ⟨hext, hsn⟩ := symOf_none hsym
+    obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
+    obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
+    have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
+    have hm : prepareFunc (Select.selFunc [] (middleFunc fn)) ∈ (mOf U).funcs := by
+      rw [mOf_funcs]; exact List.mem_map_of_mem hfn
+    have hi : (prepareFunc (Select.selFunc [] (middleFunc fn))).name.internal = false := by
+      rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
+    obtain ⟨d, hd, hdf, hdn⟩ := comp_def_func' (b := b) hA.emit hm hi
+    refine ⟨_, mem_placedComps hA.hobj hA.base, d, hd, hdf, ?_⟩
+    rw [hdn, (funcA_lin fn).1, hname]; simp only [Lower.refOf]; exact hsn
+
 /-- **The compiled units satisfy what the link asks of our components.** -/
 theorem Setting.oursOk (hS : Setting units lcs objs bases) :
     LinkOk.OursOk units (placedComps (objs.map Obj.toObject) bases) where
@@ -1312,6 +1384,7 @@ theorem Setting.oursOk (hS : Setting units lcs objs bases) :
     obtain ⟨_, _, _, _, _, _, hA, rfl, -⟩ := hS.at_of_mem hc
     exact comp_labelSize hA.emit hA.ok hA.names.toNamesOk hp hd hl
   writable c hc x hx := hS.writable_ok hc hx
+  funcs := hS.funcs_iff
 
 end setting
 
@@ -1334,7 +1407,8 @@ theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf CFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
-    (hF : ForeignFor units foreign envRet) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L := by
+    (hF : ForeignFor units foreign envRet) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+      ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
   obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
     (g := Obj.toObject) hc
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO

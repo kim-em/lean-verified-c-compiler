@@ -676,7 +676,8 @@ in outline:
 ∀ units, (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) → (units.map (·.1.unitTag)).Nodup →
   (srcOf units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
     ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
-      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L
+      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+        ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 ```
 
 The second conjunct, *the objects link*, is described below with its
@@ -1261,7 +1262,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     tags, says their objects link (`Link.link`) with any foreign
     components fit for them (`ForeignFor`, one field per check of
     `Link.link` on foreign code) at any placement apart from them
-    (`Placed`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
+    (`Placed`), and that the link exports exactly the functions the
+    units define (`definedFuns`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
     `Link.link`'s checks given what our components satisfy (`OursOk`);
     `Main/Links.lean` proves `OursOk` of the compiled objects
     (`Setting.oursOk`: labels from `uLabels`, distinct across units by
