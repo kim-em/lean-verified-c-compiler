@@ -698,7 +698,7 @@ def run(d):
       all(v >= 1 for v in kinds.values())
       and all(n == "" or int(n) >= u for _, _, n, u in decls))
     t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
-    t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
+    t("lexical slice check: --allow strinit admits the +strinit programs, and the check without it refuses them",
       all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
     # The fallback matches the generator's forms token by token and refuses
     # the rest, lean-cc's acceptances included (docs/TESTING.md).
@@ -769,6 +769,19 @@ def run(d):
           ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
           ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)),
           ("char a[] = \"x\"; // t \\\r", ("strinit",)))))
+    # gcc splices a backslash, a NUL and a newline: any NUL withholds the
+    # allowance (ALT_SPELLING).
+    t("lexical slice check: --allow strinit takes nothing from a unit with a NUL byte",
+      bool(check_slice.check("int main(void) { // c \\\x00\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n",
+                             ("strinit",))))
+    # The sizeof form's function header has the generator's parameter
+    # lists only: not `()` (no prototype) nor GNU forward declarations.
+    t("lexical slice check: the sizeof form needs a header with the generator's parameters",
+      all(bool(check_slice.check("int g(int a, int b) { return a + b; }\n" + x, ("strinit",))) for x in (
+          "int main() { return g(sizeof \"x\", 1) != 3; }\n",
+          "int f(int n; int a[n], int n) { return g(sizeof \"x\", 1); }\n"))
+      and not check_slice.check("int g(int a, int b) { return a + b; }\n"
+                                "static int *h(int x0, int *x1) { return x1 + g(sizeof \"x\", x0); }\n", ("strinit",)))
     # A lone CR ends a line (and a `//` comment) for gcc: the check reads
     # the same lines.
     t("lexical slice check: a lone CR ends a line comment, as for gcc",

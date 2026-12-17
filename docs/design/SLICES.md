@@ -668,9 +668,9 @@ a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
 dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
 `unsigned short u[] = u"..."`, `unsigned int U[2] = U"\x10ffff"` and the member
 of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
-intake's `strArrOk` is broader (any integer kind of the slice): it states
-the semantics' premises, not the language rule, which the frontend has
-already applied. Since the qualifiers slice (#222), `const` arrays are
+intake's admission differs from the language rule, which the frontend
+has already applied: see `Slice.strArrOk` and `Slice.compInitStep` (for
+the semantics' rule see `C.Step.initString`). Since the qualifiers slice (#222), `const` arrays are
 in too: `const char s[] = "ok";` automatic (`const` alone does not
 stop it, see `Slice.strArrOk`; initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
@@ -739,7 +739,8 @@ place the literal's block at its label, which the main statements'
   path), the array of a `.int` element type, the volatility, the count
   and the room; `initFits` is the intake's containment check, which the
   progress proof combines with the invariant relating the object to its
-  block to give the rule's run-time bound (`Typed.fits`); and the
+  block to give the rule's run-time bound (the static check `Typed.fits`;
+  the derivation, see `Proof.Progress.fits_bound`); and the
   integer kinds (`intKindOk`) and the rows (`rowsOnPath`) are
   restrictions of the slice, which the rule does not ask. The rule's run-time premises, a live block and a
   write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
@@ -775,20 +776,21 @@ place the literal's block at its label, which the main statements'
   (`-S`) and in 6.3 s to an object (`-c`), 0.8 s at 64 KiB.
 * In the proofs, `LowIAt.string` (with `StrSt` and `StrFill`) is the
   relational form. In `Proof/Lower/InitString.lean`, `zgood_strSt`
-  shows that the stores write the copied units' bytes, and `strH`
-  combines it with the zero loop's run (`zgood_zero_u`). Together they
+  shows that the stores write the copied units' bytes; for the zero
+  fill's proof see `strH` and `zgood_zero_u`. Together they
   write the bytes `strInitBytes` gives (`strInitBytes_split`: the copied
   units, then `(n - count) * w` zero bytes), so the step simulates
   `initString` as the zero steps do (`StrH` in `ZeroH`). Progress (`Progress/Step.lean`)
   takes `initString` from `Typed.strStep_facts`.
 * Tests: `tests/intake/accept/string-init.c` and
-  `tests/intake/accept-env/string-init.c` (end to end, against gcc: every
-  form above, `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
+  `tests/intake/accept-env/string-init.c` (end to end, against gcc: the
+  forms above but a definition after an `extern` declaration, `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
   re-initialisation in a loop, arrays passed as `char *` and `unsigned
   char *` to functions compiled by gcc, one of which writes a copied and
   a zero-filled byte through the pointer, `sizeof` of ordinary and wide
-  literals, and every element of every array outside the loop printed
-  and compared, the loop's checked in place on each pass),
+  literals, and every element of the string-initialised arrays outside
+  the loop printed and compared (the static rows through the six bytes
+  copied from `grw`), the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
   designated out of order, refused by the initialiser-order check of

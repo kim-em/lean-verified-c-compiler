@@ -131,8 +131,9 @@ class Config:
         does: an opt-in future-slice feature (fnptr) is generated but never
         allowed into it; the integer types (ints), the byte swaps and
         bit counts (bits), __builtin_memcpy (memcpy), the qualifiers const
-        and restrict (const) and char arrays initialised from string
-        literals (strinit) are in it."""
+        and restrict (const) and char and unsigned char arrays initialised
+        from string literals, with sizeof of a literal (strinit), are in
+        it."""
         return tuple(f for f in ("ints", "bits", "memcpy", "const", "strinit") if f in self.features)
 
 
@@ -855,8 +856,9 @@ def redact(rec):
 
 
 def corpus_tally(results):
-    """Per corpus, the candidates and those in the slice, and the files the
-    slice check excluded (`not-in-slice`): the slice check's refusals,
+    """Two mappings of counts per corpus: the candidates and those in the
+    slice (`{'dir': {'candidates': 1, 'in_slice': 0}}`), and the number
+    the slice check excluded (`not-in-slice`, `{'dir': 1}`): the slice check's refusals,
     of programs outside the slice and, with the lexical fallback, which
     refuses what it cannot classify, of some inside it (docs/TESTING.md,
     *Slice restriction*)."""

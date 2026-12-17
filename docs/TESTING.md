@@ -315,7 +315,7 @@ fallback is the base check and excludes even `char a[] = "ok";`, which
 the real check admits. Such a program is excluded
 from the comparison (an `out-of-slice` failure, a `not-in-slice` corpus
 file, an uninteresting reduction candidate), never counted as agreeing.
-The corpus summary reports each corpus's excluded count and the check
+The corpus summary reports, for each corpus with candidates, its excluded count and the check
 that excluded them (`dir: 3 of 4 in the slice (1 excluded by the lexical
 slice check)`, `not_in_slice` in summary.json), so a growing exclusion
 rate shows. The base check's known acceptances of out-of-slice

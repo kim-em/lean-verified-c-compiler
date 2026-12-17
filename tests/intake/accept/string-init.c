@@ -7,8 +7,8 @@
    literals initialise arrays of their element types. The checksums are
    reduced modulo a prime after each step, so the previous remainder is
    below 1000003 and `t * 31 + c` fits an int: no signed arithmetic
-   overflows. At the end every element of every array outside the loop
-   is printed (the hexadecimal helpers dc, du, ds, dw and di), so each copied unit and each zero-filled element is compared
+   overflows. At the end every element of the string-initialised arrays
+   outside the loop is printed (six copied bytes of grw's rows) (the hexadecimal helpers dc, du, ds, dw and di), so each copied unit and each zero-filled element is compared
    with gcc's; the loop's arrays, rewritten on each pass, are checked
    element by element in place on each pass. */
 int putchar(int c);

@@ -57,9 +57,10 @@ import sys
 # Spellings the token walk does not model, anywhere in the source
 # (comments and literals included): a line splice (a backslash, optional
 # spaces as gcc allows, a newline; C17 5.1.1.2p1 phase 2), a digraph
-# (6.4.6p3) or a trigraph (5.2.1.1). A unit with any of them gets no
+# (6.4.6p3), a trigraph (5.2.1.1) or a NUL byte (gcc splices a
+# backslash, a NUL and a newline). A unit with any of them gets no
 # strinit allowance: one blanket over-refusal, never a misread.
-ALT_SPELLING = re.compile(r"\\[ \t\f\v]*[\r\n]|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
+ALT_SPELLING = re.compile(r"\x00|\\[ \t\f\v]*[\r\n]|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
 
 ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
                     "switch", "case", "default", "goto", "return", "static", "extern"}
@@ -284,15 +285,44 @@ def nested_def(toks, depth):
     return False
 
 
+def params_ok(vals, ptoks):
+    """Whether the tokens between a header's parentheses are the
+    generator's: `void`, or `[const] int NAME` / `int * [const] NAME`
+    joined by commas."""
+    if vals == ["void"]:
+        return True
+    i, n = 0, len(vals)
+    while True:
+        if i < n and vals[i] == "const":
+            i += 1
+        if i >= n or vals[i] != "int":
+            return False
+        i += 1
+        if i < n and vals[i] == "*":
+            i += 1
+            if i < n and vals[i] == "const":
+                i += 1
+        if i >= n or not is_name(ptoks[i]):
+            return False
+        i += 1
+        if i == n:
+            return True
+        if vals[i] != ",":
+            return False
+        i += 1
+
+
 def fn_header(toks, k):
     """Whether the `{` at toks[k] opens a function body: it follows a whole
     header of the generator's forms, `[static] int NAME (...)`, `[static]
     void NAME (...)` or `[static] int * NAME (...)`, which starts the file
-    or follows `;` or `}`."""
+    or follows `;` or `}`, with the generator's parameter lists: `(void)`
+    or `[const] int NAME` and `int * [const] NAME` separated by commas
+    (not `()`, which gives no prototype, nor any other form)."""
     if k == 0 or toks[k - 1][2] != ")":
         return False
     o = match_open(toks, k - 1)
-    if o < 2 or not is_name(toks[o - 1]):
+    if o < 2 or not is_name(toks[o - 1]) or not params_ok([t[2] for t in toks[o + 1:k - 1]], toks[o + 1:k - 1]):
         return False
     j = o - 2
     if toks[j][2] == "*":
@@ -309,7 +339,8 @@ def fn_header(toks, k):
 def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
     docstring), matched token by token: the indices `check` exempts from
-    its keyword and literal checks; every other string or character
+    its keyword and literal checks for strinit (other allowances, ints
+    say, exempt their own); every other string or character
     literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
     ok = set()

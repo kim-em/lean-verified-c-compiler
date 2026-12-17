@@ -17,8 +17,8 @@ which are outside the slice, for later slices; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
 counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`
-and `restrict` qualifiers, and `strinit` `char` arrays initialised from
-string literals and `sizeof` of a literal, all in the first slice since
+and `restrict` qualifiers, and `strinit` `char` and `unsigned char` arrays
+initialised from string literals and `sizeof` of a literal, all in the first slice since
 milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
@@ -593,8 +593,8 @@ class Gen:
             opts += ["cint", "cptr", "ptrc"]
         k = r.choice(opts)
         if k == "str":
-            # Observed at once: the copied units, the null and the zero
-            # fill are passed to `dt_out`, which folds every value into
+            # Observed at once: the stored units, the null and the zero
+            # fill where present, are passed to `dt_out`, which folds every value into
             # the checksum and prints the first 4,000 (docs/TESTING.md).
             d = self.str_decl(depth)
             v = self.scopes[-1][-1]
