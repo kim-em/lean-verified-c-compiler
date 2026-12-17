@@ -4040,12 +4040,23 @@ since the destinations keep no lvalue; a block that traps stores
 nothing, `asm_vol_out_ub`) as an ordinary lvalue; a memory
 operand is accessed by the block itself), and it is undefined, whether or not it is
 otherwise defined, when it touches an object defined `volatile`
-(`VolTouch`). Only an access the semantics covers is so judged (a node
-of `RedInSlice`, or a `nullptr_t` access): GNU `v += &g` with `g` a
-function, `va_arg` of a `double`, and an `asm` statement with an
-operand that has no meaning (`AsmItemsOK`) or with overlapping register
-outputs stay refusals (`vol_fnptr_add_not_ub`, `va_vol_double_not_ub`,
-`asm_vol_mixed_not_ub`, `asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
+(`VolTouch`). Only an access the semantics covers is so judged, each
+rule by its own check: an ordinary access (`RedUB.volObj`) when its node
+is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
+(`volVa`) when its node is of `RedInSlice`; a bit-field access
+(`volBitField`) when it is a `BFRedex`; a whole structure or union copy
+(`volAgg`), which no scalar chunk makes a `RedInSlice` node, when its
+type has no volatile part and, for an assignment, a known layout
+(`LaidOut`); a `memcpy` (`volCopy`) of more than no bytes; a
+compare-exchange's `*expected` (`AtomicUBSome.volExpected`) when the
+node is of `AtomicNodeIn`; and an `asm` register output (`Step.asmVolUB`,
+`asmRetVolUB`) when the block's operands have a meaning (`AsmItemsOK`)
+and its register outputs do not overlap (`AsmOutsDisjoint`). So GNU
+`v += &g` with `g` a function, `va_arg` of a `double`, `(*p).f += 1.0L`
+and an `asm` statement with an operand that has no meaning or with
+overlapping register outputs stay refusals (`vol_fnptr_add_not_ub`,
+`va_vol_double_not_ub`, `bf_vol_ld_not_ub`, `asm_vol_mixed_not_ub`,
+`asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
 `(*a).b` and `a->b` for a declared array `a`, which designate an element
 of `a`, for `a[k]` element `k` when `k` is an index whose value its
@@ -4125,13 +4136,23 @@ union's non-volatile member shares with a volatile member, as in
 union whose ordinary member shares bytes with another member's volatile
 flexible array member, `v = *p` with `p = &u`, which leaves that member
 out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
-`tests/intake/reject/union-flex-volatile-copy.c`); the designation follows a pointer only
+`tests/intake/reject/union-flex-volatile-copy.c`); so is a `memcpy`
+or overflow-builtin operand converted from `&u`, which names the whole
+union, `addrObjP` having no composite table to pick a member
+(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`), and an
+access through a conversion to a pointer to an enumerated type's
+compatible type, which `sameObjTy` keeps apart (`*(unsigned int *)&u.e`,
+6.7.2.2p4, 6.5p7, `enum_compat_cast_bytes`; the slice keeps enumerated
+members out); the designation follows a pointer only
 through conversions, `&*`, `+ 0` at a `void *` or character pointer,
 the right operand of a comma expression (`comma_designation`) and a
 conversion of `&s`, for a structure or union `s`, to a pointer to the
 type of its initial member, or its initial member's, and so on (6.7.2.1p15,
 `firstMemberObj`; `first_member_designation`, also through a volatile
-initial member, `first_member_volatile`),
+initial member, `first_member_volatile`), or for a union to the type of
+the one member, or member of a member, that has it (p16; with two, as
+`(int *)&u` for `union { struct { int x; } s; volatile int v; } u`, by
+the bytes, `union_cast_ambiguous_bytes`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
 (`char_trip_arith_bytes`; reject test
 `tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript

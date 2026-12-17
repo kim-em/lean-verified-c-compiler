@@ -30,6 +30,11 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   by the bytes (stricter than C17); `comma_designation`: `*(0, &u.i)`
   is `u.i` too; `first_member_designation`: `*(int *)&u.s` is `u.s.x`,
   and `first_member_volatile`: `((struct fs *)&o)->x` is in a volatile `o.s`;
+  `union_cast_ambiguous_bytes`: `*(int *)(volatile int *)&u`, which two
+  members fit, is judged by the bytes; `memcpy_union_cast_whole`: a
+  `memcpy` operand `(int *)&u` names all of `u` (stricter than C17);
+  `enum_compat_cast_bytes`: `*(unsigned int *)&u.e` is judged by the
+  bytes (stricter than C17);
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
@@ -263,6 +268,33 @@ theorem first_member_designation :
     · cases h
     · exact absurd h (by decide)
 
+/-- `(int *)(volatile int *)&u`. -/
+def intOfVintOfU : Ast.Expr :=
+  conv (conv (.mk (.addrOf (.mk (.var (.local "u")) fsuTy .lvalue default)) (.mk (.pointer fsuTy) {} none) .rvalue default)
+    (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)) ptrTy
+
+/-- **A pointer to a union, converted, designates no member when several
+fit** (C17 6.7.2.1p16: it points to each): `(volatile int *)&u` may
+point to `u.v` or to `u.s.x`, so `*(int *)(volatile int *)&u`, which
+casts `volatile` away, is judged by the bytes and touches `u.v`'s
+(6.7.3p6 if `u.v` is the one stored). -/
+theorem union_cast_ambiguous_bytes :
+    VolTouch Xfs (some (.mk (.deref intOfVintOfU true) intTy .lvalue default)) { blk 4 with volatile := [(0, 4)] } 0 4 :=
+  show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩
+
+/-- `u` and `(int *)&u`. -/
+def varFsu : Ast.Expr := .mk (.var (.local "u")) fsuTy .lvalue default
+def intOfU : Ast.Expr := conv (.mk (.addrOf varFsu) (.mk (.pointer fsuTy) {} none) .rvalue default) ptrTy
+
+/-- **A `memcpy` operand converted from `&u` names the whole union**
+(`addrObjP`, which has no composite table to pick a member), so
+`__builtin_memcpy((int *)&u, &j, 4)` is judged by all of `u`'s volatile
+parts and meets `u.v` (stricter than C17 when `u.s` is the member
+written, docs/C-SEMANTICS.md; the intake refuses the union). -/
+theorem memcpy_union_cast_whole :
+    addrObj intOfU = some varFsu ∧ VolTouch Xfs (some varFsu) { blk 4 with volatile := [(0, 4)] } 0 4 :=
+  ⟨rfl, Or.inr (by decide)⟩
+
 /-- **So does one to a volatile initial member**: `((struct fs *)&o)->x`
 and `*(struct fs *)&o` for `struct fo o`, whose `s` is volatile, are in
 `o.s` (6.7.2.1p15), and touch it through a non-volatile lvalue
@@ -407,6 +439,20 @@ enumerated type), so a character access by the bytes past it,
 `((unsigned char *)&u)[12]`, meets it. The intake refuses the member
 (`union-volatile-enum-member.c`). -/
 theorem volRanges_union_enum : volRanges T #[uveComp] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
+
+/-- `*(unsigned int *)&u.e`. -/
+def uintOfE : Ast.Expr :=
+  .mk (.deref (conv (.mk (.addrOf (.mk (.member (.mk (.var (.local "u")) uevTy .lvalue default) 0 0) eTy .lvalue default))
+    (.mk (.pointer eTy) {} none) .rvalue default) (.mk (.pointer (.mk (.int .uint) {} none)) {} none)) true) (.mk (.int .uint) {} none) .lvalue default
+
+/-- **A conversion to a pointer to the enumerated type's compatible type
+is judged by the bytes** (stricter than C17, docs/C-SEMANTICS.md:
+`enum E` is compatible with `unsigned int` here, 6.7.2.2p4, so
+`*(unsigned int *)&u.e` may read `u.e`, 6.5p7, but `sameObjTy` keeps
+the types apart): it touches `u.v`'s bytes. The intake refuses
+enumerated members (`Slice.memberOk`). -/
+theorem enum_compat_cast_bytes : VolTouch XE (some uintOfE) (blk 8) 0 4 :=
+  show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide, by decide, by decide⟩
 
 /-! ### `asm` register outputs -/
 

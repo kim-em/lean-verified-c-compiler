@@ -2076,32 +2076,47 @@ def pendAcc (pd : Option QualType) (src : QualType) (acc : Option Int) : Option 
   | none => some acc
   | some dst => convAcc src dst acc
 
-/-- The object a pointer to the object `o` designates, converted to the
-pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its type,
-qualifiers aside, else its initial member's, and so on down (C17
-6.7.2.1p15: a pointer to a structure, suitably converted, points to its
-initial member), each with the qualifiers of the members it is in
-(`namedObj`, `.member`); `none` when no initial member within `fuel`
-levels has `dst`'s pointee type. -/
-def firstMemberObj (X : Ctx) (dst : QualType) :
-    Nat → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
-    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
-  | _, none => none
-  | fuel, some (t, v, picked, loc) =>
-    if samePointee (.mk (.pointer t) {} none) dst then some (t, v, picked, loc)
+/-- The objects a pointer to the object `o` may designate, converted to
+the pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its
+type, qualifiers aside; else, for a structure, those of its initial
+member (C17 6.7.2.1p15: a pointer to a structure, suitably converted,
+points to its initial member), and for a union, those of each of its
+members (6.7.2.1p16: to each of them), and so on down, each with the
+qualifiers of the members it is in (`namedObj`, `.member`); none past
+`fuel` levels. -/
+def firstMemberObjs (X : Ctx) (dst : QualType) :
+    Nat → QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)) →
+    List (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | fuel, (t, v, picked, loc) =>
+    if samePointee (.mk (.pointer t) {} none) dst then [(t, v, picked, loc)]
     else match fuel, t.ty with
       | fuel + 1, .composite c =>
-        match ((X.L.comps X.act.unit)[c]?).bind (·.members[0]?) with
-        | some mb =>
-          if mb.offset = 0 ∧ mb.bitField.isNone then
-            firstMemberObj X dst fuel (some (mb.type, v || mb.type.quals.volatile, picked, fun off =>
+        match (X.L.comps X.act.unit)[c]? with
+        | some d =>
+          ((if d.isUnion then d.members.toList else d.members.toList.take 1).filter fun mb =>
+              mb.offset = 0 ∧ mb.bitField.isNone).flatMap fun mb =>
+            firstMemberObjs X dst fuel (mb.type, v || mb.type.quals.volatile, picked, fun off =>
               (loc off).map fun (lo, hi) =>
                 (lo, match nameSize X mb.type with
                   | some k => some (lo + k)
-                  | none => hi)))
-          else none
-        | none => none
-      | _, _ => none
+                  | none => hi))
+        | none => []
+      | _, _ => []
+
+/-- The object a pointer to the object `o` designates, converted to the
+pointer type `dst`: the one of `firstMemberObjs`, when there is exactly
+one; none when no initial member has `dst`'s pointee type, or when
+several members of a union do (`(int *)&u` for `union { struct { int x;
+} s; volatile int v; } u` may point to `u.s.x` or to `u.v`, and which one
+the stored value decides, 6.5p7: it is judged by the bytes). -/
+def firstMemberObj (X : Ctx) (dst : QualType) (fuel : Nat) :
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | some o =>
+    match firstMemberObjs X dst fuel o with
+    | [o'] => some o'
+    | _ => none
+  | none => none
 
 mutual
 /-- The object a named lvalue designates: a variable, or a member of one
@@ -2163,11 +2178,12 @@ object's bytes by the bytes.
 For `&s` of a structure or union `s`, through a
 conversion to a pointer to another type with index 0, the initial
 member of `s`, or its initial member's, and so on, that has the
-pointee type (`firstMemberObj`, 6.7.2.1p15), with the qualifiers of the
-members it is in: `*(int *)&u.s` for `union { struct { int x; } s;
-volatile int v; } u` is `u.s.x`, and `((struct S *)&o)->x` for `struct
-{ volatile struct S s; } o` is `o.s.x`, in the volatile `o.s`; none
-other (a union's other members, 6.7.2.1p16, are judged by the bytes). `none` for any other pointer: a pointer object's
+pointee type (`firstMemberObj`, 6.7.2.1p15), or for a union the one
+member that has it (p16), with the qualifiers of the members it is in:
+`*(int *)&u.s` for `union { struct { int x; } s; volatile int v; } u`
+is `u.s.x`, and `((struct S *)&o)->x` for `struct { volatile struct S
+s; } o` is `o.s.x`, in the volatile `o.s`; `*(int *)&u`, which `u.s.x`
+and `u.v` both fit, none. `none` for any other pointer: a pointer object's
 value, a conversion to a pointer to another type of a pointer to a
 scalar (`(int *)(union U *)&u.i`, which may point to another member,
 6.7.2.1p16). `pd` is the type of the

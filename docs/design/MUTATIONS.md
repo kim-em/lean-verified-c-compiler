@@ -4499,6 +4499,8 @@ was run once and killed by its named test.
 | `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_expected_ub` | not measured |
 | `m4vc1-ptrobj-first-member` | C/Expr | ptrObj: `*(int *)&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_designation` | not measured |
 | `m4vc1-first-member-vol` | C/Expr | firstMemberObj: a volatile initial member is not | C/SemTestsVolCases `first_member_volatile` | not measured |
+| `m4vc1-first-member-union` | C/Expr | firstMemberObjs: a union's members past the first are not candidates | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
+| `m4vc1-first-member-ambiguous` | C/Expr | firstMemberObj: of several candidates, the first is taken | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
 | `m4vc1-first-member-desc` | C/Expr | firstMemberObj: a pointer converted from `&o` designates `o`, not its initial member | C/SemTestsVolCases `first_member_volatile` | not measured |
 | `m4vc1-aggcopy-table` | C/Volatile | aggCopyRanges: no rounds, so every structure or union is judged at all its bytes | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-addrobj-first-member` | C/Expr | addrObjP: `(int *)&u.s` names no object | C/SemTestsVolCases `first_member_designation` | not measured |
