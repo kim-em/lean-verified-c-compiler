@@ -608,16 +608,12 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `Contract.any` by default), whose source parameter is a `const void *`: in the
   slice since `const void *` is (*`void *`*, below;
   `tests/intake/accept-libc/memcpy.c`).
-* The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
-  frontend converts each to `void *` or `const void *`
-  (`pointerToPointer`); the operand under that conversion must be a
-  pointer of the slice. The rule is about the shape of the operand, not
-  its type: an operand that already has the parameter's type is not
-  converted by the frontend, so a bare `void *` destination, and a bare
+* The pointers: for the required shape and type, see
+  `Slice.checkMemcpyPtr` and `Typed.memcpyPtrOk`. A bare `void *` destination, and a bare
   `const void *` source, are refused
   (`slice.expr`), although `void *` is now a slice type (*`void *`*,
-  below), while a cast to `void *` (`__builtin_memcpy((void *)&dst, s,
-  sizeof dst)`) supplies the conversion and is accepted; a `void *`
+  below), while a cast to `void *` from another pointer type
+  (`__builtin_memcpy((void *)&dst, s, sizeof dst)`) is accepted; a `void *`
   source is converted to `const void *` and is accepted
   (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.

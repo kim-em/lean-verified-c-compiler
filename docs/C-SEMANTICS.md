@@ -11024,13 +11024,9 @@ checked for compatibility (*Type compatibility*).
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
   Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
-  intake accepts some conversions to a structure or union pointer:
-  those `Slice.checkBackCast` recognises, a round trip (`(struct S
-  *)(void *)&s`), a chain of conversions of a pointer read from an
-  object or returned by a call (`(struct S *)p` for a `char *p`,
-  `(struct S *)malloc(n)`), and a chain starting at a null pointer
-  constant (`p == (void *)0` in either order, `(struct S *)(char
-  *)(void *)0`, C17 6.3.2.3p3, p4, 6.5.9p5); the
+  intake accepts some conversions to a structure or union pointer (see
+  `Slice.checkBackCast`; `(struct S *)(void *)&s`, `(struct S *)malloc(n)`,
+  `(struct S *)(char *)(void *)0`); the
   enumerated, atomic, complex and x87 pointees above, and pointers to
   arrays of structures, stay outside the slice; the
   compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
