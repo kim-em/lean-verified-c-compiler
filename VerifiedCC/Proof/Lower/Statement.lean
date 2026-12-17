@@ -24,7 +24,7 @@ program is undefined from startup, `C.openInit`, which permits every
 behaviour). Both semantics carry the trace so far, which the contracts
 see; the initial states are the environment in control of the startup
 memory, with the empty trace. `chain_form` is the statement in the shape
-of lane G's field (units with their options, `srcOf units = srcL
+of lane G's field (units with their options, `srcOf .x86_64_linux units = srcL
 (units.map (·.2))`).
 
 The proof is in progress; this file states it as a `Prop`, so that the
@@ -48,7 +48,7 @@ theorem mapM_map' {α β γ ε : Type} (f : α → β) (g : β → Except ε γ)
   | a :: l => by simp only [List.map_cons, List.mapM_cons, mapM_map' f g l]
 
 /-- The statement in the shape of lane G's `Chain.lower_correct`
-(`srcOf units` is `srcL (units.map (·.2))`, and `lcInit m₀` is
+(`srcOf .x86_64_linux units` is `srcL (units.map (·.2))`, and `lcInit m₀` is
 `(.wait [] m₀, [])`). -/
 theorem chain_form (h : CorrectStatement) :
     ∀ (units : List (Opts × Program)) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),

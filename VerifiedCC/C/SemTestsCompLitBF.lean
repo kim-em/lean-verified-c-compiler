@@ -42,8 +42,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   a bit-field fills are covered by its step (and only those, for a field
   that also shares bytes), so a literal evaluated again whose one
   bit-field store fills it starts, keeping the earlier bytes
-  (6.5.2.5p15), and `lit_bf_reeval_alias_ub`: a character read of its
-  byte through the earlier instance then conflicts;
+  (6.5.2.5p15), and `lit_bf_reeval_alias_ub`: a read of the field
+  through the earlier instance then conflicts;
 * `lit_bf_void_ub`, `lit_bf_float_ub` (undefined: the missing value of a
   call, 6.9.1p12; a floating value that does not fit the field,
   6.3.1.4p1), `lit_bf_float_fits` (one that fits is stored),
@@ -51,8 +51,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
 * `lit_bf_store_bounds_ub`, `lit_bf_zero_bounds_stuck` (a unit beyond the
   object: a store undefined, a zero step stuck, as for a declared object);
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
-* `lit_bf_full_byte_conflict` (a byte the field fills is written, so a
-  character read of it conflicts), `frontend_lit_bf_float` (the frontend's
+* `lit_bf_full_byte_char_defined` (a character read of the field's byte does
+  not conflict with its initialisation, a model choice), `frontend_lit_bf_float` (the frontend's
   floating initialisers, implicit and cast), `frontend_lit_bf_union_array`
   (a union literal's steps under its initialised array member);
 * `lit_bf_settled` (the initialisation's writes do not clash with an
@@ -601,15 +601,21 @@ theorem lit_bf_reeval_full :
   rw [e] at h
   exact h
 
-/-- **A character read of a byte the field fills conflicts with its
-initialisation** (6.5p2): `(p ? *(unsigned char *)p : 0) + (q = &(struct
-F){++n})->a`, evaluated again with `p` pointing to the earlier instance,
-reads byte 0 unsequenced with the store of `a`, which writes all of it
-(`bfInitFoot`). Not so for `struct bfs`'s `a`, which shares its byte
-with padding: a store's byte entries are reads (*Known imprecisions*). -/
-theorem lit_bf_full_byte_conflict :
-    Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
-      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] := by
+/-- **A character read of the field's byte does not conflict with its
+initialisation**: `(p ? *(unsigned char *)p : 0) + (q = &(struct
+F){++n})->a`, evaluated again with `p` pointing to the earlier instance
+(`bfInitFoot`): a model choice, more defined than C. The `struct F` case
+(`bfF32`, a field that fills its bytes) is a reachable re-evaluation
+(`lit_bf_reeval_full`); the `bfA` conjunct, a field that shares its byte,
+checks the footprint alone, since with the earlier contents intact
+`Red.litStartAgg` asks one step covering the whole object (`oneStep`,
+`stepsCover`), which such a field does not give (docs/C-SEMANTICS.md, *Known imprecisions*,
+*Character accesses to a bit-field's bytes*). A read of the field does
+conflict (`lit_bf_reeval_alias_ub`). -/
+theorem lit_bf_full_byte_char_defined :
+    ¬ Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      Conflict (bfInitFoot bfF32 0 0) (bfFoot bfF32 false 0 0) := by
   decide
 
 /-! ### Floating initialisers at the frontend boundary -/
@@ -743,20 +749,20 @@ theorem lit_bf_pick_after_start :
     .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil))⟩
 
 /-- **A field with bytes it fills and bytes it shares**, `struct M`'s
-`a`: only byte 1 is covered by its step (`stepsCover`), and its
-initialisation writes only byte 1 (`bfInitFoot`), so a character read of
-byte 1 conflicts with it and one of byte 0 does not. -/
+`a`: only byte 1 is covered by its step (`stepsCover`); a character
+read of any of its bytes does not conflict with its initialisation
+(`bfInitFoot`, the model choice of `lit_bf_full_byte_char_defined`). -/
 theorem lit_bf_mixed_bytes :
     (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
-      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
       ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
       ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true, .plain⟩] := by
   decide
 
-/-- **On a re-evaluation, a character read of the field's byte through the
-earlier instance is undefined** (6.5p2): `*(unsigned char *)p +
-((struct F){.a = ++n}).a`'s shape, with `p` pointing to block 0, once
+/-- **On a re-evaluation, a read of the field through the earlier
+instance is undefined** (6.5p2): `p->a + ((struct F){.a = ++n}).a`'s
+shape, with `p` pointing to block 0, once
 the literal has been initialised again (`lit_bf_reeval_full`) and
 designates its object with its initialisation's footprint: the
 operands conflict, so the step is to undefined behaviour
@@ -764,7 +770,7 @@ operands conflict, so the step is to undefined behaviour
 theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
     (m : Mem) :
     Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
-        .val (.int 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩]]) c k XF.act stk m) none .wrong :=
+        .val (.int 0) (bfFoot bfF32 false 0 0)]) c k XF.act stk m) none .wrong :=
   .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF

@@ -162,8 +162,8 @@ actually asks for between declarations and calls, compatibility. -/
 
 /-- A type that the default argument promotions change (C11 6.5.2.2p6):
 the integer types of rank below `int`, and `float`. An enumerated type
-counts as changed (its compatible type is not known here; an atomic
-enumerated type too: docs/C-SEMANTICS.md, *Known imprecisions*). An
+counts as changed here, where its compatible type is not known; across
+units, `funCompatIn` asks `promoChangesIn`, which knows it. An
 atomic type counts as changed when its non-atomic type does: GCC's
 resolution of a point C17 leaves unclear (docs/C-SEMANTICS.md, *Type
 compatibility*), under which `int f();` and `int f(_Atomic int x) { ... }`
@@ -197,10 +197,10 @@ incomplete atomic structure or union, of size 0, match). Structures, unions and 
 their entry in the table, which is exact within one translation unit. Across units, the
 entries are the units' own, structures and unions are compared member by
 member (`tyCompatIn`, `CompMatch`, `Linked.CompatTy`), and enumerated types by
-their constants (`enumMatch`, `Linked.enumRel`). An enumerated type is
-not compatible here with its compatible integer type (C11 6.7.2.2p4
-makes them compatible): a restriction, as enumerated types have no
-values yet (docs/C-SEMANTICS.md, *Restrictions*). -/
+their constants (`enumMatch`, `Linked.enumRel`), and with their
+compatible integer types (C11 6.7.2.2p4), which `tyCompatIn` reads in
+the units' tables. Here, without the tables, an enumerated type is
+compatible only with itself. -/
 def tyCompat : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
@@ -248,18 +248,59 @@ def paramsCompat : List QualType → List QualType → Bool
   termination_by structural qs => qs
 end
 
+/-- What `tyCompatIn` asks of the enumerated types of two units (the
+left type's and the right type's, `Linked.enumRel`): which entries of
+their enum tables are compatible enumerated types (`rel`), and the
+compatible integer type of each unit's entries (`left`, `right`; C17
+6.7.2.2p4, `EnumInfo.compatible`), `none` for an entry that is not
+complete (a GNU forward reference, whose compatible type is not
+chosen yet, 6.7.2.2p4: the type is incomplete until the closing brace). -/
+structure EnumCmp where
+  rel : Nat → Nat → Bool
+  left : Nat → Option IntKind
+  right : Nat → Option IntKind
+
+/-- `promoChanges`, with the compatible integer types `K` of the unit's
+enumerated types: an enumerated type is changed by the default argument
+promotions as its compatible integer type is (C17 6.3.1.1p1: an
+enumerated type has its compatible type's rank, so it promotes to `int`
+or `unsigned int` when that rank is at most `int`'s, 6.3.1.1p2, which it
+is compatible with exactly when its compatible type is one of these, and
+is unchanged above it, as with `unsigned long`), an atomic one as its non-atomic
+type is (`promoChanges`), and one with no known compatible type counts
+as changed. So with `E`'s compatible type `unsigned int`, `int f();`
+and `int f(enum E x) { ... }` are compatible, as GCC has them. GCC's
+`packed` attribute changes that only when it picks a type the
+promotions change: `enum __attribute__((packed)) E { A }` is
+`unsigned char`, so not compatible; with `A = 65536` it is still
+`unsigned int`, so compatible. -/
+def promoChangesIn (K : Nat → Option IntKind) : CType → Bool
+  | .enum e => match K e with
+    | some k => promoChanges (.int k)
+    | none => true
+  | .atomic b _ _ => promoChangesIn K b
+  | t => promoChanges t
+
 mutual
 /-- `tyCompat` across translation units (C11 6.2.7p1): structures and
 unions, whose table entries are the units' own, are compared through a
 relation `R` between the entries of the two units' composite tables, which
 `Linked.CompatBy` asks to relate only member-by-member compatible
-entries (`CompMatch`), and enumerated types through the relation `E`
+entries (`CompMatch`), and enumerated types through the relation `E.rel`
 between the entries of their enum tables (`Linked.enumRel`: by their
-constants, `enumMatch`). Otherwise as `tyCompat`. -/
-def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
+constants, `enumMatch`). An enumerated type is compatible with its
+compatible integer type (C17 6.7.2.2p4), read in its own unit's table
+(`E.left`, `E.right`): `enum E` and `unsigned int` for an `E` whose
+compatible type is `unsigned int`, as GCC has them; not when the entry
+is incomplete. The qualifiers are compared without the alignment of an
+aligned typedef (`qtCompatIn`). Otherwise as `tyCompat`. -/
+def tyCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
-  | .enum a, .enum b => E a b
+  | .enum a, .enum b => E.rel a b
+  -- An enumerated type and its compatible integer type (C17 6.7.2.2p4).
+  | .enum a, .int k => (E.left a).any (· == k)
+  | .int k, .enum b => (E.right b).any (· == k)
   | .float a, .float b => a == b
   | .complex a, .complex b => a == b
   | .pointer a, .pointer b => qtCompatIn R E a b
@@ -276,23 +317,27 @@ def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
   | _, _ => false
   termination_by structural t => t
 
-/-- `qtCompat` across units. -/
-def qtCompatIn (R E : Nat → Nat → Bool) : QualType → QualType → Bool
-  | .mk t q _, .mk t' q' _ => q == q' && tyCompatIn R E t t'
+/-- `qtCompat` across units, with the C qualifiers alone (`Quals.cvr`):
+the alignment an aligned typedef gives (`Quals.align`, GCC's `typedef
+int AI __attribute__((aligned(8)))`) is no qualifier, and GCC treats
+`AI *` and `int *` as compatible. -/
+def qtCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : QualType → QualType → Bool
+  | .mk t q _, .mk t' q' _ => q.cvr == q'.cvr && tyCompatIn R E t t'
   termination_by structural q => q
 
-/-- `funCompat` across units. -/
-def funCompatIn (R E : Nat → Nat → Bool) : FunType → FunType → Bool
+/-- `funCompat` across units; the default argument promotions change an
+enumerated type as its compatible integer type (`promoChangesIn`). -/
+def funCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : FunType → FunType → Bool
   | .mk r ps v p, .mk r' ps' v' p' =>
     qtCompatIn R E r r' &&
       (if p && p' then v == v' && paramsCompatIn R E ps ps'
-       else if p then !v && ps.all (fun q => !promoChanges q.ty)
-       else if p' then !v' && ps'.all (fun q => !promoChanges q.ty)
+       else if p then !v && ps.all (fun q => !promoChangesIn E.left q.ty)
+       else if p' then !v' && ps'.all (fun q => !promoChangesIn E.right q.ty)
        else true)
   termination_by structural f => f
 
 /-- `paramsCompat` across units. -/
-def paramsCompatIn (R E : Nat → Nat → Bool) : List QualType → List QualType → Bool
+def paramsCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : List QualType → List QualType → Bool
   | [], [] => true
   | .mk t _ _ :: qs, .mk t' _ _ :: qs' => tyCompatIn R E t t' && paramsCompatIn R E qs qs'
   | _, _ => false
@@ -310,7 +355,7 @@ compared through the offsets, the bit-field data and the structure or
 union's size and alignment (`CompMatch`). So two members that differ
 only in an alignment specifier match, where C17 6.2.7p1 makes the types
 incompatible (docs/C-SEMANTICS.md, *Known imprecisions*). -/
-def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
+def memberMatch (R : Nat → Nat → Bool) (E : EnumCmp) (m m' : Member) : Bool :=
   m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&
     qtCompatIn R E m.type m'.type
 
@@ -318,7 +363,7 @@ def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
 `ms'` of another (C17 6.2.7p1, which lets a union list them in any
 order): some reordering `σ` of `ms'` matches `ms` member by member
 (`memberMatch`). -/
-def MembersCorrespond (R E : Nat → Nat → Bool) (ms ms' : List Member) : Prop :=
+def MembersCorrespond (R : Nat → Nat → Bool) (E : EnumCmp) (ms ms' : List Member) : Prop :=
   ∃ σ, σ.Perm ms' ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => memberMatch R E mm.1 mm.2) = true
 
 /-- Entries `c` and `c'` of two units' tables are compatible structure or
@@ -332,7 +377,12 @@ of 6.2.7p1, which asks only that the members correspond: compatible
 types usually share a layout on one target, but not always (`struct S
 { char tag; char data[]; }` and the same with `char data[1]` have
 compatible members, 6.7.6.2p6, and sizes 1 and 2 on x86-64), so such
-pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether GCC's
+pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether
+a structure ends in a flexible array member (`hasFlexibleArray`) takes
+no part either: `char data[]` and `char data[1]` as last members are
+compatible (6.7.6.2p6), so `struct F { long n; char tag; char data[];
+}` and the same with `char data[1]`, both of size 16, are compatible.
+Whether GCC's
 `packed` attribute was written takes no part: it is no C type
 information, and the layout it gives is compared (offsets, alignments,
 size). A
@@ -340,11 +390,10 @@ structure's members correspond in order; a union's in any order
 (`MembersCorrespond`). An incomplete entry is compatible with any of its
 tag and kind (6.2.7p1: the further requirements are of types completed
 in both). -/
-def CompMatch (R E : Nat → Nat → Bool) (c c' : Composite) : Prop :=
+def CompMatch (R : Nat → Nat → Bool) (E : EnumCmp) (c c' : Composite) : Prop :=
   c.tag = c'.tag ∧ c.isUnion = c'.isUnion ∧
     ((c.complete && c'.complete) = true →
       c.size = c'.size ∧ c.align = c'.align ∧
-        c.hasFlexibleArray = c'.hasFlexibleArray ∧
         if c.isUnion then MembersCorrespond R E c.members.toList c'.members.toList
         else c.members.size = c'.members.size ∧
           (c.members.toList.zip c'.members.toList).all (fun mm => memberMatch R E mm.1 mm.2) = true)
@@ -905,12 +954,12 @@ the parameter type, if any, is the caller's, C11 6.5.2.2p7). A `long
 double` has none (`noAbiTy`). An indeterminate value has none: passing
 one to the environment is undefined (docs/C-SEMANTICS.md,
 *Restrictions*). -/
-inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
-  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs m (.pointer q) (.ptr p) m' (.mk 64 a)
+inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs es m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs es m (.pointer q) (.ptr p) m' (.mk 64 a)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs m (.float k) (.f32 b) m (.sse 32 b)
-  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs m (.float k) (.f64 b) m (.sse 64 b)
+  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs es m (.float k) (.f32 b) m (.sse 32 b)
+  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs es m (.float k) (.f64 b) m (.sse 64 b)
   /-- A structure or union: as many bytes as its size in the unit's
   table `cs` (as `OfAbi.agg` reads them), its bytes (`AbiBytes`), after exposing the
   block of every live pointer fragment among them, as the environment
@@ -924,7 +973,22 @@ inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val �
   unspecified. -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
-      ToAbi T cs m (.composite c) (.agg bs) m' (.agg vs)
+      ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)
+  -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
+  /-- A value of the enumerated type of entry `e` of the unit's enum
+  table `es`: as a value of its compatible integer type (C17 6.7.2.2p4),
+  the one the frontend chose (`EnumInfo.compatible`, as GCC chooses it:
+  `unsigned int` if no constant is negative, else `int`, or the first
+  wider type that holds the constants; the smallest character or `short`
+  type that holds them under GCC's `packed`, else as without it; a C23
+  fixed underlying type as written). An
+  enumerated type has the size, alignment and representation of that
+  type, and psABI §3.2.3 classifies it as it (INTEGER), so the ABI value
+  is that type's. The entry must be complete: an incomplete one (a GNU
+  forward declaration, `enum P;`) records only a placeholder compatible
+  type, and a value of an incomplete type has no ABI value. -/
+  | enum {e info v m' a} : es[e]? = some info → info.complete = true → ToAbi T cs es m (.int info.compatible) v m' a →
+      ToAbi T cs es m (.enum e) v m' a
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
 an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
@@ -945,10 +1009,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
-inductive ToAbiList (T : Target) (cs : Array Composite) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
-  | nil {m} : ToAbiList T cs m [] m []
-  | cons {m m₁ m' t v vs a as} : ToAbi T cs m t v m₁ a → ToAbiList T cs m₁ vs m' as →
-      ToAbiList T cs m ((t, v) :: vs) m' (a :: as)
+inductive ToAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
+  | nil {m} : ToAbiList T cs es m [] m []
+  | cons {m m₁ m' t v vs a as} : ToAbi T cs es m t v m₁ a → ToAbiList T cs es m₁ vs m' as →
+      ToAbiList T cs es m ((t, v) :: vs) m' (a :: as)
 
 /-- An ABI value from the environment as a unit value of type `t`. The
 width must be the type's; an integer is read with the type's signedness;
@@ -964,15 +1028,15 @@ value of its width, any bit pattern, unchanged, a signalling NaN
 included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
 leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
 integer or a pointer. -/
-inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal → Mem → Val → Prop
+inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
-      OfAbi T cs m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
-  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs m (.int .bool) (.mk 8 v) m (.int v.toNat)
-  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
-  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m (.ptr p)
+      OfAbi T cs es m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
+  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs es m (.int .bool) (.mk 8 v) m (.int v.toNat)
+  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs es m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs es m (.pointer q) (.mk 64 a) m (.ptr p)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs m (.float k) (.sse 32 b) m (.f32 b)
-  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs m (.float k) (.sse 64 b) m (.f64 b)
+  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs es m (.float k) (.sse 32 b) m (.f32 b)
+  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs es m (.float k) (.sse 64 b) m (.f64 b)
   /-- A structure or union of the unit's table `cs`: as many bytes as its
   size, each an integer byte (a pointer member read later gets its
   provenance as from an integer, `Mem.Decode.ptrInts`, as `ptr` has it).
@@ -981,12 +1045,25 @@ inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal
   type) is no trap representation (6.2.6.1p6), and reading the member is
   what is undefined (`Mem.Decode`). -/
   | agg {c vs} : objSize T cs (.composite c) = some vs.length →
-      OfAbi T cs m (.composite c) (.agg vs) m (.agg (vs.map .int))
+      OfAbi T cs es m (.composite c) (.agg vs) m (.agg (vs.map .int))
+  -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
+  /-- A result or parameter of the enumerated type of entry `e` of the
+  unit's enum table `es`: read as a value of its compatible integer type
+  (C17 6.7.2.2p4, `EnumInfo.compatible`, as `ToAbi.enum`), of that
+  type's width and signedness. Any value of that type is one of the
+  enumerated type, not only an enumeration constant's: the model takes
+  GCC's representation, in which the enumerated type has the compatible
+  type's values (6.7.2.2p4 asks only that it represent the constants;
+  GCC neither narrows nor checks a value), so a value the constants do
+  not name is no violation. The entry must be complete, as for
+  `ToAbi.enum`. -/
+  | enum {e info a m' v} : es[e]? = some info → info.complete = true → OfAbi T cs es m (.int info.compatible) a m' v →
+      OfAbi T cs es m (.enum e) a m' v
 
-inductive OfAbiList (T : Target) (cs : Array Composite) : Mem → List CType → List AbiVal → Mem → List Val → Prop
-  | nil {m} : OfAbiList T cs m [] [] m []
-  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs m t a m₁ v → OfAbiList T cs m₁ ts as m' vs →
-      OfAbiList T cs m (t :: ts) (a :: as) m' (v :: vs)
+inductive OfAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List CType → List AbiVal → Mem → List Val → Prop
+  | nil {m} : OfAbiList T cs es m [] [] m []
+  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs es m t a m₁ v → OfAbiList T cs es m₁ ts as m' vs →
+      OfAbiList T cs es m (t :: ts) (a :: as) m' (v :: vs)
 
 /-! ### Arguments of calls (C11 6.5.2.2p6) -/
 

@@ -1920,7 +1920,7 @@ environment's violation. -/
 theorem callIn_cplx_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
     (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .complex .double]) :
-    ArgsReadable L.target (L.comps u) m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
+    ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
       EnvViolation L E log stk m (.callIn f [] ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
   have hi : noAbiTy L.target (.int .int) = false := rfl

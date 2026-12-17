@@ -764,7 +764,7 @@ functions) and `ExtIntercepted.direct` (a direct call of a function no
 unit defines is a call of the interface's foreign function) are false in
 general. `IfaceMx os ms F` states, of the selected units `ms`, what these
 need of `F` (and, for the symbols' placement, what the C program's
-well-formedness says of the units' declarations); the main statements take `F := ifaceOf units`
+well-formedness says of the units' declarations); the main statements take `F := ifaceOf .x86_64_linux units`
 (`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
 (`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
 names, the parameters' widths as passed (`Param.incoming`) and the

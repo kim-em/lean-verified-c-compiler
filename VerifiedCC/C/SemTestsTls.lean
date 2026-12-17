@@ -383,11 +383,11 @@ macro "agg_wf_tac" : tactic => `(tactic| (
     | exact fun _ => .inl rfl
     | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
         fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩
     | exact ⟨trivial, ⟨fun a b => a == 1 && b == 1, fun a b h => by
         simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
+        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
         fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩))
 
 /-- **Only `tlsNoRef` refuses them**: each is correctly sized and laid
@@ -839,6 +839,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | litStoreBFUB => cases h
     | volCplxLoad => cases h
     | volCplxStore => cases h
+    | sqrtOperand => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
       exact hno ⟨_, _, .addrOf⟩
@@ -1061,13 +1062,15 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
     m.blocks 0 = some xBlk := by
   cases h with
   | retOut _ hr hc =>
-    have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mX t (.int 0) m₁ r' → m₁ = mX := by
-      intro cs t m₁ r' h'
+    have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
+      intro cs es t m₁ r' h'
       cases h' with
       | void => rfl
       | val ha => cases ha with
         | int _ => rfl
-    rw [hm₁ _ _ _ _ hr] at hc
+        | enum _ _ h => cases h with
+          | int _ => rfl
+    rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
     | done _ => rfl
     | step hs _ =>
@@ -1103,14 +1106,16 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have hm : m = mXL.free 1 locBlk := by
     cases h with
     | retOut _ hr hc =>
-      have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mXL t (.int 0) m₁ r' → m₁ = mXL := by
-        intro cs t m₁ r' h'
+      have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
+        intro cs es t m₁ r' h'
         cases h' with
         | void => rfl
         | val ha => cases ha with
           | int _ => rfl
+          | enum _ _ h => cases h with
+            | int _ => rfl
       simp only [Cont.scopes, List.append_nil] at hr hc
-      rw [hm₁ _ _ _ _ hr, hfree] at hc
+      rw [hm₁ _ _ _ _ _ hr, hfree] at hc
       cases hc with
       | done _ => rfl
       | step hs _ =>

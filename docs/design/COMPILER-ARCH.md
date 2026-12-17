@@ -202,7 +202,7 @@ the target of its simulation).
   temporaries hold those `v`; slots ↔ the C activation's blocks (equal
   block identifiers); index `i` = the number of Lc steps left before the
   next C step (instructions with no C step of their own, such as exits).
-* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf units) E)`. Each
+* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf .x86_64_linux units) E)`. Each
   Lc instruction is matched by `Plus` C steps that reduce the
   corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
@@ -506,9 +506,11 @@ the target of its simulation).
   signature's types (`Instr.sigOk`), branch edge arguments that are
   temporaries (`Mx.br` computes both edges' arguments first), parameter
   slots as large as their types. The selected entry block zeroes the
-  registers of the function's temporaries (the flat semantics starts
-  every temporary at zero, `Mx` registers hold anything) before storing
-  the arguments; the relation covers only the function's temporaries.
+  registers of the temporaries live at the entry (the flat semantics
+  starts every temporary at zero, `Mx` registers hold anything) before
+  storing the arguments; the relation covers only the function's
+  temporaries, and holds of a flat state that agrees with the
+  semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
@@ -618,13 +620,19 @@ one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
 with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
 it into the proofs' `LinkedFromObj` over `compileUnit`); the target
-is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
+from `Open.init s₀` (`ifaceOf T units` in the target-parametric
+`RefinesAt` and `SafeAt`, of which the statements are the instances at
+`Target.x86_64_linux`)
 under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
 addresses); `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement` until `WellTyped` exists. The source's
-initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
+initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
+units L s₀ c₀ ∧ …`: a `C.openInit (srcOf T units)` state whose startup
+memory matches the loaded image, `ImageMem`, so the safety premise asks
+safety of the image-matching starts only;
 …`): the open C semantics' states carry the trace so far (`State × List
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
 whose static initialisers are undefined (`¬ C.StartupOK`) starts in
@@ -632,7 +640,7 @@ undefined behaviour; the target keeps no trace. Theorem 2' assumes the
 intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
 Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
-from every initial state of `C.openInit`. The pipeline checks between
+from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
 `progExtra`), internal errors that correctness assumes and totality owes
@@ -711,7 +719,8 @@ symbol resolution; `hwf` is the source's linking condition (one
 definition, identical types), a premise on the link configuration.
 `E.imageArea` must contain the loaded image's footprint, a premise on
 `E` of all three statements (decision 12, option a: `∀ x,
-Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
+Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
+x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
 the stack with the 16 bytes below it, the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our
@@ -1165,7 +1174,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
     their declared widths), the one gap it shares with `.direct`, owed
-    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    with `F := ifaceOf .x86_64_linux units`. `ExtDecl` ranges over the declarations a
     unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
@@ -1249,15 +1258,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Bounds`, `Scoped`, `Lc.Ok`) verbatim. Each lane's lemma is to be
   restated with the trace (for example `Main.ProgressUnits`, the shape
   of `C.progress_units` from `(.wait [] m₀, [])`).
-* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
-  temporary of an activation at zero (`FTemps.zero`), so the selected
-  entry block zeroes the registers of all the function's temporaries,
-  which costs code size and time on every call. A later pass should make
-  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
-  (any value, or indeterminate on the block side), which the lowering
-  justifies because it always writes a temporary before it reads it; then
-  `Select` can drop the entry zeroing and `Select.correct` relates only
-  temporaries written so far.
+* **Entry zeroing of temporaries** (lane D; closed by SSA.md 10, PR 6b).
+  `Cfg.flatLTS` starts every temporary of an activation at zero
+  (`FTemps.zero`), and still does. The selected entry block zeroes the
+  registers of only the temporaries live at the start of the entry block
+  (`Select.entryTemps`, the least solution of `Cfg` liveness,
+  `Live.solve_least`), and `Select.correct` relates the registers to a
+  flat state that agrees with the semantics' on the live temporaries
+  (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
+  in which, on every path of its control-flow graph, each temporary is
+  written before it is read zeroes nothing. The paths are the graph's,
+  not the executions': liveness does not evaluate branch conditions, so
+  a temporary read only in the arm of a constant branch that is never
+  taken is still zeroed.
 * **Writable bytes and the environment's own objects** (lane D3). A
   program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
   bytes: the stack, the units' objects that are not read-only (also the

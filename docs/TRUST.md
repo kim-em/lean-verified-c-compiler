@@ -37,7 +37,8 @@ and the target's events still use), the x86-64 target model
 `Open.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
-`ObjSection`, `Object.component`; `Compile/Error.lean`: `Opts`,
+`ObjSection`, `Object.component`, and `Object.Models`, which relates an
+object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
@@ -105,7 +106,12 @@ C source, one trusts:
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
-  `emitText` returns assembles to `Object.asm`'s code and data);
+  `emitText` returns assembles to `Object.asm`'s code and data) and its
+  encoder's sizes: `Object.Models` makes the model the theorems see
+  (`Object.sections`, `Object.defs`) the program's, item by item, with
+  each instruction's size the encoder's near form (`dirSize?`), so what is
+  trusted is that the printer and the host assembler encode each Kraken
+  directive of `Object.asm` as that directive, in that size;
 - the driver's IO: that `compileToAsm` writes the text `emitText`
   returns (a reference check sees no data flow: an emission path that
   ran `emitText` aside and wrote other text would pass it, and
@@ -185,10 +191,71 @@ published, would weaken the check without failing it.
 **Known weaknesses of the statements** (PR #96's second review; a
 follow-up issue). Both predate the specification library:
 - an `Object`'s `asm` (what the asm library prints and the driver
-  assembles) and its `sections` (what the target semantics and the
-  theorems see) are not stated to be the same code and data
-  (`VerifiedCCSpec/Target/X64/Obj.lean`): that they agree is trusted,
-  and checked only by the linked-image check, on the links it covers;
+  assembles) and its model (`sections` and `defs`, what the target
+  semantics and the theorems see) are stated to be the same code, data
+  and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
+  decision 53):
+  - the program names each section once (the assembler would
+    concatenate two of one name) and has no common symbols (whose
+    storage the assembler allocates outside its sections);
+  - each model section is the program section of the same index and
+    kind, opened by its start label, which is a defined local symbol
+    (so the assembler keeps it), and its alignment is the largest of its
+    alignment items;
+  - each item has its model directive: a Kraken directive is itself, in
+    its size (`dirSize?`: an instruction's is the asm library's
+    encoder's, `X86Asm.Encode.encode`, near form, the encoding the
+    linked-image check compares with), and zero fill and alignment
+    padding are `Link.blank`. A branch whose encoding depends on the
+    layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
+    the assembler relaxes, and a `jrcxz`, which has only a short form),
+    an instruction at the 32-bit address size (`addr64`: the printer
+    writes an `addr32` prefix the encoder omits on some, and `as` uses
+    the `moffs32` form for an accumulator `mov` to an absolute address;
+    the emitter produces none), a data word other than
+    a constant or `label + addend` of at least one byte (`wordOk`: the
+    assembler may fold a difference of labels, or a word relative to its
+    own address, before the link) and any other item refuse the object;
+  - each symbol definition is a symbol of the program with the same
+    name, binding, type and size (for a function, the size between its
+    label and its end label, `0` if the end label is its own); the definitions are named once each, and
+    every defined symbol of non-local binding is one.
+
+  What remains is not in the statements: that the printer and the
+  assembler turn each directive into bytes that decode to it, in that
+  size, and give each symbol its table entry. The linked-image check
+  checks the bytes on the links it covers, except the values of the
+  alignment padding and zero fill (`.zero`) in `.text`: it checks that
+  those bytes are there. The model leaves them undescribed
+  (`Link.blank` holds no instruction), so a run of the model that
+  reaches them is stuck and the theorems say nothing about what they
+  hold. That GNU `as` accepts the program is not in the statements
+  either (for example a `call` to `label + k` whose resolved 32-bit
+  displacement overflows passes the asm library's checker): a program
+  it refuses makes the driver fail with no object, which the totality
+  statement, about the compiler's object and not the driver's, does
+  not see. Of the symbol table it checks
+  only the entries of the winning global and weak definitions
+  (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
+  A local object's or function's size or type is not checked. Symbol
+  visibility (always default) and the program's `.file` table are not
+  related to the model.
+
+  **Known imprecision of the sizes.** For some instructions GNU `as`
+  emits another length than the asm library's encoder
+  (`X86Asm.Elf.asLengthDiffers`):
+  - an `xchg` of `%ax` or `%rax` with itself, which `as` writes as a `nop`;
+  - at the 64-bit address size, a memory operand whose displacement
+    field `as` sizes from the value as written, differently from the
+    encoder (the forms at the 32-bit address size `addr64` refuses).
+
+  `Object.Models` does not refuse these yet, so on such a program the
+  model's offsets after the instruction would be wrong. The emitter
+  produces none of them. This is checked on emitted units and on the
+  general lowering of large frame offsets (`noAsMismatch`,
+  `VerifiedCC/Proof/Emit/Tests.lean`), and the linked-image check would
+  refuse such an image. Refusing them in `dirSize?`, with the proof that
+  emitted instructions are none of them, is queued as a follow-up PR;
 - the totality statement (`TotalStatement`, `Correctness.lean`) asks
   only that the compiler returns an object, not that the object links:
   a compiler whose objects never link would satisfy it.
@@ -199,18 +266,60 @@ instance per target: x86-64's is `VerifiedCCSpec/Target/X64/` (the
 machine and its SysV boundary, the link model, the open semantics with
 its ABI uses, the object interface); an AArch64 instance would be
 `VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
-takes the frontend's `Target` as a parameter. Nothing is generalised
-yet; these places hard-code x86-64 where a target parameter would fit:
-- the statements (`Correctness.lean`): `srcOf` fixes `target :=
-  Target.x86_64_linux`, `TotalWTStatement` fixes `WellTyped
-  Target.x86_64_linux`, and they name the x86-64 instance directly
-  (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
+takes the frontend's `Target` as a parameter, and so do the statements
+(`Correctness.lean`, decision 53): `srcOf`, `ifaceOf`, `ImageMem`,
+`ImageStart`, `pins` and `pin` take the C-level target `T` (the units
+must already be elaborated for it, as `C.Linked.WF` asks by the
+target's name; `srcOf` does not retarget them), and the refinement
+statements are stated for it (`RefinesAt`, `SafeAt`), meant at one of
+the frontend's profiles (`Target.all`, whose names are distinct, so
+that the name a unit records names one profile): they are only ever
+instantiated, at `Target.x86_64_linux` for the main theorems, so no
+premise restricts `T`. That a
+unit's recorded values (`sizeof`, the layouts) are that profile's is
+not a premise: the statements are about the ASTs as given, and the
+values agree when the frontend elaborated the unit at the profile
+itself, as the driver does (an AST elaborated with another layout under
+the same name, by a modified frontend configuration or by hand, is read
+with the values it records). The main theorems are about the x86-64
+instance: `RefinesStatement` and `SafeStatement` are those at
+`Target.x86_64_linux`, and the proved theorems' types are checked to be
+exactly them (`scripts/CheckStatementType.lean`). Nothing else is
+generalised yet; these places hard-code x86-64 where a target parameter
+would fit:
+- the statements whose premises include the first slice,
+  `NoStuckStatement` and `TotalIntakeStatement` (through `Intake`) and
+  `TotalWTStatement` (`WellTyped Target.x86_64_linux`): `InSlice` asks
+  x86-64 Linux
+  (`Slice.targetName`), so at a target of another name their premises
+  would contradict for every unit (Theorem 2' would speak only of
+  foreign-only links, with no unit of ours, and `TotalIntakeStatement`
+  says nothing of a unit elaborated for another profile); they get a target
+  parameter with the acceptance predicates (below);
+- the statements' machine side (`Correctness.lean`): they name the
+  x86-64 instance directly whatever `T` is (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
   `Open.ifaceOf`, `Link.Linked`, `Link.Component`, `MachineState`,
   `Label`, and `Object`, whose `asm` is a `VerifiedAsm.Program
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
   System V layouts assumed in `C/Value.lean`'s documentation;
+- the C semantics' System V rules, which take `T` but follow x86-64
+  whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
+  more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
+  and a call to a variadic function one of our units defines
+  (`CallStep.internalVa`, in the same unit or another) asks the target's `va_list` to be System V's
+  (`Target.vaList = .sysvX86_64`, which both x86-64 profiles have), so
+  on a target with another layout (AAPCS64's) such a call, which C17
+  6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
+  `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
+  not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
+  no format, so `C.scalarSize` none, and a unit that uses a `long
+  double` object (only its address, say, which C17 6.5.3.2 allows)
+  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
+  one does. A statement instantiated at
+  `Target.aarch64_linux` is not a claim of AArch64 conformance of the
+  source semantics;
 - the acceptance predicates: `Slice` (sizes from
   `x86_64_linux.intLayout`, `objSize`, `objAlign` and `subobject` at
   `x86_64_linux`, `targetName`), `Typed` (`T := x86_64_linux`, the
@@ -1427,9 +1536,11 @@ program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
 so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated
-types with each other, and atomic and complex types, as C17 6.2.7p1
-does, but not an enumerated type with its compatible integer type
-(6.7.2.2p4; docs/C-SEMANTICS.md, *Known imprecisions*), and the
+types (with each other and with their compatible integer types,
+6.7.2.2p4), and atomic and complex types, as C17 6.2.7p1 does, short of
+the restriction that two complete enumerated types of different units
+also share their compatible integer type (docs/C-SEMANTICS.md,
+*Type compatibility*, third departure), but the
 semantics has no values of them, so, as a restriction of the slice, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,

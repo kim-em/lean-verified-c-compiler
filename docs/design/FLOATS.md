@@ -981,6 +981,33 @@ hold at either flag, and a head matches its own code at either flag
 (`OwnAt.toMR`). The steps of the floating heads (`HeadOK`), the combined
 floating redexes and the assembly are the rest of floats PR 3b-2.
 
+**Status (floats PR 3b-2e, the floating heads' own steps).** A head's
+steps are indexed by the flag (`HeadOKAt`, `AdvAt`, `HeadStepsAt`; the
+names without `At` are at `false`). Each floating head whose own code is
+one instruction steps as C does (`Proof/Lower/ExprFlt.lean`): `fneg` is
+`Red.fneg`; `farith` is `Red.farith` and `fcmp` is `Red.cmpFlt`, unless
+the operands' accesses conflict; `itof`, `ftoi` and `fconv` are
+`Red.conv` with `Conv.intToFlt`, `Conv.fltToInt` and `Conv.fltToFlt`.
+Where the lowered instruction has no step, C has no rule either (an
+indeterminate operand; `(unsigned char)300.0`, C17 6.3.1.4p1). The
+nondeterministic results (`FltArith`, `FltConv`) are the same choice in
+both semantics. `itof` takes the signedness of the operand's lowered
+type, so `MRAt.fltConv` and `OwnAt.fltConv` carry the operand's
+`ValOk ∧ FltOk` (as `MRAt.ptrAdd` carries its index's `ValOk`), from
+`lowR_valOkT` at the decomposition; with the typing (`conv_src_ty`) the
+operand is then an integer type of at most 64 bits of that signedness
+(`itof_src`). The truth value of a floating operand is its `ftruth`, no
+code (`CondRAt.flt`; `ready_ftruth`): `!e` and `(_Bool)e` take their
+steps at either flag (`head_logNot`, `head_toBool`), `&&`, `||` and
+`?:` their branch on the condition (`cond_headsAt`), and the second
+operand of `&&` and `||` its `ftruth` (`TruthRAt.flt`, `head_logRight`).
+The copy of a `?:`'s chosen value into its result
+(`head_condValRight`) is still at `false`. A `void` expression has no lowered
+result at either flag (`lowR_void`, for the chosen operand of a `void`
+`?:`). The other heads, and `OwnAt.headOf`, are still at `false`; the
+combined floating redexes and the assembly are the rest of floats PR
+3b-2.
+
 The progress invariant these take, `Progress.GE`/`GR`, does not yet
 admit the floats slice: it has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the theorems
@@ -1346,11 +1373,17 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     `-fno-math-errno` matters: without it, GCC lowers a non-constant
     `__builtin_sqrt(x)` to a call of libm's `sqrt` (to set `errno` for
     negative inputs), and a test without `-lm` fails to link (checked
-    with GCC 11.5). The dialect's `__builtin_sqrt` is the pure `sqrtsd`
-    (the frontend's `Builtin.sqrt`), which does not set `errno`, so the
-    reference must be built the same way. `docs/C-SEMANTICS.md` says
-    so. Calls of the C library's `sqrt` are tested separately, as
-    external calls under their contract;
+    with GCC 11.5). The dialect's `__builtin_sqrt` (the frontend's
+    `Builtin.sqrt`, `Red.fltBuiltin`) gives the correctly rounded
+    result, as `sqrtsd` does, and leaves `errno` alone, for every
+    operand without a domain error. A domain error (a negative operand
+    other than `-0.0`) sets `errno` and is outside the semantics
+    (`docs/C-SEMANTICS.md`, *Floating builtins*). So the reference may
+    be built with `-fno-math-errno`, which agrees on every other
+    operand, and a program that takes `__builtin_sqrt` of a negative
+    operand is outside the comparison domain: its NaN is not a
+    required result. Calls of the C library's `sqrt` are tested
+    separately, as external calls under their contract;
   - the frontend interpreter, once repinned after #41.
 - **Corpora:**
   - c-testsuite's floating-point programs;

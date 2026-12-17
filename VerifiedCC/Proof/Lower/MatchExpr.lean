@@ -81,7 +81,7 @@ def TyOK : Sty → C.Val → Prop
       (∀ x, v ≠ .f64 x) ∧ (∀ x y, v ≠ .c32 x y) ∧ ∀ x y, v ≠ .c64 x y
   | .ptr, v => ∀ z, v ≠ .int z
   | .flt f, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v ≠ .int z) ∧ (∀ x, v = .f32 x → f = .f32) ∧
-      ∀ x, v = .f64 x → f = .f64
+      (∀ x, v = .f64 x → f = .f64) ∧ (∀ x y, v ≠ .c32 x y) ∧ ∀ x y, v ≠ .c64 x y
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
@@ -127,11 +127,13 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | flt =>
         unfold TyOK
         cases f <;> exact ⟨fun _ h => by simp [C.fltOfBytes] at h, fun _ h => by simp [C.fltOfBytes] at h,
-          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢⟩
+          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢,
+          fun _ _ h => by simp [C.fltOfBytes] at h, fun _ _ h => by simp [C.fltOfBytes] at h⟩
       | indet =>
         unfold TyOK
         exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
-          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
+          (fun _ hz => by split at hz <;> cases hz), (fun _ hz => by split at hz <;> cases hz),
+          (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`
@@ -415,7 +417,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | fltConv {ck e ty k n code v n₁ t st cf fe} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st →
+      FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
       MRAt true (.op (.conv ck e cf fe) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n
@@ -749,7 +751,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
-  | _, _, _, _, _, .fltConv _ h _ _ hst => by
+  | _, _, _, _, _, .fltConv _ h _ _ hst _ => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
     cases hst <;>
       exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
