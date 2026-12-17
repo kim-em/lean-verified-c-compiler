@@ -3825,7 +3825,10 @@ typedef that sets no bound (*Excluded* below).
   lifetime begins at the declaration, not at the block's entry). Its
   contents are indeterminate (6.7.9p10), it is read-only if the element
   type is `const` at any depth (`vlaKind`, `vlaConst`, 6.7.3p9;
-  `vla_alloc_const_readonly`, `vla_alloc_const_2d`), and its
+  `vla_alloc_const_readonly`, `vla_alloc_const_2d`), the bytes of its
+  volatile-qualified elements are volatile (`volRanges`, of the computed
+  size, as for any automatic object, *Volatile accesses*;
+  `vla_alloc_volatile_ranges`), and its
   alignment is `vlaAlign al = max al 16`. **Model choice:** the System V
   AMD64 psABI (§3.1.2) makes every C99 variable length array at least
   16-byte aligned. GCC follows it, and code compiled by GCC may rely on
@@ -3978,7 +3981,9 @@ typedef that sets no bound (*Excluded* below).
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
   stuck (`alloca_needs_decl`). The operand is evaluated
   (`alloca_unfolds`). The call allocates a new block of `n` bytes,
-  indeterminate, aligned to `allocaAlign = 16`, which is
+  indeterminate, with no declared type and so no volatile bytes (an
+  access through a `volatile` lvalue of it is volatile by its type),
+  aligned to `allocaAlign = 16`, which is
   `__BIGGEST_ALIGNMENT__` on the baseline target without AVX (GCC
   aligns `alloca` to it). The value is a pointer to the block's first
   byte (`alloca_allocates`). The block's lifetime ends when the function

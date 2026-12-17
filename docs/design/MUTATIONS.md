@@ -5383,6 +5383,7 @@ was run once and killed by its named test.
 | `m4vc1-volva-copy-dst` | C/Expr | vaAccessed: va_copy accesses only its source | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-asm-vol-disjoint` | C/Step | Step.asmVolUB: overlapping register outputs are undefined, not a refusal | C/SemTestsVolCases `asm_vol_overlap_not_ub` | not measured |
 | `m4vc1-asm-vol-placed` | C/Step | Step.asmVolUB: the register outputs' overlap is judged before the placement, so outputs aligned in only some placements never overlap | C/SemTestsVolCases `asm_vol_overlap_placed_not_ub` | not measured |
+| `m4vc1-vla-vol` | C/Step | Step.vlaAllocV: a variable length array of volatile elements is allocated with no volatile bytes | C/SemTestsVla `vla_alloc_volatile_ranges` | not measured |
 | `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |

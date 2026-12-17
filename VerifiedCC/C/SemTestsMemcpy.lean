@@ -413,7 +413,7 @@ theorem mcVolCall_no_conflict : ¬ ExprConflict mcVolCall := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, -⟩
   cases hp with
   | here =>
-    have hki := List.mem_of_getElem? hi
+    have hki := List.mem_of_getElem? (unseqKids_getElem? hi)
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at hki
     rcases hki with rfl | rfl | rfl <;> simp [RExpr.touched] at hx
   | kid hk hp' =>

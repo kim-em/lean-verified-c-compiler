@@ -740,7 +740,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     rw [hsc, List.append_assoc]
     exact hn.append (by simpa [Cont.scopes] using hs.back hb)
   | vlaBoundV _ _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
-  | vlaAllocV => exact ScopeObjs.back hs (funBack_alloc _ _ _ _ _)
+  | vlaAllocV => exact ScopeObjs.back hs (funBack_alloc _ _ _ _ _ _)
   | vlaFreeS => exact ScopeObjs.back hs (funBack_freeAll _ _)
   | vlaExitS _ hl =>
     simp only [StateObjs, Cont.scopes, List.append_assoc] at hs ⊢
@@ -752,9 +752,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     intro x hx blk hblk
     rcases List.mem_append.1 hx with hx | hx
     · rcases mem_scopes_addBase hx with hx | rfl
-      · exact (hs.back (funBack_alloc _ _ _ true .unit)) x (List.mem_append_left _ hx) blk hblk
+      · exact (hs.back (funBack_alloc _ _ _ _ true .unit)) x (List.mem_append_left _ hx) blk hblk
       · rw [alloc_blocks, ite_eq_left (by simp)] at hblk; cases hblk; rfl
-    · exact (hs.back (funBack_alloc _ _ _ true .unit)) x (List.mem_append_right _ hx) blk hblk
+    · exact (hs.back (funBack_alloc _ _ _ _ true .unit)) x (List.mem_append_right _ hx) blk hblk
   | stmtExprS _ _ hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)

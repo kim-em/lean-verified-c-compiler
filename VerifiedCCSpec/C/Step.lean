@@ -1500,13 +1500,15 @@ inductive Step : State → Option Event → State → Prop
   (C11 6.2.4p7): a new block of the computed size, with indeterminate
   contents (6.2.4p6, 6.7.9p10), read-only if its element type is `const`
   at any depth (`vlaKind`), aligned to at least 16 (`vlaAlign`, System V AMD64 ABI
-  §3.1.2), which the activation now gives to `x`. -/
+  §3.1.2), with the bytes of its volatile-qualified elements volatile
+  (`volRanges`, of the computed size, as for any automatic object), which
+  the activation now gives to `x`. -/
   | vlaAllocV {s fp x al k a stk m lv} : a.localVar x = some lv →
       VlaSizeOk L a m lv.type.ty s →
-      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (vlaKind lv.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1 pl) →
       Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none
-        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (vlaKind lv.type)).2) stk
-          (m.alloc (vlaBytes s) (vlaAlign al) (vlaKind lv.type)).1)
+        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).2) stk
+          (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1)
   /-- A variable length array whose computed size is not its exact size
   (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
   (`VlaSizeOk`), and so is one that no placement can hold, as for any
@@ -1518,7 +1520,7 @@ inductive Step : State → Option Event → State → Prop
   stack*). -/
   | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
       (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
-        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (vlaKind lv.type)).1 pl) →
+        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1 pl) →
       Step (.expr (.val v fp) (.vlaAlloc x al) k a stk m) none .wrong
   /-- The end of a block that allocated the variable length arrays `names`:
   execution leaves their scope, and their lifetimes end (C11 6.2.4p7). -/
@@ -1541,7 +1543,8 @@ inductive Step : State → Option Event → State → Prop
   | vmStaticS {g t k a stk m} : Step (.stmt (.vmStatic g t) k a stk m) none (.stmt .null k a stk m)
   /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*), in a unit
   elaborated with its declaration (`IsAlloca`, `allocaDecl`): a new object
-  of `n` bytes, indeterminate, aligned to `allocaAlign`, whose lifetime
+  of `n` bytes, indeterminate, with no declared type and so no volatile
+  bytes, aligned to `allocaAlign`, whose lifetime
   ends when the activation returns (`Cont.addBase`); the value is a
   pointer to its first byte. `n = 0` gives a block of one byte
   (`vlaBytes`): a pointer of its own, not null. A
@@ -1553,16 +1556,16 @@ inductive Step : State → Option Event → State → Prop
   | alloca {e args nm fe ty n fp e' c k a stk m P} : ¬ ExprConflict e → L.units[a.unit]? = some P →
       IsAlloca P nm →
       PlugRet e (.op (.builtin .embedder args nm fe) ty [.val (.int n) fp])
-        (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign).2 0)) fp.settleCall) e' →
-      (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign).1 pl) →
-      Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign).2) a stk
-        (m.alloc (vlaBytes n) allocaAlign).1)
+        (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign []).2 0)) fp.settleCall) e' →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
+      Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
+        (m.alloc (vlaBytes n) allocaAlign []).1)
   /-- An `alloca` that no placement can hold is undefined (explicit
   restriction, as `vlaAllocUB`; the C side has no stack bound), as is one
   of an indeterminate size. -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
-      (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign).1 pl) →
+      (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
       Step (.expr e c k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position; a builtin's value fills
