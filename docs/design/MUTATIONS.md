@@ -4823,6 +4823,7 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: a write through a union member unsequenced with another union member access is not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
+| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
 | `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |

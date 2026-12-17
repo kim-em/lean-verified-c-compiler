@@ -568,9 +568,9 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- The address of a union's byte member, kept in a pointer, then an
 -- unsequenced store to the overlapping wider member.
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
-  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr"]
+  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr", "slice.union-unseq"]
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
-  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr"]
+  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr", "slice.union-unseq"]
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g; unsigned char *q = &g.b[1];" == some ["slice.union-addr"]
 #guard ids? "struct s { char a; char b; }; union u { int i; struct s s; } g;
   char *h(void) { return &g.s.b; }" == some ["slice.union-addr"]
@@ -587,6 +587,15 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
   int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
+-- A pointer the environment may compute from `&g` (Codex round 1 of
+-- PR #279): a union member access, a dereference and a write.
+#guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
+  int f(void) { unsigned char *q = member(&g); return ((g.i = 2) != 0) + *q; }" == some ["slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char c; } g;
+  int f(unsigned char *q) { g.i = (*q = 1); return *q = (g.i = 2); }" == some ["slice.union-unseq", "slice.union-unseq"]
+-- A write to a named object cannot share its bytes, and stays in.
+#guard ids? "union u { unsigned i; unsigned char c; } g;
+  int f(unsigned *p) { g.i = *p++; return g.i + *p; }" == some []
 -- A write at the root of the full expression is sequenced after its
 -- operands' value computations, and stays in.
 #guard ids? "union U { int i; unsigned u; } g;
@@ -629,11 +638,16 @@ theorem d72_union_addr :
       rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] := by
   decide +kernel
 
-/-- `(g.m = 1) + g.c` is refused (`Slice.fullChecks`), `g.m = g.c` is
-not. -/
+def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
+def starQ : Expr := .mk (.deref (rv qL) false) charTy .lvalue pos0
+
+/-- `(g.m = 1) + g.c` and `(g.m = 1) + *q` are refused
+(`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not. -/
 theorem d72_union_unseq :
     rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv gC))) = ["slice.union-unseq"] ∧
-      rejIds (Slice.fullChecks cs [] (asg gM (rv gC))) = [] := by
+      rejIds (Slice.fullChecks cs [] (asg gM (rv gC))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv starQ))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (rv starQ))) = [] := by
   decide +kernel
 
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0

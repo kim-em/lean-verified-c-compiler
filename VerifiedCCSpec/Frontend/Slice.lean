@@ -2052,6 +2052,20 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
     else true
   | _, _ => true
 
+/-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
+whatever it then selects. -/
+def Expr.derefBase : Expr → Bool
+  | .mk (.member e _ _) _ _ _ => Expr.derefBase e
+  | .mk (.deref _ _) _ _ _ => true
+  | _ => false
+
+/-- The lvalue may share bytes with an object distinct from it: it is
+reached through a union member (`Expr.unionPath`) or a dereference
+(`Expr.derefBase`). A named object, or a member of one with no union on
+the way, does not. -/
+def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
+  Expr.unionPath cs e || Expr.derefBase e
+
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
   | .mk (.var (.local x)) _ _ _ => some x
@@ -2060,7 +2074,10 @@ def Expr.localName? : Expr → Option String
 /-- What a full expression does, for the decision-72 refusals of
 `fullChecks`: how many member accesses to a union it has (`unionAcc`),
 whether it writes, other than at its root, to an lvalue whose member path
-passes through a union (`unionWrite`), whether it has a builtin that acts
+passes through a union (`unionWrite`), whether it has a dereference
+(`deref`) and a write, other than at its root, to an lvalue through a
+union member or a dereference (`riskyWrite`: one that may share bytes
+with a distinct object), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
 assignment) other than at its root (`rmw`, each by its target: the
@@ -2070,11 +2087,14 @@ after a callee in its right operand. -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
+  deref : Bool := false
+  riskyWrite : Bool := false
   builtin : Bool := false
   rmw : List (Option String) := []
 
 def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
+    deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
@@ -2090,15 +2110,18 @@ def ExprNode.facts (cs : Array Composite) : ExprNode → (root : Bool := false) 
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs e
   | .conv .toVoid e _ _, root => Expr.facts cs e root
   | .assign a b, root =>
-    { unionWrite := !root && Expr.unionPath cs a } ++ Expr.facts cs a ++ Expr.facts cs b
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a } ++ Expr.facts cs a ++ Expr.facts cs b
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    { unionWrite := !root && Expr.unionPath cs a, rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a ++ Expr.facts cs b
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a ++ Expr.facts cs b
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
-    { unionWrite := !root && Expr.unionPath cs a, rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++ Expr.argsFacts cs args
   | .call f args _, _ => Expr.facts cs f ++ Expr.argsFacts cs args
-  | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .deref e _, _ | .addrOf e, _
+  | .deref e _, _ => { deref := true } ++ Expr.facts cs e
+  | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _ | .logAnd a b, _
   | .logOr a b, _ | .comma a b, _ | .intPtrAddAssign a b _ _, _ | .atomicStore a b _, _
@@ -2131,6 +2154,12 @@ initialiser's value).
   unsigned u; } g` is undefined in the semantics, where 6.5p2 does not
   make it undefined for distinct members (6.2.5p20; *Known
   imprecisions*, *Union members of the same size at the same offset*).
+  Also refused: a member access to a union, a dereference, and a write,
+  other than at the root, through a union member or a dereference
+  (`((g.i = 2) != 0) + *q`): `q` may be the address of `g`'s byte member
+  computed by the environment from `&g`, and a character access through
+  it is a representation access (`C.lvRepr`; *A byte member reached
+  through a pointer*).
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -2142,7 +2171,7 @@ initialiser's value).
   stores*). -/
 def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
   let f := Expr.facts cs e (root := true)
-  (if f.unionAcc ≥ 2 && f.unionWrite then
+  (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
       "an expression that writes a member of a union and accesses a union member elsewhere, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++

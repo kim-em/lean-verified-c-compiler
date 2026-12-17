@@ -8605,8 +8605,12 @@ over-approximation, and refuses more than the programs it is for:
   through a member of a union (`(g.i = 1) + g.u`, `g.i = g.u++`,
   `h(g.i = 1, g.u)`). A write at the root (`g.i = g.u`, `g.i += g.u`,
   `g.u++`) is sequenced after its operands' value computations, and is
-  admitted (*Union members of the same size at the same offset*). Test:
-  tests/intake/reject/union-unseq.c.
+  admitted (*Union members of the same size at the same offset*). Also a
+  full expression with a member access to a union, a dereference, and a
+  write, other than at its root, through a union member or a dereference
+  (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
+  `g`'s byte member that the environment computed from `&g`, which the
+  units' code cannot see. Test: tests/intake/reject/union-unseq.c.
 * `[slice.ptr-bytes]`: a member access to a union of two or more
   members that holds a pointer at some depth, and a `__builtin_memcpy`
   to or from an object holding a pointer other than between objects of
@@ -8638,11 +8642,20 @@ common programs keeps them out; each waits for a ruling (decision 72):
   keeping these out means refusing every unsequenced pair of accesses
   through pointers with a write, such as `s->buf[s->len++] = c` with a
   `char *buf`.
-* *Pointer bytes the environment writes* (restriction 3): a pointer the
-  environment stores into shared memory is integer bytes
+* *Ambiguous pointers from the environment* (restriction 3). A pointer
+  the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
-  provenance, which can be ambiguous. Keeping it out means refusing
-  relational comparisons of pointers read from shared memory.
+  provenance, which can be ambiguous. So does a pointer an external call
+  returns (`OfAbi.ptr` resolves it from its address, with a fresh
+  ambiguity each time: with adjacent exported arrays `a` and `b`, two
+  calls of a foreign `start()` returning `&b[0]` give pointers whose
+  `p < q` is undefined here and false in C17). And a character pointer
+  the environment hands over into a pointer object of the units (a
+  foreign `view(&p)`) lets the units' own character stores replace a
+  fragment of `p` by an integer byte, after which two loads of `p` can
+  be differently ambiguous. Keeping these out means refusing relational
+  comparisons of pointers from the environment or from shared memory,
+  or character stores through pointers.
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3). Keeping it out means refusing every argument and return
