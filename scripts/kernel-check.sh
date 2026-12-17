@@ -3,16 +3,19 @@
 # *Testing*, item 11; docs/design/HYGIENE.md). Exports the full declaration
 # closure of the main theorems in scripts/main-theorems.txt and
 # scripts/main-proved.txt with the
-# toolchain's `leanexport` and checks the export with
-#   - nanoda (`nanoda_bin`, an independent kernel in Rust), which also
-#     refuses any axiom beyond propext, Classical.choice and Quot.sound and
-#     prints the main theorems' statements back from the export;
-#   - lean4lean (`lean4lean`, an independent kernel written in Lean);
+# toolchain's `leanexport`, reads the export itself to refuse any axiom
+# beyond propext, Classical.choice and Quot.sound and to require each main
+# theorem to be a theorem of it, and checks the export with
+#   - con-leche (`con-leche`) and con-ron (`con-ron`), two independent
+#     kernels, which also decline any non-standard axiom;
 #   - Lean's own kernel (`leanchecker --from-export`, replaying the export
 #     into a fresh environment);
 # then self-tests that the pipeline rejects a tampered export and a
-# non-standard axiom. All four tools ship with the pinned toolchain
-# (docs/TOOLCHAIN.md, *Proof checkers*).
+# non-standard axiom, and notices a theorem missing from the export. All
+# the tools ship with the pinned toolchain (docs/TOOLCHAIN.md, *Proof
+# checkers*). v4.38.0-rc1 stopped bundling nanoda and lean4lean, which
+# this script ran before (lean4#16903, until they catch up with the kernel
+# renovation; PLAN.md, *Proofs*, the note under "Independent kernel").
 #
 # Usage: scripts/kernel-check.sh [--paranoid]
 #   --paranoid  also run `leanchecker-paranoid` (about 40 s more)
@@ -22,15 +25,16 @@ paranoid=0
 case "${1-}" in "") ;; --paranoid) paranoid=1 ;; *) echo "usage: scripts/kernel-check.sh [--paranoid]" >&2; exit 2 ;; esac
 
 # Pins (docs/TOOLCHAIN.md). The tools are found in the toolchain's bin/.
-nanoda_version="nanoda_bin 0.4.31"
-export_format="3.1.0"
+export_format="3.2.0"
 bin="$(lake env lean --print-prefix)/bin"
-tools=(leanexport nanoda_bin lean4lean leanchecker); [ $paranoid -eq 1 ] && tools+=(leanchecker-paranoid)
+# Fail closed: every checker must be there.
+tools=(leanexport con-leche con-ron leanchecker); [ $paranoid -eq 1 ] && tools+=(leanchecker-paranoid)
 for t in "${tools[@]}"; do
   [ -x "$bin/$t" ] || { echo "kernel-check: $bin/$t missing from the toolchain" >&2; exit 2; }
 done
-v=$("$bin/nanoda_bin" --help 2>&1 | head -1)
-[ "$v" = "$nanoda_version" ] || { echo "kernel-check: expected '$nanoda_version', found '$v' (update docs/TOOLCHAIN.md)" >&2; exit 2; }
+# Worker threads of con-leche and con-ron (con-leche defaults to one per
+# hardware thread, too many on a shared machine).
+jobs=8
 
 . scripts/main-theorems.sh
 [ "${#mt_names[@]}" -gt 0 ] || { echo "kernel-check: scripts/main-theorems.txt lists no theorem" >&2; exit 2; }
@@ -50,19 +54,37 @@ trap cleanup EXIT
 status=0
 now() { date +%s; }
 
-# nanoda's configuration: permitted axioms only the standard three, hard
-# error on any other axiom in the export, and print the named theorems back.
-nanoda_cfg() { # export, cfg, names...
-  local exp=$1 cfg=$2; shift 2
-  python3 -I - "$exp" "$cfg" "$@" <<'PY'
+# scan_export EXPORT NAMES...: read the export itself. Every axiom in it
+# is one of the standard three, and each NAME is a theorem of it (so the
+# statement the kernels check is in the export). Prints the declaration
+# count and the axioms.
+scan_export() {
+  python3 -I - "$@" <<'PY'
 import json, sys
-exp, cfg, names = sys.argv[1], sys.argv[2], sys.argv[3:]
-json.dump({"use_stdin": False, "export_file_path": exp,
-           "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
-           "unpermitted_axiom_hard_error": True, "num_threads": 4,
-           "nat_extension": True, "string_extension": True,
-           "pp_declars": names, "pp_to_stdout": True,
-           "print_success_message": True}, open(cfg, "w"))
+exp, want = sys.argv[1], sys.argv[2:]
+allowed = {"propext", "Classical.choice", "Quot.sound"}
+names = {0: ""}
+def mk(pre, part):
+    return part if names[pre] == "" else names[pre] + "." + part
+axioms, thms, decls = [], set(), 0
+with open(exp) as f:
+    for line in f:
+        o = json.loads(line)
+        if "in" in o:
+            if "str" in o: names[o["in"]] = mk(o["str"]["pre"], o["str"]["str"])
+            elif "num" in o: names[o["in"]] = mk(o["num"]["pre"], str(o["num"]["i"]))
+            else: sys.exit(f"kernel-check: unknown name entry: {line[:200]}")
+            continue
+        if "ie" in o or "il" in o or "meta" in o: continue
+        decls += 1
+        if "axiom" in o: axioms.append(names[o["axiom"]["name"]])
+        if "thm" in o: thms.add(names[o["thm"]["name"]])
+bad = sorted(set(axioms) - allowed)
+missing = [n for n in want if n not in thms]
+for a in bad: print(f"kernel-check: the export has the non-standard axiom {a}", file=sys.stderr)
+for n in missing: print(f"kernel-check: {n} is not a theorem of the export", file=sys.stderr)
+if bad or missing: sys.exit(1)
+print(f"{decls} declarations; axioms: {', '.join(sorted(axioms)) or 'none'}")
 PY
 }
 # export MODULES NAME... > FILE; checks the format version.
@@ -75,17 +97,13 @@ do_export() { # file, modules, names...
   grep -q "\"format\":{\"version\":\"$export_format\"}" < <(head -1 "$f") \
     || { echo "kernel-check: export format is not $export_format: $(head -c 300 "$f")" >&2; return 1; }
 }
-run_nanoda() { # export, names...
-  local exp=$1; shift
-  nanoda_cfg "$exp" "$scratch/nanoda.json" "$@" || return 1
-  "$bin/nanoda_bin" "$scratch/nanoda.json" > "$scratch/nanoda.out" 2>&1 || return 1
-  for n in "$@"; do  # the statement was read back from the export
-    grep -q "^theorem $n\b" "$scratch/nanoda.out" || { echo "kernel-check: nanoda did not print $n" >&2; return 1; }
-  done
-  grep -q "^Checked [0-9]* declarations with no errors" "$scratch/nanoda.out"
-}
-run_lean4lean() { "$bin/lean4lean" --import "$1" > "$scratch/lean4lean.out" 2>&1 \
-  && grep -q '^checked [0-9]* declarations' "$scratch/lean4lean.out"; }
+run_scan() { local exp=$1; shift; scan_export "$exp" "$@" > "$scratch/scan.out" 2>&1; }
+# con-leche and con-ron: exit 0 and the "accepted" line (exit 1 rejects,
+# 2 declines an unsupported feature, such as a non-standard axiom).
+run_conleche() { "$bin/con-leche" --jobs=$jobs -- "$1" > "$scratch/conleche.out" 2>&1 \
+  && grep -q '^con-leche: accepted [0-9]* declarations (--verified)' "$scratch/conleche.out"; }
+run_conron() { "$bin/con-ron" --jobs=$jobs -- "$1" > "$scratch/conron.out" 2>&1 \
+  && grep -q '^con-ron: accepted [0-9]* declarations (--verified)' "$scratch/conron.out"; }
 run_lean() { "$bin/leanchecker" --silent --from-export "$1"; }
 run_paranoid() { "$bin/leanchecker-paranoid" --silent --from-export "$1"; }
 
@@ -95,14 +113,19 @@ exp="$scratch/main.ndjson"
 t0=$(now)
 do_export "$exp" "$mt_modules" "${mt_names[@]}" || { echo "FAIL kernel-check: export"; exit 1; }
 echo "kernel-check: exported the closure of ${#mt_names[@]} theorems ($(( $(wc -c < "$exp") / 1000000 )) MB, $(( $(now) - t0 )) s)"
-kernels=(nanoda lean4lean lean); [ $paranoid -eq 1 ] && kernels+=(paranoid)
-declare -A label=([nanoda]=nanoda [lean4lean]=lean4lean [lean]="Lean's kernel" [paranoid]="Lean's paranoid checker")
+kernels=(scan conleche conron lean); [ $paranoid -eq 1 ] && kernels+=(paranoid)
+declare -A label=([scan]="the export scan (standard axioms, each theorem present)" [conleche]=con-leche [conron]=con-ron
+  [lean]="Lean's kernel" [paranoid]="Lean's paranoid checker")
 for k in "${kernels[@]}"; do
   t0=$(now)
-  if [ "$k" = nanoda ]; then run_nanoda "$exp" "${mt_names[@]}"; else "run_$k" "$exp"; fi
+  if [ "$k" = scan ]; then run_scan "$exp" "${mt_names[@]}"; else "run_$k" "$exp"; fi
   rc=$?
   if [ $rc -eq 0 ]; then
-    extra=""; [ "$k" = nanoda ] && extra="; $(grep -o '^Checked [0-9]* declarations' "$scratch/nanoda.out")"
+    extra=""
+    case $k in
+      scan) extra="; $(cat "$scratch/scan.out")" ;;
+      conleche|conron) extra="; $(grep -o 'accepted [0-9]* declarations' "$scratch/$k.out")" ;;
+    esac
     echo "PASS kernel-check: ${label[$k]} accepts the main theorems ($(( $(now) - t0 )) s$extra)"
   else
     echo "FAIL kernel-check: ${label[$k]} rejects the export (exit $rc)"
@@ -112,8 +135,9 @@ for k in "${kernels[@]}"; do
 done
 rm -f "$exp"
 
-# --- Self-test: each kernel rejects a tampered proof; nanoda rejects a
-#     non-standard axiom; a theorem absent from the export is noticed.
+# --- Self-test: each kernel rejects a tampered proof; the export scan,
+#     con-leche and con-ron refuse a non-standard axiom; a theorem absent
+#     from the export is noticed.
 cat > "$probe" <<'LEAN'
 theorem probeGood : (12345678901 : Nat) + 1 = 12345678902 := rfl
 axiom probeAx : False
@@ -131,12 +155,16 @@ expect() { # description, expected (accept|reject), command...
   if "$@" >/dev/null 2>&1; then r=accept; else r=reject; fi
   [ $r = "$e" ] && echo "PASS kernel-check selftest: $d" || { echo "FAIL kernel-check selftest: $d (got $r)"; status=1; }
 }
-expect "nanoda accepts a good probe" accept run_nanoda "$pg" probeGood
-expect "nanoda rejects a tampered proof" reject run_nanoda "$pt" probeGood
-expect "nanoda rejects a non-standard axiom" reject run_nanoda "$pb" probeBad
-expect "nanoda notices a theorem missing from the export" reject run_nanoda "$pg" probeGood probeMissing
-expect "lean4lean accepts a good probe" accept run_lean4lean "$pg"
-expect "lean4lean rejects a tampered proof" reject run_lean4lean "$pt"
+expect "the export scan accepts a good probe" accept run_scan "$pg" probeGood
+expect "the export scan rejects a non-standard axiom" reject run_scan "$pb" probeBad
+expect "the export scan notices a theorem missing from the export" reject run_scan "$pg" probeGood probeMissing
+expect "the export scan notices a name that is no theorem of the export" reject run_scan "$pb" probeAx
+expect "con-leche accepts a good probe" accept run_conleche "$pg"
+expect "con-leche rejects a tampered proof" reject run_conleche "$pt"
+expect "con-leche rejects a non-standard axiom" reject run_conleche "$pb"
+expect "con-ron accepts a good probe" accept run_conron "$pg"
+expect "con-ron rejects a tampered proof" reject run_conron "$pt"
+expect "con-ron rejects a non-standard axiom" reject run_conron "$pb"
 expect "Lean's kernel accepts a good probe" accept run_lean "$pg"
 expect "Lean's kernel rejects a tampered proof" reject run_lean "$pt"
 # The paranoid checker gets the same probes when it checks the main theorems

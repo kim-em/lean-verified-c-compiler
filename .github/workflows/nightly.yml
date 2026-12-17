@@ -163,7 +163,7 @@ jobs:
 
   # Independent-kernel check of the main theorems (PLAN.md, *Proofs*;
   # docs/design/HYGIENE.md): export their full declaration closure and
-  # check it with nanoda, lean4lean, Lean's own kernel and Lean's paranoid
+  # check it with con-leche, con-ron, Lean's own kernel and Lean's paranoid
   # checker, all shipped in the pinned toolchain. Expected runtime: the
   # build (about 3 minutes cold, less from cache), then about 3 minutes of
   # checking and the self-test.
