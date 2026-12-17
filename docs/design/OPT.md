@@ -299,7 +299,9 @@ semantics (`Opt.GenuineBad`) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
 admitted source profile (an accepted edition, with the profile's
 specified extensions) defines the behaviour, is reachable in
-the schedule's input. `Cfg.Unit` carries no edition, so both are judged
+the pass's input; through the schedule, the composed relation's escapes
+land at failures of the schedule's input, so the schedule's guarantee
+needs the premise only there. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
 determinate use is model-only in a C17 unit too, and stays in the
 premise until #267's widening defines the C99 case; an exclusion
@@ -395,8 +397,9 @@ plan, one designated reference for each foreign symbol of `g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
-symbol. If the checked-link contract later accepts a declared but unused
-import, this obligation is relaxed with it.
+symbol. If the checked-link contract later accepts a source-used import
+whose emitted references were all removed, this obligation is relaxed
+with it.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
 `checkLinearised`) is the x86-64 selection's own premise, so it is not in
@@ -483,7 +486,9 @@ identity and of the unit-note check with the level passed to
 states. The record checker is trusted to recompile at the identity's
 level and to check that level against the note, since a consumer's
 premise names the identity's `Compile.Opts`. The AST-record
-check keeps the host-assembler assumption for the object's bytes; the
+check keeps the host-assembler assumption, and the record writer's
+association of the unit note with the assembler's output, for the
+object's bytes; the
 direct comparison of a linked image with the verified compilation is
 `--check-image`'s, for which record contents stay untrusted
 (docs/TRUST.md).
@@ -855,7 +860,7 @@ pass owes (section 6).
 | 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
 | 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
-| 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule (B4c also an `Mx` operation, proved inside `Emit.correct`) | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
+| 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule (B4c also an `Mx` operation whose emission is proved in `Emit.correct`) | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
 | 9 | B5 | Operands in place; redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | high | none |
 | 10 | M6 | Global value numbering | validated | medium: repeated pure arithmetic | medium | none |
 | 11 | M7a, M7b | Loop-invariant code motion of pure expressions; induction-variable simplification of addresses | validated | medium on loops, after M3 | medium | none |
@@ -1081,8 +1086,9 @@ the ratios of `size.exe.load_memsz`, candidate over `gcc -O1`, over the
 workloads' size records, one per distinct build (`build_id`;
 CoreMark's validation build is not one), and evidence that each exit executable passed the
 linked-image check (collection deferred with the reports'), with every
-output check against an independently established expected output
-(not a `recorded` status from the candidate's own run). The exit
+timed workload's output check against an independently established
+expected output (not a `recorded` status from the candidate's own run;
+CoreMark's validation build keeps its seed-validation check). The exit
 report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
 `gcc -Os`, as PLAN.md's *Testing* item 9 asks; the threshold is against
@@ -1319,7 +1325,7 @@ enable its optimisation (section 7).
    9, and closes on the first protocol verdict that passes and meets the
    rest of section 4.2's exit criterion (the code-size target, zero
    fallbacks, checked images and independently established expected
-   outputs in the exit builds; a failing
+   outputs for the timed workloads; a failing
    verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.

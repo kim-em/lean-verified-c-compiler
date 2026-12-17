@@ -76,7 +76,7 @@ Every enabled optimisation owes PLAN.md's concurrent refinement
 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 (M9 is a later interaction, remeasured in its PR) | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and `docs/design/OPT.md` section 6) |
 | B4a | Multiplication by powers of two | optional rules | 8 | planned | small | — | none |
 | B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
-| B4c | 64-bit division and remainder by constants | optional rules, and an `Mx` operation proved inside emission | 8 | planned | as B4b, for 64-bit code | — | none |
+| B4c | 64-bit division and remainder by constants | optional rules, and an `Mx` operation whose emission is proved in `Emit.correct` | 8 | planned | as B4b, for 64-bit code | — | none |
 | B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
 | M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated pure arithmetic (pointer arithmetic is outside the first scope) | — | none until it covers loads |
 | M7a | Loop-invariant code motion of pure expressions (no loads) | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | none (pure expressions only; hoisting loads would be a separate optimisation with its own obligation) |
