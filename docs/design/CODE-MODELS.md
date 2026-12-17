@@ -1055,7 +1055,22 @@ names another, and that PR may refine, merge or replace them.
   premise is a contract violation by the environment, outside the
   guarantee, not a stuck state of ours. The boundary fixture exercises
   an overlap inside the caller's red zone, below an otherwise valid
-  return slot. This is
+  return slot.
+
+  Returns need the same care as calls. `Open.Step.extRet` resumes a
+  suspended activation of ours without a call in. During a callback, the
+  host callee may have announced a local buffer of its own, and that
+  buffer's lifetime ends when the host function returns (C17 6.2.4p6).
+  So the return boundary ends every live announcement in the stack
+  below the resumed call out's witness (its `rsp + 8`), which is the
+  space the resumed activation may reuse for its next call or prologue.
+  Announcements above it, in older caller frames between active calls,
+  stay live. The source sees the same end of lifetime at the
+  corresponding return event, so lifetimes match in both directions,
+  and the resumed code neither overwrites a live announcement nor gets
+  stuck on one without a guard-page fault. A fixture has a callback's
+  host function announce a local buffer and return, after which the
+  resumed export calls deeper over the same addresses. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -1326,7 +1341,7 @@ Each PR is reported before it starts.
    emission proofs (D1), in a PIC compile (`-fpic`, `-fPIC`) only, and
    only for a non-weak definition. In an executable, a non-weak
    definition is not preempted either, so the alias binds as the link
-   does. For executables, calls stay on the ordinary
+   does. For executables, calls to weak definitions stay on the ordinary
    path of symbol resolution: the assembler would bind an alias call to
    a weak body, though a strong foreign definition wins the link (the
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
@@ -1342,8 +1357,11 @@ Each PR is reported before it starts.
    exported. The call-in entries are
    what the boundary's call-in rule admits, which the open statement
    uses. The ELF exports are `.dynsym`'s names, which the image check
-   validates and the D4 statement uses only to say that the loader's
-   lookup of each name finds its entry. A version script can hide an
+   validates and the D4 statement uses only to say that a default-version
+   lookup of each name on the checked library's own handle
+   (`dlsym(handle, name)`) finds its entry. It does not speak of a
+   consumer's ordinary lookup, which in D1's two-unit example finds the
+   executable's own definition of the name. A version script can hide an
    external `helper` from `.dynsym`. It stays a model symbol and, with
    an escaped address, a call-in target, so the ELF list neither narrows
    the call-in boundary nor `TotalStatement`'s. `dynExport` no longer refuses our
