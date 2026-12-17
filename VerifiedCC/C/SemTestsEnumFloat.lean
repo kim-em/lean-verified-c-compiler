@@ -106,13 +106,15 @@ theorem enum_to_float_rounds (m : Mem) :
     Red ctxE (cv .assign (.enum 0) (.float .float) (.int 16777217)) m (.val (.f32 two24f) []) m :=
   .convEnumFlt (by decide) rfl (.intToFlt (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel))
 
-/-- `(double)(enum U)4294967295u`: the value is `unsigned int`'s, so
+/-- `(double)e` for an `enum U` `e` holding `4294967295`: the value is `unsigned int`'s, so
 `4294967295.0` (`0x1.fffffffep+31`, as GCC), not `-1.0`. -/
 theorem enum_uintmax_to_double (m : Mem) :
     Red ctxE (cv .cast (.enum 0) (.float .double) (.int 4294967295)) m (.val (.f64 uintMaxD) []) m :=
   .convEnumFlt (by decide) rfl (.intToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel))
 
-/-- `(double)M` for `enum S { M = -1, N }`, compatible with `int`: `-1.0`. -/
+/-- `(double)e` for an `enum S { M = -1, N }` `e` holding `-1` (`enum S` is
+compatible with `int`): `-1.0`. (The constant `M` itself has type `int`,
+C17 6.7.2.2p3.) -/
 theorem senum_to_double (m : Mem) :
     Red ctxE (cv .cast (.enum 1) (.float .double) (.int (-1))) m (.val (.f64 SemTestsFloat.negOne64) []) m :=
   .convEnumFlt (by decide) rfl (.intToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel))
@@ -358,7 +360,7 @@ theorem frontend_enum_float_conv : True := by
     expectConv "enum E { A, B }; float f(enum E e) { return e; }" .assign (.enum 0) (.float .float)
     expectConv "enum E { A, B }; enum E f(double d) { return d; }" .assign (.float .double) (.enum 0)
     expectConv "enum E { A, B }; double f(enum E e) { return (double)e; }" .cast (.enum 0) (.float .double)
-    expectConv "enum E { A, B }; int f(double d) { return (enum E)d; }" .assign (.enum 0) (.int .int)
+    expectConv "enum E { A, B }; enum E f(double d) { return (enum E)d; }" .cast (.float .double) (.enum 0)
     match retArith "enum E { A, B }; double f(enum E e) { return e + 1.0; }" with
     | .ok r => unless r == (.usualArith, .int .uint, .intPromotion, .enum 0) do throwError m!"e + 1.0: unexpected"
     | .error e => throwError m!"{e}"
@@ -384,6 +386,10 @@ theorem frontend_enum_compat : True := by
     check "enum S { M = -1, N }; double f(enum S e) { return e; }" [(.int, true)]
     check "enum __attribute__((packed)) P { PA }; enum P f(double d) { return d; }" [(.uchar, true)]
     check "enum F; double f(double d) { return (enum F)d; }" [(.uint, false)]
+    -- Completed after the cast: GCC refuses the cast, the frontend records
+    -- `F` as complete (docs/C-SEMANTICS.md, *Known imprecisions*;
+    -- kim-em/lean-c-frontend#176).
+    check "enum F; double f(double d) { return (enum F)d; } enum F { A };" [(.uint, true)]
     check "enum B : bool { BF, BT }; enum B f(double d) { return d; }" [(.bool, true)] "c23"
     expectConv "enum B : bool { BF, BT }; enum B f(double d) { return d; }" .assign (.float .double) (.enum 0) "c23"
     check "enum W : __int128 { X }; enum W f(double d) { return d; }" [(.int128, true)] "c23"

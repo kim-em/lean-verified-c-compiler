@@ -1954,8 +1954,8 @@ written. The frontend records it as `EnumInfo.compatible`, and
   `Conv.wideToFlt` for `enum W : __int128`): exact when representable,
   otherwise rounded to nearest, ties to even (6.3.1.4p2, F.3), as GCC:
   `float f = e;` with `e` holding `16777217` is `16777216.0f`, and
-  `(double)(enum U)4294967295u` is `4294967295.0` for an `enum U`
-  compatible with `unsigned int` (`enum_to_float_rounds`,
+  an `enum U` value holding `4294967295` (`enum U` compatible with
+  `unsigned int`) converts to `4294967295.0` (`enum_to_float_rounds`,
   `enum_uintmax_to_double`; `enum_to_double`, `senum_to_double`,
   `wenum_to_double`, `benum_to_double`);
 * from the floating type (`assign`, `cast`; `Conv.fltToInt`,
@@ -1976,9 +1976,10 @@ written. The frontend records it as `EnumInfo.compatible`, and
 The kinds are those of `Conv`'s floating rules (`Red.convEnumFlt` asks
 for `usualArith`, `assign` or `cast`; `convEnumFlt_kinds`). The frontend
 gives `assign` for a return or an initialiser and `cast` for a cast. In
-`e + 1.0` it promotes `e` to its compatible type first
-(`intPromotion`), so the floating conversion there is from an integer
-type (`frontend_enum_float_conv`, `promotion_not_enumFlt`). `Conv` takes
+`e + 1.0` it applies the integer promotions to `e` first
+(`intPromotion`: to `unsigned int` for an `enum U` compatible with it,
+to `int` for a packed enumeration compatible with `unsigned char`). So
+the floating conversion there is from an integer type (`frontend_enum_float_conv`, `promotion_not_enumFlt`). `Conv` takes
 the target only, not a unit's tables, so the enumerated type is replaced
 in the redex rule, which has the unit (`X.act.unit`). For the same
 reason `NodeInSlice` cannot see the table: a conversion between an
@@ -1990,8 +1991,9 @@ pattern of `RedUB.nullptrAccess` and `RedUB.bitField`.
 
 Refused (stuck, not undefined; *Restrictions*):
 
-* an incomplete enumerated type (a GNU forward declaration `enum F;`),
-  which has no compatible type yet (`enumCompat` gives none). GCC
+* an incomplete enumerated type (a GNU forward declaration `enum F;`
+  never completed), which has no compatible type (`enumCompat` gives
+  none; one completed later in the unit: *Known imprecisions*). GCC
   refuses a conversion to it ("conversion to incomplete type"); the
   frontend accepts the cast (`incomplete_enum_stuck`,
   `frontend_enum_compat`);
@@ -2003,7 +2005,11 @@ Refused (stuck, not undefined; *Restrictions*):
   floating type is defined (`benum_to_double`);
 * the complex types: `Conv` has no conversion to or from a complex type
   yet, so the enumerated types have none either;
-* `long double`, which has no values here (the frontend refuses it).
+* `long double` where it has no format: on `x86_64_linux` it is x87's
+  80-bit type, which has no values here (the frontend refuses it as a
+  value). On a target whose `long double` is binary64
+  (`x86_64_linux_ldbl64`), `fltFmt` gives it `.f64`, and these rules
+  cover it as they cover `double`.
 
 The other conversions of an enumerated value (to and from the integer
 types, to `_Bool`, the integer promotions) and enumerated objects stay
@@ -5915,6 +5921,16 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* **A conversion to an enumerated type completed later.** The frontend
+  accepts `enum F; double f(double d) { return (enum F)d; } enum F { A };`
+  and records `F` as complete in the unit's enum table. GCC refuses the
+  cast ("conversion to incomplete type", a constraint violation). The
+  semantics reads the final table (`enumCompat`), so `Red.convEnumFlt`
+  converts there through `F`'s compatible type. This is more defined than
+  C on an ill-formed program, the safe direction. The fix belongs to the
+  frontend, which should reject the program as GCC does:
+  https://github.com/kim-em/lean-c-frontend/issues/176. (The intake
+  refuses enumerated types, so no accepted program reaches it.)
 * A compound literal counts as evaluated before when one of its bytes
   is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).
   An earlier instance whose bytes are all indeterminate again looks
