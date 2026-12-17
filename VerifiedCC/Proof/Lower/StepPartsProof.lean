@@ -18,8 +18,8 @@ import VerifiedCC.Proof.Lower.ExprSwitch
 code has run (`done_step`) is split by what is done with the value
 (`FullR`): an expression statement (`done_discard`), a condition
 (`done_cond`), `return` (`fullRet_step`), an initialiser (`done_init`), the step of a
-`for` (`done_forStep`), the controlling expression of a `switch` (`done_switch`). The other parts are `dec_step`, `ready_step`, `cond_heads`,
-`ptrConv_heads` and the stuck lemmas of `ExprStuck.lean`.
+`for` (`done_forStep`), the controlling expression of a `switch` (`done_switch`). The other parts are `dec_step`, `ready_step`, `cond_headsAt`,
+`ptrConv_headsAt`, `ovf_headsAt`, `copy_headsAt` and the stuck lemmas of `ExprStuck.lean`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -79,10 +79,10 @@ theorem stepParts : StepParts where
     subst he; exact .inl (dec_step hx hinv hns ht hd hst)
   ready := fun _ => fun hx hinv _ hns he hr hc hcond hf hst => by
     subst he; exact .inl (ready_step hx hinv hns hr hc hcond hf hst)
-  cond := cond_heads
-  ptrConv := ptrConv_heads
-  ovf := ovf_heads
-  copy := copy_heads
+  cond := cond_headsAt
+  ptrConv := ptrConv_headsAt
+  ovf := ovf_headsAt
+  copy := copy_headsAt
   loadStuck := step_load_stuck
   unaryStuck := by
     intro L a G ρ m op ak e ty k w s v n₁ hn hka hk h
