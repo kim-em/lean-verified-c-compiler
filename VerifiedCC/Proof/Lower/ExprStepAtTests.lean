@@ -28,24 +28,35 @@ slice (`fl = true`):
   `volatile` ones), with its format's chunk as its access
   (`accessOf_initTy`; concretely binary64 at `8`, binary32 at `4`);
 - sources with a floating condition and a floating initialiser lower at
-  the flag, and the intake refuses them without it (`slice.type`);
+  the flag, and the intake refuses them without it (`slice.type`); their
+  whole lowered bodies are checked, and the lowered `if` on a floating
+  temporary takes the `else` arm on `-0.0` and the `then` arm on a
+  quiet NaN (`Lc.Step.ite`);
 - a `switch` jumps into a `while`, a `for` and a `do` with a floating
   condition, and into a `for` with a floating step, along related paths
   in C and in the lowering at the flag (`lowS_selectCase`), with a block
   object's `scope` (the same object's slot) on the way, and into either
-  arm of a floating `if`; a jump past an initialised declaration is
-  refused (`slice.jump-init`); the lowered loop's test is the floating
-  test of the condition, and the continuation runs the `for`'s step
-  (exactly `n++`, or `d += 1.0`) and the `do`'s floating test;
-- a `switch` on `(int)(d + 1.0)` reads the `ftoi` of the floating sum
-  (`done_switch`'s catch-up at the flag);
+  arm of a floating `if` whose condition (`++d`) is not evaluated on the
+  way; every frame of both paths is checked with its payload (C's
+  conditions, steps, bodies and remaining statements; the lowered
+  loops, `seq` continuations and scopes), and the lowered bodies whole;
+  a jump past an initialised declaration whose scope includes the
+  target is refused (`slice.jump-init`), and one whose scope ends
+  before it accepted;
+- a `switch` on `(int)(d + 1.0)` reads the `ftoi` of the floating sum,
+  defined just before it (`done_switch`'s catch-up at the flag); the
+  selector computed from `d` (`InstrStep.farith`, `ftoi`) is `1` for
+  `d = 0.5`, which selects `case 1`, and `2` for `d = 1.5`, which
+  selects `default`;
 - a `double` member at offset `8`, and a `float` member at offset `4`,
-  are initialised straight-line by a `ptrAdd` to the offset and a
-  floating `init` of the value's bits in its format: the object's whole
-  write sequence is the `int` member's `init`, then that one.
+  are initialised by a `ptrAdd` to the offset and a floating `init` of
+  the value's bits in its format, after the object's zero-fill and the
+  `int` member's `init`, with no other write (the whole lowered body);
+  and a `float` member initialised from `a + 1.5f` is written from the
+  `farith`'s temporary and read back at its offset by the `return`.
 
-The tests check these cases at the level of values, lowered instructions
-and paths. A closed end-to-end instance at `true` (a closed
+The tests check these cases at the level of values, single lowered
+steps, whole lowered statements and paths. A closed end-to-end instance at `true` (a closed
 `SettingAt true` and a matched state with `InvAt true` on which the
 expression step runs) is the assembly PR's open item (`FLOATS.md`).
 
@@ -104,6 +115,14 @@ example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     C.truth m (.f64 0x7FF8000000000000) = some true ∧
       Ready G ρ m (.f64 0x7FF8000000000000) ⟨.b32, true, .ftruth (.fconst (f := .f64) 0x7FF8000000000000)⟩ := by
   have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; dsimp only; decide +kernel
+  exact ⟨h, ready_ftruth ⟨rfl, by simp [TyOK]⟩ h⟩
+
+/-- **And on the smallest positive binary64 subnormal**
+(`0x0000000000000001`), which is not zero: true. -/
+example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    C.truth m (.f64 0x0000000000000001) = some true ∧
+      Ready G ρ m (.f64 0x0000000000000001) ⟨.b32, true, .ftruth (.fconst (f := .f64) 0x0000000000000001)⟩ := by
+  have h : C.truth m (.f64 0x0000000000000001) = some true := by unfold C.truth; dsimp only; decide +kernel
   exact ⟨h, ready_ftruth ⟨rfl, by simp [TyOK]⟩ h⟩
 
 /-- **In binary32 too**: `-0.0f` is false, the smallest positive
@@ -187,80 +206,213 @@ def initSrc : String := "int f(void) { double d = 1.0; return 0; }"
 #guard rejectsFalse initSrc = some #["slice.type", "slice.expr"]
 #guard rejectsFalse "int f(void) { int n = 1; if (n) return 1; return 0; }" = some #[]
 
-/-! ### Lowered code -/
+/-! ### Lowered code
 
-/-- The straight-line instructions of a lowered statement, and whether
-control can reach its end: those it runs in order, through `seq`,
-`block`, `scope` and labels, not those of an `ite`'s arms or a `loop`'s
-or `switch`'s body (which control passes, unless every arm of an `ite`
-transfers control away), and none after a `ret`, `exit` or `goto`. -/
-def line : Lc.Stmt → List Instr × Bool
-  | .instr i => ([i], true)
-  | .seq a b =>
-    let (ia, fa) := line a
-    if fa then let (ib, fb) := line b; (ia ++ ib, fb) else (ia, false)
-  | .block b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => line b
-  | .ite _ a b => ([], (line a).2 || (line b).2)
-  | .ret _ | .exit _ | .goto .. => ([], false)
-  | _ => ([], true)
+The tests below compare whole printed statements: a lowered function's
+body, and the paths of a `switch`'s jumps in C and in the lowering with
+every frame's payload, so that no instruction, transfer of control or
+continuation is left out of what they check. -/
 
-/-- `line`'s instructions. -/
-def lineInstrs (s : Lc.Stmt) : List Instr := (line s).1
 
-/- `line` stops at a control transfer: an initialisation after a `ret`
-is not run. -/
-#guard lineInstrs (.seq (.ret none) (.instr (.init (.slot 0) (.const (w := .b32) (s := true) 2) 4))) = []
-#guard (lineInstrs (.seq (.instr (.init (.slot 0) (.const (w := .b32) (s := true) 2) 4)) (.ret none))).length == 1
+/-- A number in hexadecimal. -/
+def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
 
-/-- Two temporaries, of types `t` and `t'`, are the same (`ATemp`, which
-`Cfg.Temps` keys on, type included). -/
-def sameT {t t' : Sty} (x : Temp t) (y : Temp t') : Bool := decide ((⟨t, x⟩ : ATemp) = ⟨t', y⟩)
+/-- The last component of a constructor's name. -/
+def ctor (s : String) : String := (s.splitOn ".").getLast!
 
-/-- Whether a lowered statement is the floating test of a loop on the
-`double` in slot `sl`: its binary64 load into a temporary, then an `ite`
-on the `ftruth` of that same temporary that leaves the loop (`exit 0`)
-when it is false. -/
-def fltTest (sl : Nat) : Lc.Stmt → Bool
-  | .seq (.instr (@Instr.load t x (.slot s) 8)) (.ite (@Expr.ftruth f (.temp y)) .skip (.exit 0)) =>
-      s == sl && t == .flt .f64 && sameT x y && f == .f64
-  | _ => false
+/-- An IR type: `i32` for `int`, `u8` for `unsigned char`, `f64`, `ptr`. -/
+def tyS : Sty → String
+  | .int w s => s!"{if s then "i" else "u"}{w.n}"
+  | .ptr => "ptr"
+  | .flt .f32 => "f32"
+  | .flt .f64 => "f64"
 
-/-- Whether the instructions are exactly `n += c` on the `int` in slot
-`sl` (`n++` for `c = 1`): its load, conversion, addition of `c`,
-conversion back and store, each on the previous one's temporary, every
-one of them of the signed 32-bit type of `int` (C17 6.5.2.4p2,
-6.5.16.2p3, 6.3.1.8). -/
-def intAdd (sl c : Nat) : List Instr → Bool
-  | [@Instr.load t₁ a (.slot s) 4, @Instr.set (.int w₂ g₂) b (.conv (.temp a')),
-      @Instr.set (.int w₃ g₃) e (.bin .add (.temp b') (.const k)), @Instr.set (.int w₄ g₄) d (.conv (.temp e')),
-      @Instr.store t₅ (.slot s') (.temp d') 4] =>
-      s == sl && s' == sl && sameT a a' && sameT b b' && sameT e e' && sameT d d' && k.toNat == c &&
-        [t₁, .int w₂ g₂, .int w₃ g₃, .int w₄ g₄, t₅].all (· == .int .b32 true)
-  | _ => false
+/-- An IR expression, every constructor, each temporary with its type
+(`t3:f64`) and each constant with its type and value (hexadecimal for a
+floating one's bits). -/
+def ppE : {t : Sty} → Expr t → String
+  | t, .temp x => s!"t{x.idx}:{tyS t}"
+  | _, .const (w := w) (s := s) v => s!"{v.toNat}:{tyS (.int w s)}"
+  | _, .bin op a b => s!"{ctor (reprStr op)}({ppE a}, {ppE b})"
+  | _, .shift op a n => s!"{ctor (reprStr op)}({ppE a}, {ppE n})"
+  | _, .un op a => s!"{ctor (reprStr op)}({ppE a})"
+  | _, .cmp op a b => s!"cmp {ctor (reprStr op)}({ppE a}, {ppE b})"
+  | _, .lnot a => s!"lnot({ppE a})"
+  | _, .conv (w' := w') (s' := s') a => s!"conv<{tyS (.int w' s')}>({ppE a})"
+  | _, .sym g => s!"sym {g.name}{if g.internal then "(internal)" else ""}"
+  | _, .slot s => s!"slot {s}"
+  | _, .null => "null"
+  | _, .fconst (f := f) b => s!"{hex b.toNat}:{tyS (.flt f)}"
+  | _, .fneg a => s!"fneg({ppE a})"
+  | _, .fcmp op a b => s!"fcmp {ctor (reprStr op)}({ppE a}, {ppE b})"
+  | _, .ftruth a => s!"ftruth({ppE a})"
+  | _, .itof (f := f) a => s!"itof<{tyS (.flt f)}>({ppE a})"
+  | _, .ftoi (w := w) (s := s) a => s!"ftoi<{tyS (.int w s)}>({ppE a})"
 
-/-- `n++`. -/
-def intIncr (sl : Nat) : List Instr → Bool := intAdd sl 1
+/-- An expression of some type. -/
+def ppA : AExpr → String
+  | ⟨_, e⟩ => ppE e
 
-/-- Whether the instructions are exactly `d += k` on the `double` in slot
-`sl`, with `k` the binary64 constant of bits `bits`: its load,
-conversion to the computation type, `farith .add`, conversion back and
-store, each on the previous one's temporary, all in binary64 (the
-computation type of `double += double`, C17 6.5.16.2p3, 6.3.1.8). -/
-def fltIncr (sl bits : Nat) : List Instr → Bool
-  | [@Instr.load t₁ a (.slot s) 8, .fconv (f := f₁) (f' := f₂) b (.temp a'),
-      .farith (f := f₃) c .add (.temp b') (.fconst k), .fconv (f := f₄) (f' := f₅) d (.temp c'),
-      @Instr.store t₂ (.slot s') (.temp d') 8] =>
-      s == sl && s' == sl && sameT a a' && sameT b b' && sameT c c' && sameT d d' && k.toNat == bits &&
-        t₁ == .flt .f64 && t₂ == .flt .f64 && [f₁, f₂, f₃, f₄, f₅].all (· == .f64)
-  | _ => false
+/-- An instruction, every constructor and every field. -/
+def ppI : Instr → String
+  | .set (t := t) x e => s!"t{x.idx}:{tyS t} := {ppE e}"
+  | .load (t := t) x p al => s!"t{x.idx}:{tyS t} := load {ppE p} @{al}"
+  | .store (t := t) p v al => s!"store<{tyS t}> {ppE p} {ppE v} @{al}"
+  | .init (t := t) p v al => s!"init<{tyS t}> {ppE p} {ppE v} @{al}"
+  | .ptrAdd x p k sc wh => s!"t{x.idx}:ptr := ptrAdd {ppE p} {ppE k} *{sc} whole {wh}"
+  | .ptrCmp x op p q => s!"t{x.idx}:i32 := ptrCmp {ctor (reprStr op)}({ppE p}, {ppE q})"
+  | .ptrDiff x p q sc => s!"t{x.idx}:i64 := ptrDiff({ppE p}, {ppE q}) /{sc}"
+  | .ptrToInt (w := w) (s := s) x p => s!"t{x.idx}:{tyS (.int w s)} := ptrToInt({ppE p})"
+  | .intToPtr x e => s!"t{x.idx}:ptr := intToPtr({ppE e})"
+  | .ptrTruth x p => s!"t{x.idx}:i32 := ptrTruth({ppE p})"
+  | .copy d s n => s!"copy {ppE d} {ppE s} {n}"
+  | .call dst f _ args =>
+    let d := match dst with | some ⟨t, x⟩ => s!"t{x.idx}:{tyS t} := " | none => ""
+    let c := match f with | .direct g => g.name | .indirect p => ppE p
+    s!"{d}call {c}({", ".intercalate (args.map ppA)})"
+  | .farith (f := f) x op a b => s!"t{x.idx}:{tyS (.flt f)} := farith {ctor (reprStr op)}({ppE a}, {ppE b})"
+  | .fconv (f' := f') x a => s!"t{x.idx}:{tyS (.flt f')} := fconv({ppE a})"
 
-/-- The instructions of the lowering at the flag of a source's first
-function, straight-line from its body. -/
-def fnLine (src : String) : Option (List Instr) := do
+/-- A braced statement. -/
+def br (s : String) : String := "{" ++ s ++ "}"
+
+/-- A lowered statement, every constructor and every field. -/
+def ppS : Lc.Stmt → String
+  | .skip => "skip"
+  | .instr i => ppI i
+  | .seq a b => s!"{ppS a}; {ppS b}"
+  | .ite c a b => s!"if {ppE c} {br (ppS a)} else {br (ppS b)}"
+  | .block b => s!"block {br (ppS b)}"
+  | .loop b => s!"loop {br (ppS b)}"
+  | .exit n => s!"exit {n}"
+  | .scope ss b => s!"scope {ss} {br (ppS b)}"
+  | .ret none => "ret"
+  | .ret (some v) => s!"ret {ppA v}"
+  | .label l b => s!"label {l} {br (ppS b)}"
+  | .case l lo hi b => s!"case {l} [{lo}, {hi}] {br (ppS b)}"
+  | .dflt l b => s!"default {l} {br (ppS b)}"
+  | .goto l path => s!"goto {l} {path}"
+  | .switch e b => s!"switch {ppE e} {br (ppS b)}"
+  | .trap => "trap"
+
+/-- A lowered path frame, with its payload. -/
+def ppF : Lc.PathFrame → String
+  | .seq b => s!"seq {br (ppS b)}"
+  | .block => "block"
+  | .loop b => s!"loop {br (ppS b)}"
+  | .scope ss => s!"scope {ss}"
+
+/-- A C expression: its variables, constants, conversions (by kind) and
+operators; `?` and the constructor for any other node. -/
+partial def ppCE : Ast.Expr → String
+  | .mk n _ _ _ => match n with
+    | .var (.local x) | .var (.global x) => x
+    | .intConst v => toString v
+    | .floatConst v => hex v.toNat
+    | .conv k e _ _ => s!"{ctor (reprStr k)}({ppCE e})"
+    | .arith op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
+    | .cmp op _ l r _ => s!"{ctor (reprStr op)}({ppCE l}, {ppCE r})"
+    | .logNot e => s!"!({ppCE e})"
+    | .assign l r => s!"{ppCE l} = {ppCE r}"
+    | .compoundAssign op _ l r _ _ _ _ => s!"{ppCE l} {ctor (reprStr op)}= {ppCE r}"
+    | .incDec pre inc l _ _ _ =>
+      let o := if inc then "++" else "--"
+      if pre then o ++ ppCE l else ppCE l ++ o
+    | .member e _ i => s!"{ppCE e}.#{i}"
+    | n => s!"?{(reprStr n).takeWhile (· != ' ')}"
+
+/-- A C statement: every statement form of these fixtures; `?` for any
+other. -/
+partial def ppCS : Ast.Stmt → String
+  | .expr e => ppCE e ++ ";"
+  | .init x steps => s!"init {x} {steps.size}"
+  | .block xs ss => s!"block {xs.toList} {br ("; ".intercalate (ss.toList.map ppCS))}"
+  | .ite c t e => s!"if {ppCE c} {br (ppCS t)} else {br (ppCS e)}"
+  | .while c b => s!"while {ppCE c} {br (ppCS b)}"
+  | .doWhile b c => s!"do {br (ppCS b)} while {ppCE c}"
+  | .for c st b _ => s!"for ({(c.map ppCE).getD ""}; {(st.map ppCE).getD ""}) {br (ppCS b)}"
+  | .switch e b => s!"switch {ppCE e} {br (ppCS b)}"
+  | .case lo hi s => s!"case [{lo}, {hi}] {br (ppCS s)}"
+  | .default s => s!"default {br (ppCS s)}"
+  | .label l s => s!"label {l} {br (ppCS s)}"
+  | .goto l => s!"goto {l}"
+  | .break => "break"
+  | .continue => "continue"
+  | .ret none => "ret"
+  | .ret (some e) => s!"ret {ppCE e}"
+  | .null => "null"
+  | _ => "?"
+
+/-- A C path frame, with its payload (the `seq` frame's remaining
+statements, the loops' controlling expressions, step and body). -/
+def ppCF : C.PathFrame → String
+  | .seq rest => s!"seq [{"; ".intercalate (rest.map ppCS)}]"
+  | .block xs => s!"block {xs}"
+  | .loopWhile c b => s!"while {ppCE c} {br (ppCS b)}"
+  | .loopDo b c => s!"do {br (ppCS b)} while {ppCE c}"
+  | .loopFor c st b i =>
+    s!"for {ctor (reprStr i)} ({(c.map ppCE).getD ""}; {(st.map ppCE).getD ""}) {br (ppCS b)}"
+  | .endSwitch => "endSwitch"
+
+/-- The body of the lowering at the flag of a source's first function,
+printed. -/
+def bodyP (src : String) : Option String := do
   let .ok p := parse src | none
   let .ok u := Lower.unit Target.x86_64_linux p true | none
   let fn ← u.funcs.head?
-  pure (lineInstrs fn.body)
+  pure (ppS fn.body)
+
+/-- The lowering of `n += c` on the `int` in slot `sl`, from temporary
+`t` on: its load, conversion, addition of `c`, conversion back and
+store, each on the previous one's temporary, all of `int`'s signed
+32-bit type (C17 6.5.16.2p3, 6.3.1.8). -/
+def nAdd (sl c t : Nat) : String :=
+  s!"t{t}:i32 := load slot {sl} @4; t{t+1}:i32 := conv<i32>(t{t}:i32); " ++
+    s!"t{t+2}:i32 := add(t{t+1}:i32, {c}:i32); t{t+3}:i32 := conv<i32>(t{t+2}:i32); " ++
+    s!"store<i32> slot {sl} t{t+3}:i32 @4"
+
+/-- The floating test of a loop on the `double` in slot `sl`, into
+temporary `t`: its binary64 load, then an `ite` on its `ftruth` that
+leaves the loop (`exit 0`) when it is false (C17 6.8.5p4). -/
+def fTest (sl t : Nat) : String :=
+  s!"t{t}:f64 := load slot {sl} @8; if ftruth(t{t}:f64) " ++ "{skip} else {exit 0}"
+
+/-- The start of the `switch` fixtures' lowered bodies: `double d = 0;`
+(slot `1`), `int n = 0;` (slot `2`), then the load of `x` (slot `0`),
+the `switch`'s selector. -/
+def pro : String :=
+  "t0:f64 := itof<f64>(0:i32); init<f64> slot 1 t0:f64 @8; init<i32> slot 2 0:i32 @4; t1:i32 := load slot 0 @4"
+
+/- A floating condition: `if (d)` loads `d` and branches on the `ftruth`
+of that same binary64 temporary, `return 1` in its `then` arm and
+nothing in its `else` arm; `while (d)` tests it first in the loop, and
+leaves the loop when it is false. -/
+#guard bodyP ifSrc = some ("scope [0] {t0:f64 := itof<f64>(1:i32); init<f64> slot 0 t0:f64 @8; " ++
+  "t1:f64 := load slot 0 @8; if ftruth(t1:f64) {skip; ret 1:i32} else {skip}; skip; ret 0:i32}")
+#guard bodyP whileSrc = some ("scope [0] {t0:f64 := itof<f64>(1:i32); init<f64> slot 0 t0:f64 @8; loop {" ++
+  fTest 0 1 ++ "; block {t2:f64 := itof<f64>(0:i32); store<f64> slot 0 t2:f64 @8}}; skip; ret 0:i32}")
+#guard bodyP initSrc = some "scope [0] {init<f64> slot 0 0x3ff0000000000000:f64 @8; skip; ret 0:i32}"
+
+/-- **The lowered `if (d)` picks the arm C picks** (`Lc.Step.ite`, C17
+6.8.4.1p2): with `d`'s temporary holding `-0.0` the `else` arm, and
+with a quiet NaN the `then` arm, whatever the arms. -/
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt} {k stk m} (a : Lc.Act)
+    (ha : a.temps = Cfg.Temps.init.set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x8000000000000000)) :
+    Lc.Step us E log (.stmt (.ite (.ftruth (.temp (⟨1⟩ : Temp (.flt .f64)))) A B) k a stk m) none
+      (.stmt B k a stk m) := by
+  have h : C.truth m (.int 0) = some false := rfl
+  have he : (Expr.ftruth (.temp (⟨1⟩ : Temp (.flt .f64)))).eval (a.ctx us) a.temps = some (.int 0) := by
+    rw [ha]; simp only [Expr.eval, Cfg.Temps.set, VerifiedCC.IR.isFltOf]; decide +kernel
+  exact Lc.Step.ite he h
+
+example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt} {k stk m} (a : Lc.Act)
+    (ha : a.temps = Cfg.Temps.init.set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x7FF8000000000000)) :
+    Lc.Step us E log (.stmt (.ite (.ftruth (.temp (⟨1⟩ : Temp (.flt .f64)))) A B) k a stk m) none
+      (.stmt A k a stk m) := by
+  have h : C.truth m (.int 1) = some true := rfl
+  have he : (Expr.ftruth (.temp (⟨1⟩ : Temp (.flt .f64)))).eval (a.ctx us) a.temps = some (.int 1) := by
+    rw [ha]; simp only [Expr.eval, Cfg.Temps.set, VerifiedCC.IR.isFltOf]; decide +kernel
+  exact Lc.Step.ite he h
 
 /-! ### A `switch` into a loop with a floating condition -/
 
@@ -279,38 +431,6 @@ def lcSwitch : Lc.Stmt → Option Lc.Stmt
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => lcSwitch b
   | _ => none
 
-/-- A C frame, with the number of a block's objects. -/
-def cTag : C.PathFrame → String
-  | .seq _ => "seq" | .block xs => s!"block{xs.length}" | .loopWhile _ _ => "loopWhile"
-  | .loopDo _ _ => "loopDo" | .loopFor .. => "loopFor" | .endSwitch => "endSwitch"
-
-/-- A lowered frame, with the number of a scope's slots; a `loop` whose
-body is its test then its body's `block` is the lowered `while`
-(`PathRAt.loopWhile`), one whose body is its test, its body's `block`
-then its step the lowered `for` (`PathRAt.loopForTest`; with no test,
-`PathRAt.loopForNone`), and one whose body is its body's `block` then
-its test the lowered `do` (`PathRAt.loopDo`). -/
-def lcTag : Lc.PathFrame → String
-  | .seq _ => "seq" | .block => "block"
-  | .loop (.seq .skip (.seq (.block _) _)) => "loop(body;step)"
-  | .loop (.seq _ (.seq (.block _) _)) => "loop(test;body;step)"
-  | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop (.seq (.block _) _) => "loop(body;test)"
-  | .loop _ => "loop"
-  | .scope ss => s!"scope{ss.length}"
-
-/-- The test of a lowered loop frame: first in a `while`'s and a `for`'s
-body, last in a `do`'s. -/
-def loopTest : Lc.PathFrame → Option Lc.Stmt
-  | .loop (.seq .skip (.seq (.block _) _)) => none
-  | .loop (.seq t (.seq (.block _) _)) | .loop (.seq t (.block _)) | .loop (.seq (.block _) t) => some t
-  | _ => none
-
-def cTgt : Ast.Stmt → String
-  | .case lo hi _ => s!"case {lo} {hi}" | .default _ => "default" | _ => "other"
-
-def lcTgt : Lc.Stmt → String
-  | .case _ lo hi _ => s!"case {lo} {hi}" | .dflt _ _ => "default" | _ => "other"
-
 /-- The selected target of the first `switch` of a source's first
 function on `v`, in C (`C.selectCase`) and in its lowering at the flag
 (`Lc.selectCase`), each on its own: `none` where that side selects
@@ -326,17 +446,13 @@ def selAll (src : String) (v : Int) :
   let lb ← lcSwitch fn.body
   pure (C.selectCase v cb, Lc.selectCase v lb)
 
-/-- `selAll`'s paths as tags and targets. -/
-def sel (src : String) (v : Int) : Option (Option (List String × String) × Option (List String × String)) :=
+/-- `selAll`'s paths and targets, printed, every frame with its payload:
+in C a `seq` frame's remaining statements, a block's objects, a loop's
+controlling expression, step and body; in the lowering a `seq` frame's
+remaining statement, a `loop`'s body, a `scope`'s slots. -/
+def paths (src : String) (v : Int) : Option (Option (List String × String) × Option (List String × String)) :=
   (selAll src v).map fun (c, l) =>
-    (c.map fun (fs, t) => (fs.map cTag, cTgt t), l.map fun (fs, t) => (fs.map lcTag, lcTgt t))
-
-/-- The lowered path's loop tests, and the straight-line instructions of
-its `seq` frames and of its target. -/
-def lcParts (src : String) (v : Int) : Option (List Lc.Stmt × List (List Instr) × List Instr) := do
-  let (_, some (fs, t)) ← selAll src v | none
-  pure (fs.filterMap loopTest, fs.filterMap (fun f => match f with | .seq s => some (lineInstrs s) | _ => none),
-    lineInstrs t)
+    (c.map fun (fs, t) => (fs.map ppCF, ppCS t), l.map fun (fs, t) => (fs.map ppF, ppS t))
 
 /-- A `case` inside a `while` whose condition is floating, reached from
 the enclosing `switch` (C17 6.8.4.2p4-5: control jumps to the matched
@@ -348,19 +464,27 @@ def swSrc : String :=
 
 #guard lowersAt swSrc = some (true, false)
 
-/- `switch (x)` on `1` jumps into the loop's body, past its floating test,
-in C (a `loopWhile` frame) and in the lowering (into the `block` of the
-lowered loop's body, after its test), to the same `case`; on `0`, to the
-`case` before the loop. These are the paths `lowS_selectCase` relates
-(`PathRAt.loopWhile` at `true`). The lowered loop's test, which the
-continuation runs after the body, is the floating test of `d` (slot `1`),
-and the target's code adds `10` to `n` (slot `2`). -/
-#guard sel swSrc 1 = some (some (["block0", "seq", "loopWhile", "block0", "seq"], "case 1 1"),
-  some (["scope0", "loop(test;body)", "block", "scope0"], "case 1 1"))
-#guard sel swSrc 0 = some (some (["block0", "seq"], "case 0 0"), some (["scope0", "seq"], "case 0 0"))
-#guard (lcParts swSrc 1).map (fun (ts, _, _) => ts.map (fltTest 1)) = some [true]
+/-- The lowered `while`: its floating test, then its body's `block`. -/
+def swLoop : String := "loop {" ++ fTest 1 2 ++ "; block {scope [] {case 1 [1, 1] {" ++ nAdd 2 10 3 ++ "}}}}"
 
-#guard (lcParts swSrc 1).map (fun (_, _, t) => intAdd 2 10 t) = some true
+#guard bodyP swSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {case 0 [0, 0] {skip; ret 0:i32}; " ++
+  swLoop ++ "}}; t7:i32 := load slot 2 @4; ret t7:i32}")
+
+/- `switch (x)` on `1` jumps into the loop's body, past its floating test,
+in C (a `while` frame, of the condition `d` and the loop's body) and in
+the lowering (into the `block` of the lowered loop's body, after its
+test: the `loop` frame is the whole lowered loop, which the continuation
+runs again after the body), to the same `case`, whose code is exactly
+`n += 10`. These are the paths `lowS_selectCase` relates
+(`PathRAt.loopWhile` at `true`). On `0`, both jump to the `case` before
+the loop, with the loop as the rest of the `seq`. -/
+#guard paths swSrc 1 = some
+  (some (["block []", "seq []", "while lvalue(d) {block [] {case [1, 1] {n add= 10;}}}", "block []", "seq []"],
+    "case [1, 1] {n add= 10;}"),
+   some (["scope []", swLoop, "block", "scope []"], "case 1 [1, 1] {" ++ nAdd 2 10 3 ++ "}"))
+#guard paths swSrc 0 = some
+  (some (["block []", "seq [while lvalue(d) {block [] {case [1, 1] {n add= 10;}}}]"], "case [0, 0] {ret 0}"),
+   some (["scope []", "seq {" ++ swLoop ++ "}"], "case 0 [0, 0] {skip; ret 0:i32}"))
 
 /-- **A block object on the path**: C's path enters the loop body's
 block with its object `t`, and the lowering's the `scope` of its slot
@@ -371,8 +495,11 @@ def blkSrc : String :=
   "int f(int x) { double d = 0; int n = 0; switch (x) { while (d) { int t; case 1: n += 10; } } return n; }"
 
 #guard lowersAt blkSrc = some (true, false)
-#guard sel blkSrc 1 = some (some (["block0", "seq", "loopWhile", "block1", "seq"], "case 1 1"),
-  some (["scope0", "loop(test;body)", "block", "scope1"], "case 1 1"))
+#guard paths blkSrc 1 = some
+  (some (["block []", "seq []", "while lvalue(d) {block [t] {init t 0; case [1, 1] {n add= 10;}}}", "block [t]",
+      "seq []"], "case [1, 1] {n add= 10;}"),
+   some (["scope []", "loop {" ++ fTest 1 2 ++ "; block {scope [3] {skip; case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}}}}",
+      "block", "scope [3]"], "case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}"))
 
 /-- The objects of the C path's blocks, by their slots in the function's
 context (`funcCtx`), and the slots of the lowered path's scopes. -/
@@ -389,10 +516,26 @@ def blockSlots (src : String) (v : Int) : Option (List (List String) × List (Li
 lowered scope's slot is that slot. -/
 #guard blockSlots blkSrc 1 = some ([[], ["t"]], [[], [some 3]], [[], [3]])
 
-/- A jump past an initialised declaration (`int t = 5;`) is refused at the
-flag (`slice.jump-init`), so no path skips an initialiser. -/
+/- A jump past the declaration of an initialised object whose scope
+includes the jump's target (`int t = 5;` before `case 1` in the same
+block) is refused at the flag (`slice.jump-init`). A jump past an
+initialised object whose scope ends before the target (`{ int t = 5; }`
+in a nested block) is accepted, and skips the initialisation: no object
+in scope at the target is left uninitialised by it (C17 6.8p3,
+6.8.4.2p4-5). -/
 #guard rejectsAt "int f(int x) { double d = 0; int n = 0; switch (x) { while (d) { int t = 5; case 1: n += 10; } } return n; }" =
   some #["slice.jump-init"]
+
+def nestSrc : String :=
+  "int f(int x) { double d = 0; int n = 0; switch (x) { while (d) { { int t = 5; } case 1: n += 10; } } return n; }"
+
+#guard rejectsAt nestSrc = some #[]
+#guard lowersAt nestSrc = some (true, false)
+#guard paths nestSrc 1 = some
+  (some (["block []", "seq []", "while lvalue(d) {block [] {block [t] {init t 1}; case [1, 1] {n add= 10;}}}",
+      "block []", "seq []"], "case [1, 1] {n add= 10;}"),
+   some (["scope []", "loop {" ++ fTest 1 2 ++ "; block {scope [] {scope [3] {init<i32> slot 3 5:i32 @4}; case 0 [1, 1] {" ++
+      nAdd 2 10 3 ++ "}}}}", "block", "scope []"], "case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}"))
 
 /-- A `case` inside a `for` whose floating condition is false on entry,
 with an observable step (`n++`). -/
@@ -401,18 +544,27 @@ def forSrc : String :=
 
 #guard lowersAt forSrc = some (true, false)
 
+/-- The lowered `for`: its floating test, its body's `block`, then its
+step, exactly `n++`. -/
+def forLoop : String :=
+  "loop {" ++ fTest 1 2 ++ "; block {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}}}; " ++ nAdd 2 1 7 ++ "}"
+
+#guard bodyP forSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ forLoop ++
+  "}}; t11:i32 := load slot 2 @4; ret t11:i32}")
+
 /- `switch (x)` on `1` jumps into the `for`'s body, past its test, in C (a
-`loopFor` frame) and in the lowering (`PathRAt.loopForTest`: the `loop`
-of the test, the body's `block` and the step, then a `seq` of the step,
-then the body's `block`). Entering the path (`Lc.Enter`, `C.Enter`,
-related by `enterR`) makes those frames the continuation: after the
-body, the `seq` frame runs the step, exactly `n++`, then the loop starts
-with its test, the floating test of `d`, which is false and leaves it
-(C17 6.8.5.3p1). -/
-#guard sel forSrc 1 = some (some (["block0", "seq", "loopFor", "block0", "seq"], "case 1 1"),
-  some (["scope0", "loop(test;body;step)", "seq", "block", "scope0"], "case 1 1"))
-#guard (lcParts forSrc 1).map (fun (ts, ss, t) => (ts.map (fltTest 1), ss.map (intIncr 2), intAdd 2 10 t)) =
-  some ([true], [true], true)
+`for` frame, with its condition `d`, its step `n++` and its body) and in
+the lowering (`PathRAt.loopForTest`: the `loop` of the test, the body's
+`block` and the step, then a `seq` of the step, then the body's
+`block`). Entering the path (`Lc.Enter`, `C.Enter`, related by `enterR`)
+makes those frames the continuation: after the body, the `seq` frame
+runs the step, exactly `n++`, then the loop starts with its test, the
+floating test of `d`, which is false and leaves it (C17 6.8.5.3p1). -/
+#guard paths forSrc 1 = some
+  (some (["block []", "seq []", "for none (lvalue(d); n++) {block [] {case [1, 1] {n add= 10;}}}", "block []",
+      "seq []"], "case [1, 1] {n add= 10;}"),
+   some (["scope []", forLoop, "seq {" ++ nAdd 2 1 7 ++ "}", "block", "scope []"],
+      "case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}"))
 
 /-- A `case` inside a `do` whose floating test is false, with an
 observable body (`n += 10`). -/
@@ -421,152 +573,152 @@ def doSrc : String :=
 
 #guard lowersAt doSrc = some (true, false)
 
-/- `switch (x)` on `1` jumps into the `do`'s body, in C (a `loopDo` frame)
-and in the lowering (`PathRAt.loopDo`: the `loop` of the body's `block`
-and the test, then a `seq` of the test, then the body's `block`). After
-the body the continuation runs the `seq` frame's copy of the floating
-test of `d` (C17 6.8.5.2p1: the test follows each execution of the
-body); with `d == 0` it leaves the loop, rather than running the body
-again. The copy inside the loop runs only after a later execution of the
-body, when that first test is true. -/
-#guard sel doSrc 1 = some (some (["block0", "seq", "loopDo", "block0", "seq"], "case 1 1"),
-  some (["scope0", "loop(body;test)", "seq", "block", "scope0"], "case 1 1"))
-#guard (selAll doSrc 1).map (fun (_, l) => l.map fun (fs, _) =>
-  fs.filterMap (fun f => match f with | .seq s => some (fltTest 1 s) | _ => none) ++ (fs.filterMap loopTest).map (fltTest 1)) =
-  some (some [true, true])
-#guard (lcParts doSrc 1).map (fun (_, _, t) => intAdd 2 10 t) = some true
+/-- The lowered `do`: its body's `block`, then its floating test. -/
+def doLoop : String := "loop {block {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 2 ++ "}}}; " ++ fTest 1 6 ++ "}"
+
+#guard bodyP doSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ doLoop ++
+  "}}; t7:i32 := load slot 2 @4; ret t7:i32}")
+
+/- `switch (x)` on `1` jumps into the `do`'s body, in C (a `do` frame, of
+the body and the condition `d`) and in the lowering (`PathRAt.loopDo`:
+the `loop` of the body's `block` and the test, then a `seq` of the test,
+then the body's `block`). After the body the continuation runs the `seq`
+frame's copy of the floating test of `d` (C17 6.8.5.2p1: the test
+follows each execution of the body); with `d == 0` it leaves the loop,
+rather than running the body again. The copy inside the loop runs only
+after a later execution of the body, when that first test is true. -/
+#guard paths doSrc 1 = some
+  (some (["block []", "seq []", "do {block [] {case [1, 1] {n add= 10;}}} while lvalue(d)", "block []", "seq []"],
+      "case [1, 1] {n add= 10;}"),
+   some (["scope []", doLoop, "seq {" ++ fTest 1 6 ++ "}", "block", "scope []"],
+      "case 0 [1, 1] {" ++ nAdd 2 10 2 ++ "}"))
 
 /-- A `case` inside a `for` with no controlling expression and a floating
-step (`d += 1.0`, a `LowStepAt true`), whose body ends the loop. -/
+step (`d += 1.0`, a `LowStepAt true`), whose body ends the loop when
+`d > 1.5`. -/
 def forNoneSrc : String :=
   "int f(int x) { double d = 0; switch (x) { for (;; d += 1.0) { case 1: if (d > 1.5) return 1; } } return 0; }"
 
 #guard lowersAt forNoneSrc = some (true, false)
 
-/- `switch (x)` on `1` jumps into the body (C: `loopFor`; lowered:
-`PathRAt.loopForNone`, the `loop` of no test, the body's `block` and the
-step, then a `seq` of the step). When the body falls through (or on a
-`continue`), the continuation runs the floating step, exactly
-`d += 1.0` (`0x3FF0000000000000`), then starts the body again: with no
-controlling expression, the step follows each such execution of the body
-(C17 6.8.5.3p1-2, 6.8.6.2); a `return` from the body runs neither
+/-- The body's `case`: the binary64 load of `d`, its comparison with
+`1.5` (`0x3FF8000000000000`), and `return 1` in the `then` arm only. -/
+def forNoneCase : String :=
+  "case 0 [1, 1] {t2:f64 := load slot 1 @8; t3:i32 := fcmp gt(t2:f64, 0x3ff8000000000000:f64); " ++
+    "if t3:i32 {skip; ret 1:i32} else {skip}}"
+
+/-- The step `d += 1.0`: the load of `d`, its conversion to the
+computation type, `farith .add` of `1.0` (`0x3FF0000000000000`), the
+conversion back and the store, all binary64 (C17 6.5.16.2p3, 6.3.1.8). -/
+def fStep : String :=
+  "t4:f64 := load slot 1 @8; t5:f64 := fconv(t4:f64); t6:f64 := farith add(t5:f64, 0x3ff0000000000000:f64); " ++
+    "t7:f64 := fconv(t6:f64); store<f64> slot 1 t7:f64 @8"
+
+def forNoneLoop : String := "loop {skip; block {scope [] {" ++ forNoneCase ++ "}}; " ++ fStep ++ "}"
+
+#guard bodyP forNoneSrc = some ("scope [1] {t0:f64 := itof<f64>(0:i32); init<f64> slot 1 t0:f64 @8; " ++
+  "t1:i32 := load slot 0 @4; switch t1:i32 {scope [] {" ++ forNoneLoop ++ "}}; skip; ret 0:i32}")
+
+/- `switch (x)` on `1` jumps into the body (C: a `for` frame with no
+condition and the step `d += 1.0`; lowered: `PathRAt.loopForNone`, the
+`loop` of no test, the body's `block` and the step, then a `seq` of the
+step). When the body falls through (or on a `continue`), the
+continuation runs the floating step, then starts the body again: with
+no controlling expression, the step follows each such execution of the
+body (C17 6.8.5.3p1-2, 6.8.6.2); a `return` from the body runs neither
 (6.8.6.4). -/
-#guard sel forNoneSrc 1 = some (some (["block0", "seq", "loopFor", "block0", "seq"], "case 1 1"),
-  some (["scope0", "loop(body;step)", "seq", "block", "scope0"], "case 1 1"))
-#guard (lcParts forNoneSrc 1).map (fun (ts, ss, _) => (ts.length, ss.map (fltIncr 1 0x3FF0000000000000))) =
-  some (0, [true])
-
-/-- Whether a lowered statement holds an `ite` one of whose arms returns
-`1` (the body's `if (d > 1.5) return 1;`, which ends the loop). -/
-def condRet1 : Lc.Stmt → Bool
-  | .ite _ a b => retConst a || retConst b || condRet1 a || condRet1 b
-  | .seq a b => condRet1 a || condRet1 b
-  | .block b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => condRet1 b
-  | _ => false
-where
-  retConst : Lc.Stmt → Bool
-    | .ret (some ⟨.int .b32 true, .const k⟩) => k.toNat == 1
-    | .seq _ b | .block b | .scope _ b => retConst b
-    | _ => false
-
-#guard (selAll forNoneSrc 1).map (fun (_, l) => l.map fun (_, t) => condRet1 t) = some (some true)
+#guard paths forNoneSrc 1 = some
+  (some (["block []", "seq []",
+      "for none (; d add= 0x3ff0000000000000) {block [] {case [1, 1] {if gt(lvalue(d), 0x3ff8000000000000) {ret 1} else {null}}}}",
+      "block []", "seq []"], "case [1, 1] {if gt(lvalue(d), 0x3ff8000000000000) {ret 1} else {null}}"),
+   some (["scope []", forNoneLoop, "seq {" ++ fStep ++ "}", "block", "scope []"], forNoneCase))
 
 /-- **Cases in both arms of a floating `if`** (`lowS_seek`'s `ite` case at
 the flag, past the floating condition's jump-free code, `condS_jf`): the
 `switch` jumps straight into the selected arm, the condition not
-evaluated (C17 6.8.4.1p2, 6.8.4.2p5). -/
+evaluated (C17 6.8.4.1p2, 6.8.4.2p5). The condition `++d` has an effect
+(the store of `d + 1.0`), so evaluating it on the way would show. -/
 def ifSwSrc : String :=
-  "int f(int x) { double d = 0; int n = 0; switch (x) { if (d) { case 1: n += 10; } else { case 2: n += 20; } } return n; }"
+  "int f(int x) { double d = 0; int n = 0; switch (x) { if (++d) { case 1: n += 10; } else { case 2: n += 20; } } return n; }"
 
 #guard lowersAt ifSwSrc = some (true, false)
-#guard sel ifSwSrc 1 = some (some (["block0", "seq", "block0", "seq"], "case 1 1"), some (["scope0", "scope0"], "case 1 1"))
-#guard sel ifSwSrc 2 = some (some (["block0", "seq", "block0", "seq"], "case 2 2"), some (["scope0", "scope0"], "case 2 2"))
-#guard (lcParts ifSwSrc 1).map (fun (_, _, t) => intAdd 2 10 t) = some true
-#guard (lcParts ifSwSrc 2).map (fun (_, _, t) => intAdd 2 20 t) = some true
+
+/-- The lowered `if (++d)`: `++d` (load, `farith .add` of `1.0`, store)
+before the `ite` on its result, inside the `switch`'s body. -/
+def ifSwBody : String :=
+  "t2:f64 := load slot 1 @8; t3:f64 := farith add(t2:f64, 0x3ff0000000000000:f64); store<f64> slot 1 t3:f64 @8; " ++
+    "if ftruth(t3:f64) {scope [] {case 0 [1, 1] {" ++ nAdd 2 10 4 ++ "}}} else {scope [] {case 1 [2, 2] {" ++
+    nAdd 2 20 8 ++ "}}}"
+
+/- The dispatch is `pro`'s load of `x` then the `switch` on it, with
+`++d` only inside the `switch`'s body; the selected paths hold no frame
+but the arm's `scope`, and the targets are exactly `n += 10` and
+`n += 20`, so `++d` runs neither before the jump nor after it. -/
+#guard bodyP ifSwSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ ifSwBody ++
+  "}}; t12:i32 := load slot 2 @4; ret t12:i32}")
+#guard paths ifSwSrc 1 = some (some (["block []", "seq []", "block []", "seq []"], "case [1, 1] {n add= 10;}"),
+  some (["scope []", "scope []"], "case 0 [1, 1] {" ++ nAdd 2 10 4 ++ "}"))
+#guard paths ifSwSrc 2 = some (some (["block []", "seq []", "block []", "seq []"], "case [2, 2] {n add= 20;}"),
+  some (["scope []", "scope []"], "case 1 [2, 2] {" ++ nAdd 2 20 8 ++ "}"))
 
 /-! ### A `switch` on a floating-derived selector -/
 
 /-- The controlling expression is an integer computed from floating work,
 `(int)(d + 1.0)` (C17 6.8.4.2p1: the controlling expression has integer
-type), which `done_switch` catches up on at the flag. -/
+type), which `done_switch` catches up on at the flag; `d` is `0.5`, and
+in `fselSrc'` `1.5`. -/
 def fselSrc : String :=
   "int f(int x) { double d = 0.5; switch ((int)(d + 1.0)) { case 1: return 1; default: return 0; } }"
+def fselSrc' : String :=
+  "int f(int x) { double d = 1.5; switch ((int)(d + 1.0)) { case 1: return 1; default: return 0; } }"
 
 #guard lowersAt fselSrc = some (true, false)
+#guard lowersAt fselSrc' = some (true, false)
 
-/-- The temporary of the selector computed by the instructions, if they
-compute it: the binary64 load of the `double` in slot `sl`, `farith .add`
-of the constant of bits `bits` on it, and the `ftoi` of the sum into a
-signed 32-bit temporary, each on the previous one's temporary. -/
-def fltSel (sl bits : Nat) : List Instr → Option ATemp
-  | @Instr.load t a (.slot s) 8 :: .farith (f := f) c .add (.temp a') (.fconst k) ::
-      @Instr.set (.int w g) e (.ftoi (.temp c')) :: rest =>
-      if s == sl && t == .flt .f64 && f == .f64 && sameT a a' && sameT c c' && k.toNat == bits && w == .b32 && g
-      then some ⟨.int w g, e⟩ else fltSel sl bits rest
-  | _ :: rest => fltSel sl bits rest
-  | [] => none
+/-- The lowered body of either, with `d`'s bits: the `switch` reads the
+`ftoi` of the sum, a signed 32-bit temporary defined by the instruction
+just before it (C17 6.3.1.4p1, 6.8.4.2p5: selection on the converted
+value). -/
+def fselBody (d : String) : String :=
+  "scope [1] {init<f64> slot 1 " ++ d ++ ":f64 @8; t0:f64 := load slot 1 @8; " ++
+    "t1:f64 := farith add(t0:f64, 0x3ff0000000000000:f64); t2:i32 := ftoi<i32>(t1:f64); " ++
+    "switch t2:i32 {scope [] {case 0 [1, 1] {skip; ret 1:i32}; default 1 {skip; ret 0:i32}}}}"
 
-/-- The temporary the first `switch` of a lowered statement reads, if it
-reads one. -/
-def switchOn : Lc.Stmt → Option ATemp
-  | @Lc.Stmt.switch w s (.temp x) _ => some ⟨.int w s, x⟩
-  | .seq a b | .ite _ a b => (switchOn a).orElse fun _ => switchOn b
-  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => switchOn b
+#guard bodyP fselSrc = some (fselBody "0x3fe0000000000000")
+#guard bodyP fselSrc' = some (fselBody "0x3ff8000000000000")
+
+/-- The sums: `0.5 + 1.0` is `1.5`, `1.5 + 1.0` is `2.5`
+(`InstrStep.farith`, as `C.FltArith`). -/
+example {G : Cfg.Ctx} {ρ : Cfg.Temps} (m : C.Mem) :
+    InstrStep G ρ (.farith ⟨1⟩ .add (.fconst (f := .f64) 0x3FE0000000000000) (.fconst 0x3FF0000000000000)) m
+      (ρ.set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF8000000000000)) m ∧
+    InstrStep G ρ (.farith ⟨1⟩ .add (.fconst (f := .f64) 0x3FF8000000000000) (.fconst 0x3FF0000000000000)) m
+      (ρ.set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x4004000000000000)) m :=
+  ⟨.farith rfl rfl (.f64 rfl (by decide +kernel)), .farith rfl rfl (.f64 rfl (by decide +kernel))⟩
+
+/-- The selector: the `ftoi` to `int` of a sum, truncated toward zero
+(C17 6.3.1.4p1). -/
+def selOf (sum : BitVec 64) : Option Int :=
+  match (Expr.ftoi (w := .b32) (s := true) (.temp (⟨1⟩ : Temp (.flt .f64)))).eval
+      { sym := fun _ => none, slot := fun _ => none } (Cfg.Temps.init.set ⟨.flt .f64, ⟨1⟩⟩ (.f64 sum)) with
+  | some (.int v) => some v
   | _ => none
 
-/-- The selector's temporary, and the one the lowered `switch` reads. -/
-def selRead (src : String) : Option (Option ATemp × Option ATemp) := do
-  let .ok p := parse src | none
-  let .ok u := Lower.unit Target.x86_64_linux p true | none
-  let fn ← u.funcs.head?
-  pure (fltSel 1 0x3FF0000000000000 (lineInstrs fn.body), switchOn fn.body)
+#guard farithBits .add .f64 0x3FE0000000000000 0x3FF0000000000000 = 0x3FF8000000000000
+#guard farithBits .add .f64 0x3FF8000000000000 0x3FF0000000000000 = 0x4004000000000000
+#guard selOf 0x3FF8000000000000 = some 1
+#guard selOf 0x4004000000000000 = some 2
 
-/- The `switch` reads the `ftoi` of the sum, a signed 32-bit temporary
-(C17 6.3.1.4p1, 6.8.4.2p5: selection on the converted value). -/
-#guard (selRead fselSrc).map (fun (a, b) => a.isSome && a == b) = some true
-#guard sel fselSrc 1 = some (some (["block0", "seq"], "case 1 1"), some (["scope0", "seq"], "case 1 1"))
+/- The paths on the computed selectors: `1` selects `case 1` with
+`d = 0.5`, and `2` the `default` with `d = 1.5`, in C and in the
+lowering. -/
+#guard (selOf (farithBits .add .f64 0x3FE0000000000000 0x3FF0000000000000)).bind (paths fselSrc) = some
+  (some (["block []", "seq [default {ret 0}]"], "case [1, 1] {ret 1}"),
+   some (["scope []", "seq {default 1 {skip; ret 0:i32}}"], "case 0 [1, 1] {skip; ret 1:i32}"))
+#guard (selOf (farithBits .add .f64 0x3FF8000000000000 0x3FF0000000000000)).bind (paths fselSrc') = some
+  (some (["block []", "seq []"], "default {ret 0}"), some (["scope []"], "default 1 {skip; ret 0:i32}"))
 
 /-! ### A floating member at a nonzero offset -/
-
-/-- Whether the straight-line instructions compute the address of slot
-`0` at byte `off` into a temporary, then initialise through it the
-floating bits `b` of the format `fm` at alignment `al` (`StRAt.zero`'s
-`OffR.pos` and `init`), with no store or initialisation after it. -/
-def fltInitAt (fm : C.FFmt) (off b al : Nat) : List Instr → Bool
-  | .ptrAdd x (.slot 0) (.const k) 1 none :: (@Instr.init t (.temp y) v al') :: rest =>
-      (k.toNat == off && sameT x y && al' == al &&
-        (match t, v with | .flt f, .fconst v => f == fm && v.toNat == b | _, _ => false) &&
-        rest.all fun i => match i with | .store .. | .init .. => false | _ => true) ||
-      fltInitAt fm off b al rest
-  | _ :: rest => fltInitAt fm off b al rest
-  | [] => false
-
-/-- The number of floating `init`s among the instructions: of a value of
-floating type, whatever its form. -/
-def fltInits (is : List Instr) : Nat :=
-  (is.filter fun i => match i with | @Instr.init (.flt _) _ _ _ => true | _ => false).length
-
-/-- The writes among the instructions (`init`, `store`), each with what
-it writes through (a slot, or a temporary from `ptrAdd` on a slot at a
-constant offset), its type, its value's bits if a constant, and its
-alignment. -/
-def writes (is : List Instr) : List String :=
-  let tyS : Sty → String
-    | .int .b32 true => "int" | .flt .f64 => "f64" | .flt .f32 => "f32" | _ => "other"
-  let base (offs : List (Nat × Nat × Nat)) : Expr .ptr → String
-    | .slot s => s!"slot {s}"
-    | .temp x => match offs.find? (·.1 == x.idx) with
-      | some (_, s, o) => s!"slot {s}+{o}" | none => "?"
-    | _ => "?"
-  let val {t : Sty} : Expr t → String
-    | .const k => s!"{k.toNat}" | .fconst k => s!"{k.toNat}" | _ => "?"
-  let rec go (offs : List (Nat × Nat × Nat)) : List Instr → List String
-    | [] => []
-    | .ptrAdd x (.slot s) (.const k) 1 _ :: rest => go ((x.idx, s, k.toNat) :: offs) rest
-    | @Instr.init t p v al :: rest => s!"init {base offs p} {tyS t} {val v} {al}" :: go offs rest
-    | @Instr.store t p v al :: rest => s!"store {base offs p} {tyS t} {val v} {al}" :: go offs rest
-    | _ :: rest => go offs rest
-  go [] is
 
 /-- A `double` member after an `int` one, initialised to `1.5`, and the
 same with a `float` member. -/
@@ -576,23 +728,40 @@ def memFSrc : String := "struct s { int y; float x; }; int f(void) { struct s v 
 #guard lowersAt memSrc = some (true, false)
 #guard lowersAt memFSrc = some (true, false)
 
-/- The initialiser runs, straight-line (no arm of an `ite`, no loop body),
-the `int` member's `init` of `2` at the object's start, then the address
-of byte `8` and the binary64 `init` of `1.5` (`0x3FF8000000000000`)
-through it at alignment `8`, with no store or initialisation after it
-(C17 6.7.9p17, p19: each member initialised once, in order). It is the
-object's only floating `init`, so none stores into `v.y`'s bytes. For the
-`float` member: byte `4`, the binary32 bits of `1.5f`
-(`0x3FC00000`), alignment `4`. -/
-#guard (fnLine memSrc).map (fun is => (fltInitAt .f64 8 0x3FF8000000000000 8 is, fltInits is)) = some (true, 1)
-#guard (fnLine memSrc).map (fltInitAt .f64 0 0x3FF8000000000000 8) = some false
-#guard (fnLine memFSrc).map (fun is => (fltInitAt .f32 4 0x3FC00000 4 is, fltInits is)) = some (true, 1)
+/-- The zero-fill of the `n` bytes of the object in slot `sl`, a loop of
+byte `init`s (C17 6.7.9p10, p19: the members and padding not
+initialised explicitly are zero). -/
+def zeroFill (sl n : Nat) : String :=
+  s!"t0:i64 := 0:i64; loop " ++ "{" ++ s!"if cmp lt(t0:i64, {n}:i64) " ++ "{skip} else {exit 0}; " ++
+    s!"t1:ptr := ptrAdd slot {sl} t0:i64 *1 whole none; init<u8> t1:ptr 0:u8 @1; t0:i64 := add(t0:i64, 1:i64)" ++ "}"
 
-/- The whole straight-line write sequence of each initialiser: the `int`
-member's `init` of `2` at the object's start, then the floating member's
-at its offset, and nothing else (C17 6.7.9p17, p19: in declaration
-order). -/
-#guard (fnLine memSrc).map writes = some ["init slot 0 int 2 4", s!"init slot 0+8 f64 {0x3FF8000000000000} 8"]
-#guard (fnLine memFSrc).map writes = some ["init slot 0 int 2 4", s!"init slot 0+4 f32 {0x3FC00000} 4"]
+/- The whole lowered body: the zero-fill, the `int` member's `init` of
+`2` at the object's start, then the address of byte `8` and the binary64
+`init` of `1.5` (`0x3FF8000000000000`) through it at alignment `8`, and
+no other write before the `return` reads `v.y` (C17 6.7.9p17, p19: each
+member initialised once, in order). For the `float` member: byte `4`,
+the binary32 bits of `1.5f` (`0x3FC00000`), alignment `4`. -/
+#guard bodyP memSrc = some ("scope [0] {" ++ zeroFill 0 16 ++ "; init<i32> slot 0 2:i32 @4; " ++
+  "t2:ptr := ptrAdd slot 0 8:i64 *1 whole none; init<f64> t2:ptr 0x3ff8000000000000:f64 @8; " ++
+  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 16); t4:i32 := load t3:ptr @4; ret t4:i32}")
+#guard bodyP memFSrc = some ("scope [0] {" ++ zeroFill 0 8 ++ "; init<i32> slot 0 2:i32 @4; " ++
+  "t2:ptr := ptrAdd slot 0 4:i64 *1 whole none; init<f32> t2:ptr 0x3fc00000:f32 @4; " ++
+  "t3:ptr := ptrAdd slot 0 0:i64 *1 whole (some 8); t4:i32 := load t3:ptr @4; ret t4:i32}")
+
+/-- **A computed floating member, read back**: the `float` member is
+initialised from `a + 1.5f` and returned. -/
+def memASrc : String :=
+  "float f(float a) { struct S { int y; float x; }; struct S s = {2, a + 1.5f}; return s.x; }"
+
+#guard lowersAt memASrc = some (true, false)
+
+/- The binary32 `farith` of `a` (slot `0`) and `1.5f` is the temporary the
+`init` at byte `4` of `s` (slot `1`) writes, after the address of that
+byte; and the `return` gives the binary32 load from byte `4` (C17
+6.7.9p11, p17; 6.5.2.3p3; 6.8.6.4p3). -/
+#guard bodyP memASrc = some ("scope [1] {" ++ zeroFill 1 8 ++ "; init<i32> slot 1 2:i32 @4; " ++
+  "t2:f32 := load slot 0 @4; t3:f32 := farith add(t2:f32, 0x3fc00000:f32); " ++
+  "t4:ptr := ptrAdd slot 1 4:i64 *1 whole none; init<f32> t4:ptr t3:f32 @4; " ++
+  "t5:ptr := ptrAdd slot 1 4:i64 *1 whole (some 8); t6:f32 := load t5:ptr @4; ret t6:f32}")
 
 end VerifiedCC.Proof.Lower.ExprStepAtTests

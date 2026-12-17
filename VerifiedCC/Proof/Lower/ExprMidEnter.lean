@@ -16,8 +16,10 @@ lowered load, in the lowered memory, is one in C's (`InstrStep.memEq`)
 and is C's load of the redex (`compound_load`, `load_inv`): the stage
 begins (`MidHAt`, with `CompStage.s₁`, `ptrCompound_start`,
 `ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
-operands (`RStar`) but has not yet taken the combined redex itself,
-which it takes at the lowered store (`midStep`). With
+operands (`RStar`) but has not yet taken the combined redex itself. At
+the lowered store `midStep` takes it when the redex's source premises
+hold, and otherwise establishes that C silently goes wrong (an unsettled
+write in the operand's footprint, C17 6.5p2). With
 the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the

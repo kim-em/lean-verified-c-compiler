@@ -30,8 +30,10 @@ step that is not a call:
   its head: C goes wrong on the way, or reaches the head by
   memory-preserving redex steps. A member designator's `ptrAdd`
   (`OwnLAt`) is C's `Red.member` (`ownL_step`). A combined head's load
-  is `hEnter` (lane A21: it leads to `MidMAt`). `__builtin_trap()` traps
-  in both (`RStar.trap`). Every other head has `HeadOKAt`
+  is `hEnter` (lane A21: it leads to `MidMAt`). At `__builtin_trap()`
+  the target traps, and C traps too, unless a state on the way, or the
+  one with the trap, has conflicting accesses, where C silently goes
+  wrong (`RStar.trap`; C17 6.5p2). Every other head has `HeadOKAt`
   (`own_headOK`): the target's step, in the lowered memory, is one in
   C's (`codeStep_memEq`), so C goes wrong, or reaches an expression that
   matches the code after the step, which the decomposition's context
@@ -249,9 +251,14 @@ end
 
 /-- **A combined redex's load** (lane A21): at a head that is a combined
 redex (`CombinedHead`), found by the decomposition of the operand, the
-target's step (the head's load) is matched, through the mid-stage
-`MidMAt fl`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); it
-holds at either flag (`midEnter_holds`). -/
+target's step (the head's load) is matched (`StepOutAt`). At the flag
+`fl` (`OwnAt`, `TRAt`, `MCtxAt`); it holds at either flag
+(`midEnter_holds`), whose proof reaches (`ReachAt`) one of two
+outcomes: C catches up on the operands, not yet taking the combined
+redex, and the match is the mid-stage `MidMAt fl`; or C silently goes
+wrong (an operand of the wrong kind, conflicting
+accesses, C17 6.5p2, or no load, as through a null pointer, 6.5.3.2p4).
+`StepOutAt` also admits a handoff, which that proof never takes. -/
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
       tail₀},
@@ -274,7 +281,8 @@ variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.E
 
 /-- **A step of an operand's lowered code**: at a combined redex's load,
 `hEnter` (the mid-stage); at a member's `ptrAdd`, `ownL_step`; at
-`__builtin_trap()`, the trap; at every other head, its `HeadOKAt`
+`__builtin_trap()`, the trap (C traps, or silently goes wrong on
+conflicting accesses, `RStar.trap`); at every other head, its `HeadOKAt`
 (`own_headOK`), lifted through the decomposition. -/
 theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
@@ -320,7 +328,8 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩
   rotate_left
-  · -- `__builtin_trap()`: the target traps, and so does C (`RStar.trap`).
+  · -- `__builtin_trap()`: the target traps, and C traps too, or silently
+    -- goes wrong on conflicting accesses (`RStar.trap`; C17 6.5p2).
     rw [hc] at hcode
     obtain ⟨rfl, -⟩ := cfg_consD (by simpa using hcode) hns
     cases hst

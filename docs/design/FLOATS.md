@@ -1029,16 +1029,21 @@ conversion kinds are `Typed`'s (`usualArith` to the computation type,
 `assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
 the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
 so are their steps (`MidHAt.step`) and the combined heads' loads
-(`own_enter`, `EnterOK`). When 3b-2f landed, the statements of the
-seams themselves (`MidEnter`, `MidStep`) and the expression match they
-serve (`MidM`, `exprMatch`) were still at `false`. They have since been
-put at the flag (3b-2h2) and proved there (3b-2h4, below). What remains
-of floats PR 3b-2 is the assembly, listed below: the statement
-simulation, the calls' match (`exprMatch_call`), the target's progress
-(`exprMatch_codeOK`, `rel_progress`), the construction of `SettingAt`
-from a successful lowering at the flag (with its `DefsOKAt` field, as
-`sliceFacts_setting` is at `false`; `DefsOKAt` itself is at either flag,
-and `SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
+(`own_enter`, `EnterOK`). When 3b-2f landed, the expression match the
+seams serve (`MidM`, `exprMatch`) and the statements of the seams
+themselves (`MidEnter`, `MidStep`) were still at `false`. The match has
+since been put at the flag in 3b-2h1 (`MidMAt`, `exprMatchAt`), the
+seams' statements in 3b-2h2 (`MidEnterAt`, `MidStepAt`), and the seams
+proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
+assembly, listed below: the statement simulation, the calls' match
+(`exprMatch_call`), the target's progress (`exprMatch_codeOK`,
+`rel_progress`), the construction of `SettingAt` from a successful
+lowering at the flag and the linked source's premises (its
+well-formedness, `WF`, which lowering each unit does not give: units
+that each lower can define the same external symbol), with its
+`DefsOKAt` and `ObjsPos` fields, as `sliceFacts_setting` gives them at
+`false` (`DefsOKAt` itself is at either flag, and
+`SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
 `Lower.correct` and the lowering's totality (`Lower.total`), all still
 at `false` or open.
 
@@ -1181,15 +1186,22 @@ are open:
   calls' match (`exprMatch_call`) and the target's progress
   (`exprMatch_codeOK`, `rel_progress`) at the flag, `Lower.correct` at
   the flag, its units' typing as `∀ P ∈ L.units, TypedAt fl P`
-  (`Progress.UnitsAt.typed`), `DefsOKAt fl` of the lowering at the
-  flag, and `Lower.total` at the flag. Open item: a closed end-to-end
+  (`Progress.UnitsAt.typed`), `SettingAt fl` from the lowering at the
+  flag and the linked source's premises (`WF`), with its `DefsOKAt fl`
+  and `ObjsPos` fields, and `Lower.total` at the flag. Open item: a closed end-to-end
   instance at `true`, a unit with a closed `SettingAt true` and a
   concrete matched state with `InvAt true`, on which the expression
   step runs (`exprMatch_step_all`, and through it `done_cond`,
   `done_init` and its `ZeroRun`, the seams of a floating compound
   assignment, and `enterR` along a `switch`'s path). 3b-2h4's tests
-  check these cases at the level of values, lowered instructions and
-  paths (`ExprStepAtTests`);
+  (`ExprStepAtTests`) check these cases below that level: truth values
+  and single lowered steps (`Lc.Step.ite`, `InstrStep.farith`), the
+  whole lowered statements of their sources (an initialiser's
+  instructions, a floating compound step's, a floating test's), the
+  `switch`'s paths in C and in the lowering, and the seams' statements
+  at `true` as types. The stage-level executions of a floating
+  combined redex, from its lowered load to its store through `MidHAt
+  true`, are `MatchTests`'; no test runs a `ZeroRun`;
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
