@@ -2847,9 +2847,12 @@ between an enumerated type and a complex type is the same replacement:
 imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
 `(double _Complex)e` for an `enum U` `e` holding `2` is `2 + 0i`, and
 `(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
-`cplx_to_enum`, `frontend_enum_cplx_conv`). A real part out of the
-compatible type's range, or a NaN, is undefined, as from a real
-floating type (`cplx_to_enum_ub`). From a complex type to a C23 `enum
+`cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
+toward zero first and only the integral part is checked (6.3.1.7p2,
+6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+of the compatible type's range, or the real part is an infinity or a NaN,
+as from a real floating type (`cplx_to_enum_ub`), so for an enum
+compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
 B : bool` the conversion is `_Bool`'s (`toBool`), stuck as from a real
 floating type.
 
