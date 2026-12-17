@@ -96,9 +96,9 @@ with its own kind of proof:
 4. **A change to an existing back-end stage** (allocation, destruction):
    no new link. It is proved inside that stage's existing link
    (`Alloc.correct`, `Destruct.correct`), as milestone 7's allocator
-   was. B6's allocation changes and B7's tail calls (a change to the
-   `Mx` representation of calls and to emission, not an `Mx → Mx` pass)
-   live here.
+   was. B6's allocation changes and B7's tail calls (a change to
+   selection, the `Mx` representation of calls, allocation and emission,
+   not an `Mx → Mx` pass) live here.
 
 Below the bridge there are no indeterminate values (`Cfg.flatLTS`
 evaluates on bit vectors, and an integer conversion between equal types
@@ -142,8 +142,9 @@ but a rewrite that is exact only below it is simplest to prove there.
   elaborated input is the same at every level and the level changes only
   compilation after elaboration. Defining `__OPTIMIZE__` would change
   what glibc's headers expose: its `extern inline` definitions when
-  `__NO_INLINE__` is also undefined, and its fortified wrappers under
-  `_FORTIFY_SOURCE`. That would be its own change with real-header
+  neither `__NO_INLINE__` nor `__OPTIMIZE_SIZE__` is defined, and its
+  fortified wrappers under `_FORTIFY_SOURCE` with a positive
+  `__OPTIMIZE__`. That would be its own change with real-header
   fixtures, and none is planned here.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
@@ -172,8 +173,9 @@ but a rewrite that is exact only below it is simplest to prove there.
   and none is planned.
 * **F5. A pass is proved, or checked by a proved validator, never
   trusted.** Section 2.3 gives the shape of each.
-* **F6. Three outcomes, no error branch.** Every pass is a total function
-  with three outcomes, which it reports separately:
+* **F6. Three outcomes; refusal is not an error.** Every pass terminates,
+  with three outcomes, which it reports separately (the one exception, a
+  residual certificate shape check, is below):
   * **changed**: it returns its result;
   * **no change**: it found nothing to do, and returns its input (the
     explicit "no change" decision of PLAN.md, *Verified optimisation*);
@@ -307,11 +309,15 @@ references a unit's bodies make: every call, direct or indirect, with
 its signature (argument count and types, which `Emit.callArgsOk` bounds)
 and the presence and width of its result destination, and each symbol
 and slot named. The result matters because selection takes the machine
-call's result from the destination and `Emit.callDeclared` compares it
-with the declaration: a pass that dropped an unused result of a non-void
-call would make emission reject the unit, so a dead result is kept. A
-pass cannot introduce a call, even an indirect one through an existing
-temporary, that its input did not make. A pass's output refers to
+call's result from the destination and, for a direct call of a function
+defined outside the unit, `Emit.callDeclared` compares it with the
+declaration: a pass that dropped an unused result of such a call would
+make emission reject the unit. `Opt.Refs` keeps the conservative rule
+for every call: a dead result is kept. Inclusion constrains reference
+keys, not call sites: a pass cannot introduce a call reference (callee
+or indirect signature, with its result destination) that its input did
+not have; a second call with an existing key is the refinement's to
+justify. A pass's output refers to
 nothing its input did not (`refs`), so every reference-dependent fact
 that emission's totality takes of the selected unit carries over through
 lemmas about `Refs` *(to prove, PR 1)*. Return widths are not a
@@ -418,7 +424,8 @@ object's report has every pass's record, at `-O0` none, and the emitted
 code of a fixture differs through an optimisation the level enables;
 the macros do not depend on the level, F2), with two source units in
 one invocation whose expected outcome counts differ, each asserted
-against its own unit's report.
+against its own unit's report (in 1b if PR 1 splits, section 8, since
+1a's pass list is empty).
 
 **Separate links replay the level.** The driver checks a separate link
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
@@ -478,7 +485,8 @@ environment, by induction on the linked program's own executions with no
 reference to any source program. `FreshAllocs'` ranges over every
 activation of every unit, so the premise is about **every** unit of the
 link, transformed or not. That is why `SlotDisc` is a field of `Pre`,
-and why PR 1 proves `Opt.SlotDisc (middle lc)` for every lowered unit:
+and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
+lowered unit, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps every
 `alloc` and `free` where it was and adds no path keeps it. A pass whose
@@ -542,7 +550,11 @@ completeness is at stake, and that is tested, not proved (section 6).
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
 forgets the frames. The counts therefore come from the audited path
 (`compileProgram`, docs/TRUST.md) and the object that is written, and
-`--time-report` prints them. The passes run inside the pure
+`--time-report` prints them. No theorem says the counts tally the
+outcomes of the runs that produced the bodies: the tally is trusted
+test instrumentation, docs/TRUST.md says so, and PR 1 tests it with a
+test-only pass whose check always refuses, whose fallbacks must reach
+the report as fallbacks. The passes run inside the pure
 `CUnit.emitText` call, which the driver times only as a whole, and no
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
@@ -596,7 +608,9 @@ hypotheses.
 
 ### 2.4 Totality
 
-Every pass is total and has no error branch (F6). `Main.compile_total`
+Every pass terminates, and a refused candidate returns the input (F6);
+the only error a pass can propagate is F6's internal error for a residual
+certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
@@ -725,7 +739,7 @@ pass owes (section 6).
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
 | 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proved | none by itself; enables M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
-| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (memory locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
+| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
 | 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
 | 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
@@ -807,8 +821,8 @@ states and proves it, or answers it; none changes the framework.
   labels.
 * **B4**: 64-bit division by constants needs a new high-half `Mx`
   multiply.
-* **B7**: the caller's live objects stay alive and in place (C17
-  6.2.4p6).
+* **B7**: the caller's live objects stay alive (C17 6.2.4p6) and at
+  constant addresses (6.2.4p2).
 * **Exit workloads** (section 4.2): Lua's GNU labels as values (a
   frontend change, and a `Cfg` model of indirect successors before any
   pass runs on such a function), its `-Wl,-E` dynamic exports, and its
@@ -845,7 +859,8 @@ optimisation is measured on:
    each new slice adding programs that exercise it. It is not part of
    the benchmark protocol and gets no target.
 2. **The test corpus** (`scripts/codegen-baseline.sh`, SSA.md 9): `.text`
-   bytes and `compileUnit` time per file, with both compilers run from
+   bytes and `compileUnit` time per file, with the base and PR builds of
+   `lean-cc` run from
    one directory on the corpus pinned at `8460710b`, as every milestone-7
    PR reported (docs/BENCHMARKS.md). The script runs at the driver's
    default level, `-O0`, so PR 1 gives it a level option and each pass's
@@ -906,8 +921,8 @@ read-only tables and the total loadable size against both `gcc -O1` and
 unchanged. Waiving it would be a change to milestone 8's exit criterion,
 which only an amendment to PLAN.md can make.
 
-So milestone 8 is not closed by its own PRs alone: its exit criterion is
-first checkable after milestone 9's VLA and atomics slices. Its passes
+So milestone 8 is not closed by its own PRs alone: its exit criterion
+can first be met after milestone 9's VLA and atomics slices. Its passes
 land before then, each with its measured benefit on what compiles.
 Question 1 in section 9 asks how this is to be recorded.
 
@@ -989,8 +1004,10 @@ removed to pay for it without a measurement.
   each pass's three counts sum to the number of functions it was
   scheduled to process in that unit (so a pass skipped on some functions
   is caught, not only one that did not run at all), and the fallback
-  count of every pass is zero. The milestone exit builds are checked the
-  same way. "No change" decisions are counted separately and are not
+  count of every pass is zero. An optimiser internal error (F6), which
+  produces no report, is classified as a failure first, before any
+  expected-refusal or reference-rejects handling. The milestone exit
+  builds are checked the same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
   check, so every enablement PR also adds a positive fixture that fails
   unless the optimisation fires; the PR states how the fixture observes
@@ -1007,13 +1024,18 @@ removed to pay for it without a measurement.
   access across an atomic operation, a fence or a call. A pass with an
   open obligation is enabled with threads only once it is discharged; a
   unit cannot know whether it will be linked with code that starts
-  threads, so until then milestone 10 disables it in every unit.
+  threads, so until then it is disabled in every unit. That is interim:
+  milestone 10's exit needs every shipped optimisation proved under the
+  concurrent theorem (PLAN.md, milestone 10), so one still open there
+  is removed from the pass lists; keeping it disabled permanently
+  instead would be a PLAN.md amendment.
 * **Volatile.** A volatile access is its own instruction, with its event
   (COMPILER-ARCH.md, section 6). No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3p7), up to
-  the refinement's escape: after a prefix on which the input has
-  undefined behaviour (a removed dead `1/x` with `x == 0`), the output
-  may do anything, a volatile access included (F4, section 2.2). A pass
+  the refinement's escapes (`Beh.Improves`): after a prefix on which the
+  input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
+  on which the environment violated a contract, the output may do
+  anything, a volatile access included (F4, section 2.2). A pass
   may still remove a volatile access in code no execution reaches, or
   copy one into an inlined body, since neither changes an execution's
   accesses.
@@ -1107,11 +1129,11 @@ passes in one global order chosen for the code (inlining before the
 passes that benefit from it, for instance), which each PR that adds a
 pass states, with the order its estimate assumes.
 
-Every optimisation is enabled by its own PR, with its own before and
+Every optimisation has its own enablement, with its own before and
 after measurement against the pipeline without it, so that a regression
-in one cannot hide behind a gain in another. A PR that must carry two
-(none is planned) measures each separately by enabling them one at a
-time.
+in one cannot hide behind a gain in another. A PR that carries several
+(M4a and M4b, B4a–c, M7a and M7b, B6a–c) measures each separately by
+enabling them one at a time; the final split is the owning PR's.
 
 Each PR records its expected benefit in `docs/OPTIMISATIONS.md` when it
 opens and its measured benefit before it merges, with the corpus row in
