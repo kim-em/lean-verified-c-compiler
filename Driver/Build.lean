@@ -859,17 +859,21 @@ def scriptWord? (words : List String) (b : ByteArray) : Option String :=
 /-- The first of `ldScriptReadWords` in the bytes `b` (`scriptWord?`). -/
 def scriptReadWord? (b : ByteArray) : Option String := scriptWord? ldScriptReadWords b
 
-/-- Is the file at `f` neither an ELF file nor an archive, ordinary or
-thin (so that ld reads it as a linker script)? True when it is not a
-regular file, which is not opened (a FIFO's bytes would be consumed);
-false when it cannot be read. -/
+/-- Is the file at `f` neither an ELF file, an archive (ordinary or thin)
+nor an x86-64 COFF or PE file (`0x8664`, `MZ`), which GNU ld reads as
+objects without `-b` (Codex round 11 on PR #155), so that ld may read it
+as a linker script? True when it is not a regular file, which is not
+opened (a FIFO's bytes would be consumed); false when it cannot be
+read. Another binary format ld recognises is scanned as a script,
+conservatively. -/
 def notElfOrArchive (f : String) : IO Bool := do
   try
     if (← System.FilePath.metadata f).type != .file then return true
     let h ← IO.FS.Handle.mk f .read
     let b ← h.read 8
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
-      !(b.size == 8 && (String.fromUTF8? b == some "!<arch>\n" || String.fromUTF8? b == some "!<thin>\n"))
+      !(b.size == 8 && (String.fromUTF8? b == some "!<arch>\n" || String.fromUTF8? b == some "!<thin>\n")) &&
+      !(b.size ≥ 2 && ((b[0]! == 0x64 && b[1]! == 0x86) || (b[0]! == 0x4d && b[1]! == 0x5a)))
   catch _ => return false
 
 /-- Can ld open the file at `f` for reading: a regular file that opens? -/
@@ -919,6 +923,23 @@ def linkerNoOutput (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
+/-- The words gcc passes the linker when run with `args`, as it plans them
+(`gcc -###`): those of its last command that runs ld (`collect2` or ld,
+`hostPrograms`), or `none` when gcc rejects `args`, plans no link, or an
+argument holds a newline (which `-###` prints across lines). -/
+def gccLinkArgs (args : Array String) : IO (Option (List String)) := do
+  if args.any (·.contains '\n') then return none
+  let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
+  if out.exitCode != 0 then return none
+  let progs ← hostPrograms args
+  let mut r := none
+  for l in out.stderr.splitOn "\n" do
+    unless l.startsWith " " do continue
+    match (splitResponse l).toList with
+    | prog :: rest => if progs.lookup prog == some .ld then r := some rest
+    | [] => pure ()
+  return r
+
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
@@ -937,30 +958,28 @@ Under an option after which ld exits without linking
 (`linkerNoOutput`: `--version`, `--help`, …) the default script and the
 inputs are not read, so they are not checked; the scripts and files its
 options name are, as ld reads those while it parses its options, maybe
-before the query. The files named as ld reads them are protected by
-`forwardedReads`. A library `-l` finds that is a linker script is not
+before the query. ld's words are those of gcc's own plan for the plan
+`p`'s link step (`gccLinkArgs`; Codex round 11 on PR #155: gcc puts its
+default libraries between the forwarded words and the driver's `-T`), so
+each binds to the option ld binds it to; a link whose words cannot be
+had or read is refused. The files named as ld reads them are protected
+by `forwardedReads`. A library `-l` finds that is a linker script is not
 followed (a known gap: docs/DRIVER.md). -/
-def refuseLinkSearch (o : Options) : IO Unit := do
+def refuseLinkSearch (o : Options) (p : Plan) : IO Unit := do
   unless runsLinker o do return
+  let some largs := p.steps.toList.findSome? (fun | .host "link" "gcc" a _ => some a | _ => none) | return
   let query := linkerNoOutput o
-  -- The words ld reads, in GCC's order, so each binds to the option ld
-  -- binds it to (Codex rounds 9 and 10 on PR #155: in `-Wl,-e f.o`, `f.o`
-  -- is the entry name; a trailing `-Wl,-e` takes the driver's `-T` as its
-  -- operand, and the script's name is then an input): the driver's inputs
-  -- and the forwarded linker words (`-Wl,`, `-Xlinker`) in order, then the
-  -- driver's `-T`, which GCC puts after them. A C or assembly input
-  -- reaches ld as its object, not by its name: it stands as a word that
-  -- names no file, so a forwarded word naming the same source is still
-  -- scanned. Under a query, ld exits when it meets it, so only the words
-  -- before it are read (as measured: `ld --version -T absent.ld` answers,
-  -- `ld -T absent.ld --version` fails).
-  let compiledAsObj : LinkItem → LinkItem
-    | .input i => if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then .input i
-      else .input { i with path := "\x00" }
-    | a => a
-  let driverT := ((driverLinkArgs o.items).filterMap fun (a, v) => if a == "-T" then v else none).flatMap
-    fun v => [("-T", "-T"), (v, s!"-T {v}")]
-  let ldArgs := (parseLdForwarded (linkerWords (o.items.map compiledAsObj) ++ driverT)).toOption.getD []
+  -- The words ld reads, as gcc runs it. Under a query, ld exits when it
+  -- meets it, so only the words before it are read (as measured: `ld
+  -- --version -T absent.ld` answers, `ld -T absent.ld --version` fails).
+  let ldArgs ← match ← gccLinkArgs largs with
+    | none => die "lean-cc: this build replaces an existing file, and the words gcc passes the linker cannot be read from its plan (gcc -###), so which files ld reads cannot be checked; not supported"
+    | some ws => match Tool.ld.parse ws with
+      | .ok as => pure as
+      | .error e => die s!"lean-cc: this build replaces an existing file, and the words gcc passes the linker cannot be read ({e}), so which files ld reads cannot be checked; not supported"
+  -- The objects the build itself makes (a C or assembly input's), which
+  -- reach ld by their scratch names, are no input of the user's to scan.
+  let made := (p.steps.toList.filter fun | .host "link" .. => false | _ => true).flatMap (·.writes)
   let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs
   let opsOf (names : List String) : List String :=
     ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
@@ -991,7 +1010,7 @@ def refuseLinkSearch (o : Options) : IO Unit := do
     unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
   -- The inputs that reach ld: every operand of those words.
-  let positional := ldArgs.filterMap fun | .operand w => if w == "\x00" then none else some w | _ => none
+  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
   let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
@@ -1233,7 +1252,6 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
-  refuseLinkSearch o
   named := named ++ forwardedReads o ++ (← extraReads)
   -- In the stable root, as every scratch directory (PR #43's fourth
   -- review: it is removed recursively).
@@ -1247,6 +1265,8 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
     IO.FS.removeDirAll tmp
   onReads named
   refuseOverwrites ws named
+  -- After the direct overwrites, which say more.
+  refuseLinkSearch o p
 
 /-- Is the file `f` one of the files `reads` (the same real path, or the
 same device and inode)? -/

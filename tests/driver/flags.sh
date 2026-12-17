@@ -768,11 +768,19 @@ refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not suppor
 refused_with "-c --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -c --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c -o pm.o
 refused_with "-nostdlib --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -nostdlib --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c -o pm.out
 # A freestanding link refused for the map before any scratch directory
-# is made (Codex round 8 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -m 700 "$work/tmp"
+# is made (Codex rounds 8 and 11 on PR #155): its TMPDIR cannot be written,
+# so making one first would fail otherwise.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -m 500 "$work/tmp"
 if (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
 elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
 else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
+chmod 700 "$work/tmp"
+# With a time report, -fsyntax-only lists the headers it reads first and
+# writes none over one (Codex round 11 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'int h;\n' > "$work/cfg.h"; cp "$work/cfg.h" "$out/cfg.keep"
+printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$work/usecfg.c"
+(cd "$work" && "$cc" -fsyntax-only --time-report=cfg.h usecfg.c 2>/dev/null) && cmp -s "$work/cfg.h" "$out/cfg.keep" \
+  && pass "-fsyntax-only --time-report=cfg.h over an included header: checked, the header kept" || fail "-fsyntax-only --time-report over an included header changed it or failed"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
   || fail "-fdebug-prefix-map with C input"
@@ -880,6 +888,20 @@ rm -f "$tmpl/old.out" "$tmpl/two.s" "$tmpl/frag.ld"
 : > "$tmpl/old.out"; printf 'SEARCH_DIR(.)\n' > "$tmpl/sd.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/lay.ld"
 refused_with "-Wl,--default-script=sd.ld (SEARCH_DIR) -Wl,-e -T lay.ld, replacing a file" "'sd.ld' uses SEARCH_DIR" -nostdlib f.s -Wl,--default-script=sd.ld -Wl,-e -T lay.ld -o old.out
 rm -f "$tmpl/old.out" "$tmpl/sd.ld" "$tmpl/lay.ld"
+# On a hosted link gcc puts its default libraries before the driver's -T:
+# a trailing -Wl,-e takes one of those, and -T is a script that replaces
+# the (missing) default script (Codex round 11 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+printf '\t.text\n\t.globl main\nmain:\n\txorl %%eax, %%eax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$work/hm.s"
+ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' | grep -v SEARCH_DIR > "$work/full.ld"
+(cd "$work" && "$cc" hm.s -Wl,--default-script=absent.ld -Wl,-e -T full.ld -o h1 2>/dev/null \
+  && "$cc" hm.s -Wl,--default-script=absent.ld -Wl,-e -T full.ld -o h1 2>/dev/null) \
+  && pass "hosted -Wl,-e -T full.ld with a missing --default-script: rebuilt" || fail "hosted -Wl,-e -T full.ld rebuilt"
+# An x86-64 COFF object ld reads without -b is no linker script, whatever
+# its symbols are named (Codex round 11 on PR #155).
+if printf '\t.text\n\t.globl INPUT\nINPUT:\n\tret\n' > "$work/coff.s" && as "$work/coff.s" -o "$work/coff.o" && objcopy -O pe-x86-64 "$work/coff.o" "$work/c.coff" 2>/dev/null; then
+  (cd "$work" && "$cc" -r c.coff -o cr.o && "$cc" -r c.coff -o cr.o) && pass "-r of a COFF object with a symbol INPUT: rebuilt" || fail "-r of a COFF object rebuilt"
+else echo "SKIP: objcopy cannot write pe-x86-64"; fi
 # A word binds to the option ld binds it to over the whole link line: in
 # `-Wl,-e f.o -Wl,-e,f`, f.o is the first entry name and f the second,
 # not an input, so a file f holding INPUT is not scanned (Codex round 9

@@ -5937,14 +5937,18 @@ checked for compatibility (*Type compatibility*).
   (their tests are to flip); that change is queued as its own design
   task.
 
-* Unused declarations of one function in two units with incompatible
+* Declarations of an external identifier that no unit uses or defines
+  are not compared across units: incompatible ones are linked, although
+  C17 6.2.7p2 makes the program undefined. This holds of functions
+  (`int f(void);` in one unit, `void f(void);` in another) and of
+  objects (`extern int x;` and `extern long x;`) alike. Such a
+  declaration makes no symbol of the link (`unitSyms`), and the link
+  check (`wfCore`) compares the types of the link's symbols only. For
+  example, unused declarations of one function with incompatible
   enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
-  enum q f(void);`) are linked, although C17 6.2.7p2 makes the program
-  undefined. A declaration that no unit uses or defines makes no symbol
-  of the link (`unitSyms`), and the link check (`wfCore`) compares the
-  types of the link's symbols only, so these two are never compared.
-  The intake refuses an enumerated type only in declarations a unit
-  uses or defines (*Type compatibility*; `link_enum_signature_gap`).
+  enum q f(void);`) are linked; the intake refuses an enumerated type
+  only in declarations a unit uses or defines (*Type compatibility*;
+  `link_enum_signature_gap`).
 
 * **A member reached through a loaded pointer is a member access.**
   `p->c`, with `p` a pointer read from an object (a parameter, a
