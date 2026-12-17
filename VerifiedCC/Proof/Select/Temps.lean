@@ -8,10 +8,11 @@ import VerifiedCC.Proof.Select.Ok
 # Registers holding the temporaries a function mentions
 
 An `Mx` activation's registers hold anything at entry; the entry block
-zeroes the registers of the temporaries the function mentions
-(`funcTemps`), which is what the flat `Cfg` semantics' temporaries hold
-(`FTemps.zero`). So the simulation relates the registers to the flat
-temporaries on that set only (`RegsOn`). The tile lemmas, proved for a
+zeroes the registers of the temporaries live at the entry, and the
+simulation relates the registers to the temporaries of a flat activation
+that holds zero in those and the registers' values in the others
+(`Proof/Select/Live.lean`), on the temporaries the function mentions
+(`funcTemps`) only (`RegsOn`). The tile lemmas, proved for a
 relation on every temporary (`RegsHold`), apply to a flat activation whose
 temporaries outside the set are taken from the registers (`mergeT`): the
 flat semantics of code that mentions only temporaries of the set does not
