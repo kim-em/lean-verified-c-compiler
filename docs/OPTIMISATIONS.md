@@ -52,8 +52,8 @@ commits as `bench/micro/`.
 | geometric mean | 1.72× | **8.70×** | |
 
 Compile time on five generated programs (seeds 1–5 of `gen_slice.py`,
-`+loops,+switch,+goto`, same host, also not protocol-grade): 1.7 s fixed
-start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
+`+loops,+switch,+goto`, same host, also not protocol-grade): 1.7 s
+start-up (a `lean-cc --version` proxy), then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 -c`.
 
 ## The record

@@ -111,18 +111,10 @@ indeterminate value is undefined for an integer conversion or an integer
 operator (`Expr.eval`, through `asInt`), while a copy of one is defined. A
 rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
-behaviour, through the refinement's `SilentBad` escape, restricted as
-`Opt.Refines` states (section 2.1),
+behaviour, through the refinement's `SilentBad` escape (section 2.1),
 but a rewrite that is exact only below it is simplest to prove there.
-The contract separates two uses of the model's failures, on both proof
-routes. Matching a failure the output keeps, at the corresponding
-operation, is always allowed (an unchanged function does this). Using a
-source failure to license a *different* output behaviour is allowed
-only for undefined behaviour of the admitted source semantics of every
-accepted edition, not for failures the model adds beyond the standard:
-a use the standard defines of an indeterminate `unsigned char`
-(docs/design/CHOICE-ORACLE.md, decision 72(d)), and C99 uses that require a determinate operand of a never-address-taken uninitialised automatic `unsigned char`
-(`c17-127`, docs/C-SEMANTICS.md), until each is repaired in `Cfg`.
+That escape is genuine undefined behaviour only where the model fails
+no more often than the standard; section 2.1 states that premise.
 
 ### Decisions
 
@@ -178,8 +170,7 @@ a use the standard defines of an indeterminate `unsigned char`
   passes passes an enabling level, initially `-O1`, explicitly (section 6).
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` pass is proved by a backward simulation from the output to the
-  input whose failure cases are restricted as `Opt.Refines` is
-  (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
+  input (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
   an exact backward simulation (`Opt.MxBSim`: every failure matched, no
   `SilentBad` alternative in its step, final, progress or failure
   cases; section 2.5): that
@@ -297,18 +288,15 @@ structure Opt.Pass where
     Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-`Opt.Refines` *(PR 1)* is `Sem.Refines` whose `SilentBad` escapes are
-restricted as section 1 says: a source failure licenses a different
-output continuation only if it is genuine undefined behaviour of the
-admitted source semantics (`Opt.GenuineBad`) or an environment contract
-violation. A model-only failure is matched by the output's own failure
-at the corresponding operation, stays ineligible as an escape for every
-later pass, and does not end the obligation: past it, the output's
-continuation stays related to the input's as if the operation had
-produced any value the standard permits, so that the flat semantics,
-which continues there, sees no change the pass made after it (the
-bridge's own escape at that failure then covers only the source's
-behaviour). It implies `Sem.Refines`
+`Opt.Refines` *(PR 1)* is `Sem.Refines` with, under a premise, every
+`SilentBad` escape genuine undefined behaviour of the admitted source
+semantics (`Opt.GenuineBad`) or an environment contract violation. The
+premise is that no model-only failure, one the model has where the
+standard defines the behaviour, is reachable in the schedule's input. Its
+sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
+"Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
+indeterminate-read fix and widening. Without the premise, passes still
+give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
 through the whole schedule, and `Main/Compose.lean` converts it to
 `Sem.Refines` where the chain consumes it. The validated route's
@@ -471,7 +459,10 @@ PR 1's docs/TRUST.md update also says which parts of recording and
 replaying the level are proved (the equations, for the level they
 receive) and which the driver is trusted for (the level the record
 writer stores, the replay reader reads, and the explicit-source checker
-associates with each source).
+associates with each source). That trust is for replay fidelity only:
+record contents stay untrusted for the image's soundness, which rests
+on comparing the image with the verified compilation at the level
+supplied (docs/TRUST.md).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link, when the link is checked,
@@ -584,8 +575,7 @@ internal-error result, so a malformed certificate is never hidden as
 
 `check_sound : check f f' c = true → Opt.LocalSim f f' c` *(to prove,
 per pass)*, and one generic theorem gives `Opt.BSim`, and so
-`Opt.Refines`, from `LocalSim`, over mixed units; `LocalSim` supplies
-the restricted failure matching (section 2.1). The first validated pass's PR (M5) states `LocalSim`
+`Opt.Refines`, from `LocalSim`, over mixed units (section 2.1). The first validated pass's PR (M5) states `LocalSim`
 and that lifting theorem exactly (section 3.3): what each `LocalSim`
 supplies (a backward step with a stuttering index, matching outcomes,
 progress) and what the lifting derives from the link's invariants
@@ -878,10 +868,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   settles (report-record uniqueness, the reachability of certificate
   results).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
-  of how a matched model-only failure stays ineligible and how the
-  continuation past it is related (any permitted value), of `Opt.BSim`
-  and `Opt.MxBSim`; the proofs that `Opt.BSim` gives `Opt.Refines`, that it
-  implies `Sem.Refines`, and that it is transitive.
+  of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
+  `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
+  it is transitive. Passes touching steps a later fix of a model-only
+  failure defines (#267's, for `c17-127`) are re-proved then.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
@@ -1021,7 +1011,10 @@ function forms, `volatile`, attributes, GNU extensions), and milestone
 The compile-time target needs `sqlite3.c`, which needs nearly the same
 set. Some workloads have further prerequisites beyond the language
 slices (Lua's, for example); they are deferred to the slices that admit
-those workloads (section 3.3).
+those workloads (section 3.3). The verdict and the tracker's ratios
+also need `gcc -O1` references, and the size report `gcc -Os` ones,
+whose recorded inputs and host match the candidate's; they are
+remeasured on the pinned instance when they do not.
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
@@ -1062,7 +1055,8 @@ What the existing pipeline already uses, measured locally and
 **non-protocol** on five generated programs (`gen_slice.py`, seeds 1–5,
 `+loops,+switch,+goto`, 14–22 KB each):
 
-* a fixed start-up of 1.7 s (`lean-cc --version`), about 0.22× of
+* a start-up proxy of 1.7 s (`lean-cc --version`, which also queries
+  the host `gcc`), about 0.22× of
   `gcc -O1`'s 7.74 s on `sqlite3.c`, and about 7 % of the 23.2 s budget;
 * the frontend, `compileUnit` and the assembler together at 2.0–2.7× the
   time of `gcc -O1 -c` (whose own start-up is 0.01 s), with `compileUnit`
@@ -1156,8 +1150,8 @@ removed to pay for it without a measurement.
 * **Cross-repository.** B2 needs the asm library to express and print a
   forced-near branch (section 3.3), requested upstream under PLAN.md's
   cross-repository process, and first the coordinated move of the asm
-  library and the frontend to their `main` that docs/TOOLCHAIN.md
-  records (a separate `TRUSTED` PR, since both change interfaces the
+  library and the frontend to their `main`, which #294's docs/TOOLCHAIN.md
+  update records (a separate `TRUSTED` PR, since both change interfaces the
   specification uses); B2 does not repin the asm library alone. Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
   their slices (section 3.3). No other item needs a change in another
