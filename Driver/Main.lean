@@ -716,6 +716,15 @@ def main (args : List String) : IO UInt32 := do
           if let some r := refusal then
             ref.modify fun t => { t with readsKnown := false }
             die r
+          -- The C23 refusal too, before the probes read any header (Codex
+          -- round 18 on PR #213: a CPATH stdc-predef.h redefining __PIE__
+          -- is otherwise reported first); `-###` probes nothing.
+          if !o.dryRun then
+            if let .ok f := frontendOptions o then
+              if let some c := (o.inputs.filter (·.lang == .c))[0]? then
+                if let some e ← c23HostRefusal f c.path then
+                  ref.modify fun t => { t with readsKnown := false }
+                  die e
         let o ← if o.queries.isEmpty && o.needsPieLevel then
             try
               let (n, rs) ← pieLevelOf o

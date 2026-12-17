@@ -316,6 +316,11 @@ def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
     | f + 1 => if d.startsWith "./" then bare ((d.drop 2).toString) f else d
   let pre := makeEscape (dir ++ "/")
   let pre' := makeEscape (bare dir dir.length ++ "/")
+  -- And GCC spells a run of slashes as one (`XDG_CACHE_HOME=/a//b`; Codex
+  -- round 18 on PR #213); `..` is left as it is.
+  let collapse (d : String) : String :=
+    String.ofList (d.toList.foldl (fun acc c => if c == '/' && acc.head? == some '/' then acc else c :: acc) []).reverse
+  let pre'' := makeEscape (collapse (bare dir dir.length) ++ "/")
   let mut out : Array String := #[]
   let mut inTargets := true
   for l in s.splitOn "\n" do
@@ -336,7 +341,7 @@ def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
         if t.endsWith ":" && !t.endsWith "\\:" then inTargets := false
         keep := body
         body := ""
-    let nb := keep ++ dropWordsStarting pre' (dropWordsStarting pre body)
+    let nb := keep ++ dropWordsStarting pre'' (dropWordsStarting pre' (dropWordsStarting pre body))
     let whole := keep ++ body
     if nb.trimAscii.isEmpty && !whole.trimAscii.isEmpty then
       if !cont then
@@ -1020,11 +1025,15 @@ any: the frontend opens the files of its unit again after the pass, and
 would block on one the pass consumed (Codex rounds 15 and 16 on PR #213).
 The dependency file lists the files the pass opened, by their names, and
 no `#line` name. -/
-def nonRegularRead? (d : String) : IO (Option String) := do
+def nonRegularRead? (d : String) (mg : Bool) : IO (Option String) := do
   let some t ← (try some <$> IO.FS.readFile d catch _ => pure none) | return none
   for f in depPrereqs t do
-    if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
-      unless m.type == .file do return some f
+    match ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) with
+    | some m => unless m.type == .file do return some f
+    -- A name that cannot be found again (one the rule cannot spell, a
+    -- carriage return in it; Codex round 18 on PR #213) is refused too,
+    -- but a missing header that `-MG` lists.
+    | none => unless mg do return some f
   return none
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
@@ -1064,8 +1073,9 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
       -- (the last `-MF`; `planCompileC` always gives one).
       if side then
         if let some k := (List.range args.size).reverse.find? (fun k => args[k]! == "-MF" && k + 1 < args.size) then
-          if let some f ← nonRegularRead? args[k + 1]! then
-            die s!"lean-cc: {f}, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass; not supported"
+          let mg := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+          if let some f ← nonRegularRead? args[k + 1]! mg then
+            die s!"lean-cc: {f}, a file the unit reads, is not a regular file or cannot be found again by its name in the dependency rule, which the frontend cannot read again after the preprocessing pass; not supported"
 
 /-- Refuse an output path that is also an input (GCC refuses this too);
 otherwise a link could overwrite its own source. -/

@@ -2344,7 +2344,7 @@ kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"
 rm -f "$r14/f.o" "$r14/g.h"; mkfifo "$r14/g.h"
 { printf 'int g;\n' > "$r14/g.h"; } & fpid=$!
 if (cd "$r14" && timeout 120 "$cc" -std=c17 -c -MD f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header on a first -MD build must be refused"
-else grep -q "g.h, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
+else grep -q "g.h, a file the unit reads, is not a regular file or cannot be found again by its name in the dependency rule" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
   && pass "intake: a FIFO header consumed by the preprocessing pass is refused" || fail "intake: fifo -MD: $(head -2 "$out/s1.err")"; fi
 kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; unblock_fifo "$r14/g.h"
 # Codex round 16: -save-temps -P (a .i with no line markers) and a
@@ -2677,6 +2677,12 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   if CPATH="$out/c23inc" C_INCLUDE_PATH="$out/c23inc" "$cc" -std=c23 -fsyntax-only "$out/iftrue.c" 2>"$out/s1.err"; then fail "intake: -std=c23 with a CPATH stdc-predef.h must still be refused"
   else grep -q "its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" \
     && pass "intake: the C23 probe ignores CPATH and stdc-predef.h" || fail "intake: -std=c23 with CPATH: $(head -2 "$out/s1.err")"; fi
+  # Before the PIE probes, which read that header (Codex round 18 on PR
+  # #213): a CPATH stdc-predef.h redefining __PIE__ is not reported first.
+  mkdir -p "$out/c23pie"; printf '#define __PIE__ 7\n' > "$out/c23pie/stdc-predef.h"
+  if CPATH="$out/c23pie" "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 with a CPATH __PIE__ must be refused"
+  else grep -q "is not supported with C input on this host" "$out/s1.err" \
+    && pass "intake: the C23 refusal comes before the PIE probes" || fail "intake: -std=c23 before the PIE probes: $(head -2 "$out/s1.err")"; fi
   if "$cc" -std=gnu2x -fsyntax-only "$out/iftrue.c" 2>"$out/s1.err"; then fail "intake: -std=gnu2x below C23 must be refused"
   else grep -q "'-std=gnu23' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" \
     && pass "intake: -std=gnu2x refused on this host" || fail "intake: -std=gnu2x on this host: $(head -2 "$out/s1.err")"; fi

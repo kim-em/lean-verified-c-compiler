@@ -743,7 +743,9 @@ def ucnLen (cs : ByteArray) (j : Nat) : Nat :=
 character too (any above ASCII; `élifdef` is another name; Codex round 12
 on PR #213). -/
 def identByte (c : UInt8) : Bool :=
-  (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122) || c == 95 || c ≥ 128
+  -- (`$` too, which GCC takes in identifiers: `elifdef$aux` is one name;
+  -- Codex round 18 on PR #213.)
+  (48 ≤ c && c ≤ 57) || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122) || c == 95 || c == 36 || c ≥ 128
 
 /-- A use in the source text `src` of what the host preprocessor does not
 take as lean-c-frontend's own did in every dialect lean-cc accepts (Codex

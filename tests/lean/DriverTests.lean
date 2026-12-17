@@ -1092,6 +1092,9 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard dropPrereqsUnder "/c" "x.o: x.c /c/f.h \\\n defs.h\n" == "x.o: x.c \\\n defs.h\n"
 #guard dropPrereqsUnder "/c" "x.o: x.c \\\n /c/f.h\n" == "x.o: x.c\n"
 #guard dropPrereqsUnder "/c" "x.o: x.c /c/f.h\n\n/c/f.h:\n" == "x.o: x.c\n\n"
+-- A run of slashes in the directory, which GCC spells as one (Codex round
+-- 18 on PR #213).
+#guard dropPrereqsUnder "/a//c" "x.o: x.c /a/c/f.h\n" == "x.o: x.c\n"
 #guard dropPrereqsUnder "/c" "x.o: /cx.h a\\ /c/b.h\n" == "x.o: /cx.h a\\ /c/b.h\n"
 -- A directory GCC writes escaped, and a first target under the directory
 -- (Codex round 7 on PR #213).
@@ -1130,6 +1133,8 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- 13 on PR #213), and only the innermost Make delimiter nests.
 #guard gnuDirectiveUse? "/* elifdef\\unrelated */\n" == some "#elifdef"
 #guard gnuDirectiveUse? "int elifdef\\U000000e9;\n" == none
+-- `$` continues an identifier (Codex round 18 on PR #213).
+#guard gnuDirectiveUse? "int elifdef$aux;\n" == none
 #guard ruleColon? "$(if yes,x.o,{): x.c /c/f.h" == some 15
 -- Only the main file and the files a marker enters (flag 1) are read,
 -- not a #line name; a quoted name starting `<` is a file.

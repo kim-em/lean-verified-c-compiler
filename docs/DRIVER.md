@@ -954,22 +954,29 @@ after line splices as GCC 11 makes them, `??/` and blanks before the
 line end included, so in comments, strings and skipped lines too, and
 however the `#` is spelled), but the frontend's own headers; a file it
 cannot read again is refused too, as is one that is no regular file
-(a FIFO), and a line marker written in the source must name a file; an
-identifier is read whole, extended characters and complete universal
-character names in it too, so `__STDC_EMBED_\u00e9` is refused and
-`élifdef` is not: GCC
+(a FIFO), and a line marker written in the source that enters a file
+(flag 1) must name one (an unflagged `# 42 "x.h"` is a presumed
+location, as `#line` is); an identifier is read whole, `$`, extended
+characters and complete universal character names in it too, so
+`__STDC_EMBED_\u00e9` is refused and `élifdef` and `elifdef$aux` are
+not: GCC
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
 supplied. A name of those macros formed by `##`, which no scan of the
 text sees, is not refused: C11 and C17 have no such macros, so the host's
 reading of it (an identifier that is no macro, 0 in `#if`, C17 6.10.1p4)
-is theirs, and C23 is refused. A file the unit reads that has a NUL byte
+is theirs, and C23 is refused. The `#embed` directive itself, outside
+C23, is the host gcc's: GCC 11 rejects it as an unknown directive (a
+newer gcc may take it under `-std=c17`), apart from the result-macro
+policy above. A file the unit reads that has a NUL byte
 is refused too (GCC 11 reads one between a backslash and a line end as
 padding of a line splice, which the scan does not follow). After the
 preprocessing pass of compiled C (a dependency file, `-save-temps`,
-`-H`), a file the pass read that is no regular file is refused before
-the frontend opens it again, so that a FIFO the pass consumed does not
+`-H`), a file the pass read that is no regular file, or that cannot be
+found again by its name in the dependency rule (a carriage return in a
+directory name, say; a missing header `-MG` lists is let through), is
+refused before the frontend opens it again, so that a FIFO the pass consumed does not
 block the build. The files are those of the pass's dependency file (the
 user's, or a private one written for this check), so no `#line` name is
 taken for one: under the user's `-MMD`, which
