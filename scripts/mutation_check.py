@@ -1207,8 +1207,8 @@ MUTATIONS += [
     dict(id="c-r1-conv-align",
          what="Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment)",
          file=C_VAL,
-         hunks=[("(fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
-                 "(fromVoidPtr src = true ∨ m.Aligned (m.norm p) 1) →")],
+         hunks=[("∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
+                 "∨ addsQuals src q = true ∨ m.Aligned (m.norm p) 1) →")],
          test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
     dict(id="c-r1-fallthrough",
          what="Step.nullStop: falling off a non-void function returns an indeterminate value, so returning "
@@ -1735,8 +1735,7 @@ MUTATIONS += [
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
               "misaligned int * is undefined",
          file=C_VAL,
-         hunks=[("(fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
-                 "(False ∨ m.Aligned (m.norm p) (ptrAlign T q)) →")],
+         hunks=[("(fromVoidPtr src = true ∨ addsQuals src q = true ∨", "(False ∨ addsQuals src q = true ∨")],
          test=(C_TESTS_R4, "void_ptr_round_trip")),
     dict(id="c-r4-env-align",
          what="InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another "
@@ -15883,6 +15882,32 @@ MUTATIONS += [
          file=C_TLS,
          hunks=[("blk.contents = blk₀.contents ∧ blk.volatile = blk₀.volatile", "blk.contents = blk₀.contents ∧ True")],
          test=(TLS_TESTS, "allocTls_instance")),
+]
+
+# --- Issue #359: a conversion that only adds qualifiers is not checked
+# for alignment (C17 6.3.2.3p2).
+MUTATIONS += [
+    dict(id="c359-qual-conv-checked",
+         what="Conv.ptrToPtr: a conversion that only adds qualifiers is checked for alignment, so a misaligned "
+              "foreign int * does not convert to const int *",
+         file=C_VAL,
+         hunks=[("(fromVoidPtr src = true ∨ addsQuals src q = true ∨", "(fromVoidPtr src = true ∨ False ∨")],
+         test=(C_TESTS_R4, "qual_conv_misaligned_ok")),
+    dict(id="c359-qual-conv-any-type",
+         what="addsQuals: any pointee type counts, so (int *)((char *)&x + 1) is not checked for alignment",
+         file=C_VAL,
+         hunks=[("  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes", "  | .pointer q' => true && q.quals.includes")],
+         test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
+    dict(id="c359-qual-conv-drop",
+         what="addsQuals: qualifiers may be removed, so a misaligned foreign const int * converts to int *",
+         file=C_VAL,
+         hunks=[("CType.same q'.ty q.ty && q.quals.includes q'.quals &&", "CType.same q'.ty q.ty && true &&")],
+         test=(C_TESTS_R4, "qual_conv_drop_ub")),
+    dict(id="c359-qual-conv-align",
+         what="addsQuals: another GNU alignment counts, so a misaligned int * converts to a pointer to an aligned(16) typedef",
+         file=C_VAL,
+         hunks=[("&& q.quals.align == q'.quals.align", "&& true")],
+         test=(C_TESTS_R4, "qual_conv_align_ub")),
 ]
 
 if __name__ == "__main__":
