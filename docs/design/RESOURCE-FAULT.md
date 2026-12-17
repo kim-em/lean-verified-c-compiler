@@ -8,12 +8,13 @@ section 2 as short paragraphs, each with the reason that decided it.
 The follow-up for R1b is #313. Phase 2, the TRUSTED semantics change and
 then the proofs, is section 6.
 
-Declarations are cited by name; for each, its definition on
-`resource-fault-impl` governs.
+Declarations are cited by name. Section 1 describes the semantics before
+#309 (`origin/main`); the definitions of option (iii) are those of
+`resource-fault-impl`.
 
 ## 1. The problem
 
-Today an automatic object that no placement can hold is undefined
+Before #309, an automatic object that no placement can hold is undefined
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). The
 units' allocations ask for a placement of the memory with its new
 blocks, `∃ pl, Mem.Consistent m' pl`. An environment allocation asks
@@ -235,8 +236,7 @@ Rejected because:
 
 * **It does not reject what it is meant to.** With the existing
   allocation UB at every finite `B`, the source witness `.ub tr₀` already
-  improves a diverging target. So it only works if exhaustion at `B` is
-  also a matched fault, as in (ii).
+  improves a diverging target.
 * **It changes the statement text of `RefinesAt`, `NoStuckStatement`
   and `SafeAt`.** `B` would have to be quantified, together with the
   image start's `StartupOK`.
@@ -488,16 +488,10 @@ Each reveal site was checked for an undefined fallback:
     closure exists, so this matters only where the old semantics was undefined
     or had no initial state.
   * `Step.asmPlaceUB` (every operand evaluated) and
-    `Step.asmS0PlaceUB` (no operands). `asmEnter`, `asmUB`, `asmVolUB`,
-    `asmS0` and `asmS0UB` all ask for a completed placement first,
-    whatever the block's memory permission, even for a block that can
-    access no memory. The new rules fire when no completed placement
-    exists. They have no other premises: the operands' meaning
-    (`AsmItemsOK`), output disjointness (`AsmOutsDisjoint`) and the
-    contract are not reached, and nothing is decided about them. So for
-    a finished operand list with overlapping outputs and no completed
-    placement, `asmPlaceUB` applies, not the refusal. `asmVolUB`, which
-    needs no contract, needs the completed placement too.
+    `Step.asmS0PlaceUB` (no operands); for their premises, and for which
+    operand refusals they keep, see those constructors. `asmEnter`,
+    `asmUB`, `asmVolUB`, `asmS0` and `asmS0UB` all ask for a completed
+    placement first, whatever the block's memory permission.
   * `Step.initZeroVolUB`. The zero initialisation of a volatile scalar
     at a subobject path reveals the containing block, which need not be
     an array (`init_zero_vol_full_ub` uses a scalar block and
@@ -586,10 +580,11 @@ call of `main`:
   is the separate early-fault case of `Beh.Improves`. #350
   is the proof that no execution is undefined. Not being stuck is a
   separate premise: a source progress result excludes stuck behaviours;
-  `NoStuckStatement`, under its intake premises, gives only a non-stuck
-  witness, and the other outcomes still need classifying.
-* **B.** The source's `main` returns 0 to the environment: the event
-  `.retOut` of 0 ends the trace through that first return. Suppose no
+  for what `NoStuckStatement` gives, see that statement.
+* **B.** The intended source outcome is that `main` returns 0 to the
+  environment (C17 5.1.2.2.3p1), the event `.retOut` of 0 ending the
+  trace through that first return; no witness of it is proved yet
+  (#350). Suppose no
   compatible `.ub` or `.envBad` prefix of a source witness releases the
   target, and every remaining compatible witness reaches that first
   `.retOut` of 0 (#350's existential B witness alone does not show it).
@@ -615,9 +610,7 @@ not refute it). Its conclusion keeps the `envBad` release.
 
 **What stays undefined** (restriction 1, reworded):
 
-* **(R1a)** An allocation with no placement, and **(R1b)** a step that
-  needs a reveal, or a completed placement, and finds no address: for
-  which UB constructors are which, see `SemTestsRestriction1.Class` and
+* **(R1a)** and **(R1b)**: see `SemTestsRestriction1.Class` and
   `SemTestsRestriction1.table` (on `resource-fault-impl`); for the
   quantifier of each rule, see *One quantifier* (#375). Free bytes need
   not be missing: alignment, fragmentation, a recorded comparison, or the
@@ -659,10 +652,9 @@ not refute it). Its conclusion keeps the `envBad` release.
   `share_exists` and `exposeClosure_exists` are removed.
   * Their user, `SInvAt.progress`'s `retOut` case
     (`Proof/Progress/Step.lean`), now takes `retOutShareUB`.
-  * `Proof/Lower/Progress.ret_progress` proved the C return stuck when
-    conversion succeeds and sharing fails. It now gives the source's
-    undefined behaviour. Lc and Cfg keep their own stuck return, matched
-    by that source UB.
+  * `Proof/Lower/Progress.ret_progress`: see that lemma and
+    `SemTestsDeep.ret_choice_not_ub`. Lc and Cfg keep their own stuck
+    return.
 * **Exhaustive case analyses of `C.Step` and `RedUB`.** These gain the
   new rules: `Proof/Progress/Pres.lean`, `Jumps.lean`,
   `Proof/Lower/TInvStep.lean`, `Proof/CStep/AbiEvents.lean` and the
@@ -817,15 +809,16 @@ address is part of that work, not all of it.
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
 | decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | comparison, reveal and lifetime obligations (section 2.3, *Milestone 8*) |
-| left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
+| left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a and R1b (`SemTestsRestriction1.table`) |
 
 ## 4. Decision
 
 Option (iii), as a conservative extension:
 
-* **It is the only option that keeps the source outcomes C17 gives A
-  and B**: unsigned recursive divergence and a return of 0 (C17 5.1.2.3,
-  6.2.5p9, 6.5.2.2p11, 5.1.2.2.3p1). The compiled outcomes are then
+* **It is the only option whose source semantics can give A and B the
+  outcomes C17 gives them**: unsigned recursive divergence and a return
+  of 0 (C17 5.1.2.3, 6.2.5p9, 6.5.2.2p11, 5.1.2.2.3p1; for what is proved,
+  see section 2.3). The compiled outcomes are then
   constrained by them, subject to the theorem's guard-fault and release
   clauses, and given that every relevant source behaviour is that
   outcome (section 2.3).
@@ -847,14 +840,11 @@ Option (iii), as a conservative extension:
     and every other R1b constructor of `SemTestsRestriction1.table`), explicit initialisers and zero steps included), and a
     decision for the startup cases (see `openInit` and `CStep.bootUB`;
     #313 must say whether it covers them), keeping the events already made and the
-    other, non-resource failures. A failed attempt emits no event of its
-    own: `initZeroVolUB` no `.vol`, `retOutShareUB` no `.retOut`, while
-    a volatile read-modify-write may have emitted its read. The fault
-    must classify the attempt explicitly and never make a failed access
-    or return look completed. For an environment response, today's
-    `envPlaceUB` records the whole response, the failing read and the
-    operations after it included; #313 must represent the executed
-    prefix of the response without claiming that the read or anything
+    other, non-resource failures (for today's events, see each
+    constructor). The fault must classify the attempt explicitly and
+    never make a failed access or return look completed; for an
+    environment response, #313 must represent the executed prefix of
+    the response without claiming that the failing read or anything
     after it happened;
   * the bridge's converse lemma at reveals;
   * a statement of what milestone-8 passes owe when they remove a block
@@ -1030,6 +1020,7 @@ declarations govern:
   `KeepsBound`);
 * the fallback premises in *One quantifier*, the reveal-site inventory
   and section 6 (see each constructor);
-* the return proof's summary (see `Proof.Lower.ret_progress` and
-  `SemTestsDeep.ret_choice_not_ub`);
+* the baseline allocation and callback inventory of section 1 (see the
+  allocation relations, `CallInShape`, `EnvViolation`, `Step.callInUB`);
+* the target-stack premises of section 1.1 (see `Open.Step.guard`);
 * the fixture descriptions in sections 3, 4 and 6 (see each test).
