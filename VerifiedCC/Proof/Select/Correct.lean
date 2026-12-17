@@ -520,6 +520,24 @@ theorem correct_pairs (ps : List (List Rules.Rule × Cfg.Unit)) {FL : FlatLayout
   obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hg
   exact hgs p hp
 
+/-- **Instruction selection is correct as the pipeline runs it**: each
+unit of `ps` selected by `selectFor` of the options it is paired with
+(`rulesFor`: no optional rules at `-O0`, `Rules.opt` otherwise). -/
+theorem correct_per (ps : List (Compile.Opts × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
+    (hgs : ∀ p ∈ ps, Cfg.Ok p.2 ∧ ShapeExtra p.2)
+    (hwf : FL.WF (ps.map (·.2))) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
+    Refines (Mx.lts (ps.map fun p => selectFor p.1 p.2) FL) (Mx.init FL f₀)
+      (Cfg.flatLTS (ps.map (·.2)) FL) (Cfg.flatInit FL f₀) := by
+  have e₁ : (ps.map fun p => (rulesFor p.1, p.2)).map (·.2) = ps.map (·.2) := by
+    simp [List.map_map, Function.comp_def]
+  have e₂ : (ps.map fun p => (rulesFor p.1, p.2)).map (fun p => selectWith p.1 p.2) =
+      ps.map fun p => selectFor p.1 p.2 := by
+    simp [List.map_map, Function.comp_def, selectFor]
+  have h := correct_pairs (ps.map fun p => (rulesFor p.1, p.2)) (FL := FL) (f₀ := f₀)
+    (fun q hq => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq; exact hgs p hp) (e₁ ▸ hwf) hmap
+  rw [e₁, e₂] at h
+  exact h
+
 /-- **Instruction selection is correct, for any optional rules**: for
 units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed layout,
 and an initial memory that maps the stack (`Bridge.InitRel`'s

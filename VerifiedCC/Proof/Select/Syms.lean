@@ -29,6 +29,10 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 def selUnits (O : Nat → List Rules.Rule) (gs : List Cfg.Unit) : List Mx.Unit :=
   gs.mapIdx fun u g => selectWith (O u) g
 
+@[simp] theorem length_selUnits (O : Nat → List Rules.Rule) (gs : List Cfg.Unit) :
+    (selUnits O gs).length = gs.length := by
+  simp [selUnits]
+
 theorem selUnits_const (opt : List Rules.Rule) (gs : List Cfg.Unit) :
     selUnits (fun _ => opt) gs = gs.map (selectWith opt) := by
   apply List.ext_getElem <;> simp [selUnits]

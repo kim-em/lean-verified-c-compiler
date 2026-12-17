@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Assemble
 import VerifiedCC.Bridge.Inv
+import VerifiedCC.Proof.Select.Syms
 
 /-!
 # A return's width is the result's (`EmitGaps.retW`)
@@ -14,7 +15,7 @@ entry block ends in a jump. So the selected units have `EmitGaps.retW`
 when every return of the `Cfg` units returns a value of the function's
 result type (`Bridge.RetTyped`, lane C's `ProgOk.rets`): `retW_of_progOk`.
 
-Owner: lane E (with lane D's `select`).
+Owner: lane E (with lane D's `selectWith`).
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -63,12 +64,12 @@ theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l,
 
 /-- **`EmitGaps.retW`** of a context whose units are the selections of
 `Bridge.ProgOk` units. -/
-theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} (hP : E.P = gs.map select) (hok : Bridge.ProgOk gs) :
+theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} (hP : E.P = Select.selUnits O gs) (hok : Bridge.ProgOk gs) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
       ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
         b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
   intro u un fn hu hfn l b w' r hb ht
-  rw [hP, List.getElem?_map] at hu
+  rw [hP, Select.selUnits, List.getElem?_mapIdx] at hu
   obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.mp hu
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hfn
   have hmem : (u, f) ∈ Bridge.funcsOf gs := by

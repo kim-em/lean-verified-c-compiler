@@ -57,7 +57,8 @@ optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
 
 The passes are the lanes' own: lane A's `lower`, lane B's `linearise`,
-lane D's `X64.select` and lane E's `X64.emit` after `X64.prepare`
+lane D's `X64.selectFor` (with the optional rules of the unit's options,
+`X64.rulesFor`) and lane E's `X64.emit` after `X64.prepare`
 (the allocator `X64.Regalloc.unit`, then SSA destruction
 `X64.Destruct.unit`), with the placement `X64.place` of the prepared
 unit's colours (looked up from `X64.placeTable`, built once per unit).
