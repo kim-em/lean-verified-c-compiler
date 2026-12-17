@@ -1087,7 +1087,9 @@ Csmith seeds with zero disagreements.
    milestone's exit for it is a clean rejection naming the flag; its
    passing build is part of milestone 14's exit. This milestone comes early, so that
    real builds exercise every later slice.
-6. **Code-model slices:** PIE, then PIC shared libraries.
+6. **Code-model slices:** PIE, then PIC shared libraries. The modelled
+   RELRO pages (`docs/design/CODE-MODELS.md`) are part of the PIC slice
+   and a prerequisite of its exit.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
    proved SSA-based register allocator, and rule-based instruction
    selection with the coverage check.
@@ -1214,7 +1216,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       the remaining arguments of the cursor its token names (the
       `AbiVal.vaList` value of a call that passes it), which is what
       `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
-      projection against the machine's `va_list` representation. The type
+      projection against the machine's `va_list` representation. The
+      projection covers lists the units create or pass on. A `va_list`
+      created by foreign code and passed into the units (a foreign
+      variadic function handing its list to a callback) keeps today's
+      byte-backed inbound case (`docs/C-SEMANTICS.md`): the source has no
+      record of its arguments' types, so it has no cursor and no ghost
+      data, and `va_arg` on it reads its backing bytes, which are shared
+      storage. The type
       information is not in the bytes, so AbiMatch's boundary events
       carry it as ghost data. AbiMatch proves that it preserves the whole
       normalised view and arguments, the cursor projections included, so
@@ -1232,10 +1241,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       accept others (a contract requiring a 16-byte-aligned address for
       a local with 4-byte alignment), so contract UB is checked for each
       chosen placement, keeping the non-angelic placement rule
-      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. Each check sees the memory when control passes to
-      the environment, except that the check of a `callIn` sees it after
-      the memory operations the event carries, where its arguments are
-      decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
+      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. Each check of a proposed response
+      (`allowed`, `topLevel`) sees the memory immediately before that
+      response, so it includes environment steps that wrote or freed
+      memory after control passed to the environment (a decrement
+      contract judging a free on `extRet` sees the count after the
+      decrement), and the check of a `callIn` also includes the memory
+      operations the event carries, where its arguments are decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
       IR. Exit: contracts whose responses
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
@@ -1283,7 +1295,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       controls: between control passing to it and its next event that
       returns control or ends the process, it takes finitely many steps;
       and each pending operation, an external call or an inline-assembly
-      block with a `memory` clobber, makes finitely many callbacks into
+      block that may touch memory (the semantics' `asmMemory`
+      predicate: a `memory` clobber, or nonempty basic `asm`), makes
+      finitely many callbacks into
       the units and takes finitely many environment turns in all (a
       contract may also rule out an unbounded callback sequence itself),
       so that it reaches its return to the units (`extRet` for an
@@ -1328,7 +1342,8 @@ frontend, report it to `lean-c-frontend` as an issue.
         ways: through `EnvSpec.topLevel` with no external call pending,
         and, as a callback while something is pending, through every
         `ContractOK` path: a pending external call's `Contract.allowed`,
-        and a pending inline-assembly block with a `memory` clobber,
+        and a pending inline-assembly block that may touch memory (the
+        same `asmMemory` predicate, so nonempty basic `asm` is included),
         whose `AsmContract` admits callbacks through `asmRespOK`
         (`docs/C-SEMANTICS.md`). All are covered: the premise is that
         every contract, `AsmContract` included, that permits a callback
@@ -1597,8 +1612,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         `DF_1_PIE` for `ET_DYN`, and the checker falls back to executable
         startup as its boundary label. So this needs a shared-object
         reader and a checked dynamic-load model, with the RELRO
-        follow-up (`docs/design/CODE-MODELS.md`), as part of milestone
-        6's PIC slice or of this one. The RELRO model is needed by the
+        follow-up (`docs/design/CODE-MODELS.md`). That design requires
+        the RELRO model before or with PIC, so it lands in milestone 6's
+        PIC slice and is an explicit prerequisite of both PIC's exit and
+        this milestone's PIE exit; PIC cannot close waiting on this
+        milestone. The RELRO model is needed by the
         executable exit too: the default Lake executable link puts the
         Lean runtime's vtables in `.data.rel.ro`, inside `PT_GNU_RELRO`,
         even with eager binding and section GC disabled, and
@@ -1737,8 +1755,8 @@ frontend, report it to `lean-c-frontend` as an issue.
         intake, and environment blocks with no declared type; C that
         reinterprets object bytes needs the profile without strict
         aliasing;
-      - milestone 6 (PIE, then PIC): Lake links PIE and compiles C with
-        `-fPIC` (#150, #169, #187);
+      - milestone 6 (PIE, then PIC, with the modelled RELRO pages):
+        Lake links PIE and compiles C with `-fPIC` (#150, #169, #187);
       - #36 (restriction 10), lifted with AbiMatch's memory snapshots
         at boundary events (decision 61), with no separate statement
         conjunct. The memory at `retOut` is part of the matched events,
@@ -1799,7 +1817,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       - #245 (visibility): a test of a foreign object calling a hidden
         `lean-cc` function in the same image;
       - #249 (emitted C): how the runtime entry prototype table is
-        checked against the pinned runtime source.
+        checked against the pinned runtime source, and a
+        `docs/SOURCES.md` entry for the pinned runtime files and their
+        purpose, added before the table is built;
+      - #243: wiring the checked shared library onto the
+        `precompileModules` load path through the pinned Lake's
+        `moreLinkLibs` (`Module.recBuildDynlib` fetches
+        `mod.lib.moreLinkLibs`, and `mkLoadOrder` loads each `Dynlib`
+        dependency before its consumer), keeping the load-path test as
+        an exit criterion; the narrowed exit applies only if that hook
+        cannot carry the checked target.
     - A function-level compiler theorem (a C specification gives a
       Kraken call specification) would be new text in
       `VerifiedCCSpec/Correctness.lean`. It is not part of this
