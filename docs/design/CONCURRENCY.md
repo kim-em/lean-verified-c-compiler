@@ -726,57 +726,47 @@ outside the fragment, not given a different meaning.
   block" (section 12) is taken up.
 
 **Known imprecisions (interim).** These are cases where the design
-is weaker than C17 for a defined program, until a named fix: either it
-makes the program undefined, or it drops an observable event C17
-requires.
+is weaker than C17 for a defined program, until a named fix: it drops
+an observable `volatile` event that C17 requires. None of them makes
+a defined program undefined, because decision 72 forbids a spurious
+`wrong`. A cast-hidden object cannot be refused at intake, so each is
+treated as a non-`volatile` access. **The volatile access is not in
+the trace**, and the theorems do not promise it. Each has a regression
+showing that the program does not go `wrong` and makes no `Event.vol`
+for that access. Ruled by the coordinator, after round 90.
 
 - **A `volatile atomic_flag` reached through a `void *`** by
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
-  `_explicit` forms) goes `wrong` (R11, 4.2), though C17 defines it
-  (7.17.8.1, 7.17.8.2 take `volatile atomic_flag *`). It is spurious
-  undefined behaviour, reachable here only through the concurrent
-  machine's inline atomic step (the macro forms' inline lowering),
-  pending kim-em/lean-c-frontend#177 (the inline lowering must use the
-  parameter's qualified type); C4c records it in `docs/C-SEMANTICS.md`,
-  *Known imprecisions*, when it adds the check.
-- **The out-of-line flag calls on a `volatile` flag**, such as
-  `(atomic_flag_clear)((void *)&f)` with `f` a `volatile atomic_flag`,
-  go `wrong` through the resolved-object check of the `libatomic`
-  contracts (6.2), though C17 defines them. This is a separate
-  restriction, which #177 does not remove: the call reaches the
-  pinned `libatomic` function, which makes no `volatile` event, so it
-  stays until the helper interface carries the `volatile` access (C4c
-  records it with the entry above).
+  `_explicit` forms). C17 defines the call (7.17.8.1 and 7.17.8.2 take
+  `volatile atomic_flag *`), but the inline lowering makes an ordinary
+  byte access with no `Event.vol` (R11, 4.2). The fix is
+  kim-em/lean-c-frontend#177: the inline lowering must use the
+  parameter's qualified type.
+- **The out-of-line flag calls on a cast-hidden `volatile` flag**, such
+  as `(atomic_flag_clear)((void *)&f)` with `f` a `volatile
+  atomic_flag`. The call reaches the pinned `libatomic` function, which
+  makes no `volatile` event (6.2). #177 does not remove this one. It
+  stays until the helper interface carries the `volatile` access.
 - **A `volatile` union member reached through `void *`** by an atomic
   operation, when the union also has a non-`volatile` member of the
   same size at that offset (`union { volatile _Atomic int v; _Atomic
-  int x; }`), is treated as an access to the non-`volatile` member and
-  makes no `Event.vol` (6.2), although C17 makes it a `volatile` access.
-  The resolved-object checks see only bytes and a size, which do not
-  name the member. **The specification drops the `volatile` event
-  there, so its guarantee is weaker for such an access**: the theorems
-  do not promise that event, which C17 requires. It is not undefined
-  behaviour (going `wrong` would reject the defined access to the
-  non-`volatile` member). The fix is kim-em/lean-c-frontend#177 for
-  the inline lowering: once it keeps the qualified type, the inline
-  access carries its qualifier. **The runtime-order helper case stays
-  open after that**: a `void *` that holds `&u.v` or `&u.x`, chosen at
-  run time, reaches the helper as the same address and width, so
-  neither the qualified type nor the range metadata names the member;
-  the entry stays until the helper interface carries that distinction
-  (or such calls are refused). C4c records it with the entry above.
+  int x; }`). It is treated as an access to the non-`volatile` member,
+  with no `Event.vol` (6.2), although C17 makes it a `volatile` access.
+  #177 fixes the inline lowering. The runtime-order helper case stays
+  after that, because a `void *` that holds `&u.v` or `&u.x` reaches
+  the helper as the same address and width.
 - **A cast-hidden `volatile` object reached by an ordinary atomic
   helper call**, such as `atomic_load_explicit((const _Atomic int
   *)(void *)&v, o)` with a runtime `o` and `v` defined
-  `volatile _Atomic int`, goes `wrong` through the resolved-object
-  check of the `libatomic` contracts (R11, 4.2). C17 defines it: the
-  generic functions take `volatile`-qualified pointers, and the cast
-  makes no access through an unqualified lvalue. This is spurious
-  undefined behaviour too, and kim-em/lean-c-frontend#177 does not
-  remove it, because it concerns the helper path, not the inline flag
-  lowering. It stays until the helper interface carries the `volatile`
-  access, or such calls are refused at intake. C4c records it with
-  the entries above.
+  `volatile _Atomic int`. C17 defines it, since the generic functions
+  take `volatile`-qualified pointers and the cast makes no access
+  through an unqualified lvalue. The helper call is an ordinary atomic
+  access (R11, 4.2). #177 does not remove this one either.
+
+A `volatile` object that is visible at the call is still refused
+statically by `Intake` (R11, 4.2, 6.2), so these entries cover only
+what intake cannot see. C4c records them in `docs/C-SEMANTICS.md`,
+*Known imprecisions*.
 
 ## 2. Threads in the open semantics
 
@@ -3827,14 +3817,7 @@ on its write-back (checked after).
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
 environment*). PR C3 erases `journal` in `envView` too, with the lemma
 `env_view_ignores_journal`. Otherwise a contract could distinguish two
-byte-identical memories by a silent load. C4c erases the `volatile`
-range metadata of `Mem.Block` there as well. So a general contract's
-`Contract.pre` cannot tell apart memories that differ only in that
-metadata. Only the two approved checks read it, from the unerased
-`Mem`: the helper-call check and the concurrent machine's inline
-atomic step (R11). A test gives two memories that differ only in the
-metadata to an unrelated contract, and checks that it decides the same
-for both. The alternative is to change `Step`'s signature to return the
+byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,
 and needs the coordinator's approval before it starts. The non-atomic
@@ -4064,14 +4047,14 @@ which is a trusted change:
   generic `__atomic_load` from an ordinary object into a `volatile`
   result buffer would make an ordinary `writeRep` with no `Event.vol`.
   It is refused too, and a frontend-to-trace test qualifies only the
-  buffer. **The static refusal is backed by a resolved-object check**,
-  as for the out-of-line flag calls (6.2): a cast through `void *`
-  removes the qualifier without any non-volatile lvalue access
-  (`atomic_load_explicit((const _Atomic int *)(void *)&v, o)` with a
-  runtime `o` and `v` defined `volatile _Atomic int`), so every
-  `libatomic` helper contract checks whether the object, or a buffer,
-  is defined `volatile`, and goes `wrong` if so, a restriction
-  alongside R11's refusal. A test makes that cast and expects `wrong`. **The `atomic_flag` operations** are lowered inline at the
+  buffer. **What intake cannot see is treated as non-`volatile`.** A
+  cast through `void *` removes the qualifier without any non-volatile
+  lvalue access (`atomic_load_explicit((const _Atomic int *)(void
+  *)&v, o)` with a runtime `o` and `v` defined `volatile _Atomic int`).
+  The helper call is then an ordinary atomic access with no
+  `Event.vol`, a weaker guarantee recorded in 1.4, and not a `wrong`
+  (decision 72). A test makes that cast, and checks that the program
+  does not go `wrong` and that the access makes no `Event.vol`. **The `atomic_flag` operations** are lowered inline at the
   reviewed revision (`__atomic_clear` and `__atomic_test_and_set`,
   through `derefAs p ucharT`), and for GCC's structure-based
   `atomic_flag` that cast drops `volatile`: a clear of a `volatile`
@@ -4080,45 +4063,17 @@ which is a trusted change:
   keeps the qualifier, or refuses `atomic_flag_clear` and
   `atomic_flag_test_and_set` (and their `_explicit` forms) on a
   `volatile` flag. Tests use the public macros on a `volatile
-  atomic_flag`. **The static refusal is backed by a resolved-object
-  check here too**: a `volatile atomic_flag` passed through a `void *`
-  variable reaches the inline lowering with no qualifier in sight, and
-  7.17.8.1 and 7.17.8.2 take `volatile atomic_flag *`, so the call is
-  defined in C17. The root cause is the frontend: its inline lowering
-  drops the qualifier of the parameter type, which C17 makes part of
-  the access (kim-em/lean-c-frontend#177). **As an interim measure**,
-  until the frontend lowers with the qualified type, the concurrent
-  machine's inline atomic step (3.3, not a sequential `Step` rule)
-  goes `wrong` when **the bytes it accesses are `volatile` for the
-  accessed subobject** and the access's lvalue type is not, since the
-  compiled byte access makes no `Event.vol`. "For the accessed
-  subobject" means that no **alternative** subobject of the resolved
-  object at that offset, of the access's **width**, is non-`volatile`
-  (the width, not the type, since the lowering's type is not the
-  program's: a cast-hidden `atomic_flag_test_and_set` is an `unsigned
-  char` access, and in a union of `volatile atomic_flag f` and a
-  one-byte `_Atomic _Bool b` it is defined, with no `volatile` event,
-  as 1.4 says); an
-  alternative is a subobject that neither contains the `volatile` one
-  nor is contained in it (another member of a union along the path),
-  so an enclosing structure does not count (in `struct { volatile
-  _Atomic int v; } inner`, `inner` has `v`'s offset and size but
-  contains it, so `inner.v`'s bytes stay `volatile`): in
-  `union U { volatile _Atomic int v; _Atomic int x; }`, a relaxed store
-  through `&u.x` accesses `x` (6.7.3p6), and `x`'s bytes are not
-  `volatile` for it, although they are `v`'s too, so the store is
-  defined. A regression makes the cast-hidden `atomic_flag_test_and_set`
-  on that flag-and-`_Bool` union and expects it defined with no
-  `Event.vol`. The `wrong` case is spurious undefined behaviour for a defined
-  program (1.4, *Known imprecisions*). The step asks only whether the
-  bytes are `volatile`: today that is read from the `volatile` range
-  metadata of `Mem.Block` (6.2), and once decision 51 (a), typed blocks,
-  lands, from `volatileAt`, which derives it from the block's type; the
-  rule is not tied to the range metadata's shape. A regression stores
-  `&vflag` into a `void *`, passes it to `atomic_flag_clear` and to
-  `atomic_flag_test_and_set`, and expects `wrong` for each; another
-  makes atomic stores and loads through `&u.x` of that union, directly
-  and through a `void *`, and expects them defined. This is the first item of the frontend request (11).
+  atomic_flag`. **A cast-hidden flag is treated as non-`volatile` here
+  too.** A `volatile atomic_flag` passed through a `void *` variable
+  reaches the inline lowering with no qualifier in sight, and 7.17.8.1
+  and 7.17.8.2 take `volatile atomic_flag *`, so the call is defined in
+  C17. The root cause is the frontend: its inline lowering drops the
+  qualifier of the parameter type, which C17 makes part of the access
+  (kim-em/lean-c-frontend#177). Until #177 is fixed, the inline access
+  is an ordinary byte access with no `Event.vol` (1.4). A regression
+  stores `&vflag` into a `void *` and passes it to `atomic_flag_clear`
+  and to `atomic_flag_test_and_set`. For each it checks that the
+  program does not go `wrong` and makes no `Event.vol`. This is the first item of the frontend request (11).
 
 ## 5. The target side: x86-TSO over Kraken
 
@@ -4936,52 +4891,25 @@ builtin lowering, and every one of these functions takes a `volatile
 atomic_flag *`, so the callee cannot tell; `Intake` refuses a call to
 one of them whose argument, before its conversion to the parameter
 type, points to a `volatile`-qualified `atomic_flag`, as R11 refuses
-the builtin forms that would lose the volatile event. **The static
-check is not enough on its own**: `(atomic_flag_clear)((void *)&f)`
-reaches the `volatile atomic_flag *` parameter through `void *`, which
-C17 allows, with no non-volatile lvalue ever accessing `f`. So the
-contracts also check the **resolved object**. The source does not
-know that today: `Mem.Block` records writability but not volatility,
-and `Step.vol` looks at the lvalue's type, which a `void *` round trip
-loses. So C4c adds **volatile range metadata to `Mem.Block`**: at
-allocation, from the object's declared type, the byte ranges of every
-`volatile`-qualified subobject (the whole block for a `volatile`
-object, a member's range for a `volatile` member of an otherwise
-non-volatile structure), **each with the widths at which a
-non-`volatile` alternative subobject** (another union member along the
-path, not an enclosing structure) starts at the same offset. Byte
-ranges alone would not do: `struct { volatile _Atomic int v; }` and
-`union { volatile _Atomic int v; _Atomic int x; }` have the same
-`volatile` range, but a cast-hidden 4-byte access is `wrong` in the
-first and defined in the second; the recorded alternative widths tell
-them apart. (Once decision 51 (a) lands, the same answer comes from
-the block's type.) The helper contracts and these flag contracts
-consult it, and a call on such a range goes `wrong`, a
-restriction, with the same **per-subobject reading** as R11's inline
-check (4.2): the bytes count as `volatile` only when no non-`volatile`
-**alternative** subobject (one that neither contains the `volatile` one
-nor is contained in it, as another union member) of the access's size
-sits at that offset; an enclosing non-`volatile` structure of the same
-size does not count, so a runtime-order load of `inner.v`, `inner` a
-structure whose only member is `volatile _Atomic int v`, through
-`void *` still goes `wrong`. A runtime-order
-`atomic_load_explicit(&u.x, o)` on `union { volatile _Atomic int v;
-_Atomic int x; }` therefore reaches the helper and is defined. The
-helper sees only an address and a size, so it cannot tell `&u.v` from
-`&u.x` once a `void *` round trip has hidden the qualifier: such an
-access to `u.v` is treated as one to `u.x`, and loses its `volatile`
-event (1.4, *Known imprecisions*); a visible `&u.v` is refused
-statically by R11. Regressions: a runtime-order load of `u.x`, direct
-and through `void *`, is defined; one of `u.v` is refused by `Intake`;
-one of `u.v` through `void *` is defined with no `Event.vol`, which
-pins the imprecision; and one of the nested `inner.v` through `void *`
-goes `wrong` (4.2's refusal of `volatile` atomic RMWs
-covers it; a clear, a store, would need its event too, and is refused
-alike for now). Driver tests check `(atomic_flag_clear)(&f)` and
-`(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`
-(refused by `Intake`) and the `void *` round trip (`wrong`), and a
-generic helper load of a `volatile _Atomic int` member of a
-non-volatile structure through `void *` goes `wrong` too. Since x86-TSO
+the builtin forms that would lose the volatile event. **What
+the static check cannot see is treated as non-`volatile`.**
+`(atomic_flag_clear)((void *)&f)` reaches the `volatile atomic_flag *`
+parameter through `void *`, which C17 allows, with no non-volatile
+lvalue ever accessing `f`. The callee and the source cannot tell, so
+the call is an ordinary atomic access with no `Event.vol` (1.4). The
+same holds for a cast-hidden `volatile` object at any `libatomic`
+helper. Regressions:
+- `(atomic_flag_clear)(&f)` and `(atomic_flag_test_and_set)(&f)` on a
+  visible `volatile atomic_flag f` are refused by `Intake`;
+- the same calls through a `void *` round trip are defined, with no
+  `Event.vol`;
+- a runtime-order load of `u.x` in `union { volatile _Atomic int v;
+  _Atomic int x; }`, direct and through `void *`, is defined;
+- a visible load of `u.v` is refused by `Intake`;
+- a load of `u.v` through `void *` is defined, with no `Event.vol`;
+- a generic helper load of a `volatile _Atomic int` member of a
+  non-volatile structure through `void *` is defined, with no
+  `Event.vol`. Since x86-TSO
 orders the fence pattern anyway, a target store-buffering test also puts
 `(atomic_thread_fence)(memory_order_relaxed)` between each thread's
 store and load and checks that `r1 == r2 == 0` is forbidden, which an
@@ -5745,7 +5673,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
