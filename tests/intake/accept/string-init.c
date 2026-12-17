@@ -39,6 +39,8 @@ static struct rows grw = { 9, { "ab", "c" }, -2 };
    (6.7.9p15), each followed by a nonzero member the null would hit. */
 struct wfit { unsigned short u[2]; short k; unsigned int w[1]; int z; };
 static struct wfit gwf = { u"\U0001F600", 5, U"\x10ffff", -9 };
+/* A 32-bit code unit with its top byte set: wchar_t is int, so -1. */
+static int gL[1] = L"\xffffffff";
 union ustr { int n; char s[6]; };
 static union ustr gus = { .s = "ab" };
 
@@ -146,6 +148,9 @@ int main(void) {
   if (om.c != 7 || om.s[11] != 0) return 32;
   for (int i = 0; i < 11; i++) if (om.s[i] != 'a' + i) return 32;
   if (gwf.u[0] != 0xD83D || gwf.u[1] != 0xDE00 || gwf.k != 5 || gwf.w[0] != 0x10ffff || gwf.z != -9) return 33;
+  int lw[2] = L"\xffffffff";
+  unsigned int lU[3] = U"\xff000001\x80000000";
+  if (gL[0] != -1 || lw[0] != -1 || lw[1] != 0 || lU[0] != 0xff000001u || lU[1] != 0x80000000u || lU[2] != 0) return 34;
   union ustr lus = { .s = "xyz" };
   if (gus.s[0] != 'a' || gus.s[1] != 'b' || gus.s[2] != 0 || gus.s[5] != 0) return 31;
   if (lus.s[0] != 'x' || lus.s[2] != 'z' || lus.s[3] != 0 || lus.s[4] != 0 || lus.s[5] != 0) return 31;

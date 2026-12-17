@@ -731,11 +731,12 @@ place the literal's block at its label, which the main statements'
   zeroing, a 512 KiB automatic literal compiles in 6.1 s to assembly
   (`-S`) and in 6.3 s to an object (`-c`), 0.8 s at 64 KiB.
 * In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
-  relational form, and `zgood_strSt` (`Proof/Lower/InitString.lean`)
-  shows the stores and the zero loop write the bytes
-  `strInitBytes` gives (`strInitBytes_split`: the copied units, then
-  `(n - count) * w` zero bytes), so the step simulates `initString` as
-  the zero steps do (`StrH` in `ZeroH`). Progress (`Progress/Step.lean`)
+  relational form. In `Proof/Lower/InitString.lean`, `zgood_strSt`
+  shows that the stores write the copied units' bytes, and `strH`
+  combines it with the zero loop's run (`zgood_zero_u`). Together they
+  write the bytes `strInitBytes` gives (`strInitBytes_split`: the copied
+  units, then `(n - count) * w` zero bytes), so the step simulates
+  `initString` as the zero steps do (`StrH` in `ZeroH`). Progress (`Progress/Step.lean`)
   takes `initString` from `Typed.strStep_facts`.
 * Tests: `tests/intake/accept/string-init.c` and
   `tests/intake/accept-env/string-init.c` (end to end, against gcc: every

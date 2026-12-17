@@ -570,11 +570,17 @@ def check(text, allow=()):
                 # An array suffix with no `*` before it makes an array type:
                 # a compound literal `(char[2]){0}` or a cast to an array.
                 arr = False
+                # Under `sizeof`, an array bound other than one integer
+                # constant makes a variable-length array type
+                # (`sizeof(char[n])`, profile.vla) or an incomplete one
+                # (`sizeof(char[])`), both refused.
+                vla = False
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
                     if toks[j][2] == "[":
                         arr = arr or not stars
+                        vla = vla or not (j + 2 < len(toks) and toks[j + 1][1] == "num" and toks[j + 2][2] == "]")
                         nest = 1
                         while nest and j + 1 < len(toks):
                             j += 1
@@ -582,6 +588,8 @@ def check(text, allow=()):
                     stars += toks[j][2] == "*"
                     depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1
+                if vla and prev and prev[2] == "sizeof" and j < len(toks) and toks[j][2] == ")":
+                    errs.append((ln, "variable-length or incomplete array type"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or ((ints or strinit) and prev[2] == "sizeof"))):
@@ -606,7 +614,15 @@ def check(text, allow=()):
                         # An array's initialiser (`] = (int[2]){...}`), not a
                         # pointer's (`char *p = (char[2]){1, 2};`, where the
                         # array decays).
-                        if not (whole and toks[i - 2][2] == "]"):
+                        # The `]` must end a declarator `NAME[bound]` right
+                        # after the specifiers, not a subscript (`p[0] =
+                        # (char[2]){65, 0};`, an assignment).
+                        rb = i - 2
+                        lb = rb - 1 if toks[rb - 1][2] == "[" else rb - 2
+                        decl = toks[rb][2] == "]" and lb >= 2 and toks[lb][2] == "[" \
+                            and (lb == rb - 1 or toks[rb - 1][1] == "num") \
+                            and is_name(toks[lb - 1]) and toks[lb - 2][2] in DECL_KEYWORDS
+                        if not (whole and decl):
                             errs.append((ln, "compound literal or cast to an array type"))
                     elif clit and ints and not (whole and is_name(toks[i - 2]) and toks[i - 3][2] in DECL_KEYWORDS):
                         # A scalar one outside a first declarator's
