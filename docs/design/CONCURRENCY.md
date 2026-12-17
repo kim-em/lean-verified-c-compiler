@@ -639,8 +639,9 @@ anyway; section 5.3 and 7.2 give the argument.
    `exit(0)`, which blocks on the exit lock that the running handler's
    exit processing holds: the worker never ends and the join never
    returns (observed: the worker runs, and the process hangs in the
-   join). Only the worker whose end brings the count back to zero
-   blocks: with two such workers, the one that ends first ends and is
+   join). Only a worker whose end brings the count back to zero
+   blocks, and a blocked worker no longer counts, so a worker created
+   after it blocks too: with two such workers, the one that ends first ends and is
    joined as usual (observed). The design follows it (2.1). It binds only the runtime.
 25. **The last thread cannot be joined while its exit processing runs
    (follows the pinned runtime).** 7.26.5.5p2 ends the program "after
@@ -868,11 +869,16 @@ call into the units at `start` with argument `arg`. So:
      the environment may call in the `atexit` handlers (7.22.4.4p3), on
      the ended thread's identifier with a fresh empty stack and no
      thread-local objects. **The thread a handler creates here whose
-     end would leave no thread cannot end** (1.2.24): the contract keeps a count of live threads that
-     the ended last thread no longer counts in, and a thread whose end
-     would bring it to zero in this exit processing has no `threadEnd`
-     step; it blocks forever, so a `thrd_join` of it never returns, and
-     the process does not end through it. In exit processing entered by
+     end would leave no thread cannot end** (1.2.24): the contract keeps
+     the runtime's thread count, which the ended last thread no longer
+     counts in. A thread's end **first lowers the count** (the pinned
+     `start_thread` decrements `__nptl_nthreads` at `0x8b192`, before it
+     tests for zero), as its own step, apart from `threadEnd`; if that
+     takes the count to zero in this exit processing, the thread has no
+     `threadEnd` step and blocks forever, so a `thrd_join` of it never
+     returns, and the process does not end through it. A thread so
+     blocked no longer counts, so a second worker a handler creates
+     after it can take the count to zero again and block too. In exit processing entered by
      an `exit` call the calling thread still counts, so such a thread
      ends and its join returns as usual. A regression creates and joins
      a worker from a handler in both cases: after `exit(0)` the join
@@ -881,7 +887,8 @@ call into the units at `start` with argument `arg`. So:
      the run then has no further event. A second regression has the
      handler create two workers, the first ending while the second still
      runs, and checks that the first's join returns and the second's
-     does not. A handler may itself end the process, by
+     does not; a third creates one worker, lets it block at its end,
+     then creates a second, and checks that the second blocks too. A handler may itself end the process, by
      `_Exit(s)` (7.22.4.5p2: no further handlers run, status `s`),
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
      external calls under their existing contracts, which end the
@@ -908,9 +915,11 @@ call into the units at `start` with argument `arg`. So:
      written at once. A stream unoriented when the pass visits it stays
      buffered, so a first write to it after the visit stays in its
      buffer, and is lost at `Event.exit` unless the writer flushes it;
-     the pass still **makes it byte-oriented** (`_mode = -1`, the store at
-     `0x85f06`) before releasing its lock, so after the visit
-     `fwide(stream, 0)` is negative and wide output to it fails. Every step of both passes may block on a stream lock, or
+     the pass **makes every stream it visits byte-oriented** (`_mode =
+     -1`, the store at `0x85f06`, reached on both paths, after `setbuf`
+     too, so a wide-oriented stream becomes byte-oriented) before
+     releasing its lock, so after the visit `fwide(stream, 0)` is
+     negative and wide output to it fails. Every step of both passes may block on a stream lock, or
      on the list lock, that another thread holds, while the other
      threads keep their steps. Regressions: a worker holds the
      default-mode `stdout` through `flockfile`, with output pending,
@@ -924,7 +933,8 @@ call into the units at `start` with argument `arg`. So:
      stream a worker holds, the worker makes `C`'s first write and
      releases its stream, and the process ends without `C`'s bytes; the
      same schedule has the worker call `fwide(C, 0)` after the visit and
-     checks that it is negative. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
+     checks that it is negative, and a variant starts with `C`
+     wide-oriented (`fwide(C, 1)` before exit) and checks the same. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -948,10 +958,15 @@ call into the units at `start` with argument `arg`. So:
      registration; from it on, an `atexit` call on any thread returns
      nonzero and schedules nothing, while a registration before it
      (from a running handler, or from another thread after the last
-     handler returned) goes to the front of the list. Regressions: a
-     worker calls `atexit` while the exiting thread is blocked in the
-     stream cleanup on a lock the worker held, and the call returns
-     nonzero and the handler never runs; and a fixed schedule in which a
+     handler returned) goes to the front of the list. **The cutoff is
+     one flag for both lists**: `quick_exit` runs its handlers through
+     the same `__run_exit_handlers`, and `at_quick_exit` reaches the
+     same `__new_exitfn` test, so once either exit path has closed
+     registration, `atexit` and `at_quick_exit` both return nonzero.
+     Regressions: a worker calls `atexit`, and another `at_quick_exit`,
+     while the exiting thread is blocked in the stream cleanup on a
+     lock the worker held, and both calls return nonzero and neither
+     handler runs; and a fixed schedule in which a
      worker registers a handler after the last handler returns and
      before the cutoff step, and that handler runs. A test registers a handler that
      calls `_Exit(7)` and checks that the process ends with status 7
@@ -2366,9 +2381,15 @@ gives:
   the caller owns it (depth + 1, with no `syncAcq`); the release
   lowers the depth and performs `syncRel` and clears the owner only at
   zero. **The depth is the pinned lock's count, an integer that a free
-  lock keeps**: taking a free lock sets the owner and adds one to the
-  count, which it does not reset, so a count left below zero (by the
-  reopen below) stays off by one. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
+  lock keeps**: taking a free lock by `flockfile` or a stream
+  function sets the owner and adds one to the count, which it does not
+  reset, so a count left below zero (by the reopen below) stays off by
+  one; but **`ftrylockfile` sets the count to 1** when it takes a free
+  lock (the store at `0x55142`), which repairs it. A regression makes
+  the unheld caller-managed reopen of 2.6 and then, on one run, a
+  `ftrylockfile`/`funlockfile` pair, after which a peer's
+  `ftrylockfile` succeeds (observed), and on another a
+  `flockfile`/`funlockfile` pair, after which it returns `EBUSY`. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
   XSH `flockfile`) take and release the same lock on their own: a
   thread that holds it through `flockfile` can still call the stream's
   functions, which only nest, while another thread's call on that
@@ -3578,16 +3599,24 @@ which is a trusted change:
   the access (kim-em/lean-c-frontend#177). **As an interim measure**,
   until the frontend lowers with the qualified type, the concurrent
   machine's inline atomic step (3.3, not a sequential `Step` rule)
-  goes `wrong` when **the bytes it accesses are `volatile`** and the
-  access's lvalue type is not, since the compiled byte access makes no
-  `Event.vol`. That is spurious undefined behaviour for a defined
+  goes `wrong` when **the bytes it accesses are `volatile` for the
+  accessed subobject** and the access's lvalue type is not, since the
+  compiled byte access makes no `Event.vol`. "For the accessed
+  subobject" means that no subobject of the resolved object at that
+  offset, of the access's type, is non-`volatile`: in
+  `union U { volatile _Atomic int v; _Atomic int x; }`, a relaxed store
+  through `&u.x` accesses `x` (6.7.3p6), and `x`'s bytes are not
+  `volatile` for it, although they are `v`'s too, so the store is
+  defined. That is spurious undefined behaviour for a defined
   program (1.4, *Known imprecisions*). The step asks only whether the
   bytes are `volatile`: today that is read from the `volatile` range
   metadata of `Mem.Block` (6.2), and once decision 51 (a), typed blocks,
   lands, from `volatileAt`, which derives it from the block's type; the
   rule is not tied to the range metadata's shape. A regression stores
   `&vflag` into a `void *`, passes it to `atomic_flag_clear` and to
-  `atomic_flag_test_and_set`, and expects `wrong` for each. This is the first item of the frontend request (11).
+  `atomic_flag_test_and_set`, and expects `wrong` for each; another
+  makes atomic stores and loads through `&u.x` of that union, directly
+  and through a `void *`, and expects them defined. This is the first item of the frontend request (11).
 
 ## 5. The target side: x86-TSO over Kraken
 
@@ -4948,7 +4977,13 @@ simulation proof, not of a particular pass:
   then a relaxed store `x = 2`, again with no read that publishes A's
   entry to B. The test asserts that B's entry follows A's in the
   modification order and that a load after joining both reads 2, which
-  a fence that imported only earlier fences' entries would not give.
+  a fence that imported only earlier fences' entries would not give. A
+  fourth schedule isolates the **read** rule of 7.17.3p10: A
+  relaxed-stores `x = 1` and executes a `seq_cst` fence; B, after that
+  fence in S, does a `seq_cst` load of `x`, with no other publication;
+  the load must not read the initial 0, which catches a load rule that
+  honours earlier `seq_cst` stores but ignores the entries the frontier
+  took from a fence.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
   *Memory Ordering* section, each with its stated allowed and forbidden
   outcomes, checked by the same kind of enumeration (PR C5b).
