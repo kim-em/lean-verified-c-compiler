@@ -1250,7 +1250,13 @@ call into the units at `start` with argument `arg`. So:
      then takes the count to zero, 7.26.5.5p5 makes it an implicit
      `exit` call while the first `exit` has not completed. That is a
      second call, undefined by 7.22.4.4p2, and the repeated-exit check
-     below makes it `wrong`. On the pinned glibc the late thread blocks
+     below charges it by **the origin of the thread whose end makes the
+     implicit entry**: `wrong` when that thread runs compiled code (a
+     compiled start routine's return), `envBad` when it is a foreign
+     worker that ends on its own account, as for an explicit second
+     entry. A foreign-worker counterpart of the regression below has a
+     compiled `atexit` handler call `thrd_exit` and an independent
+     foreign worker then end as the last thread, and expects `envBad`. On the pinned glibc the late thread blocks
      at its end, because the ended thread still holds `__exit_lock`.
      The design does not model that blocking, since the program is
      already undefined. A regression returns from the hosted `main`
@@ -1886,7 +1892,15 @@ The contracts use them like this:
   initial thread's `TId`, which reflexivity of `thrd_equal` alone would
   not show);
   `thrd_join`, `thrd_detach`, `thrd_equal` and `thrd_current` resolve
-  the handle through it. `thrd_join` and `thrd_detach` on a handle
+  the handle through it. **A foreign component's spawn registers its
+  handle too**: a foreign factory that creates a joinable worker and
+  returns its handle makes, in the same response, the `spawn` of the
+  new `TId` and an environment operation that installs the handle in
+  the map (`EnvOp.threadHandle h t`), so a compiled caller's join
+  resolves it and acquires the worker's end release. A mixed-unit test
+  has a foreign factory return a worker's `pthread_t`, the worker write
+  a payload, and a compiled thread join it and read the payload with no
+  race. `thrd_join` and `thrd_detach` on a handle
   whose thread was detached are the program's undefined behaviour
   (7.26.5.6p2, 7.26.5.3p2: the thread "shall not have been previously
   detached or joined"), whether or not it still runs; a test joins a
@@ -2401,9 +2415,14 @@ process-private. `Intake` refuses calls to
 and taking their addresses, so a unit cannot make another kind. A
 mutex that a foreign component supplies with other attributes is
 outside the contracts: a unit's call on it is `envBad` (2.5), never the
-program's `wrong`, so owner-death recovery (`EOWNERDEAD`) is not
+program's `wrong`. **So is a unit's `pthread_mutex_init` with an
+attribute object from a foreign component** whose attributes are
+unsupported (a `pthread_mutexattr_t` the foreign code initialised with
+`PTHREAD_MUTEX_ROBUST`): the contract checks the attributes at the
+initialisation, and the call is `envBad`, so owner-death recovery (`EOWNERDEAD`) is not
 modelled. Tests: intake refuses a unit that calls
-`pthread_mutexattr_setrobust`, and a foreign robust mutex locked after
+`pthread_mutexattr_setrobust`, a unit's `pthread_mutex_init` with a
+foreign robust attribute object (`envBad`), and a foreign robust mutex locked after
 its owner ended makes the run `envBad`. This is the shared contract format's business (PLAN.md,
 *External functions*), and section 9 puts the contracts in their own PR.
 
@@ -3138,9 +3157,13 @@ gives:
   `_IO_USER_LOCK`, then for the mode) whether or not it flushes, so the
   contract records that read of `stdout`'s state separately from the
   conditional flush, with origin `prog` for a caller-managed `stdout`,
-  whose lock it skips; an unordered `fputc` to a caller-managed, fully
-  buffered `stdout` on another thread then races with a refill that does
-  not flush, and a regression checks that race. Observed: with `stdout` line-buffered, `stdin`
+  whose lock it skips. A regression has another thread change
+  `stdout`'s flags with no ordering (a `setvbuf` on the caller-managed
+  `stdout`) while a refill that does not flush runs, and expects the
+  race. A buffered `fputc` that has room in the write buffer is the
+  no-race control: the pinned fast path writes only the write pointer
+  and a buffer byte (`0x7f3b9`–`0x7f3bd`), not the flags, so it does not
+  race with the refill's read. Observed: with `stdout` line-buffered, `stdin`
   unbuffered, and both output streams appending to one file, `printf("x")`,
   then `fgetc(stdin)`, then a write of `y` to `stderr` leave `xy`. A
   regression checks that the pending bytes appear before the input
@@ -6462,8 +6485,11 @@ simulation proof, not of a particular pass:
   combination over the two threads. `r1 == r2 == 0` must never be
   observed. The same is done for message passing with release and
   acquire.
-- **Whole-object atomics through `libatomic`** (needs R13, 4.2; until
-  then on ordinary storage through the GNU builtins): a structure of 16 or
+- **Whole-object atomics through `libatomic`** (needs R13, 4.2, and
+  kim-em/lean-c-frontend#228: until #228 reports sites every generic
+  helper call is refused at intake, on ordinary storage and at exact
+  width too, so the test runs only after it; between #228 and R13 it
+  runs on ordinary storage through the GNU builtins): a structure of 16 or
   more bytes, `_Atomic` and not lock-free, with a writer that stores two
   distinct byte patterns alternately and a reader that loads it with the
   generic helper, on the source machine (by enumeration) and on the
