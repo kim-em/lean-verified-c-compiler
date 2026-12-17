@@ -79,8 +79,8 @@ with its own kind of proof:
    destruction are today. Machine-level clean-ups that need no memory
    model live here.
 3. **An optional selection rule, a selection case, or a change to
-   emission**: no new link. An optional rule is proved against Kraken by
-   `RuleSound` and covered by `Select.correct` over rules (SSA.md, section
+   emission**: no new link. An optional rule is proved by `RuleSound`
+   (flat `Cfg` against straight-line `Mx`) and covered by `Select.correct` over rules (SSA.md, section
    6). A new case of selection's terminator lowering is proved inside
    `Select.correct`. A change to an emitted sequence is proved inside
    `Emit.correct` (SSA.md, section 5.6). Identity conversions, fused
@@ -230,7 +230,9 @@ change to `Main/Compose.lean`.
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already has from `C.InitMem`:
 each symbol's block is the one symbol resolution gives, and a function
-block's kind names its unit and function, and every pointer stored in
+block's kind names its unit and function, every symbol's block is
+below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
+can reuse a block that `.sym g` names, and every pointer stored in
 the startup memory points into a block that exists at startup (below
 `m₀.next`), so no stored pointer can alias a slot allocated later. Most
 passes do not use it. Slot promotion (M3) uses the last: without it, a
@@ -641,10 +643,14 @@ comparison of constants, an overflowing signed constant expression left
 unfolded, a division by a zero constant left unfolded, and the corpus
 and difftest runs at `-O1` with zero fallbacks.
 
-**B1. Identity conversions.** Selection's baseline rule for a `conv`
-between equal types writes the result with a 32-bit move, which
+**B1. Identity conversions.** The baseline emits no instruction for a
+`conv` between equal widths (`convCode` returns its operand). The narrow
+move comes from the enclosing assignment's tile (`setCode`, `Rules/Code.lean`),
+which writes a result of width under 64 with a 32-bit `mov`, and which
 emission makes `movq; movl; movq` even when operand and result share a
-register. An optional rule selects it as a 64-bit register copy instead.
+register. So B1 is an optional rule for the whole assignment `t := conv
+x` with equal widths, and for `t := x`, that selects a 64-bit register
+copy instead.
 The result convention (`Seq.lean`: every result is zero-extended from
 its width) makes the copy's value the conversion's, and below the bridge
 the conversion is the identity on bits, so the rule is exact. The
@@ -823,7 +829,14 @@ propagation (`Spike/ConstProp.lean`, COMPILER-ARCH.md section 5).
 division and remainder by a constant through a high multiplication and
 shift, signed ones with the correction step, and multiplication by a
 power of two as a shift or `lea`. Each is a `Rule` with its side
-condition and its `RuleSound` proof against Kraken (SSA.md 6.1).
+condition and its `RuleSound` proof (flat `Cfg` against straight-line
+`Mx`, SSA.md 6.1). `Mx`'s multiply returns only the low half
+(`Mx/Sem.lean`), so the first PR covers what the existing `Mx`
+instructions can express: 32-bit division and remainder by a constant
+through a 64-bit multiply and shift, and the multiplications. 64-bit
+division by a constant needs a high-half multiply, a new `Mx` operation
+with its `Mx` semantics, its selection and its `Emit.correct` proof, and
+is its own, later PR.
 
 **B5. Operands in place.** Emission reads an operand from its home
 register directly and writes the result to its home, instead of copying
@@ -870,7 +883,11 @@ object. That is a memory-model fact (`ptrAdd` in the C semantics), and
 fix `Mem.ambChoice`, which a contract can see, and a back-edge increment
 runs at other points than the source's address calculation. So this
 part is restricted to bases proved unambiguous (a slot or symbol
-address, or a pointer derived from one), validated against the loop's
+address, or a pointer derived from one) whose block is the same live
+instance at the recurrence's initialisation, at every increment and at
+every replaced use: a symbol, or a slot whose `alloc` and `free` are
+outside the loop (a slot allocated inside the loop names a fresh block
+on each iteration, and `Mem.PtrAdd` needs a live block), validated against the loop's
 bounds certificate, or left for later.
 
 **M8. Dead stores.** A contract precondition sees the whole memory,
@@ -894,11 +911,18 @@ recovered in part by M3 on the scalars that lowering already splits out,
 and by a later pass below the bridge if measurement shows it pays.
 
 **M9. Inlining.** The callee's body is copied into the caller, with the
-callee's slots renamed into fresh caller slots, with the same sizes,
+callee's temporaries renamed into fresh caller temporaries, and its
+slots renamed into fresh caller slots, with the same sizes,
 alignments and writability, and its parameters bound to their slots by
 `init`, as `Cfg.BindParams` does, so that a `const` parameter's
 read-only slot is initialised legally and its block looks the same to a
-later contract (then promoted by M3 where it is writable). The relation maps a
+later contract (then promoted by M3 where it is writable). A call starts
+with every temporary indeterminate (`Cfg.Act.start`), but a copied body
+runs with the caller's temporaries, which may hold a previous execution's
+values. So M9 inlines a callee only when every use of a temporary in it
+is preceded by a definition on every path from its entry (checked with
+the proved liveness: no temporary is live at the callee's entry), so
+that no copied use can observe a value from before the call. The relation maps a
 source activation pair, caller and callee, to one target activation, and
 the internal call to silent steps (calls between our units have no event,
 COMPILER-ARCH.md D1). It uses `Opt.Start` (section 2.1): only with the
@@ -999,8 +1023,9 @@ milestone 8), but `compare.py --targets` only reports the code-size
 ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
 a soft target. So milestone 8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
-the same protocol results, or an explicit, recorded decision to waive
-the soft target for the exit.
+the same protocol results. That check is mandatory while PLAN.md is
+unchanged. Waiving it would be a change to milestone 8's exit criterion,
+which only an amendment to PLAN.md can make.
 
 So milestone 8 is not closed by its own PRs alone: its exit criterion is
 first checkable after milestone 9's VLA and atomics slices. Its passes
@@ -1180,8 +1205,7 @@ its pass to the pass list.
    until milestone 9's VLA and atomics slices (section 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes together with
-   the code-size soft target met (or explicitly waived), with no change
-   to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
+   the code-size target met as well, with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
    **Recommended: (a).** Milestones already overlap (4 is open while 7 is
