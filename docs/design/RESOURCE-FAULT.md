@@ -63,9 +63,10 @@ When the placement fails, the outcome depends on the site:
     smaller size: `__builtin_alloca(ULONG_MAX + 1UL)` receives 0 by
     unsigned arithmetic (C17 6.2.5p9), and the model requests a one-byte
     block, which still needs a placement;
-  * `callUB`, for every call with no `CallStep`, among them a call whose
-    type does not match its definition (C17 6.5.2.2p9) and a false
-    precondition in an external call's contract.
+  * `callUB`, for a call with no `CallStep` once its guards hold
+    (`FltCallOut`, `VaCallOut`, `CallUBGuard`, settled operands), among
+    them a call whose type is incompatible with its definition (C17
+    6.5.2.2p9) and a false precondition in an external call's contract.
 
   `callInUB` needs `ContractOK`, a covered target (`CallInTarget`,
   `DefCovered`), permitted operations (`EnvOps`) and the decoding of the
@@ -73,7 +74,7 @@ When the placement fails, the outcome depends on the site:
   `callInUB`. It is the environment's violation (`EnvViolation`) when its
   arguments have an admissible shape (`CallInShape`) and its operations
   are `EnvBadOps` or `EnvOps`; otherwise it is impossible (a response
-  whose read disagrees with memory has neither). Those cases stay as
+  whose read disagrees with memory before any violation has neither). Those cases stay as
   they are. Only the placement component is at issue here.
 * **No startup memory.** Statics that cannot be placed together make
   `InitMem.placed` fail, so there is no initial state, open or closed.
@@ -99,6 +100,9 @@ target, `unsigned long` has 64 bits.
 /* A: unbounded recursion; each activation keeps a four-byte parameter */
 unsigned f(unsigned n) { return f(n + 1u); }
 int main(void) { return (int)f(0); }
+```
+
+```c
 
 /* B: deep recursion that terminates */
 unsigned long g(unsigned long n) { if (n == 0) return 0; unsigned long r = g(n - 1); return r; }
@@ -120,7 +124,8 @@ has two consequences:
   permits a target fault at any prefix of it.
 * `SafeAt`'s premise fails. That premise asks for `Safe` at **every**
   `ImageStart` of the image, for the same `E`, so a single execution
-  that `E` admits and that reaches the undefined behaviour defeats it.
+  from one of those `ImageStart`s that `E` admits and that reaches the
+  undefined behaviour defeats it.
   An `E` that refuses every call of `main` makes an attempted call with
   `main`'s argument shape and permitted (or `EnvBadOps`) operations its
   own violation (`envBad`), which `Safe` permits; other attempts are
@@ -386,9 +391,9 @@ tests, whose memories have no comparisons.
 
 The bridge does not use it. Where the bridge matches a source
 allocation, it first decides whether the source allocation exists (the
-escape branches of section 1.1); where it does, the bounded target
-placement is lifted to the source to justify the observations that
-follow.
+escape branches of section 1.1); where it does and the flat allocation
+succeeds, the simulation continues with related states, whose bounded
+target placement justifies the observations that follow.
 
 **The allocation UB rules** keep their premises. Under
 `alloc_consistent`'s premises, their placement component now fails only
@@ -397,11 +402,13 @@ for an object that does not fit the address space on its own (R1a): `alloca(1UL 
 bytes (`vla_alloc_unplaceable_ub`), or a parameter or a variadic call's
 backing area that does not fit alone. Their other failures, each in the
 rules of section 1 that have them (sizes for `vlaAllocUB` and
-`allocaUB`, every other missing `CallStep` for `callUB`), are as before.
+`allocaUB`, types and contracts, among others, for `callUB`), are as
+before.
 
 **Steps that a failed reveal would leave stuck.** Before #309 every
-live block of a bounded memory could be revealed: take its position in a
-bounded placement. That is still so in a memory with a bounded
+live block that has not died (`died = none`) of a bounded memory could
+be revealed: take its position in a bounded placement
+(`reveal_exists_of_bounded`). That is still so in a memory with a bounded
 placement. With none, a reveal can fail.
 
 **One quantifier for the placement fallbacks of #309.** A step that
@@ -453,7 +460,9 @@ Each reveal site was checked for an undefined fallback:
   `Step.initBFUB`, and a compound literal's `RedUB.litStoreBFUB`.
   Aggregate nodes have `exprAggUB`. A `va_list` pointer field that needs
   a reveal to decode has no undefined fallback at decoding:
-  `VaPtrField.none` gives `.addr 0` instead, an exception to R1b.
+  `VaPtrField.none` gives `.addr 0` instead, an exception to R1b; a
+  `va_arg` that then uses the field can fail and take `exprUB`.
+  `VaListGet`'s integer `gp_offset` field has no such fallback.
 * **Asm operands and accesses.** An operand's evaluation can itself
   reveal (an integer register input `(long)&x`), with the fallbacks
   above. After every operand is evaluated, the start of the block
@@ -507,8 +516,9 @@ Each reveal site was checked for an undefined fallback:
     but the write, and `¬ ∃ BFWrite`; it reaches `.wrong` through
     `exprUBSome`.
   * `Step.envPlaceUB`. An environment read of a shared byte that holds
-    one fragment of a pointer (copied there by `memcpy`, C17 6.2.6.1p4,
-    7.24.2.1) must expose that fragment's block, then share the closure
+    one fragment of a pointer to a live block (copied there by `memcpy`,
+    C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
+    share the closure
     (`ReadOK`). The call's sharing closure follows only whole pointers,
     so the block may be unrevealed. If no reveal is left, neither
     `EnvOps` nor `readBad` applies, so no rule took that response;
@@ -522,8 +532,8 @@ Each reveal site was checked for an undefined fallback:
       fragment, to `m₁` exists, the byte read
       agrees with it as `ReadOK` asks (`intByte m₁ c = some v` or
       `none`), and no `ExposeClosure` from `m₁`, the whole sharing
-      closure, exists. So a response
-      whose byte disagrees with memory stays impossible.
+      closure, exists. The byte is checked against that exposure
+      witness; another exposure may disagree.
 
     The rule fires for a response that carries `EnvOps` operations
     (`envRespOps`: `extRet`, `callIn`, `exit`, `abort`, `envStep`), that
@@ -566,8 +576,9 @@ call of `main`:
   divergence (not stuck). Then the refinement theorem gives every target
   behaviour as `diverge tr₀`, or a fault after a prefix of `tr₀`. #350
   is the proof that no execution is undefined. Not being stuck is a
-  separate premise (a progress argument, or `NoStuckStatement` under its
-  intake premises).
+  separate premise: a source progress result excludes stuck behaviours;
+  `NoStuckStatement`, under its intake premises, gives only a non-stuck
+  witness, and the other outcomes still need classifying.
 * **B.** The source's `main` returns 0 to the environment: the event
   `.retOut` of 0 ends the trace through that first return. Suppose no
   compatible `.ub` or `.envBad` prefix of a source witness releases the
@@ -614,7 +625,9 @@ not refute it). Its conclusion keeps the `envBad` release.
   * a conversion (`exprUB`, and `RedUB.placed` through `exprUBSome`), an external call
     (`callUB`), a return (`retOutUB`, `retOutShareUB`);
   * a volatile or atomic access, including read-modify-write (`volUB`,
-    `volRMWUB`, `atomicUB`, `atomicVolUB`), a volatile initialisation
+    `volRMWUB`, `atomicUB`, `atomicVolUB`), a volatile complex load
+    (`RedUB.volCplxLoad`), a `nullptr_t` load (`nullptrAccess`), a
+    volatile initialisation
     (`initVolUB`, `initZeroVolUB`), an aggregate node (`exprAggUB`);
   * a bit-field's initialisation, explicit (`initBFUB`,
     `RedUB.litStoreBFUB`) or its zero step, of a declared object
@@ -624,7 +637,7 @@ not refute it). Its conclusion keeps the `envBad` release.
     `readExpose` premise is any exposure failure);
   * an ordinary read or read-modify-write, and a bit-field access
     (`BFRead`, `BFWrite`), through the legacy rules of *One quantifier*
-    (`RedUB.placed`, `bitField`, `bitFieldAt`, `earlyRead`, `held`).
+    (`RedUB.placed`, `bitField`, `earlyRead`, `held`).
 
   An example is a recursion of depth `2 ^ 43` whose every frame calls
   `printf("%p\n", (void *)&local)` on a 16-byte local before it
@@ -749,8 +762,7 @@ alignment. The bound's forcing was an artefact of the bound.
 C17 sets no limit on the number of live objects, and its translation
 limits (5.2.4.1) are minimums that do not make exhaustion undefined.
 R1a and R1b stay model restrictions, under PLAN.md and decision 72.
-This change alters no positive reduction rule (it adds the UB rule
-`RedUB.litZeroBFUB`). It can make the model's
+It can make the model's
 existing departures from C17 reachable in executions that the old
 placement cutoff ended: deep recursion can now reach a base case that
 uses one. Examples are lvcc's composite-pointer conversion, which does
@@ -872,18 +884,12 @@ Option (iii), as a conservative extension:
   `RedUB.placed`, `volUB` and the other legacy rules of section 2.3 stay
   demonic over exhaustion in memories with no bounded placement.
 * **The freshness invariant.** Recorded comparisons name only blocks
-  below `next`. It is needed only if a proof, not a test, uses
-  `alloc_consistent`.
+  below `next`.
 
 ## 6. Phase 2 for option (iii)
 
 As implemented, the trusted changes are separate `TRUSTED:` commits,
-with proof work between them: 78b8e8882 (the initial change), ef643b661
-(`KeepsBound`, `envPlaceUB`, the existential `retOutShareUB`), 02c348d1c
-(docstrings), and ee1ae6a68 (`initZeroBFUB`, `litZeroBFUB`, the split
-`EnvPlaceFail` read, and `EnvRespOK`'s pending call and payload
-decoding). The
-steps are:
+with proof work between them. The steps are:
 
 1. `VerifiedCCSpec/C/Mem.lean`:
    * `Block.Fits`, the new `Consistent`, `Bounded`, `Placement`,
@@ -891,8 +897,9 @@ steps are:
    * `Placement` in `ValidAddr`, `PlaceWith` and `Aligned`;
    * the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
 
-   `VerifiedCCSpec/C/Env.lean`: `KeepsBound` in `EnvOps.alloc` and
-   `EnvBadOps.allocBad`; `EnvPlaceFail` (`readExpose`, `readClosure`).
+   `VerifiedCCSpec/C/Env.lean`: `KeepsBound` in `EnvOps.alloc`,
+   `EnvBadOps.allocBad`, and the allocation prefixes `EnvBadOps.alloc`
+   and `EnvPlaceFail.alloc`; `EnvPlaceFail` (`readExpose`, `readClosure`).
    `VerifiedCCSpec/C/Args.lean`: `KeepsBound` in `ArgsMem`.
 2. `VerifiedCCSpec/C/Step.lean`:
    * the rules `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`,
