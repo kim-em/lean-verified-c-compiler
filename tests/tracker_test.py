@@ -1034,6 +1034,23 @@ try:
           p45["results"]["lean-cc"]["-O1"]["status"] == "refused" and p45["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p45["diagnostics"]]
           == [("driver.refusal", "chapter\nPANIC: example.c", 25)])
+    # A panic-shaped line inside the name (`#line 25
+    # "chapter\nPANIC: filename\nexample.c"`): one refusal still.
+    _, c51 = run_collect('printf \'lean-cc: chapter\\nPANIC: filename\\nexample.c:25:1: a %s (or %s) that the program '
+                         'does not evaluate at run time is outside the verified subset: x (as of sizeof), which is '
+                         'discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c51.json")
+    p51 = c51["programs"][0]
+    check("collect: a located refusal whose #line name holds a panic-shaped middle line is one refusal",
+          p51["results"]["lean-cc"]["-O1"]["status"] == "refused" and p51["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p51["diagnostics"]]
+          == [("driver.refusal", "chapter\nPANIC: filename\nexample.c", 25)])
+    check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
+          collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
+          == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
+          and collect.join_refusals(["lean-cc: a", "PANIC: x", "lean-cc: chapter", "PANIC: y", "file.c" + loc_])
+          == ["lean-cc: a", "PANIC: x", "lean-cc: chapter\nPANIC: y\nfile.c" + loc_]
+          and collect.join_refusals(["lean-cc: chapter", "PANIC: filename", "file.c" + loc_])
+          == ["lean-cc: chapter\nPANIC: filename\nfile.c" + loc_])
     check("join_refusals: an incomplete lean-cc line runs on through lean-cc lines to a located refusal only, "
           "not to a summary, nor past a lean-cc diagnostic or a failure",
           collect.join_refusals(["lean-cc: a", "lean-cc: b" + loc_]) == ["lean-cc: a\nlean-cc: b" + loc_]
@@ -1069,6 +1086,16 @@ try:
         t1_ = time.perf_counter() - t0_
         check(f"join_refusals: linear with 20000 unmatched {what_} (under 2 s)" + ("" if t1_ < 2 else f": {t1_:.2f} s"),
               jm_ == many_ and t1_ < 2)
+    # One long line holding many `: error: ` (a `#error` quoting them):
+    # its failure check reads it once.
+    long_ = "x.c:1:2: error: #error " + "a: error: b " * 50000 + "[cpp.error]"
+    t0_ = time.perf_counter()
+    lj_ = collect.join_refusals([long_])
+    lf_ = [collect.failure_line(long_), collect.failure_line(long_[:-len("[cpp.error]")] + "[cpp.failed]"),
+           collect.failure_line("lean-cc: " + "a: the frontend's preprocessor probe failed: " * 20000 + "x")]
+    t1_ = time.perf_counter() - t0_
+    check("failure_line: linear on one long line with many `: error: ` (600 KB in under 2 s)"
+          + ("" if t1_ < 2 else f": {t1_:.2f} s"), lj_ == [long_] and lf_ == [False, True, False] and t1_ < 2)
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)

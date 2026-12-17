@@ -111,7 +111,12 @@ perhaps the start of a name, `lean-cc: chapter` of
 one of the driver's located refusals (whose name is the presumed one),
 but not to a summary or a file-only refusal (which name the unit as
 given), so that a separate message such as
-`lean-cc: DEPENDENCIES_OUTPUT is set` stays separate. Every record's end
+`lean-cc: DEPENDENCIES_OUTPUT is set` stays separate. When that
+refusal's last line does not begin `lean-cc: ` (the driver begins every
+line it writes so, so the line can only continue a name), the lines
+after the record's last `lean-cc: ` line are the name's even if they look
+like a failure (`chapter\nPANIC: filename\nexample.c`); a failure
+before that line, such as a real panic, is not. Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
@@ -288,10 +293,10 @@ unblocker, and a refusal with no code goes to `unclassified`.
 `current` job then skips the build, so such a tracker run builds and
 deploys nothing), once a day on `main` (`schedule`, 05:23 UTC), and
 on demand (`workflow_dispatch`, on `main`). The daily run is a backstop:
-`workflow_run` fires only when CI succeeds, and a run publishes nothing
-when `main` has moved on during its build, so without it a failing CI on
-`main`, or a run overtaken by the next merge, could leave the page behind
-until the next successful CI run. It has no pull-request or other push trigger. A run for a failed
+the run that a failed or cancelled CI run triggers builds nothing, and a
+run publishes nothing when `main` has moved on during its build, so
+without it a failing CI on `main`, or a run overtaken by the next merge,
+could leave the page behind until the next successful CI run. It has no pull-request or other push trigger. A run for a failed
 or cancelled CI run builds nothing. Otherwise a run publishes only its
 own revision, and only if that revision is `main`'s head when its final
 check runs (`main` may move on after that read, while `deploy-pages`

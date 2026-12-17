@@ -65,16 +65,47 @@ MAX_OTHER = 20
 # or a missing include (the tracker's configuration, not the program):
 # never a refusal, whatever else the output says. A rejection is the
 # driver's own refusal of the program, the last line of its output.
-BUG = re.compile(
-    r": error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|"
-    r"diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|"
+# Each pattern is matched from the line's end first (BUG_CODE, its
+# trailing code; BUG_DRIVER's endings), and only then is `: error: `
+# looked for before it, so that a long line holding many `: error: `
+# (a `#error` diagnostic quoting them) is read in linear time.
+BUG_CODE = re.compile(
+    r"\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|"
+    r"diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth|include-not-found)|"
     r"parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|"
-    r"decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$"
-    r"|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
-    r"|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$"
-    r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$"
-    r"|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$"
-    r"|: error: .*\[cpp\.include-not-found\]$")
+    r"decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$")
+BUG_MEMBER = ": error: a member at an offset of 2^62 bytes or more is outside the slice [slice.member]"
+BUG_DRIVER = re.compile(
+    r"^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
+    r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$")
+BUG_PROBE = re.compile(r"\[[a-z0-9.-]+\]$")
+BUG_PROBE_TEXT = re.compile(r": the frontend.s preprocessor probe failed: ")
+
+
+class _Bug:
+    """The failure lines (`BUG.search(x)`, true or false): `...: error:
+    ...[CODE]` with a failure code, the slice.member refusal at 2^62 bytes,
+    and the driver's bug and infrastructure messages, each on one line (as
+    a regular expression whose `.` does not cross a newline, and whose `$`
+    also matches before a final one)."""
+
+    @staticmethod
+    def search(x):
+        one = x[:-1] if x.endswith("\n") else x
+        m = BUG_CODE.search(x)
+        if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
+            return True
+        if one.endswith(BUG_MEMBER):
+            return True
+        if not one.startswith("lean-cc: ") or "\n" in one:
+            return False
+        if BUG_DRIVER.search(one):
+            return True
+        m, k = BUG_PROBE.search(one), BUG_PROBE_TEXT.search(one, len("lean-cc: "))
+        return bool(m and k and k.end() <= m.start())
+
+
+BUG = _Bug()
 # A Lean panic or uncaught exception is a failure even when lean-cc then
 # exits 0, unless the line is a rendered diagnostic (a `#line` directive
 # can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
@@ -147,7 +178,11 @@ def join_refusals(lines):
         the presumed one), if it ends the record so read: to the last line
         with REJECTED's ending before the first failure or `lean-cc: `
         diagnostic, or before the first `lean-cc: ` line after a line with
-        that ending. A separate message (`lean-cc: DEPENDENCIES_OUTPUT is
+        that ending; when that last line does not begin `lean-cc: ` (it
+        can only continue a name), past `lean-cc: ` diagnostics too, and
+        past failure-shaped lines after the record's last `lean-cc: `
+        line (`chapter\nPANIC: filename\nexample.c`), but not past a
+        failure before it (a real panic). A separate message (`lean-cc: DEPENDENCIES_OUTPUT is
         set`) before a summary or a file-only refusal (which names the
         unit as given, not a presumed name) stays separate.
     (From a `lean-cc: ` line to a line with that ending is a REJECTED
@@ -173,10 +208,11 @@ def join_refusals(lines):
         next_ldiag[j] = j if ldiag[j] else next_ldiag[j + 1]
         next_fail[j] = j if fail[j] else next_fail[j + 1]
         next_rend[j] = j if rend[j] else next_rend[j + 1]
-    last_rend, k = [-1] * n, -1
+    last_rend, last_lcc, k, k2 = [-1] * n, [-1] * n, -1, -1
     for j in range(n):
         k = j if rend[j] else k
-        last_rend[j] = k
+        k2 = j if lcc[j] else k2
+        last_rend[j], last_lcc[j] = k, k2
     last_open_end = max((j for j in range(n) if OPEN_REFUSAL_END.search(lines[j])), default=-1)
     out, i = [], 0
     while i < n:
@@ -203,13 +239,21 @@ def join_refusals(lines):
                     # so, so that line can only end a name split over
                     # lines, which the apparent diagnostics are part of
                     # (`chapter\nlean-cc: example.c:17:2: note: x\nfile.c`).
+                    # Past failure-shaped lines too, when they all come
+                    # after the record's last `lean-cc: ` line: between it
+                    # and that last line, which continues the name it
+                    # began, every line is the name's
+                    # (`chapter\nPANIC: filename\nexample.c`), while a
+                    # failure before it (a real panic) is not.
                     stop3 = next_fail[i + 1]
                     first = next_rend[i + 1]
-                    if first < stop3:
-                        stop3 = min(stop3, next_lcc[first + 1])
-                    e3 = last_rend[stop3 - 1] if stop3 - 1 > i else -1
-                    if e3 > e and loc[e3] and not lcc[e3]:
-                        e = e3
+                    stop4 = next_lcc[first + 1] if first < n else n
+                    stop3 = min(stop3, stop4)
+                    for stop in (stop3, stop4):
+                        e3 = last_rend[stop - 1] if stop - 1 > i else -1
+                        if (e3 > e and loc[e3] and not lcc[e3]
+                                and (stop == stop3 or next_fail[i + 1] > last_lcc[e3])):
+                            e = e3
                 end = e if e > i else None
         if end is None:
             out.append(x)
