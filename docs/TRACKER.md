@@ -296,9 +296,10 @@ generates, and deploys with `actions/upload-pages-artifact` and
 is published with the page (`results.json`) and is never committed to
 `main`.
 
-- The workflow's permissions are `contents: read`, with `deployments:
-  read` and `actions: read` for the freshness check (which deployment is
-  live, and which run made it). Only the deploy job
+- The workflow's default permissions are `contents: read`. The three jobs
+  that run the freshness check also have `deployments: read` and
+  `actions: read` (which deployment is live, and which run made it). Only
+  the deploy job
   has `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials, no secret is used, and every action is
   pinned by its full commit SHA.

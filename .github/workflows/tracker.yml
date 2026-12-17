@@ -26,12 +26,8 @@ on:
     - cron: '23 5 * * *'
   workflow_dispatch:
 
-# deployments and actions (read): the `newer` checks read which run made
-# the live github-pages deployment, and that run's title.
 permissions:
   contents: read
-  deployments: read
-  actions: read
 
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
@@ -54,6 +50,12 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        github.event_name == 'schedule' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    # deployments and actions (read), for the `newer` check: which run
+    # made the live github-pages deployment, and that run's title.
+    permissions:
+      contents: read
+      deployments: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -114,6 +116,12 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
       cancel-in-progress: true
+    # deployments and actions (read), for the `newer` check: which run
+    # made the live github-pages deployment, and that run's title.
+    permissions:
+      contents: read
+      deployments: read
+      actions: read
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.newer.outputs.publish }}
@@ -256,6 +264,8 @@ jobs:
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
+    # deployments and actions (read) for the `newer` check; pages and
+    # id-token (write) for deploy-pages.
     permissions:
       contents: read
       deployments: read

@@ -1355,9 +1355,23 @@ check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
 top = re.search(r"(?ms)^permissions:\n(.*?)^\S", wf)
-check("tracker.yml: workflow permissions are read only: contents, and deployments and actions for the newer checks",
-      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
-      == ["contents: read", "deployments: read", "actions: read"])
+check("tracker.yml: workflow permissions are contents: read only",
+      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
+
+def job_perms(text):
+    """The (scope, level) pairs of a job's own `permissions:` block."""
+    m = re.search(r"(?ms)^    permissions:\n((?:      [a-z-]+: (?:read|write)\n)+)", text)
+    return re.findall(r"(?m)^      ([a-z-]+): (read|write)$", m.group(1)) if m else []
+
+
+perms_ = {k: job_perms(v) for k, v in job_text.items()}
+check("tracker.yml: deployments and actions read only in the jobs that run the newer check; "
+      "pages and id-token write only in deploy",
+      perms_.get("current") == [("contents", "read"), ("deployments", "read"), ("actions", "read")]
+      and perms_.get("build") == [("contents", "read"), ("deployments", "read"), ("actions", "read")]
+      and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("actions", "read"),
+                                   ("pages", "write"), ("id-token", "write")]
+      and all(("deployments", "read") in perms_.get(k, []) for k, v in newer_steps.items() if v))
 jobs = re.split(r"(?m)^  (?=[a-z][a-z0-9-]*:\n)", wf.split("\njobs:\n", 1)[1])
 writes = [j.split(":", 1)[0] for j in jobs if re.search(r"(pages|id-token): write", j)]
 check("tracker.yml: pages and id-token write only in the deploy job", writes == ["deploy"])
