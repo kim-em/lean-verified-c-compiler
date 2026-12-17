@@ -83,7 +83,8 @@ is crafting a hostile .lake/packages or git config. For each package of
 - origin is configured as the manifest's URL;
 - `git status --porcelain` is empty, ignoring `.lake/build`;
 - the package's own requirements are locked in the manifest (skipped, with a
-  note, for a Lean configuration or on Python older than 3.11).
+  note, for a Lean configuration or on Python older than 3.11; it needs Python 3.7
+  or later).
 
 Whether a build used stale outputs is out of scope: only a clean build settles that. When Lake's artifact cache is on
 (`LAKE_ARTIFACT_CACHE`), it keys each output by its inputs, which already guards

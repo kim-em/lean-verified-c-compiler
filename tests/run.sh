@@ -98,7 +98,9 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # (scripts/dep_pins.py), checked before any Lake command,
 # which would move a checkout at another revision to its pin (and git
 # clean it) first.
-if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
+pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); r=$?
+if [ "$r" -eq 2 ]; then printf '%s\n' "$pins"; echo "the dependency check could not run (scripts/dep_pins.py, exit 2): see its message above"; exit 1
+elif [ "$r" -ne 0 ]; then
   printf '%s\n' "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (save any local work first: when lake build moves a checkout to its pin, a conflicting tracked edit stops the checkout, and its git clean -xf there can delete untracked and ignored files)"; exit 1; fi
 case $pins in *"note:"*) printf '%s\n' "$pins" ;; esac  # a check it skipped
 # A stale lean-cc (left over from an earlier build, when the current

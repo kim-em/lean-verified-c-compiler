@@ -5,7 +5,7 @@ Threat model: accidental staleness only, meaning a checkout left at an old
 revision, an uncommitted edit, or a wrong remote. Nobody is crafting a
 hostile .lake/packages or git config.
 
-Usage: python3 -I scripts/dep_pins.py [--root DIR]
+Usage: python3 -I scripts/dep_pins.py [--root DIR]      (Python 3.7 or later)
        python3 -I scripts/dep_pins.py --selftest
 
 Run it after `lake build`: Lake moves each checkout of the dependency
@@ -46,6 +46,8 @@ except ImportError:  # Python < 3.11: check 5 is skipped
 
 # Inherited variables that would make git read another repository (from a
 # git hook, say), another configuration file, or pathspecs another way.
+# Settings a parent git passes on (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT
+# and GIT_CONFIG_KEY_n/VALUE_n) are dropped too.
 DROPPED = ("GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
            "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
@@ -54,10 +56,10 @@ def git(path, *args):
     """(status, stdout, stderr) of git run in the checkout at path, with
     only the record terminator removed from stdout (paths keep their
     bytes, as surrogate escapes)."""
-    env = {k: v for k, v in os.environ.items() if k not in DROPPED}
+    env = {k: v for k, v in os.environ.items() if k not in DROPPED and not k.startswith("GIT_CONFIG_")}
     try:
         r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
-    except OSError as e:  # no git to run
+    except (OSError, ValueError) as e:  # no git to run, or a path git cannot take (a NUL)
         return 127, "", str(e)
     out = os.fsdecode(r.stdout)
     return r.returncode, out[:-1] if out.endswith("\n") else out, os.fsdecode(r.stderr).strip()
@@ -165,14 +167,12 @@ def check(root):
             problems.append(f"{name}: the checkout has no HEAD commit ({err})")
         elif head != p.get("rev"):
             problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {p.get('rev')} {rebuild}")
-        # As configured, before any url.*.insteadOf rewrite; git fetches
-        # from the first of several.
+        # As configured, before any url.*.insteadOf rewrite: the first of
+        # several, which git fetches from.
         rc, urls, err = git(d, "config", "--null", "--get-all", "remote.origin.url")
         urls = urls.split("\0")[:-1]
         if rc != 0 or not urls:
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
-        elif len(urls) > 1:
-            problems.append(f"{name}: the checkout's origin has {len(urls)} URLs configured; keep only {redact(p['url'])}")
         elif urls[0] != p["url"]:
             problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
         # Lake's build output, under the package directory (its subDir).
@@ -353,19 +353,24 @@ def selftest_cases():
             expect("origin is read from the checkout's own configuration under an inherited GIT_CONFIG", root)
         finally:
             del os.environ["GIT_CONFIG"]
-        for first, second in ((url, "https://github.com/t/old"), ("https://github.com/t/old", url)):
+        for first, second, want in ((url, "https://github.com/t/old", None), (url, url, None),
+                                    ("https://github.com/t/old", url, "origin is configured as https://github.com/t/old,")):
             g("config", "remote.origin.url", first)
             g("config", "--add", "remote.origin.url", second)
-            expect(f"an origin with two URLs ({first.rsplit('/', 1)[1]} first) fails", root, "origin has 2 URLs configured")
+            expect(f"an origin with URLs {first.rsplit('/', 1)[1]} then {second.rsplit('/', 1)[1]} "
+                   f"{'passes (git fetches from the first)' if want is None else 'fails'}", root, *([want] if want else []))
             g("config", "--unset-all", "remote.origin.url")
         g("config", "remote.origin.url", url)
-        path = os.environ["PATH"]
+        path = os.environ.get("PATH")
         os.makedirs(os.path.join(tmp, "nogit"))
         os.environ["PATH"] = os.path.join(tmp, "nogit")
         try:
             expect("with no git to run, each package reports it", root, "Dep: git cannot read .lake/packages/Dep")
         finally:
-            os.environ["PATH"] = path
+            if path is None:
+                del os.environ["PATH"]
+            else:
+                os.environ["PATH"] = path
         g("remote", "set-url", "origin", url + " ")
         write()
         expect("an origin with a trailing space fails", root, f"origin is configured as {url} ,")
@@ -375,6 +380,18 @@ def selftest_cases():
         expect("an uncommitted edit fails", root, "(first: ' M A.lean')")
         g("add", "A.lean")
         expect("a staged edit fails", root, "(first: 'M  A.lean')")
+        g("reset", "-q", "--hard", new)
+        os.chmod(os.path.join(pkg, "A.lean"), 0o755)
+        for k, v in (("GIT_CONFIG_PARAMETERS", "'core.filemode'='false'"), ("GIT_CONFIG_COUNT", "1")):
+            os.environ[k] = v
+            if k == "GIT_CONFIG_COUNT":
+                os.environ.update({"GIT_CONFIG_KEY_0": "core.fileMode", "GIT_CONFIG_VALUE_0": "false"})
+            try:
+                expect(f"a mode-only edit fails under an inherited {k} that would hide it", root, "(first: ' M A.lean')")
+            finally:
+                for x in (k, "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                    os.environ.pop(x, None)
+        os.chmod(os.path.join(pkg, "A.lean"), 0o644)
         g("reset", "-q", "--hard", new)
         put(pkg, {".lake/build/A.olean": "x", "x.tmp": "ignored"})
         expect("build output under .lake/build, and an ignored file, pass", root)
