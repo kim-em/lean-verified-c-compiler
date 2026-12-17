@@ -83,9 +83,11 @@ The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
 system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 `WellTyped` checker must also accept. Flags that only
-change the host compiler's own predefined macros (`-O…`, `-fpie`, ...) do
-not reach the frontend, whose predefined macros are its own
-(`docs/PREPROCESSING.md` of `lean-c-frontend`).
+change the host compiler's own predefined macros (`-O…`, ...) do not
+reach the frontend, whose predefined macros are its own
+(`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
+`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
+and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
 -/
 
 namespace Driver
@@ -93,9 +95,13 @@ namespace Driver
 open CFrontend
 
 /-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
-a `-U` argument. -/
+a `-U` argument, as gcc reads it (`macroOperandName`: `-U ' /**/N'`
+names `N`, so that the checks of protected macros see the name the
+frontend applies; #187's thirteenth review), or the text before any `=`
+or `(` when it names none. -/
 def macroName (arg : String) : String :=
-  String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(')
+  let n := macroOperandName arg
+  if n.isEmpty then String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(') else n
 
 /-- The macros that the frontend's force-included header
 (`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
@@ -113,7 +119,8 @@ def frontendFeatureMacros : List String :=
 
 /-- The first `-D` or `-U` among the preprocessor arguments `args`
 (joined, or separate with its operand) of a macro of `names`, as
-written, with the macro's name. -/
+written, with the macro's name. The separate operand of another option
+is not read as one. -/
 def macroArgIn? (names : List String) : List String → Option (String × String)
   | [] => none
   | a :: rest =>
@@ -122,6 +129,12 @@ def macroArgIn? (names : List String) : List String → Option (String × String
     if a == "-D" || a == "-U" then
       match rest with
       | v :: rest' => (hit s!"{a} {v}" v).orElse fun _ => macroArgIn? names rest'
+      | [] => none
+    -- Another option's separate operand (`-I '-D N'`, a directory) is
+    -- not one (#187's seventeenth review).
+    else if cppJoinable.contains a || cppSeparate.contains a then
+      match rest with
+      | _ :: rest' => macroArgIn? names rest'
       | [] => none
     else if a.startsWith "-D" || a.startsWith "-U" then
       (hit a (dropS a 2)).orElse fun _ => macroArgIn? names rest
@@ -185,6 +198,43 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The refusal of a `-U` whose operand names no macro, as gcc refuses
+it ("macro names must be identifiers"; an invalid universal character
+name, `-U '__PIE__\u00A0'`; #187's fifteenth review). -/
+def badUndef (v : String) : String :=
+  s!"lean-cc: -U '{v}': macro names must be identifiers (lean-c-frontend would undefine another name than gcc reads)"
+
+/-- The operands of the `-U` options in `args`. -/
+def undefOperands : List String → List String
+  | "-U" :: v :: rest => v :: undefOperands rest
+  -- Another option's separate operand (`-I -Ux`, a directory) is not one.
+  | a :: v :: rest =>
+    if cppJoinable.contains a || cppSeparate.contains a then undefOperands rest
+    else if a.startsWith "-U" then (dropS a 2) :: undefOperands (v :: rest) else undefOperands (v :: rest)
+  | [a] => if a.startsWith "-U" then [dropS a 2] else []
+  | [] => []
+
+/-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
+`-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
+itself when it names none, which the frontend then refuses as gcc does
+(#187's twelfth review). Its universal character names are decoded
+(`decodeUcns`), as the frontend's macro table holds the characters:
+`-U 'LOCAL\u00E9'` undefines `LOCALé` (#187's fourteenth review). -/
+def undefName (v : String) : String :=
+  let n := macroOperandName v
+  if n.isEmpty then v else String.ofList (decodeUcns n.toList)
+
+/-- The code model's macros, as GCC predefines them (lean-c-frontend
+leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
+`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
+`-fno-pie` (0). Without any of these the level is the host gcc's
+compile default (`Options.hostPieLevel`), so
+the host preprocessing pass, which gets the user's flags and gcc's own
+default, agrees. -/
+def pieMacros (level : Nat) : Array CFrontend.MacroOption :=
+  if level == 0 then #[] else
+    #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
+
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
@@ -205,6 +255,19 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
+  if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
+    throw (badUndef v)
+  -- An unterminated comment after the name, which gcc refuses (#187's
+  -- eighteenth review).
+  -- C23's digit separators by the dialect (#187's twenty-seventh review).
+  let c23 := match dialect.std with | .c23 => true | _ => false
+  if let some v := (undefOperands o.cppArgs.toList).find? (openComment c23) then
+    throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
+  -- An invalid universal character name on the line (#187's
+  -- twenty-third and twenty-sixth reviews).
+  if let some v := (undefOperands o.cppArgs.toList).find? (badUcn c23) then
+    throw s!"lean-cc: -U '{v}': a universal character name no identifier may hold (C17 6.4.3p2 forbids it, or Annex D does not list it), which gcc refuses"
+
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
   let rec go : List String → CFrontend.Options → Except String CFrontend.Options
@@ -221,15 +284,16 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
         | v :: rest' =>
           let f := if a == "-I" then { f with includeDirs := f.includeDirs.push v }
             else if a == "-D" then { f with macros := f.macros.push (.define v) }
-            else if a == "-U" then { f with macros := f.macros.push (.undef v) }
+            else if a == "-U" then { f with macros := f.macros.push (.undef (undefName v)) }
             else { f with preIncludes := f.preIncludes.push v }
           go rest' f
         | [] => throw s!"lean-cc: missing argument to '{a}'"
       else if a.startsWith "-I" then go rest { f with includeDirs := f.includeDirs.push (dropS a 2) }
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
-      else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
+      else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (undefName (dropS a 2))) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
+  let macros := frontendMacros ++ pieMacros o.pieLevel
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under
