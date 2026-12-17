@@ -2,7 +2,11 @@
    compiled by gcc, linked with lean-cc's units: an initialized .tdata
    (one word holding an address, relocated by the loader), and a .tbss
    larger than what follows it in the image, so that ld gives the next
-   sections .tbss's addresses. Original work, Apache-2.0. */
+   sections .tbss's addresses. Before main, its constructor checks the
+   main thread's copy (the relocated pointer, the initial value, the
+   zero-filled tail) and exits with status 97 if it is wrong, so a run
+   of the linked program observes the TLS. Original work, Apache-2.0. */
+void _exit(int status);
 int tls_global = 4;
 _Thread_local int tls_count = 3;
 _Thread_local int *tls_ptr = &tls_global;
@@ -13,4 +17,9 @@ int tls_bump(int x) {
   tls_big[x] += 1;
   tls_local += x;
   return *tls_ptr + tls_count + tls_big[x] + tls_local;
+}
+
+__attribute__((constructor)) static void tls_check(void) {
+  if (*tls_ptr != 4 || tls_count != 3 || tls_big[8191] != 0 || tls_bump(100) != 4 + 3 + 1 + 102)
+    _exit(97);
 }

@@ -5145,8 +5145,9 @@ and the check's refusal of an anchor in a thread-local section
 checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
 `elf-tbss-image` and `elf-tbss-nobits` make the check refuse what it
 should accept (a `.tbss` sharing addresses with the next section, as
-`ld` lays it out). `m6-nobits-empty` and `m6-dso-size` gained the `.tbss`
-exclusion in their hunks.
+`ld` lays it out), as does `elf-tls-empty-meets`. The last six rows
+before `img-anchor-tls` came with the PR's first review. `m6-nobits-empty`
+and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 
 | ID | File | Bug | Killed by | Elsewhere |
 |---|---|---|---|---|
@@ -5164,4 +5165,10 @@ exclusion in their hunks.
 | `elf-tls-symbols` | Elf | File.definedSymbols: a thread-local symbol's value (a TLS offset) is taken as an address | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
 | `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a dynamic relocation's field may lie in a .tbss | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
 | `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
+| `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | none |
+| `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | none |
+| `elf-tls-align-max` | Elf | File.tlsErrors: PT_TLS's p_align may exceed the page | ElfTests `tls_align` | none |
+| `elf-tls-size-max` | Elf | File.tlsErrors: PT_TLS's p_memsz is unbounded | ElfTests `tls_align` | none |
+| `elf-tls-meta` | Elf | File.tlsErrors: the TLS initialization image may meet the loader's metadata | ElfTests `tls_meets` | none |
+| `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | tests/link-image.sh (not measured) |

@@ -1679,11 +1679,16 @@ image has a `PT_TLS` segment, its initialization image `.tdata` and its
 zero-filled tail `.tbss`. Such an image passes the check when the reader
 accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage* in
 `Target/Elf.lean`): at most one `PT_TLS`, with `p_filesz ≤ p_memsz` and
-`p_vaddr` a multiple of `p_align`, a power of two; its initialization
-image `[p_vaddr, p_vaddr + p_filesz)` mapped from the file, readable, at
-`p_vaddr` by one loadable segment; every thread-local section inside it
-(`.tdata` in the image, `.tbss` in the tail), none without it; and no
-other allocated section meeting the image. `.tdata` is then a foreign
+`p_vaddr` a multiple of `p_align`, a power of two; `p_align` at most the
+page and `p_memsz` at most `2 ^ 32` (a conservative profile, so that
+the loader's layout arithmetic for the static TLS cannot overflow); its
+initialization image `[p_vaddr, p_vaddr + p_filesz)` mapped from the
+file, readable, at `p_vaddr` by one loadable segment, meeting none of
+the loader's metadata (`Elf.File.loaderMeta`, the program-header table
+included); every thread-local section allocated and inside it (`.tdata`
+in the image, `.tbss` in the tail), its alignment at most `p_align` and
+met by its address, none without it; and, if the image is not empty, no
+other allocated section meeting it. `.tdata` is then a foreign
 section of the reader's view like any other, its contents opaque to the
 model (`ImageCheck.foreignPieces`), `.tbss` is left out of the view (its
 addresses are offsets in a TLS block, which `ld` also gives to the

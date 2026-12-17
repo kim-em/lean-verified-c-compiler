@@ -1911,8 +1911,11 @@ theorem tls_ok : True := by
   run_tac (expectEq ((tlsView (tlsF)).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
       (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
-  -- An empty initialization image, and `p_align` 1.
+  -- An empty initialization image, and `p_align` 1; one at an address
+  -- inside `.tdata` (not thread-local), which it does not meet.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x208, align := 1 } (tdataFlags := 3))) none
+  run_tac (expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 4, vaddr := 0x401204, offset := 0x204, align := 4 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x401204, size := 4 }))) none)
   trivial
 
 /-- At most one `PT_TLS`. -/
@@ -1929,6 +1932,13 @@ theorem tls_align : True := by
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 24 })) (some (.badSegment 2 "PT_TLS: p_align 24 is not a power of two"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0 })) (some (.badSegment 2 "PT_TLS: p_align 0 is not a power of two"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 is not a multiple of p_align 4096"))
+  -- Above the profile: `p_align` beyond the page, `p_memsz` beyond `2 ^ 32`.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))
+  -- A thread-local section asking for more than `p_align`, or whose
+  -- address does not meet its alignment.
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 4, align := 8 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 8 is not met in PT_TLS (p_align 8)"))
   trivial
 
 /-- The initialization image is the file's bytes a readable loadable
@@ -1950,12 +1960,18 @@ theorem tls_inside : True := by
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x401200 }))) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x401210)"))
   run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.filter (·.type != 7), header := { f.header with phnum := 2 } }))
     (some (.badSection 2 "thread-local section .tdata without a PT_TLS segment")))
+  -- `SHF_TLS` without `SHF_ALLOC`.
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 0x401 }))) (some (.badSection 7 "thread-local section .tbss is not allocated (SHF_ALLOC)"))
   trivial
 
 /-- No other section meets the initialization image: `.tdata` without
 `SHF_TLS`, or a section without it (`.tbss` with its flag cleared) at
 its last 4 bytes. -/
 theorem tls_meets : True := by
+  -- The initialization image over the program-header table, which the
+  -- loader reads at `AT_PHDR` (`File.loaderMeta`).
+  run_tac (expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0x400040, offset := 0x40, filesz := 8, memsz := 8 }))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x400040, 0x400048) meets the dynamic loader's metadata")))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
   trivial
