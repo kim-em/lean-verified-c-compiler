@@ -459,8 +459,9 @@ corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
 # and the full check passes.
 if ! readelf -lW "$out/dyndemo-norelro" > "$out/norelro.ph" 2>"$out/err"; then fail "dyndemo-norelro: readelf -l failed: $(head -3 "$out/err")"
 elif grep -q GNU_RELRO "$out/norelro.ph"; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
-elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" && runs "$out/dyndemo-norelro"; then
-  pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run)"
+elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" \
+    && { "$out/dyndemo" 2>/dev/null; e=$?; "$out/dyndemo-norelro" 2>"$out/run.err"; [ $? -eq "$e" ] && [ "$e" -ne 127 ] && [ ! -s "$out/run.err" ]; }; then
+  pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run, with dyndemo's exit status)"
 else fail "the -z norelro dyndemo must pass the full check: $(head -3 "$out/err")"; fi
 corrupt_from dyndemo dyndemo-relro2 relrodup \
   && reject "two PT_GNU_RELRO headers" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \

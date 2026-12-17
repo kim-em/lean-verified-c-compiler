@@ -191,7 +191,7 @@ has two cases:
 
 ## 3. The link model: placement at the load address
 
-**The trusted link model needed no change for the PIE slice** (PR 3 of
+**The trusted link model needed no change for the PIE slice** (PRs 1–3 of
 section 8; D5, PIC PR 2, later added `PT_GNU_RELRO` ranges to it, which
 move with the pieces). `Link.link` places the
 components at the bases it is given. The statements
@@ -662,9 +662,12 @@ units may modify (`Linked.relroKept`, into `Linked.relro`).
 announcement of writable storage (`EnvOp.alloc`, a positive span,
 `Open.Ops.alloc`), which the process's protection would contradict; a
 foreign function may still return a pointer into those pages, to a
-const object, which is no such announcement (docs/TRUST.md); a covered
-dereference of it needs a block the source already has for that object
-(docs/C-SEMANTICS.md, *Restrictions*, 8). The link drops, rather
+const object, which is no such announcement (docs/TRUST.md). In a
+checked executable the caller can test or compare such a pointer, but a
+covered dereference needs a source block for the object, which a
+foreign unit's local object does not have (docs/C-SEMANTICS.md,
+*Restrictions*, 8), and an object symbol there is refused even when our
+units only read it (`dynamicProblems`, settled on this PR). The link drops, rather
 than refuses, a range that meets our storage: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
@@ -1478,7 +1481,10 @@ exception or keeps the old interception rule alive.
   ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
   and refused by the image check. The
   ranges are the nonempty page-rounded ranges of the headers a dynamic
-  loader applies (none for a static file, `ImageCheck.relroRanges`), as
+  loader applies (`ImageCheck.relroRanges`: none for a supported static
+  `ET_EXEC`; a static PIE, `ET_DYN` without `PT_INTERP`, would count as
+  dynamically loaded for the helper, but the reader refuses it before
+  any model is built), as
   link-time virtual-address intervals (`p_vaddr`), which a PIE's rebase moves by `β` at both ends, as it moves
   the pieces (`Linked.rebase`). `ld.so` protects a shared object's `PT_GNU_RELRO` pages
   too, so the helper that reads the ranges (`ImageCheck.relroRanges`,

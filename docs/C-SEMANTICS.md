@@ -10175,8 +10175,8 @@ justified*):
    stack with a mapped-out guard, or a model of growth (FOLLOWUP-2).
 12. **Allocations in gaps of the read-only data** (restricting the
    guarantee; PR 21's eighth review). The target image takes as
-   read-only the hull of the image's `.rodata` pieces, one range
-   (`Link.Linked.toImage`; besides it the kept `PT_GNU_RELRO` ranges,
+   read-only the hull of the image's `.rodata` pieces, one range when the
+   image has `.rodata` pieces (`Link.Linked.toImage`; besides it the kept `PT_GNU_RELRO` ranges,
    `Linked.relro`, which in a checked image leave no such gap: the image
    check requires every page of one to be mapped,
    `ImageCheck.relroMapProblems`), and an environment

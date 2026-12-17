@@ -1333,8 +1333,8 @@ fixed stack with a mapped-out guard in the startup, or a model of
 growth).
 
 **The read-only gaps are reserved** (milestone 3; PR 21's eighth review).
-The image's `.rodata` is one read-only range, the hull of its `.rodata`
-pieces (`Link.Linked.toImage`; the kept `PT_GNU_RELRO` ranges,
+The image's `.rodata` is one read-only range when it has `.rodata`
+pieces, their hull (`Link.Linked.toImage`; the kept `PT_GNU_RELRO` ranges,
 `Linked.relro`, are read-only besides it), and `Open.Ops.alloc` refuses
 an environment allocation touching it. For an image whose `.rodata`
 pieces lie in two loadable segments with unmapped pages between them (a far
@@ -1618,9 +1618,12 @@ executables*) passes the linked-image check when the reader
     file the dynamic loader maps (`ImageCheck.relroCountProblems`),
     rather than mark read-only pages the loader leaves writable.
     `ld.so` applies it to the executable it starts (a `PT_INTERP`) and
-    to every shared object it loads (an `ET_DYN` file without a
-    `PT_INTERP`, which the reader admits once the shared-object check
-    lands; docs/design/CODE-MODELS.md, section 10). Without a program
+    to every shared object it loads (an `ET_DYN` file, with a
+    `PT_INTERP` or, usually, without one; the RELRO helpers treat an
+    `ET_DYN` file without one as dynamically loaded, while the reader
+    refuses every such file, shared object or static PIE, until the
+    shared-object check of docs/design/CODE-MODELS.md, section 10,
+    admits shared objects). Without a program
     interpreter, an executable's startup code is trusted not to apply
     it (a static glibc's, which does, is outside the check, refused for
     its `R_X86_64_IRELATIVE` relocations), so the check ignores

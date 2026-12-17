@@ -59,8 +59,10 @@ units and the declared foreign components:
    addresses are executable, distinct, and not the environment's return
    label's (`boundaryProblems`; `X64.Boundary`'s `extAddr`, `extInj`,
    `extRet`); no loadable data segment meets the model's code range
-   (`segmentProblems`), and no writable or executable one its read-only
-   data range (`roSegmentProblems`); the entry point is executable, outside our
+   (`segmentProblems`), and no writable or executable one its `.rodata`
+   hull (`roSegmentProblems`; the kept `PT_GNU_RELRO` ranges, usually in
+   a writable segment, have their own checks, `relroMapProblems` and
+   `dynamicProblems`); the entry point is executable, outside our
    pieces, and the startup symbol's (`entryProblems`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
@@ -237,10 +239,10 @@ inductive Problem where
   pieces: a shared library could bind to our definition, which the
   model does not cover (interposition by our units; lane D). -/
   | dynExport (name : Label)
-  /-- The range the loader makes read-only after relocation
-  (`PT_GNU_RELRO`, which the model maps read-only too where the link
-  keeps it, `Linked.relro`) meets our pieces or an object symbol's
-  extent (lane D). -/
+  /-- A range a `PT_GNU_RELRO` header describes meets our pieces, code
+  (a `.text` piece or an executable segment, which the loader's
+  `PROT_READ` would make unexecutable; also in `--loader-only`), or an
+  object symbol's extent under `dynamicProblemsWith`'s rules (lane D). -/
   | relro (lo hi : Nat)
   /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
   in it (the `DT_DEBUG` entry's value, which glibc sets to its debugger
@@ -273,8 +275,9 @@ inductive Problem where
   `PT_GNU_RELRO` headers, of which glibc applies only the last
   (`relroCountProblems`). -/
   | relroMultiple (n : Nat)
-  /-- The file's nonempty `PT_GNU_RELRO` range `[lo, hi)`, which the
-  dynamic loader makes read-only, is not in the model's `Linked.relro`:
+  /-- A nonempty range `[lo, hi)` a `PT_GNU_RELRO` header of the file
+  describes (with one header, the one the dynamic loader protects) is
+  not in the model's `Linked.relro`:
   `Link.link` dropped it (`Linked.relroKept`), so the model may leave
   pages writable that the process protects (`modelWith`; it need not,
   when the `.rodata` hull covers them, but the range is refused all the
@@ -312,14 +315,14 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
-    | .relroDropped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
-    | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
+    | .relroDropped lo hi => s!"the range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes (read-only after relocation) meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
+    | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
     | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
     | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
     | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
     | .biasAlign w al => s!"PIE: {w} needs alignment {al}, which does not divide the loadable segments' largest p_align"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
-    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
+    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++

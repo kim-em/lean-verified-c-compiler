@@ -416,16 +416,17 @@ theorem model_link_order : True := by
 
 /-- `alignFile 0x403010` with a program interpreter and a
 `PT_GNU_RELRO` of `sz` bytes (one page by default) at `relro`. -/
-def relroFile (relro : Nat) (sz : Nat := 0x1000) : Elf.File :=
+def relroFile (relro : Nat) (sz : Nat := 0x1000) (interp : Bool := true) (hdr : Bool := true) : Elf.File :=
   { alignFile 0x403010 with
-    segments := [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 },
-      { index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := sz, memsz := sz, align := 1 }] }
+    segments := (if interp then [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
+      (if hdr then [{ index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := sz, memsz := sz, align := 1 }] else []) }
 
 /-- The model's problems about RELRO, its `Linked.relro`, and its image's
 read-only ranges. -/
-def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) (sz : Nat := 0x1000) :
+def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) (sz : Nat := 0x1000)
+    (interp : Bool := true) (hdr : Bool := true) :
     List Problem × List (Nat × Nat) × List (Nat × Nat) :=
-  match model (relroFile relro sz) R [u] [] envRetL with
+  match model (relroFile relro sz interp hdr) R [u] [] envRetL with
   | .ok (ps, L) => (ps.filter (match · with | .relroDropped .. => true | _ => false), L.relro,
       (L.toImage LinkTests.st).readOnly)
   | .error ps => (ps, [], [])
@@ -455,6 +456,11 @@ theorem model_relro : True := by
   -- A header inside one page rounds to an empty range: nothing to keep,
   -- nothing dropped.
   run_tac expectEq (relroModel 0x406008 (sz := 0x10)) ([], [], [])
+  -- A static `ET_EXEC` (no `PT_INTERP`): its header is inert, so the same
+  -- eligible page reaches neither `Linked.relro` nor `readOnly`; and a
+  -- dynamically linked file with no header has no range.
+  run_tac expectEq (relroModel 0x405000 (interp := false)) ([], [], [])
+  run_tac expectEq (relroModel 0x405000 (hdr := false)) ([], [], [])
   run_tac expectEq (dynamicProblems (relroFile 0x404000) (match model (relroFile 0x404000) relroRawY [auxWritesY] [] envRetL with
     | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial

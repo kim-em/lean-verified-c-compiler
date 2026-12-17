@@ -791,8 +791,10 @@ definition loses (PR 18's third review). No object our units may modify
 overlaps the `.rodata` hull (`LinkError.readOnlyObject`). The ranges the
 components mark read-only (`Component.relro`) are kept only where they
 meet no other component's piece and no object our units may modify
-(`Linked.relroKept`, for a link that succeeds), so that none makes our
-data read-only. Fails with every error found, including those of
+(`Linked.relroKept`, for a link that succeeds): a kept range holds no
+byte of another component's piece, so a foreign component's range
+makes none of our pieces read-only, and none of a nonempty extent of an
+object our units may modify. Our units' components carry no ranges. Fails with every error found, including those of
 `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups

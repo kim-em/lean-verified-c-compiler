@@ -5262,13 +5262,14 @@ test.
 `Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
 meet no other component's piece and no object our units may modify
 (`Linked.relroKept`), and `Linked.toImage` maps the kept ones read-only;
-the image check refuses a dynamically loaded file (`PT_INTERP`, or
-`ET_DYN`) with more than one `PT_GNU_RELRO` header, counting a header
+the image check refuses a file the helpers classify as dynamically
+loaded (`relroRanges`' predicate: a `PT_INTERP`, or ELF type `ET_DYN`)
+with more than one `PT_GNU_RELRO` header, counting a header
 whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
 `ET_EXEC` with two has no count problem, ElfTests `relro_multiple`, and
 passes the full check, tests/link-image.sh's `get-relro2`), and
 `ImageCheck.relroRanges` computes a shared object's RELRO ranges without
-a `PT_INTERP` (on a constructed `Elf.File` only, `d5-relro-shared`: the checker's reader,
+a `PT_INTERP` (a constructed-input test of that predicate, `d5-relro-shared`: the checker's reader,
 `Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
 `link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
 `m4vb-link-foreign` moved with these definitions. The killing test of

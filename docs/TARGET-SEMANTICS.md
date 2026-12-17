@@ -1071,7 +1071,8 @@ listed operations in order, then unlisted changes again:
   refused (as in `X64.Accesses`): a write to our `.rodata` breaks the
   contract in the source. A kept `PT_GNU_RELRO` range holds none of the
   objects our units may modify; a write the environment lists there is
-  not refused either, though the process would fault there (an
+  not refused either, though the process would fault there, in a
+  checked execution whose loader protection is still in effect (an
   announcement of storage there is refused, `alloc` above).
 
 **The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
@@ -1386,15 +1387,16 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   grows is not covered (docs/C-SEMANTICS.md, *Restrictions*, 11;
   FOLLOWUP-2).
 - **The read-only `.rodata` is one range** (PR 21's eighth review): the
-  hull of the `.rodata` pieces (`Link.Linked.toImage`; the nonempty
-  `PT_GNU_RELRO` range a dynamic loader applies to the checked file is
-  read-only besides it, as separate ranges,
-  `Linked.relro`), so an environment
+  hull of the `.rodata` pieces, when there are any (`Link.Linked.toImage`;
+  the nonempty `PT_GNU_RELRO` range a dynamic loader applies to the
+  checked file, if it has one, is read-only besides it, as a separate
+  range, `Linked.relro`), so an environment
   allocation in an unmapped gap inside that hull, between two `.rodata`
   pieces in different segments (a far read-only section), is no
   `Open.Ops.alloc` (the space between the hull and a RELRO range adds no
-  read-only restriction: an allocation there, once the environment has
-  mapped its span, is a step), and such an execution is not
+  read-only restriction: an allocation whose whole span lies there,
+  once the environment has mapped it, is a step; one that reaches into
+  either range is not, `ImageTests.relro_page_alloc`), and such an execution is not
   covered from that allocation on; the environment of such an image is
   to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
   FOLLOWUP-3).
