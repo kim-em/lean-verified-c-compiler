@@ -583,7 +583,9 @@ anyway; section 5.3 and 7.2 give the argument.
     with their own diagnostics. The other two
     cases cannot be seen statically, since the same
     `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
-    argument whose C17 evaluation races or is undefined is an
+    argument whose C17 evaluation races or is undefined, or whose reads
+    conflict, unsequenced, with another evaluation of the enclosing full
+    expression (6.5p2: `atomic_is_lock_free(p) + ((p = 0) != 0)`), is an
     **execution hypothesis** of the C17 corollary (3.1, 6.2), not a
     refusal.
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
@@ -801,6 +803,10 @@ outside the fragment, not given a different meaning.
   which also supplies their layout: GCC inlines the lock-free ones of
   size 1, 2, 4 or 8, but the sequential rules size their access through
   the scalar `accessOf`, so such a node would not step.
+- **A compare-exchange with success write-back**
+  (`.atomicCompareExchange` with its write-back flag set,
+  `AtomicStep.casOkWB`), refused by the AST check whatever its producer,
+  until its success phase and journal are specified (4.1, 4.2).
 - **The atomics forms of the documented frontend gaps**
   (`docs/C-SEMANTICS.md`, *Atomics*), each until its frontend fix,
   refused by the pre-lowering check (1.2.13), which still sees the
@@ -2642,7 +2648,8 @@ side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
 (7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
-race or be undefined (1.2.15), and executions with **any
+race, be undefined or conflict unsequenced with another evaluation of
+its full expression (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -3414,7 +3421,15 @@ the read is the atomic one already recorded, and only the ordinary write
 of those bytes to `*expected` is a new access. **A read that fails in
 decoding is journalled**: C3 records a load's resolved span before it
 decodes the bytes, so a load with no successful `Mem.Load.mk` (a `_Bool`
-byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A
+byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A designator that fails on an ended block is
+journalled too**: `Red.member` and subscripting check liveness
+(`Mem.PtrAdd`) before any load, so C3 journals, on the block the
+pointer would have resolved to before its end, the span the access
+would have used (the member's or element's; for a pointer operation
+with no access, the byte the pointer designates, or the block's last
+byte for a one-past pointer) as an attempted access, which 3.3 pairs
+with that end; a null, bounds or alignment failure stays its own
+failure. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
 well. **The undefined-behaviour rules keep the accesses made before the
@@ -5485,7 +5500,7 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (c) Opaque synchronisation objects, path-exact `libatomic`.
   *Ruling: the opaque-readable variant of (c).* Each library call's
   runtime access to a live `mtx_t`, `cnd_t` or `once_flag` that it accesses through a
-  pointer is one whole-object `objAcc` per object and step (a handle
+  pointer is one whole-object `objAcc` per object and step (7.1.4p5 lets the call access the object it is passed, and C17 does not fix which of its bytes the library modifies, so a conflict with any byte is C17's reading) (a handle
   passed by value is not accessed: `thrd_join` looks it up, and
   `thrd_equal` compares the raw values) (a read where it changes nothing, otherwise an update with
   bytes the environment chooses), atomic for race detection, except
@@ -5731,7 +5746,23 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
   separately (7.17.4p2, p3, p4) per pattern;
 - round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
   channel release's identity, writer, key and drain status live,
-  reconciled with 2.2's channel rule when the types are written.
+  reconciled with 2.2's channel rule when the types are written;
+- round 140 #5: `docs/COMPLETENESS.md`'s query bullet lists all four
+  pre-fold triggers (side effects, an atomic access, a pointer-to-integer
+  conversion, a read of a non-pointer object);
+- round 140 #6: 1.2.2's and 3.7's dependent IRIW example hands the
+  readers' results to the fifth thread by join or atomic slots;
+- round 140 #7: the rejected-step replay keeps an acquire's selected
+  reads-from entry even when it records no new value (5.1.2.4p11, p35);
+- round 140 #8: the replay drops an implicit entry no read selects and
+  no C17 side effect supplies, keeping the modification order (5.1.2.4p7);
+- round 140 #9: R12's write-permission failure class includes exchanges
+  and modifying RMWs on a read-only destination (6.7.3p7);
+- round 140 #10: 5.5's footprint theorem counts data reads; a Kraken
+  store's mapping probe is a domain check on its announced write span;
+- round 140 #11: `docs/TRUST.md`'s late-mapping example states that a
+  foreign page whose permissions differ from the image's violates the
+  premise.
 
 ### Deferred to implementation (Part B)
 
