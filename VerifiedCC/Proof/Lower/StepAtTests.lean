@@ -83,6 +83,12 @@ def fenvSrc : String := "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return 
 #guard lowersAt fenvSrc = some (false, false)
 #guard rejectsAt fenvSrc = some #["slice.fenv"]
 
+/- The case the blanket refusal is for: under `FENV_ACCESS ON`, an
+implicit truth test `if (x)` carries no `fenvAccess` flag. -/
+def fenvOnSrc : String := "#pragma STDC FENV_ACCESS ON\nint f(double x) { if (x) return 1; return 0; }"
+#guard unitLowersAt fenvOnSrc = some true
+#guard rejectsAt fenvOnSrc = some #["slice.fenv"]
+
 /-- Whether a source passes `Typed` without the flag and lowers at it. -/
 def typedFalseLowersAt (src : String) : Option (Bool × Bool) :=
   match parse src with

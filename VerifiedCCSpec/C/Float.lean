@@ -49,8 +49,8 @@ open LeanCFrontend LeanCFrontend.Ast
 /-! ### Formats -/
 
 /-- The format of the floating type `k` on the target: `none` for a
-format the dialect has no values of (`long double`'s, which the frontend
-rejects as a value). -/
+format the dialect has no values of (`long double`'s on the default
+target, x87 extended, or binary128 on AArch64). -/
 def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
   match T.floatFormat k with
   | .binary32 => some .f32

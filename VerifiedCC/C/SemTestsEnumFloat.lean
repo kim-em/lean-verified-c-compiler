@@ -24,8 +24,8 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
   `benum_to_double`;
 * from it: `double_to_enum`, `negPoint9_to_enum`, `double_to_senum`,
   `double_to_penum`, `double_to_wenum`;
-* undefined (6.3.1.4p1: out of the compatible type's range, NaN, an
-  indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
+* undefined (6.3.1.4p1: out of the compatible type's range; 4p2: NaN;
+  an indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
   `nan_to_enum_ub`, `undef_to_enum_ub`, `two56_to_penum_ub`;
 * defined, so not undefined: `enum_to_double_not_ub`;
 * the activation's unit's table: `unit1_to_enum`, `unit1_to_enum_ub`;

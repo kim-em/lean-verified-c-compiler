@@ -13,8 +13,9 @@ continues the stage (a `set`, a `ptrAdd`, and with the floats slice a
 conversion or `farith`), or, at the last instruction (the
 `store`), is C's combined step from the memory before it (`C.Red`), the
 redex's value then matching the redex's lowered result, or C's redex is
-undefined (`RedWrong`). An instruction with no step makes the redex
-undefined.
+undefined (`RedWrong`). An instruction with no step gives an undefined
+execution of the redex, the one with the values the target's steps
+chose.
 
 Owner: lane A (`Lower.correct`).
 -/
