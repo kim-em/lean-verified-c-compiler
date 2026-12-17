@@ -1080,7 +1080,8 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   (those whose concrete choices contradict bits PR 4 knows): a relation
   between PR 4's states and today's, the memories matched where today's
   concrete bits agree with PR 4's known bits and PR 4's unknown bits are
-  consistent with them, such that every PR 4 step from a related state
+  consistent with them, which relates the initial states (so the result
+  holds from startup), and such that every PR 4 step from a related state
   is matched by today's steps with the same events to a related state, a
   PR 4 step to `wrong` by a today step to `wrong`, and a related PR 4
   state is stuck only when today's is. So every PR 4 execution prefix is
@@ -1092,7 +1093,12 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   under PR 4, where today's `Red.bfAssignIndet` may also pass 0, an
   outcome C17 excludes; and two foreign reads of one indeterminate byte
   in one top-level `EnvOps` list agree under PR 4, one of today's
-  choices. The
+  choices (an open choice fixed, within DR 451's latitude). So PR 4's
+  behaviours are a subset of today's, with `wrong` and stuck states
+  reflected: a program safe today is safe under PR 4. The lemma composes
+  with #267's PR 4 (the choice oracle): its σ_gcc stability choice is
+  one more such narrowing of today's choices, so the two simulations
+  chain. The
   rules below are the planned means of meeting it; a case they miss is
   a detail of PR 4's proof unless it shows the lemma cannot hold. The
   load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
