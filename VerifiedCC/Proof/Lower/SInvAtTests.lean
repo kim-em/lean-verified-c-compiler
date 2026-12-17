@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SimEnv
+import VerifiedCC.Proof.Lower.SliceFacts
+import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Progress.Main
 
 /-!
@@ -26,7 +28,12 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
   not at `false`;
 - `ParamOK` refuses a K&R `float` parameter passed as a `double`, which C
   converts at entry, and admits a `double` parameter passed as a
-  `double`.
+  `double`. The intake at the flag refuses a K&R definition with a
+  floating parameter (`slice.function`), so no unit it admits needs that
+  conversion;
+- the definitions' facts at the flag are satisfiable: `f` lowers at
+  `true`, and every definition of the unit is `DefOKAt true` with its
+  lowering (`DefsOKAt true [dblUnit]`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -111,5 +118,49 @@ example : ∀ fk₁ fk₂, (param dblTy dblTy).incoming.ty.nonAtomic = .float fk
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
+
+/- The intake at the flag refuses a K&R definition with a floating
+parameter, whose argument C converts at entry (`C.BindParams.consFlt`),
+and admits a prototyped `float` parameter. -/
+#guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
+#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" =
+  some #["slice.function", "slice.function", "slice.function"]
+#guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)
+
+/-! ### The definitions' facts at the flag -/
+
+/-- `f` lowers at the flag. -/
+theorem dblFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn
+    (jumpBody (.block #[] #[.ret (some oneD)])) true = .ok fn := by
+  have hok : (Compile.Lower.func Target.x86_64_linux dblUnit dblFn
+      (jumpBody (.block #[] #[.ret (some oneD)])) true).isOk = true := by decide
+  cases h : Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true with
+  | ok fn => exact ⟨fn, rfl⟩
+  | error e => rw [h] at hok; cases hok
+
+/-- **`DefsOKAt true` holds of `dblUnit`**: every definition of the unit
+is `DefOKAt true` with its lowering at the flag. -/
+theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
+  intro u sym P d body fn hP hdef hf
+  obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL [dblUnit]) hP hdef
+  cases u with
+  | succ u => simp at hP
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hP; subst hP
+    have hd : d = dblFn := by simpa [dblUnit] using hmem
+    subst hd
+    have hbody : body = jumpBody (.block #[] #[.ret (some oneD)]) := by
+      simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
+    subst hbody
+    have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
+    exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
+      fun p hp => by simp [jumpBody] at hp⟩
+
+/-- So `f` and its lowering at the flag are `DefOKAt true`. -/
+example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
+    .ok fn ∧ DefOKAt true dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) fn := by
+  obtain ⟨fn, hf⟩ := dblFn_lowers
+  refine ⟨fn, hf, dblUnit_defsOKAt 0 dblFn.symbol dblUnit dblFn _ fn rfl ?_ hf⟩
+  simp [C.Linked.funDefIn, dblUnit, dblFn]
 
 end VerifiedCC.Proof.Lower.SInvAtTests

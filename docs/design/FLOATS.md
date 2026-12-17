@@ -1130,9 +1130,13 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   `RetsOKAt fl`, which holds at either flag (`retsOKAt`). `ParamOK`
   takes no flag: a floating parameter has the floating kind the caller
   passes, so not a K&R `float` passed as a `double`, which C converts at
-  entry (`C.BindParams.consFlt`). `DefsOKAt true` stays a hypothesis of
-  `SettingAt true`: its proof from the lowering at `true` is the
-  assembly's, as `sliceFacts_setting` is at `false`;
+  entry (`C.BindParams.consFlt`); the intake at the flag refuses a K&R
+  definition with a floating parameter (`slice.function`), so this
+  refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
+  `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
+  `double f(void) { return 1.0; }` and its lowering at `true`). Open
+  item: its proof from the lowering at `true` for every unit, as
+  `sliceFacts_setting` is at `false`, is the assembly PR's below;
 - floats PR 3b-2h4: the proofs at `true` of the expression step's parts
   (`StepPartsAt`' `done`, `dec` and `ready`: `ExprDone`,
   `ExprDoneCond`, `ExprRet`) and of the seams (`MidEnterAt`,
