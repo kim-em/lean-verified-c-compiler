@@ -2480,20 +2480,19 @@ a lock with a locked instruction). That is a premise about the pinned
 every **atomic** access to the object goes through `libatomic` **by
 the path its placement selects**, which the frontend guarantees for
 the units; an atomic access by other means is then a mixed-size access
-(1.2.6). The mixed-size check alone does not cover a same-size access
-by another path: for a 4-byte object at offset 15 of a 16-byte-aligned
-buffer, the generic `__atomic_compare_exchange` takes the lock path,
-while `__atomic_compare_exchange_4` would be a `lock cmpxchg` on the
-same bytes without the lock, and the two could both succeed against
-one old value. So the **path family is a property of the location**
-(its path class, exact-width or lock for the types 1.2.13 accepts), for every party: the sized entry
-points' contracts require natural alignment at their size (a
-misaligned sized call by the units is `wrong`), and an environment
-atomic access to a location of the lock-path class that does not take
-its locks is the environment's violation (`envBad`), as a foreign
-mixed-size access is. A negative test has a foreign component call
-`__atomic_compare_exchange_4` on that object between a generic call's
-comparison and its copy, and checks that the environment is rejected. Non-atomic accesses are not
+(1.2.6). For the types that 1.2.13 accepts, that check covers every
+other path too. An exact-width object's generic and sized operations
+take the same path. An object over 16 bytes has no other path of its
+size, so any access that bypasses the lock is of a different width.
+The **path family is still a property of the location** (exact-width
+or lock), for every party. The sized entry points' contracts require
+natural alignment at their size, and a misaligned sized call by the
+units is `wrong`; it is a GNU entry point outside C17. An environment
+atomic access to a lock-path location that does not take its locks is
+the environment's violation (`envBad`). A negative test has a foreign
+component make a `lock cmpxchg16b` on the first 16 bytes of a
+16-byte-aligned 24-byte object, between a generic call's comparison
+and its copy, and checks that the environment is rejected. Non-atomic accesses are not
 constrained beyond 3.2's rules: one ordered after every atomic access
 (a `memcpy` of the representation after joining all users, say) is
 defined, and an unordered one is a race. A lock-free object may be reached
@@ -4857,9 +4856,11 @@ query an aligned 16-byte `_Atomic` aggregate (R13; until then the
 builtin on ordinary storage) on the dispatch path the operation tests
 use, expecting false, and call
 `__atomic_is_lock_free(4, p)` with `p` at offsets 1, 7 and 15 of a
-16-byte-aligned buffer, expecting true, false and false; only the
-offset-15 object is then also used with the lock-path operations, and
-the offset-7 one only with the query; and queries 9- and 24-byte
+16-byte-aligned buffer, expecting true, false and false. These
+under-aligned objects are used only with the query, which makes no
+access, since intake refuses atomic operations on their type (1.2.13).
+The lock-path operations are exercised on a 24-byte object instead.
+The tests also query 9- and 24-byte
 objects at several offsets, expecting false each time. Without it,
 `E` could give those entry points `Contract.any`.
 
@@ -4957,6 +4958,32 @@ a contract written for one thread is used unchanged when no thread is
 spawned.
 The `Behaviour.lean` notions (`Refines`, `Improves`, `Safe`) are reused
 unchanged, since both sides are `LTS`s over the same event type.
+**That holds only until decision 50:b's switch**
+(`docs/design/ABI-MATCH.md`, its PR C). After it, `Open.lts` is
+labelled by machine events (`X64Event`), and traces are compared
+through the trusted `Abi.EvMatch` with `RefinesBy`, `ImprovesBy`,
+`SameBy` and `Chop`. A target memory-access event is then not a C
+event with the same payload. So after the switch the concurrent
+statements are stated the same way, over thread-tagged events:
+- `Tso.lts` is labelled by `TId × X64Event`;
+- C2e's `threadEnd` and the other thread-level `Event` additions get
+  their `X64Event` counterparts, which `AbiMatch` relates by identity;
+- the relation is the **thread-aware lift** `Abi.TEvMatch X (t, x) cs`.
+  It holds when every event of `cs` is tagged `t` and
+  `Abi.EvMatch X x (cs.map Prod.snd)` holds. That is, one machine event
+  of thread `t` matches the C events of the same thread, as in the
+  sequential relation.
+
+`ConcRefinesAt` becomes `RefinesBy (Abi.TEvMatch …)`. `ConcNoStuckAt`
+uses `ImprovesBy`. In `ConcSafeAt`, `bt = bs` becomes
+`SameBy (Abi.TEvMatch …) bt bs`, and the fault case becomes
+`Chop (Abi.TEvMatch …) tt tr ∧ bs.HasPrefix tr`, as in ABI-MATCH's
+sequential statements. The lift adds no ABI rule of its own, since
+each thread's events cross the boundary as in the sequential machine.
+It is trusted text, so it goes into C6's Correctness diff for Kim's
+review. The sketches above are written in the pre-switch form, and C6
+writes whichever form main has when it lands. If the switch has
+landed, C6 depends on ABI-MATCH's PR C (section 9).
 
 The statements add to the trusted base `C.Conc.*`, `Tso.*`, the new
 `EnvOp` and `Event` constructors, and `ConcImageStart`.
@@ -5482,7 +5509,7 @@ base. Arrows show what each depends on.
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`; statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules) |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
