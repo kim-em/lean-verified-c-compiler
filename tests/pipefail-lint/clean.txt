@@ -18,7 +18,7 @@ END
 cat <<-END
 	producer | grep -q pat (a tab-stripped here-document, #84)
 	END
-producer | while read -r l; do grep -q pat "$l.txt"; grep -q pat <<<"$l"; done
+producer | while read -r l; do grep -q pat -- "$l.txt"; grep -q pat <<<"$l"; done
 case $x in a|b) producer | has pat ;; *) : ;; esac
 echo $(( 1 | 2 ))
 producer | grep --color=auto -c pat

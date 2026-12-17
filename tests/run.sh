@@ -1713,6 +1713,16 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/multiw.sh" "$plt/unqexp.sh" "$plt/exiso.sh" "$plt/exkeep.sh" "$plt/dbre.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "multiw.sh:1 unqexp.sh:1 exiso.sh:1 " ] && pass "#104: the lint follows split operands, exemption isolation and | in [[ ]]" \
     || fail "#104: the lint reports '$got' for multiw.sh, unqexp.sh, exiso.sh, exkeep.sh and dbre.sh"
+  # Codex round 22 on PR #206: ]] straight before a pipe ends the
+  # conditional, an operand starting with an expansion may be an option,
+  # and parentheses in [[ ]] are part of the pattern.
+  printf '[[ x == x ]]|cat\nseq 100000 | grep -q 1\n' > "$plt/dbpipe.sh"
+  printf 'yes -- - | { grep -q - "$prefix"-F; }\n' > "$plt/expopt.sh"
+  printf 'printf x | { [[ x =~ (x|y) ]] && cat; }\n' > "$plt/dbgrp.sh"
+  printf 'seq 100000 | { grep -q -- 1 "$f".txt; }\n' > "$plt/expend.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/dbpipe.sh" "$plt/expopt.sh" "$plt/dbgrp.sh" "$plt/expend.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "dbpipe.sh:2 expopt.sh:1 " ] && pass "#104: the lint ends [[ ]] before a pipe, takes an expansion for a possible option, and keeps (x|y) in [[ ]]" \
+    || fail "#104: the lint reports '$got' for dbpipe.sh, expopt.sh, dbgrp.sh and expend.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
     || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"

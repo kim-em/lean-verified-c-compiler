@@ -193,7 +193,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
-    if (endop || w == "-" || w !~ /^-/) { OPS[++nops] = w; continue }
+    if (endop || w == "-" || w !~ /^-/) { OPS[++nops] = w; OPE[nops] = endop; continue }
     if (w == "--") { endop = 1; continue }
     if (w ~ /^--/) {
       x = w; sub(/=.*/, "", x); x = longopt(x)
@@ -219,6 +219,9 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   # An operand with an expansion may be either, if its text allows it
   # ("$input" may be -, "$l.txt" may not; Codex round 20 on PR #206).
   for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i])) std = 1
+  # Before --, a word that starts with an expansion may be an option, GNU
+  # grep taking options after operands too ("$prefix"-F; Codex round 22).
+  for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) std = 1
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
@@ -568,12 +571,14 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "`") { if (t == "bt") pop(); else { addc("\005\001"); pushcode("bt", inpiped(owner())) } i++; continue }
     if (c == "#" && !INW[k]) { comment(substr(line, i)); i = n + 1; continue }
     if (c == " " || c == "\t") { endword(); i++; continue }
+    # In [[ ]], a | and parentheses are part of a pattern (Codex rounds 21
+    # and 22 on PR #206: =~ x|y, =~ (x|y)), up to the closing ]] word,
+    # which an operator straight after it ends (`]]|cat`, `]])`).
+    if (DB[k] && (c == "(" || c == ")" || (c == "|" && two != "||")) && !(INW[k] && !QW[k] && W[k] == "]]")) { addc(c); i++; continue }
     # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
     # is not followed (Codex round 9 on PR #206): the scan fails.
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); CP[k, CASE[k]] = 1; i++; continue }
-    # In [[ ]], a | is part of a pattern (Codex round 21 on PR #206: =~ x|y).
-    if (c == "|" && DB[k] && two != "||") { addc(c); i++; continue }
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
       pipe(); i += (two == "|&") ? 2 : 1; continue
