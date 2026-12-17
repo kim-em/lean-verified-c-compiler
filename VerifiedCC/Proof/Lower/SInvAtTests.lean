@@ -45,7 +45,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower.SInvAtTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower VerifiedCC.Proof.Lower.TInvTests
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower VerifiedCC.Proof.Lower.TInvTests
 open VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Sem
 
 /-- `dblUnit` has the progress invariant's facts of the units at `true`. -/
