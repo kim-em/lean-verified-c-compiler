@@ -707,7 +707,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
   approximated by `Ty.size`, in which a structure or union counts as 1,
   so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to the back-cast check below): `Conv.ptrToPtr`
+  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
   checks the destination's alignment, so the round trip of an `int *`
   not aligned for `int` (a foreign caller's) through `unsigned char *`,
   which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
@@ -772,7 +772,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   a member, or of an object, of another type, and pointer arithmetic
   between the conversions that hides the chain's start (a literal `+ 0`
   or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
-  round trip) (`(union u *)&g.i`, `(union u *)(void
+  round trip, refused by `Slice.checkCompCast` alone) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -780,6 +780,24 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   semantics classifies by syntax as a possible representation access
   (`C.ptrCast`): a spurious unsequenced conflict. The list is
   conservative; subobject provenance (ledger decision 52) widens it.
+* `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
+  pointer to a structure or union, or to an array (of arrays) of them,
+  from a pointer other than `void *` is refused (`slice.conv`) when the
+  structure's or union's alignment, from the unit's composite table, is
+  stricter than the source pointee's (`objAlign` and its `Quals.align`):
+  `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
+  *bytes` (tests/intake/reject/struct-char-roundtrip.c,
+  struct-from-bytes.c). `Conv.ptrToPtr` checks the destination's
+  alignment (`C.ptrAlign`), so a round trip through a less aligned
+  pointer type, which C17 6.3.2.3p7 defines for a suitably aligned
+  pointer, would be undefined for a pointer of the destination type not
+  aligned for it (a foreign caller's), and the intake cannot tell; through
+  `void *` it is in. Refused although C17 defines it for an aligned
+  pointer (issue #361). An incomplete destination counts as alignment 1
+  (as in `C.ptrAlign`: admitted), an incomplete source pointee as 1
+  (conservative: refused); `(struct base *)dp` for a `struct derived *dp`
+  whose first member is a `struct base` is in
+  (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
   `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
   access (`*q`, `q[i]`, a member of `*q`) through a pointer conversion

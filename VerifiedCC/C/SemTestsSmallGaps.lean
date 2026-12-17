@@ -50,6 +50,8 @@ mutations:
 
 namespace VerifiedCC.C.SemTestsSmallGaps
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
@@ -124,7 +126,7 @@ theorem enum_tyCompat :
 
 /-- `(int *)p` with `p` an `int *` is `p` (C11 6.5.4p5; 6.3p2). -/
 theorem cast_ptr_identity (m : Mem) (p : Ptr) :
-    Conv T m .cast (.pointer intTy) (.pointer intTy) (.ptr p) m (.ptr p) :=
+    Conv T P m .cast (.pointer intTy) (.pointer intTy) (.ptr p) m (.ptr p) :=
   .castPtr rfl (by decide)
 
 /-- `_Atomic(int) *`. -/
@@ -138,9 +140,9 @@ def atomicPtrA : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} (some "A"))
 are the value itself (6.3p2), and are in the slice (`tyCompat` relates
 each type to itself, 6.2.7p1); so is `(_Atomic(int) *)p` for an `A *p`. -/
 theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
-    Conv T m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
-      Conv T m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
-      Conv T m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
+    Conv T P m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
+      Conv T P m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
+      Conv T P m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
         (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
   ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
     .castPtr rfl (by decide +kernel), by decide +kernel,
@@ -150,7 +152,7 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
 its footprint the mark of a temporary when it has an array part. -/
 theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
-    ¬ Conv T m .cast (.composite 0) (.composite 0) v m' v' := by
+    ¬ Conv T P m .cast (.composite 0) (.composite 0) v m' v' := by
   intro h
   cases h <;> simp_all
 
@@ -171,8 +173,8 @@ theorem cast_identity_inSlice :
 is `+inf`, as GCC's `__floatuntisf` gives (F.3, rounding to nearest
 overflows to an infinity). -/
 theorem wide_toFlt (m : Mem) :
-    Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 100)) m (.f64 0x4630000000000000) ∧
-      Conv T m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) :=
+    Conv T P m .cast (.int .int128) (.float .double) (.int (2 ^ 100)) m (.f64 0x4630000000000000) ∧
+      Conv T P m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) :=
   ⟨.wideToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel),
     .wideToFlt (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel)⟩
 
@@ -181,10 +183,10 @@ theorem wide_toFlt (m : Mem) :
 unsigned range only; `(unsigned __int128)1e300` is out of range, so
 it has no conversion: undefined (6.3.1.4p1). -/
 theorem flt_toWide (m m' : Mem) (r : Val) :
-    Conv T m .cast (.float .double) (.int .uint128) (.f64 0x47E0000000000000) m (.int (2 ^ 127)) ∧
-      Conv T m .cast (.float .double) (.int .int128) (.f64 0x4630000000000000) m (.int (2 ^ 100)) ∧
-      Conv T m .cast (.float .float) (.int .int128) (.f32 SemTestsFloat.negTwoPt5f) m (.int (-2)) ∧
-      ¬ Conv T m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.e300) m' r := by
+    Conv T P m .cast (.float .double) (.int .uint128) (.f64 0x47E0000000000000) m (.int (2 ^ 127)) ∧
+      Conv T P m .cast (.float .double) (.int .int128) (.f64 0x4630000000000000) m (.int (2 ^ 100)) ∧
+      Conv T P m .cast (.float .float) (.int .int128) (.f32 SemTestsFloat.negTwoPt5f) m (.int (-2)) ∧
+      ¬ Conv T P m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.e300) m' r := by
   refine ⟨.fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel), fun h => ?_⟩
@@ -403,13 +405,13 @@ theorem nullptr_load_dead_ub : RedUB ctxA npLoad deadObj := by
 from a function reaching its `}`), which has neither, is undefined to use
 (6.9.1p12) rather than outside the domain. -/
 theorem nullptr_conv (m : Mem) :
-    Conv T m .toBool .nullptr (.int .bool) (.int 0) m (.int 0) ∧
-      Conv T m .nullToPointer (.int .int) .nullptr (.int 0) m (.ptr (.addr 0)) ∧
+    Conv T P m .toBool .nullptr (.int .bool) (.int 0) m (.int 0) ∧
+      Conv T P m .nullToPointer (.int .int) .nullptr (.int 0) m (.ptr (.addr 0)) ∧
       ConvInSlice T .toBool .nullptr (.int .bool) ∧ ConvInSlice T .nullToPointer (.int .int) .nullptr := by
   refine ⟨.toBool (t := false) rfl, .nullInt, .inr rfl, .inr rfl⟩
 
 theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .toBool .nullptr (.int .bool) .void m' v ∧ ¬ Conv T m .nullToPointer (.int .int) .nullptr .void m' v := by
+    ¬ Conv T P m .toBool .nullptr (.int .bool) .void m' v ∧ ¬ Conv T P m .nullToPointer (.int .int) .nullptr .void m' v := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   all_goals cases h <;> simp_all [truth]
 
@@ -526,7 +528,7 @@ theorem intPtrAdd_long :
   · exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
@@ -553,7 +555,7 @@ theorem intPtrAdd_after_call :
   · exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)

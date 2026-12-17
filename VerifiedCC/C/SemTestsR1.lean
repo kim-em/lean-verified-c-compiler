@@ -43,6 +43,8 @@ C semantics*):
 
 namespace VerifiedCC.C.SemTestsR1
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
@@ -438,7 +440,7 @@ def charQT : QualType := .mk (.int .char) {} none
 /-- `(int *)((char *)&x + 1)` is undefined at the conversion (C11
 6.3.2.3p7), even if the result is never used. -/
 theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
-    ¬ Conv T intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -448,6 +450,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     · cases hv
     · exact absurd hv (by decide)
     have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc

@@ -2428,10 +2428,53 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
+/-- The structure or union an array type's innermost element is, or the
+type itself is (`struct S`, `struct S [2][3]`). -/
+def compBase : CType → Option Nat
+  | .composite c => some c
+  | .array (.mk t _ _) _ => compBase t
+  | _ => none
+  termination_by structural t => t
+
+/-- The alignment the intake gives a pointer conversion's source pointee:
+its object alignment with the unit's table (`C.objAlign`), and its kept
+`Quals.align`; 1 for an incomplete structure or union, an array of
+unknown length, `void` and the types without one there (conservative:
+`checkCompCast` refuses more). -/
+def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
+  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
+
+/-- A pointer-to-pointer conversion to a pointer to a structure or union,
+or to an array of them, from a pointer to an object type other than
+`void` whose alignment (`srcAlign`) is less than the structure's or
+union's (its table entry; an incomplete one asks 1, `C.ptrAlign`) is
+refused (decision 72, as `checkBackCast` does for the scalars).
+`C.Conv.ptrToPtr` checks the destination's alignment, so a pointer to
+`struct S` not aligned for it (from a foreign caller) converted to
+`unsigned char *` and back would be undefined at the conversion back,
+where C17 6.3.2.3p7 defines it (`(struct S *)(char *)sp`). A conversion
+between pointers of a source at least as aligned is in (`(struct base
+*)dp`), and so is one from `void *`, which checks no alignment
+(`fromVoidPtr`). -/
+def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
+  | .conv .pointerToPointer e _ _ =>
+    match e.ty.ty, ty.ty with
+    | .pointer s, .pointer d =>
+      match compBase d.ty with
+      | some c =>
+        if s.ty != .void && srcAlign cs s < ((VerifiedCC.C.compAlign cs c).getD 1) then
+          reject "slice.conv" loc
+            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment, is outside the slice (see Slice.checkCompCast; convert through 'void *')"
+        else ok
+      | none => ok
+    | _, _ => ok
+  | _ => ok
+
 mutual
-/-- The member accesses of an expression (`checkMember`). -/
+/-- The member accesses of an expression (`checkMember`), and its
+conversions to pointers to structures and unions (`checkCompCast`). -/
 def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node _ _ loc => compNode cs loc node
+  | .mk node ty _ loc => compNode cs loc node ++ checkCompCast cs loc ty node
 
 def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .member e c i => checkMember cs loc c i ++ compExpr cs e

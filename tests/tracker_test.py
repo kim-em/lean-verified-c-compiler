@@ -239,7 +239,7 @@ check("classify: a qualified type is refused for what is not const",
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 # The #221 interim refusals are provenance work (decision 52); GNU
 # arithmetic on 'void *' is a GNU extension.
-check("classify: the #221 subobject-provenance refusals and void-pointer arithmetic",
+check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size and alignment refusals",
       gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
                    "neither of that type nor a pointer read from an object or returned by a call (an address, "
                    "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
@@ -255,6 +255,10 @@ check("classify: the #221 subobject-provenance refusals and void-pointer arithme
                        "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
       == "bounds"
+      and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
+                       "type', from a pointer other than 'void *', to a structure or union of a stricter "
+                       "alignment, is outside the slice (see Slice.checkCompCast; convert through 'void *')",
+                       rules) == "bounds"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
