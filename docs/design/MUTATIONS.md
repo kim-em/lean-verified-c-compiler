@@ -2868,6 +2868,7 @@ not look at other declarations).
 | `la-zeros-merge` | C/LinkAttrs | mapInit: the null relocation's zeros are not merged with the zeros beside them | C/SemTestsLinkAttrs `weak_null_zeros_merged` | not measured |
 | `la-body-dead-uncalled` | C/LinkAttrs | bodyDead: an inline-only definition nothing refers to is emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
 | `la-body-dead-called` | C/LinkAttrs | bodyDead: an inline-only definition a call refers to is not emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
+| `la-called-in` | C/LinkAttrs | calledIn: an address-only use of an inline-only definition keeps its body | C/SemTestsLinkAttrs `address_use_inline_dead` | not measured |
 | `la-tls-live` | C/LinkAttrs | Linked.liveExtRef: a reference in an inline-only body no call uses counts | C/SemTestsLinkAttrs `pack_tls_not_live` | not measured |
 | `la-alias-seen` | C/LinkAttrs | Linked.aliasSeen: a unit may name an alias and its target without the attribute | C/SemTestsLinkAttrs `alias_unseen_refused` | not measured |
 | `la-alias-seen-target` | C/LinkAttrs | Linked.aliasSeen: an alias attribute naming another target counts | C/SemTestsLinkAttrs `alias_seen_other_refused` | not measured |
@@ -2937,7 +2938,7 @@ not look at other declarations).
 | `la-block-obj` | C/LinkAttrs | ResolveOK.blockAttrs: an object with a block-scope declaration may have a section | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
 | `la-block-fun` | C/LinkAttrs | ResolveOK.blockAttrs: a function with a block-scope declaration may be an alias | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
 | `la-section-syms` | C/LinkAttrs | ResolveOK.sectionSyms: an object of a unit may have the name of one of its sections | C/SemTestsLinkAttrs `section_sym_refused` | not measured |
-| `la-called-variadic` | C/LinkAttrs | Linked.directlyCalled: the calls of an inline-only body using __builtin_va_arg_pack count | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
+| `la-called-variadic` | C/LinkAttrs | Linked.directlyCalled: the calls of an inline-only body GCC emits nothing for (bodyDead) count | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
 | `la-null-ptr-int` | C/LinkAttrs | nullInitOK: a conversion of &w to an integer is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-fun-deref` | C/LinkAttrs | nullInitOK: the decay of *f is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-bound-defined` | C/LinkAttrs | Linked.boundRef: a bound name that a unit defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |

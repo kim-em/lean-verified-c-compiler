@@ -6544,13 +6544,16 @@ variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
 `CallStep.internalVa`; `inline_variadic_never`).
 
-The same holds for an inline-only definition that nothing in its unit
-refers to (`bodyDead`: no body, its own included, and no initialiser
-names it). No call can use it, so GCC emits nothing for it at any
-optimisation level: GCC 11.5 at `-O0` and `-O2` emits neither its body
-nor its block-scope statics. It gets no copy, its uses do not count
-(`liveProg`), and its statics are dropped like those of a body using
-the pack (`deadStatic`; `uncalled_inline_static_dead`,
+The same holds for an inline-only definition that no body of its unit
+calls directly (`bodyDead`, `calledIn`; its own body counts). An
+address-only use (`int (*p)(void) = f;`) names the external definition,
+not the inline one (`address_use_inline_dead`). No call can use it, so
+GCC emits nothing for it at any optimisation level: GCC 11.5 at `-O0`
+and `-O2` emits neither its body nor its block-scope statics. It gets no
+copy, its uses do not count (`liveProg`), its calls are no direct calls
+(`directlyCalled`, so `inlineExt` does not refuse a foreign definition
+that only it calls, `variadic_inline_not_caller`), and its statics are
+dropped like those of a body using the pack (`deadStatic`; `uncalled_inline_static_dead`,
 `frontend_uncalled_inline_static_dead`: a `static const int k` in
 section `sec` of an uncalled `inline int helper(void)` does not meet a
 modifiable `int c` in `sec`). As for the pack, C17 6.9p5 counts a use
@@ -7806,6 +7809,23 @@ checked for compatibility (*Type compatibility*).
   `ResolveOK.blockAttrs` accepts the unit. The compiler's intake
   refuses every attribute on a definition, so no compiled program
   reaches this. TODO: as above (kim-em/lean-c-frontend#153).
+
+* **Statics of a GNU `inline` body replaced in its unit.** After an
+  inline-only GNU `inline` definition of `f`, an ordinary definition of
+  `f` in the same unit replaces it (GCC uses the later body). The
+  frontend drops the first body but keeps the block-scope statics it
+  lifted from it. When that body was the unit's first function, no
+  function owns them (`bodyAt` finds none), so they count as emitted.
+  A `static const` there in a named section beside a modifiable object
+  of the same section is then refused as a section type conflict, which
+  GCC 11.5 links at `-O0` and `-O2`. The refusal is spurious, and safe:
+  the program has no semantics, and no execution is wrongly allowed.
+  When the body was not the first function, the statics are counted as
+  the previous function's, again only adding refusals. The compiler's
+  intake refuses every attribute and every inline-only definition, so
+  no compiled program reaches this (`frontend_replaced_inline_statics`).
+  TODO: the frontend to drop the replaced body's statics, or to record
+  their owner.
 
 * **`_Noreturn` lost by an assembler-name merge** (6.7.4p8). After `int
   other(void) __asm__("f");`, the frontend merges `_Noreturn int

@@ -35,6 +35,8 @@ the forms resolution relies on and its results on them:
   the unit's (`sectionUses`).
 * `frontend_uncalled_inline_static_dead`: so is a block-scope `static`
   of an inline-only definition nothing refers to (`bodyDead`);
+* `frontend_replaced_inline_statics`: a known imprecision, the statics
+  of a replaced GNU `inline` body (a spurious refusal);
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
   inline-only body using the pack is not emitted (`deadStatic`).
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
@@ -184,6 +186,19 @@ theorem frontend_uncalled_inline_static_dead : True := by
       int main(void) { return c; }")
     check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
     check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
+  trivial
+
+/-- A known imprecision (docs/C-SEMANTICS.md, *Known imprecisions*): a
+GNU `inline` definition of `f` that a later ordinary definition replaces
+loses its body, but its lifted `static const int k` stays, owned by no
+function (`bodyAt`), so `k` counts as emitted: a spurious refusal. -/
+theorem frontend_replaced_inline_statics : True := by
+  run_tac do
+    let p ← parseOk (kE ++ " inline __attribute__((gnu_inline)) int f(void)
+      { static const int k = 2; return k; } int f(void) { return 1; }")
+    check "one f, ordinary" ((p.functions.toList.filter (·.symbol == "f")).all (·.definition == .external))
+    check "k kept, no owner" (p.globals.toList.any fun g => g.name == "k" && bodyAt p g.loc.offset == none &&
+      !deadStatic p g)
   trivial
 
 /-- A block-scope `static int *const p = &missing;` of an uncalled

@@ -526,18 +526,6 @@ def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : Fu
 `f ++ "()"` (no identifier has that spelling), and changes nothing else. -/
 def callMark : RefMap := ⟨id, fun _ => false, fun _ f => some (f ++ "()")⟩
 
-/-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
-definition's) calls `f` directly (`directCallee`, the calls whose callee
-a resolution may make a copy, `Linked.refMap`), not through a pointer: a
-reference to `f` that is no direct call (`p = f`) is not one. The body
-of an inline-only definition that uses `__builtin_va_arg_pack` is not
-counted: no call uses it (`inlineUsable`), so its calls never run. -/
-def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs &&
-    !(g.definition == .inlineOnly && usesVaPack g) && match g.body with
-    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
-    | none => false
-
 /-- The function definition of `P` that a block-scope declaration at
 byte offset `o` of the translation unit is in: the last one whose
 declarator is before it (function definitions do not nest). -/
@@ -563,14 +551,38 @@ def typedRefs (P : Program) : List String :=
     | some i => (staticScalars i.typed).flatMap exprRefs
     | none => []
 
+/-- Some body of `P` calls `f` directly (`directCallee`), not through a
+pointer: only such a call may use an inline-only definition of `f`
+(`Linked.refMap`); `p = f` or `int (*p)(void) = f;` names the external
+definition. Every body counts, the caller's own and those GCC does not
+emit included. -/
+def calledIn (P : Program) (f : String) : Bool :=
+  P.functions.toList.any fun g => match g.body with
+    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
+    | none => false
+
 /-- An inline-only definition of `P` that GCC emits nothing for, at any
 optimisation level: one that uses `__builtin_va_arg_pack` (`usesVaPack`),
-which no call uses, or one that nothing in `P` refers to (`usedSyms`,
-`typedRefs`; its own body counts, so a recursive one is kept), which no
-call can inline. GCC 11.5 at `-O0` emits neither the body nor its
-block-scope statics. -/
+which no call uses, or one that no body of `P` calls directly
+(`calledIn`; its own body counts, so a recursive one is kept), which no
+call can inline: an address-only use (`int (*p)(void) = f;`) names the
+external definition. GCC 11.5 at `-O0` and `-O2` emits neither the body
+nor its block-scope statics. -/
 def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
-  f.definition == .inlineOnly && (usesVaPack f || !(usedSyms P ++ typedRefs P).contains f.symbol)
+  f.definition == .inlineOnly && (usesVaPack f || !calledIn P f.symbol)
+
+/-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
+definition's) calls `f` directly (`directCallee`, the calls whose callee
+a resolution may make a copy, `Linked.refMap`), not through a pointer: a
+reference to `f` that is no direct call (`p = f`) is not one. The body
+of an inline-only definition GCC emits nothing for (`bodyDead`: one using
+`__builtin_va_arg_pack`, or one no body calls) is not counted: no call
+uses it, so its calls never run. -/
+def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs &&
+    !bodyDead P g && match g.body with
+    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
+    | none => false
 
 /-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
 GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p

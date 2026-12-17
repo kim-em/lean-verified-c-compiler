@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
@@ -3103,13 +3103,44 @@ def vInl (pack : Bool) : FunctionDecl :=
 
 def UVar (pack : Bool) : Program := unitOf #[] #[sqInl, vInl pack]
 
-/-- **The body of an inline-only definition using
-`__builtin_va_arg_pack_len()` calls nothing** (`directlyCalled`): no call
-uses it (`inlineUsable`), so `inlineExt` does not refuse a foreign `sq`
-that only it calls; one without the builtin does call `sq`. -/
+/-- `UVar` with a `main` calling `v`. -/
+def UVarCalled (pack : Bool) : Program :=
+  unitOf #[] #[sqInl, vInl pack, mainFd { mainRet0 with body := .expr (ex (.call (.mk (.conv .functionDecay
+    (.mk (.var (.global "v")) fnTy .lvalue default) false false) fnPtrTy .rvalue default) #[] mainTy)) }]
+
+/-- **The body of an inline-only definition GCC emits nothing for calls
+nothing** (`directlyCalled`, `bodyDead`), so `inlineExt` does not refuse
+a foreign `sq` that only it calls: one using
+`__builtin_va_arg_pack_len()`, which no call uses (`inlineUsable`), even
+when called, and one without the builtin that nothing calls (an unused
+`helper`; GCC 11.5 emits no reference to `sq`). Once `main` calls `v`
+without the builtin, `v` calls `sq`. -/
 theorem variadic_inline_not_caller :
-    (LOf [UVar true]).directlyCalled LinkEnv.plain 0 (UVar true) "sq" = false ∧
-      (LOf [UVar false]).directlyCalled LinkEnv.plain 0 (UVar false) "sq" = true := by
+    (LOf [UVarCalled true]).directlyCalled LinkEnv.plain 0 (UVarCalled true) "sq" = false ∧
+      (LOf [UVar false]).directlyCalled LinkEnv.plain 0 (UVar false) "sq" = false ∧
+      (LOf [UVarCalled false]).directlyCalled LinkEnv.plain 0 (UVarCalled false) "sq" = true := by
+  decide
+
+/-- `int (*p)(void) = sq;` -/
+def pSqInit : GlobalInit :=
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false)
+      fnPtrTy .rvalue default),
+    flat := #[.addr "sq" 0] }
+
+/-- `sq` decayed to a pointer, in a body: `p = sq` without a call. -/
+def addrSq : Ast.Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+
+def pSq : GlobalVar := { gv "p" .external .definition with type := fnPtrTy, align := 8, init := some pSqInit }
+
+/-- **An address-only use keeps no inline body** (`calledIn`, `bodyDead`):
+`int (*p)(void) = sq;` names the external `sq`, so a `static` of the
+inline-only `sq` is not emitted (GCC 11.5 at `-O0` and `-O2`), while a
+call keeps it. -/
+theorem address_use_inline_dead :
+    deadStatic (unitOf #[kStatic, pSq] #[sqAt]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr addrSq }]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr callSq }]) kStatic = false := by
   decide
 
 /-- `int *p = &a;` in a unit declaring the alias `a` of `t`. -/
