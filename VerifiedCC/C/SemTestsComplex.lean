@@ -2934,4 +2934,15 @@ theorem early_ok_cplx_const :
       (ex (.conv .cast (ex (.complexConst (.binary64 0) (.binary64 one64)) cdTy) false false) dblTy)) dblTy) = true ∧
     exprEarlyOk false (ex (.complexPart false zLv) dblTy) = true := ⟨rfl, rfl⟩
 
+/-- `__builtin_complex`, sequenced as a builtin (`builtinComplex_settles`),
+holds back both orders as the other builtins do: no pending store is
+lifted past it (`liftThrough`), and an operand with one admits no early
+compound read (`exprEarlyOk`), so `x += (x = 3.0, __real__
+__builtin_complex(y, 0.0))` reads `x` after the store, as its
+settling requires. -/
+theorem builtin_complex_holds_order :
+    liftThrough (.builtin .complex #[zLv, zLv] "__builtin_complex" false) = false ∧
+    exprEarlyOk true (ex (.complexPart false (ex (.builtin .complex #[zLv, zLv] "__builtin_complex" false) cdTy))
+      dblTy) = false := ⟨rfl, rfl⟩
+
 end VerifiedCC.C.SemTestsComplex

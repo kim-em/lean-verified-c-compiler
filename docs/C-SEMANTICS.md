@@ -2271,7 +2271,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   `RExpr.isBuiltin`): its value settles the sequenced operators before
   it as a call's return does, and `x += (x = 3.0, __real__
   __builtin_complex(y, 0.0))` is defined, as `x += (x = 3,
-  __builtin_popcount(15u))` is (`builtinComplex_settles`). (GCC 14's
+  __builtin_popcount(15u))` is (`builtinComplex_settles`); like them it
+  lets no pending store pass and admits no early compound read
+  (`liftThrough`, `exprEarlyOk`, `builtin_complex_holds_order`, *Deferred
+  stores and early reads*), so that read comes after the store. (GCC 14's
   `-Wsequence-point` warns on both alike.) The sequencing is the
   builtin's, and the semantics sees only what the frontend leaves: the
   pinned frontend folds `__builtin_complex` of two constants into a
@@ -3285,7 +3288,11 @@ through an lvalue statement expression whose value is one (`isPartLv`:
 enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
 through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
 `E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
-`+ 0` or a qualifier-only or identity cast of its address (`lvThrough`;
+`+ 0` or a qualifier-only or identity cast of its address, or a comma
+whose last operand is such an address (`*((void)0, &__real__ z)`), or a
+conditional both of whose arms are (`*(c ? &__real__ z : &__imag__ z)`,
+so `z + (*(c ? &__real__ z : &__imag__ z) = 1.0)` is undefined; with one
+arm not a part the access is `plain`, *Known imprecisions*) (`lvThrough`;
 `qualcast_part_conflict`, `frontend_member_part_forms`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
 is `plain`. A `whole` access and a `part` access at one of its parts'
