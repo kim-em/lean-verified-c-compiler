@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 operand's code has run, then:
 
 * the truth value's `CondR` code. For a pointer, its `ptrTruth` takes the
-  node to its ready state (`MR.logAndReady`, …), while C catches up on
+  node to its ready state (`MRAt.logAndReady`, …), while C catches up on
   the operand;
 * the lowered `ite` from the ready state. This is C's first rule of the
   node (`Red.logAndL`, `Red.logOrL`, `Red.condL`: `ite_logAnd`, …).
@@ -61,12 +61,12 @@ theorem head_of_readyD {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
     (hmrR : ∀ ρ₁ w fp, Ready G ρ₁ m w cv → n ≤ n₂ → MR X G ρ₁ m (.op nd ty [.val w fp]) n [ite] rr n') :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' (.op nd ty [ka]) m m' n (flatS s' ++ rest) rr n') ∧
       (CodeStuck G ρ m s → Wrongs L a (.op nd ty [ka]) m) := by
-  have hb₁ := (MR.bounds hmr).1
+  have hb₁ := (MRAt.bounds hmr).1
   rcases hcu with ⟨w, fp, hs, hv⟩ | hw
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hw.ctx (isCtx_one nd ty)), fun _ => hw.ctx (isCtx_one nd ty)⟩
   cases hcr with
-  | @int wb sg ev =>
+  | @int _ wb sg ev =>
     simp only [List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases ht : C.truth m w with
@@ -77,7 +77,7 @@ theorem head_of_readyD {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       obtain ⟨h₁, h₂⟩ := hready _ fp ⟨z, b, hv.1, ht, ht⟩ hb₁
       exact ⟨fun ρ' m' s' h => Adv.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
-  | @ptr p =>
+  | @ptr _ p =>
     simp only [List.singleton_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩
@@ -182,20 +182,20 @@ theorem cond_heads : HeadSteps CondHead := by
   cases hh with
   | logAnd hmr hcr hy hsb =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MR.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
       (fun w fp hr hn => logAnd_ready hr hn hy hsb) (fun _ w fp hr hn => .logAndReady hr hn hy hsb)
   | logOr hmr hcr hy hsb =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MR.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
       (fun w fp hr hn => logOr_ready hr hn hy hsb) (fun _ w fp hr hn => .logOrReady hr hn hy hsb)
   | condVoid hvt hmr hcr hx hy =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
     obtain ⟨⟨c', l', hsrc⟩, -⟩ := tr_op ht
-    exact head_of_readyD trivial hmr hcr (MR.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
       (fun w fp hr hn => condVoid_ready hsrc hvt hr hn hx hy) (fun _ w fp hr hn => .condVoidReady hvt hr hn hx hy)
   | condVal hvt hmr hcr hst hx hy =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MR.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
       (fun w fp hr hn => condVal_ready hvt hr hn hx hy) (fun _ w fp hr hn => .condValReady hvt hr hn hst hx hy)
   | logAndReady hr hn hy hsb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc

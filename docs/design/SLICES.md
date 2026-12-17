@@ -117,9 +117,12 @@ prologue's extensions) were already width-general.
 * A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
   return, C17 6.3.1.2) is in the intake when its source type is in the
-  slice (`Slice.QualType.slice?`: an unqualified integer type other
-  than `__int128`, or an unqualified pointer to a slice type; so not
-  from a floating type, a structure or a `void *`; issue #62)
+  slice (`Slice.QualType.slice?`: an unqualified integer type of the
+  supported kinds above, `_Bool` included (`Slice.intKindOk`: not
+  `__int128` or `unsigned __int128`), or an unqualified pointer to a
+  slice type; so not from an enumerated type, which C17 counts among the
+  integer types but the slice does not take, a floating type, a
+  structure or a `void *`; issues #54, #62)
   (`Slice.toBoolConv`,
   `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
@@ -239,7 +242,7 @@ step for each omitted element of a partly initialised array member
 bytes of the run (`zrun_cstar`), and the loop then reaches the same
 memory. A `char a[16384]` member initialised so is 2.7 KB of object
 code, not 1.9 MB. The proof's
-expression match gained `ML.member` and a third kind of decomposition
+expression match gained `MLAt.member` and a third kind of decomposition
 head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
@@ -456,8 +459,8 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`ovfVal_flag`), by `omega`; for a product, `hi_word` and `mul_words`
   give its words (with `grind` for the ring identities of the 32-bit
   split) and `mul_range` its range. The match has two new states: the
-  operands' code running (`MR.overflow`, with `MArgs`) and the `set`s
-  running on values (`MR.ovfTail`, `OvfTail`), and C steps at the store
+  operands' code running (`MRAt.overflow`, with `MArgs`) and the `set`s
+  running on values (`MRAt.ovfTail`, `OvfTail`), and C steps at the store
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
@@ -512,7 +515,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.
-* In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
+* In the proofs, `MRAt.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
