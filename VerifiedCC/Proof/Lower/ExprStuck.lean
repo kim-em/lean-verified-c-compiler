@@ -88,6 +88,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | @cmpInt _ _ _ _ _ _ xi yi =>
     exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
       (by simp [Expr.eval, hx.1, hy.1, IR.asInt, cmpOf_op])⟩
@@ -106,6 +107,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | cmpInt hck => simp [C.cmpIsInt] at hck
   | ptrEq hop _ he =>
     have hb' : (cmpOf op == .eq) = (op == .eq) := by cases op <;> rfl

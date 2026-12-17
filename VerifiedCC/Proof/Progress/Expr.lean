@@ -65,6 +65,16 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | allocaUnfold =>
     cases hr with
     | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+  | @vmStride n _ sz _ _ _ _ _ hk =>
+    cases hr with
+    | op hn hseq hks htr =>
+      have hsz : sz ∈ seqRest n := by cases n <;> simp [vmStride] at hk <;> simp [seqRest, hk]
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by subst h; simp [vmStride] at hk
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl | rfl
+      · exact hks _ (by simp)
+      · exact hks _ (by simp)
+      · exact .src (hseq _ hsz)
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -120,6 +130,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
   | vmUnfold => exact notLv_op_of_src hr
+  | @vmStride n _ _ _ _ _ _ _ hk => cases n <;> simp [vmStride] at hk <;> trivial
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
   | _ => trivial

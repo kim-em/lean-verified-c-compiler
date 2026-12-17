@@ -50,8 +50,9 @@ for them.
   (`vm_ptr_add_scaled`, `vm_ptr_sub_scaled`), defined one past the end
   (`vm_ptr_add_one_past`), undefined outside the object
   (`vm_ptr_add_oob_ub`) and for conflicting operands
-  (`vm_ptr_add_conflict_ub`), with its three operands unfolded
-  (`vm_ptr_add_unfolds`); pointer subtraction divides by it
+  (`vm_ptr_add_conflict_ub`), with its two operands unfolded and the
+  element size started after them (`vm_ptr_add_unfolds`,
+  `vm_ptr_add_stride_after_operand`); pointer subtraction divides by it
   (`vm_ptr_diff_value`; C17 6.5.6p10's example composed, `vla_std_example`), undefined when it does not divide
   (`vm_ptr_diff_inexact_ub`); these nodes are in the slice of
   `Step.exprUB` (`vm_nodes_inSlice`); a VLA type name in an expression
@@ -847,12 +848,15 @@ theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
       (.arith rfl (noConflict_right_nil _) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) .vlaSizeof⟩
 
-/-- `p + i` on a pointer to `int[n]` unfolds to the pointer, the index and
-the element size. -/
-theorem vm_ptr_add_unfolds (m : Mem) :
+/-- `p + i` on a pointer to `int[n]` unfolds to the pointer and the
+index, unsequenced; once both are values, the element size is started
+(`Red.vmStride`), so it reads the bounds after the operands have run. -/
+theorem vm_ptr_add_unfolds (m : Mem) (v₁ v₂ : Val) (f₁ f₂ : Footprint) :
     Red ctxV (.src (.mk (.vmPtrAdd ptrE idxE sizeE false) intTy .rvalue default)) m
-      (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.src ptrE, .src idxE, .src sizeE]) m :=
-  .vmUnfold (es := [ptrE, idxE, sizeE]) rfl
+      (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.src ptrE, .src idxE]) m ∧
+    Red ctxV (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂]) m
+      (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂, .src sizeE]) m :=
+  ⟨.vmUnfold (es := [ptrE, idxE]) rfl, .vmStride rfl⟩
 
 /-- A block of 48 bytes (four rows of `int[3]`). -/
 def mRows : Mem := (Mem.empty.alloc 48 16).1
@@ -907,6 +911,23 @@ theorem vm_ptr_add_conflict_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : Li
   | vmPtrAdd hn _ => exact hn 0 1 _ _ (by decide) rfl rfl hc
 
 def longTy : QualType := .mk (.int .long) {} none
+
+/-- `((int (*)[n])a)[1]`: the pointer operand saves a fresh bound (a write
+of block 1, settled, as the frontend's synthesised statement expression
+does) that the element size then reads. The stride is sequenced after
+the operands, so the write and the read do not conflict, and the sum is
+computed. -/
+def wBound : Footprint := [{ write := true, blk := 1, off := 0, size := 8, settled := true, byCall := false, repr := false }]
+def rBound : Footprint := [{ write := false, blk := 1, off := 0, size := 8, byCall := false, repr := false }]
+
+theorem vm_ptr_add_stride_after_operand :
+    Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) wBound, .val (.int 1) [],
+        .val (.int 12) rBound]) mRows (.val (.ptr (.blk 0 12)) (wBound ++ [] ++ rBound)) mRows ∧
+      Red ctxV (.op (.vmPtrDiff ptrE ptrE sizeE) (.mk (.int .long) {} none) [.val (.ptr (.blk 0 12)) wBound, .val (.ptr (.blk 0 0)) [],
+        .val (.int 12) rBound]) mRows (.val (.int 1) (wBound ++ [] ++ rBound)) mRows :=
+  ⟨.vmPtrAdd (noConflict_right_nil _) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
+   .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_right_nil _) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
+     (by decide) rfl (by decide) (fun _ _ ha hb => by cases ha; cases hb; trivial)⟩
 
 /-- `&rows[3] - &rows[1]` with rows of 12 bytes is 2. -/
 theorem vm_ptr_diff_value :
@@ -1132,12 +1153,15 @@ theorem vla_typename_footprint_dropped (E : EnvSpec) (n : ExprNode) (ty : QualTy
   .stmtExprVoid (.kid (i := 0) rfl .here)
 
 /-- The subtraction of a VLA pointer starts by evaluating its two
-pointer operands and its run-time stride, in that order of kids
-(`Red.vmUnfold`, `vmKids`). -/
-theorem vm_ptr_diff_unfolds (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+pointer operands, in that order of kids (`Red.vmUnfold`, `vmKids`), and
+then its run-time stride (`Red.vmStride`). -/
+theorem vm_ptr_diff_unfolds (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) (v₁ v₂ : Val)
+    (f₁ f₂ : Footprint) :
     Red ctxV (.src (.mk (.vmPtrDiff ptrRowE ptrI3E sizeE) ty cat loc)) m
-      (.op (.vmPtrDiff ptrRowE ptrI3E sizeE) ty [.src ptrRowE, .src ptrI3E, .src sizeE]) m :=
-  .vmUnfold (es := [ptrRowE, ptrI3E, sizeE]) rfl
+      (.op (.vmPtrDiff ptrRowE ptrI3E sizeE) ty [.src ptrRowE, .src ptrI3E]) m ∧
+    Red ctxV (.op (.vmPtrDiff ptrRowE ptrI3E sizeE) ty [.val v₁ f₁, .val v₂ f₂]) m
+      (.op (.vmPtrDiff ptrRowE ptrI3E sizeE) ty [.val v₁ f₁, .val v₂ f₂, .src sizeE]) m :=
+  ⟨.vmUnfold (es := [ptrRowE, ptrI3E]) rfl, .vmStride rfl⟩
 
 /-- Pointers 6 bytes apart do not point into elements of the same array
 of rows of 12 bytes: undefined (C17 6.5.6p9). -/

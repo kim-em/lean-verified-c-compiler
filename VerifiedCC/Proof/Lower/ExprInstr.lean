@@ -253,6 +253,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
         · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
           rintro ⟨r', m'', hr⟩
           cases hr with
+          | vmStride hk => simp [C.vmStride] at hk
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
           | cmpNullptr => simp [C.cmpIsInt] at hck
@@ -284,6 +285,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
@@ -317,6 +319,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
@@ -472,6 +475,9 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
       obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
       exact .src (srcT_kids hs hk e he)
   | vmUnfold hk => exact absurd (tr_src hr) (not_srcT_vm hk)
+  | @vmStride n _ _ _ _ _ _ _ hk =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    cases n <;> simp [C.vmStride] at hk <;> exact absurd hs (not_srcT_vm rfl)
   | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr

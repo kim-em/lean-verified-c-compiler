@@ -227,7 +227,7 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
       rw [hn'] at hpa
       cases hpa with
       | blk _ _ _ _ h₁ _ => simp at h₁
-    | _ => simp_all [subOne]
+    | _ => simp_all [subOne, vmStride]
 
 /-- Without a member access, `p - 1` with `struct pt *p` ambiguous is
 defined: it picks the object before `p` (one past its end, minus one

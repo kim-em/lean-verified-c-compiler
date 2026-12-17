@@ -506,4 +506,40 @@ theorem frontend_stmt_expr_void_vla : True := by
     check (!c.locals.any (·.type.ty == .void)) "a void local without a VLA"
   trivial
 
+/-- The `vmPtrAdd` under derefs, decays, conversions and ordinary
+pointer arithmetic. -/
+partial def findVmAdd (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr) :=
+  match e.node with
+  | .vmPtrAdd a i sz _ => some (a, i, sz)
+  | .deref x _ | .conv _ x _ _ => findVmAdd x
+  | .ptrAdd a b _ _ => (findVmAdd a).orElse fun _ => findVmAdd b
+  | _ => none
+
+/-- The bound a synthesised statement expression under conversions sets
+(`(({ bound = e; }), x)`). -/
+partial def savedIn (e : Ast.Expr) : Option String :=
+  match e.node with
+  | .comma (.mk (.stmtExpr #[] #[.vlaBound bnd _] none) _ _ _) _ => some bnd
+  | .conv _ x _ _ => savedIn x
+  | _ => none
+
+/-- `((int (*)[n])a)[1][0]`: the cast's type name saves a fresh bound in
+a synthesised statement expression inside the pointer operand of the
+`vmPtrAdd`, and the element size reads that bound, so it must be
+evaluated after the operand (`Red.vmStride`;
+`SemTestsVla.vm_ptr_add_stride_after_operand`). -/
+theorem frontend_vm_stride_reads_operand_bound : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { int a[2][n]; a[1][0] = 42; return ((int (*)[n])a)[1][0]; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaExit _ (.ret (some r))) := ss.toList.find? (fun st => match st with
+        | .vlaExit _ (.ret _) => true | _ => false) | .error "no return"
+    let some (ptr, _, sz) := findVmAdd r | .error "no vmPtrAdd"
+    let bnds := b.locals.filter (·.name.startsWith "__vla_bound")
+    let some cb := bnds.back? | .error "no bound"
+    check (bnds.size == 2) "not two bounds"
+    check (savedIn ptr == some cb.name) "the pointer operand does not save the cast's bound"
+    check ((reprStr sz).contains s!"VarRef.local \"{cb.name}\"") "the element size does not read the cast's bound"
+  trivial
+
 end VerifiedCC.C.SemTestsVlaFrontend

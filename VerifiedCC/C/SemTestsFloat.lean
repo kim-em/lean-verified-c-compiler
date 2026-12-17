@@ -342,6 +342,7 @@ theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -357,6 +358,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | farith hk _ ha =>
     rw [hX] at hk
     have e : arithFltOf T .float = some .f32 := rfl
@@ -441,6 +443,7 @@ theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 

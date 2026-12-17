@@ -3538,8 +3538,13 @@ initialisation steps), each killed by a test of
 
 The rules of `Step.lean` and `Expr.lean` for variably modified types and
 `__builtin_alloca`, and their helpers in `Vla.lean` (docs/C-SEMANTICS.md,
-*Variable length arrays and `alloca`*). The intake still refuses these
-constructs, so no proof rejects the mutants: each is killed by its test.
+*Variable length arrays and `alloca`*). Each mutation's designated check
+is its named test, which kills it; the compiler's proofs were not
+measured ("not measured" below). The intake refusing these constructs
+does not keep a proof from rejecting a mutant: a proof that cases on a
+rule still uses its premises (`vla-alloca-plugret` changes the
+`PlugRet` premise of `Step.alloca` that
+VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3559,6 +3564,10 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-vmstatic` | C/Step | Step.vmStaticS: a block-scope static of VM type is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
 | `vla-sizeof` | C/Expr | Red.vlaSizeof: sizeof of a VLA is 0 | VerifiedCC/C/SemTestsVla `vla_sizeof_value` | not measured |
 | `vla-vmkids` | C/Vla | vmKids: sizeof of a VLA does not evaluate its size | VerifiedCC/C/SemTestsVla `vla_sizeof_unfolds` | not measured |
+| `vla-vmkids-stride` | C/Vla | vmKids: the element size of vmPtrAdd/vmPtrDiff is an unsequenced operand, not evaluated after the two | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-vmstride` | C/Vla | vmStride: the element size of vmPtrDiff is never started | VerifiedCC/C/SemTestsVla `vm_ptr_diff_unfolds` | not measured |
+| `vla-ptradd-stride-conflict` | C/Expr | Red.vmPtrAdd: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
+| `vla-ptrdiff-stride-conflict` | C/Expr | Red.vmPtrDiff: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
 | `vla-vmkids-order` | C/Vla | vmKids: the pointer and index operands of vmPtrAdd are swapped | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
 | `vla-ptradd-scale` | C/Expr | Red.vmPtrAdd: the index is not scaled by the run-time element size | VerifiedCC/C/SemTestsVla `vm_ptr_add_scaled` | not measured |
 | `vla-ptradd-sub` | C/Expr | Red.vmPtrAdd: p - i adds i | VerifiedCC/C/SemTestsVla `vm_ptr_sub_scaled` | not measured |

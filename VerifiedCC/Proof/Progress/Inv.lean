@@ -53,10 +53,13 @@ def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
-/-- The operands a sequenced operator evaluates after its first. -/
+/-- The operands a sequenced operator evaluates after its first (for
+pointer arithmetic on a pointer to a variable length array, the element
+size, after both operands: `Red.vmStride`). -/
 def seqRest : ExprNode → List Ast.Expr
   | .logAnd _ b | .logOr _ b | .comma _ b => [b]
   | .cond _ t e => [t, e]
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz => [sz]
   | _ => []
 
 /-- A source expression every part of which has a rule: locals bound in

@@ -1755,6 +1755,11 @@ has a volatile member. -/
   operands, all evaluated before it, become runtime expressions. -/
   | vmUnfold {n ty cat loc es m} : vmKids n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
+  /-- The element size of pointer arithmetic on a pointer to a variable
+  length array (`vmStride`), evaluated after both operands, which may
+  save the bounds it reads. -/
+  | vmStride {n ty sz v₁ f₁ v₂ f₂ m} : vmStride n = some sz →
+      Red X (.op n ty [.val v₁ f₁, .val v₂ f₂]) m (.op n ty [.val v₁ f₁, .val v₂ f₂, .src sz]) m
   /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
   with its declaration (`IsAlloca`): its argument, the size, is
   evaluated; the allocation is `Step.alloca`. -/
@@ -1778,16 +1783,19 @@ has a volatile member. -/
   bounds are the whole object's (docs/C-SEMANTICS.md, *Known
   imprecisions*). The stride is the computed `size_t` value, wrapped or
   not (a model choice, docs/C-SEMANTICS.md, *Variable length arrays and
-  `alloca`*). The three operands are unsequenced. -/
-  | vmPtrAdd {a i e sub ty p n sz f₁ f₂ f₃ m p'} : NoConflict [f₁, f₂, f₃] →
+  `alloca`*). The two operands are unsequenced; the stride is evaluated
+  after them (`Red.vmStride`), so its reads of the bounds do not
+  conflict with their accesses. -/
+  | vmPtrAdd {a i e sub ty p n sz f₁ f₂ f₃ m p'} : NoConflict [f₁, f₂] →
       m.PtrAdd (m.norm p) ((if sub then -n else n) * sz) p' →
       Red X (.op (.vmPtrAdd a i e sub) ty [.val (.ptr p) f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
         (.val (.ptr p') (f₁ ++ f₂ ++ f₃)) (m.commitAdd p ((if sub then -n else n) * sz))
   /-- Pointer difference of pointers to a variable length array (C11
   6.5.6p9), with the element size computed at run time: as `ptrDiff`;
   and undefined when the two pointee types' evaluated lengths differ in
-  some dimension (`SameVmSize`, 6.5.6p3, 6.7.6.2p6). -/
-  | vmPtrDiff {a b e ty p q f₁ f₂ f₃ m m' bk k sz} {o₁ o₂ : Nat} : NoConflict [f₁, f₂, f₃] →
+  some dimension (`SameVmSize`, 6.5.6p3, 6.7.6.2p6). The stride is
+  evaluated after the operands (`Red.vmStride`). -/
+  | vmPtrDiff {a b e ty p q f₁ f₂ f₃ m m' bk k sz} {o₁ o₂ : Nat} : NoConflict [f₁, f₂] →
       m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
       ty.ty = .int k → InRange X.L.target k (((o₁ : Int) - o₂) / sz) →
       SameVmSize X m a.ty.ty b.ty.ty →

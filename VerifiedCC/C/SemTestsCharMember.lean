@@ -277,6 +277,7 @@ theorem repr_byte_read_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, plusNode]
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 
@@ -287,6 +288,7 @@ theorem same_member_byte_ub (m : Mem) :
       .val (.int 2) [⟨false, 0, 0, 1, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, plusNode]
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 

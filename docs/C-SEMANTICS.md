@@ -2576,9 +2576,17 @@ typedef that sets no bound (*Excluded* below).
   (6.5.6p8, p9): bounded by the object, defined one past its end
   (`vm_ptr_add_one_past`; only a decay or an access there is undefined),
   undefined beyond (`vm_ptr_add_oob_ub`) and for a difference that is not a whole
-  number of elements (`vm_ptr_diff_inexact_ub`). The three operands
+  number of elements (`vm_ptr_diff_inexact_ub`). The two operands
   are unsequenced, so conflicting accesses in them are undefined
-  (`vm_ptr_add_conflict_ub`). With their operands evaluated, the three
+  (`vm_ptr_add_conflict_ub`). The element size, the frontend's size
+  expression over the pointee type's saved bounds, is evaluated after
+  both (`Red.vmStride`, `vmStride`; `vm_ptr_add_unfolds`,
+  `vm_ptr_diff_unfolds`): an operand may save a bound it reads, as
+  `((int (*)[n])a)[1]` does, whose cast's type name saves a fresh bound
+  inside the pointer operand (`frontend_vm_stride_reads_operand_bound`),
+  and the size is a property of the operands' types rather than an
+  operand of its own (6.5.6p8). So its reads do not conflict with the
+  operands' accesses (`vm_ptr_add_stride_after_operand`). With their operands evaluated, the three
   nodes are redexes of the slice (`NodeInSlice`), so one with no step is
   undefined, not stuck (`vm_nodes_inSlice`). Increments and compound
   assignments of such a pointer are, from the frontend, assignments of

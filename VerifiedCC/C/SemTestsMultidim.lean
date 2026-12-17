@@ -243,6 +243,7 @@ theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj �
 theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
   intro h
   cases h with
+  | vmStride hk => simp_all [vmStride, rowAdd]
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
@@ -300,6 +301,7 @@ theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, elemAdd]
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
@@ -317,6 +319,7 @@ theorem row_diff (r' : RExpr) (m' : Mem) :
       ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
   refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, diffNode]
   | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
 
 /-- `int (*)[2][3]`. -/

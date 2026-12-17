@@ -182,6 +182,7 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
   rintro ⟨r', m', hr⟩
   cases hr with
+  | vmStride hk => simp [vmStride, plus3] at hk
   | ptrAdd _ hp =>
     cases hp with
     | blk hb' _ _ _ _ hle =>

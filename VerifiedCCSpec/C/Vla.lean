@@ -29,14 +29,25 @@ def lenRuntime : ArrayLen → Bool
 
 /-- The operands of the expression nodes of variably modified types, in
 order, all evaluated before the node: the run-time size of `sizeof`
-(`vlaSizeof`), and the pointer, the integer and the run-time element size
-of pointer arithmetic on a pointer to a variable length array (`vmPtrAdd`,
-`vmPtrDiff`), which are unsequenced (C11 6.5p3: the element size reads
-only the saved bounds). `none` for every other node (`kidsOf` has
-those). -/
+(`vlaSizeof`), and the two operands of pointer arithmetic on a pointer to
+a variable length array (`vmPtrAdd`, `vmPtrDiff`), which are unsequenced
+(C17 6.5p2, 6.5p3). The element size of the latter is evaluated after
+them (`vmStride`). `none` for every other node (`kidsOf` has those). -/
 def vmKids : ExprNode → Option (List Expr)
   | .vlaSizeof _ e => some [e]
-  | .vmPtrAdd a b sz _ | .vmPtrDiff a b sz => some [a, b, sz]
+  | .vmPtrAdd a b _ _ | .vmPtrDiff a b _ => some [a, b]
+  | _ => none
+
+/-- The run-time element size of pointer arithmetic on a pointer to a
+variable length array (`vmPtrAdd`, `vmPtrDiff`): the frontend's
+canonical size expression, which reads the saved bounds of the pointee
+type. It is evaluated once both operands are (`Red.vmStride`): an operand
+may save a bound the size reads (`((int (*)[n])a)[1]`: the cast's type
+name saves a fresh bound inside the pointer operand), and the size is a
+property of the operands' types, which C17 6.5.6p8 applies to their
+values, not an operand of its own. -/
+def vmStride : ExprNode → Option Expr
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz => some sz
   | _ => none
 
 /-- The alignment of the block of a variable length array whose

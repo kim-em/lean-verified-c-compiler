@@ -96,6 +96,7 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | ptrDiff hnc' => exact hnc hnc'
 
 /-- Pointer difference with no lowered step: C's redex has none either. -/
@@ -108,6 +109,7 @@ theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : 
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp [C.vmStride] at hk
   | ptrDiff _ he hsz hmod hty' hin =>
     rw [hty] at hty'; cases hty'
     exact h ⟨_, _, .ptrDiff hx.1 hy.1 he hsz hmod ((inRange_offset hs _).1 hin)⟩
