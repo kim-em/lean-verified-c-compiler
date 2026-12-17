@@ -74,8 +74,9 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    one-component theorem `«probeDot.x»` of the export (names are compared
    by components). Every requested name must be a Lean name, checked
    before `leanexport` runs: each component is wholly `«quoted»`, all
-   digits, or an identifier (a letter-like first character, then letters,
-   digits, `_`, `'`, `!`, `?` or subscripts). So `probe«Good»` does not pass
+   digits, or an identifier by the toolchain's own predicates (`isIdFirst`,
+   `isIdRest` in `Init/Meta/Defs.lean`, copied into the scan), so the probe's
+   `℘probeU₁` is accepted. So `probe«Good»` does not pass
    for `probeGood`, and `--probe`, which `leanexport` would read as an
    option, is refused. `leanexport` panics on a name it cannot parse but
    exits 0, so the script also fails an export whose `leanexport` printed

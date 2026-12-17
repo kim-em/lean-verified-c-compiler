@@ -67,13 +67,24 @@ exp, want = sys.argv[1], sys.argv[2:]
 # Names are compared as tuples of typed components ("s", string) or
 # ("n", number), never as dotted text, so distinct Lean names that print
 # alike cannot stand in for each other; text is for messages only.
-# An unquoted component is a Lean identifier: a letter-like first
-# character (a letter other than λ Π Σ, or _), then letters, digits, _ ' ! ?
-# or subscripts. So `--probe` (an option to leanexport) is no name.
+# An unquoted component is a Lean identifier, by the pinned toolchain's
+# own predicates (Init/Meta/Defs.lean: isIdFirst, isIdRest, isLetterLike,
+# isSubScriptAlnum; Char.isAlpha and isAlphanum are ASCII-only). So
+# `--probe` (an option to leanexport) is no name, and ℘intro is one.
+def letter_like(c):
+    v = ord(c)
+    return (0x3b1 <= v <= 0x3c9 and v != 0x3bb or 0x391 <= v <= 0x3a9 and v not in (0x3a0, 0x3a3)
+            or 0x3ca <= v <= 0x3fb or 0x1f00 <= v <= 0x1ffe or 0x2100 <= v <= 0x214f
+            or 0x1d49c <= v <= 0x1d59f or 0xc0 <= v <= 0xff and v not in (0xd7, 0xf7)
+            or 0x100 <= v <= 0x17f)
+def sub_alnum(c):
+    v = ord(c)
+    return 0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209c or 0x1d62 <= v <= 0x1d6a or v == 0x2c7c
+def ascii_alpha(c): return "a" <= c <= "z" or "A" <= c <= "Z"
+def id_first(c): return ascii_alpha(c) or c == "_" or letter_like(c)
+def id_rest(c): return ascii_alpha(c) or "0" <= c <= "9" or c in "_'!?" or letter_like(c) or sub_alnum(c)
 def ident(c):
-    sub = lambda ch: "\u2080" <= ch <= "\u209c" or "\u1d62" <= ch <= "\u1d6a" or ch == "\u2c7c"
-    first = lambda ch: (ch.isalpha() and ch not in "λΠΣ") or ch == "_"
-    return bool(c) and first(c[0]) and all(first(ch) or ch.isdigit() or ch in "'!?" or sub(ch) for ch in c[1:])
+    return bool(c) and id_first(c[0]) and all(id_rest(ch) for ch in c[1:])
 def parse(text):  # a Lean name as written: dot-separated components,
     # each either wholly «quoted» (any text but ») or an identifier (see
     # ident) or all digits, which is numeric. Anything else
@@ -189,6 +200,7 @@ cat > "$probe" <<'LEAN'
 def probeDef : Nat := 12345678901
 theorem probeGood : probeDef + 1 = 12345678902 := rfl
 theorem «probeDot.x» : True := trivial
+theorem ℘probeU₁ : True := trivial
 private theorem probePriv : True := trivial
 axiom probeAx : False
 theorem probeBad : False := probeAx
@@ -196,7 +208,7 @@ LEAN
 LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
 pg="$scratch/good.ndjson"; pt="$scratch/tampered.ndjson"; pb="$scratch/bad.ndjson"
 priv=_private.VerifiedCC.KernelProbe.0.probePriv
-do_export "$pg" VerifiedCC.KernelProbe probeGood '«probeDot.x»' "$priv" && do_export "$pb" VerifiedCC.KernelProbe probeBad \
+do_export "$pg" VerifiedCC.KernelProbe probeGood '«probeDot.x»' "$priv" ℘probeU₁ && do_export "$pb" VerifiedCC.KernelProbe probeBad \
   || { echo "FAIL kernel-check selftest: probe export"; exit 1; }
 # Claim 12345678901 + 1 = 12345678903 instead, keeping the proof `rfl`.
 sed 's/"natVal":"12345678902"/"natVal":"12345678903"/' "$pg" > "$pt"
@@ -236,6 +248,9 @@ refuse "the export scan tells a numeric component from a quoted one" 1 "$so" 'is
 # mixed one (spike_«correct») is no name; it must not pass for the name
 # that prints alike when that one is in the export (Codex round 5).
 expect "the export scan accepts a wholly quoted component" accept run_scan "$pg" '«probeGood»'
+# A non-ASCII identifier (letter-like ℘, subscript ₁) is a name, through
+# the name check, leanexport and the scan.
+expect "the export scan finds a theorem with a non-ASCII identifier (℘probeU₁)" accept run_scan "$pg" ℘probeU₁
 for m in 'probe«Good»' '«probe»Good' 'probeGood..x' '«probeGood' 'probeGood.' '--probe' 'probe-Good' '1probe'; do
   refuse "the export scan refuses the malformed name $m" 1 "$so" '^kernel-check: malformed theorem name' run_scan "$pg" "$m"
 done
