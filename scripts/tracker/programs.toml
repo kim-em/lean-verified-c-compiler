@@ -40,7 +40,7 @@
 #   witness  an only-blocker demo: the one unblocker (unblockers.toml id,
 #            not unclassified) it is written to be refused for; generate.py
 #            --check-witnesses exits 3, and the index names the demo,
-#            unless lean-cc -O1 compiles it or refuses it for its witness
+#            when its row is in the results file, unless lean-cc -O1 compiles it or refuses it for its witness
 #            alone with no diagnostics capped (MAX_DIAGS; docs/TRACKER.md,
 #            Unblockers)
 

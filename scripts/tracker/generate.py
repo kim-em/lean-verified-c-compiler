@@ -531,8 +531,9 @@ def unwitnessed(ustats):
 
 
 def off_target(results, per_prog, ubs):
-    """The only-blocker demos (a row with `witness`, programs.toml) that do
-    not show it: [(name, witness, what is observed)]. As everywhere on the
+    """The only-blocker demos (a row with `witness`, programs.toml) in
+    RESULTS that do not show it (a row left out of the collection is not
+    checked): [(name, witness, what is observed)]. As everywhere on the
     index, the verdict is lean-cc -O1's (program_status). A demo is on
     target when lean-cc -O1 compiles it or refuses it for its witness
     alone, with no diagnostics dropped (`truncated`);
@@ -1125,7 +1126,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-witnesses", action="store_true",
                     help="exit 3 (after writing the pages) if an unblocker that blocks some program "
-                         "is the only blocker of none, or an only-blocker demo is off target")
+                         "is the only blocker of none, or an only-blocker demo in the results is off target")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)

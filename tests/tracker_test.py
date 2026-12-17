@@ -483,14 +483,31 @@ try:
             head_ = f.read().split("*/", 1)[0]
         check(f"demos: {src_}'s leading comment names its unblocker ({wit_})", f"The {wit_} demo:" in head_)
     if shutil.which("gcc"):
+        def run_bounded(cmd, timeout, **kw):
+            """subprocess.run(CMD, capture_output=True) in a session of its
+            own, so that on timeout the whole process group (a compiler
+            driver's cc1, as and ld too) is killed before TimeoutExpired."""
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE if "input" in kw else None,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                  text=kw.get("text", False)) as pr:
+                try:
+                    out, err = pr.communicate(kw.get("input"), timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    os.killpg(pr.pid, signal.SIGKILL)
+                    pr.communicate()
+                    raise
+                return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
+
         def demo_tokens(src):
             """SRC's code as compiled: preprocessed without its #include
             lines (so no header's declarations), so comments and #if 0 are
             gone; character constants become 0, string literals stay."""
             with open(os.path.join(demo_dir_, src), encoding="utf-8") as f:
                 text = "".join(ln for ln in f if not ln.lstrip().startswith("#include"))
-            r = subprocess.run(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], input=text,
-                               capture_output=True, text=True)
+            try:
+                r = run_bounded(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], 60, input=text, text=True)
+            except subprocess.TimeoutExpired:
+                return None
             if r.returncode != 0:
                 return None
             return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
@@ -514,7 +531,7 @@ try:
             lits_ = re.findall(LIT_, code_)
             bad_ = []
             if not code_:
-                bad_.append("does not preprocess")
+                bad_.append("does not preprocess (gcc -E failed or timed out)")
             if not re.search(uses_[wit_], code_):
                 bad_.append("its own construct")
             # The printf and scanf families only: a header's variadic
@@ -537,10 +554,16 @@ try:
             check(f"demos: {src_} spells its own construct and none of the others' (a convention on its code, "
                   "not the intake's verdict)"
                   + (f": {bad_}" if bad_ else ""), not bad_)
-        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)",
-              all(subprocess.run(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
-                                  os.path.join(demo_dir_, s_)], capture_output=True).returncode == 0
-                  for s_, _ in DEMOS.values()))
+        strict_bad_ = []
+        for s_, _ in DEMOS.values():
+            try:
+                if run_bounded(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
+                                os.path.join(demo_dir_, s_)], 60).returncode != 0:
+                    strict_bad_.append(f"{s_}: rejected")
+            except subprocess.TimeoutExpired:
+                strict_bad_.append(f"{s_}: the strict check timed out")
+        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)"
+              + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
         def collatz_ref():
@@ -629,14 +652,14 @@ try:
             try:
                 exe = os.path.join(bd, "a.out")
                 try:
-                    b = subprocess.run([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe],
-                                       capture_output=True, text=True, timeout=300)
+                    b = run_bounded([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe], 300,
+                                    text=True)
                 except subprocess.TimeoutExpired:
                     return None, None, f"{cc} {lv}: the compile timed out"
                 if b.returncode != 0:
                     return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
                 try:
-                    r = subprocess.run([exe], capture_output=True, timeout=60)
+                    r = run_bounded([exe], 60)
                 except subprocess.TimeoutExpired:
                     return None, None, f"{cc} {lv}: the run timed out"
                 return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")

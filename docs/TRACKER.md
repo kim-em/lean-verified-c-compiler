@@ -428,8 +428,9 @@ refuses it for its witness alone with none of its diagnostics dropped
 (`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
 witness, refused with diagnostics capped, or neither refused nor compiled
 (an error, a failed link, inputs not found, or no lean-cc `-O1` result
-collected). The index names
-every demo off target, with what is observed, and `generate.py
+collected). Only the demos in the results file are checked (a
+collection with `--only` leaves the others out). The index names
+every demo there off target, with what is observed, and `generate.py
 --check-witnesses` exits 3 for one as for a flagged unblocker (one
 summary line for each of the two, with its count, when there are any). `mandel.c` is off target, also showing `aggregates`,
 until the intake names the operand type of a refused comparison (a
