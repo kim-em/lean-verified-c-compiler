@@ -473,6 +473,12 @@ def ldSizePre (w : String) (rest : List String) : Option (Except String (Arg × 
     some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
   else none
 
+/-- Whether gcc's collect2 removes the word `w` before it runs ld (as
+measured with GCC 11: those starting `-flto`, `-fno-lto` or `-fuse-ld=`,
+and `-debug`). -/
+def collect2Drops (w : String) : Bool :=
+  w.startsWith "-flto" || w.startsWith "-fno-lto" || w.startsWith "-fuse-ld=" || w == "-debug"
+
 /-- Read the words the linker sees from the link items (the user's
 forwarded words, in gcc's order, with the argument each came from): a
 request for a shared object, a response file and any word the model does
@@ -488,7 +494,7 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   -- (Codex rounds 15 and 16 on PR #155: `-Wl,-e,-flto,-e,layout.ld` reads
   -- layout.ld).
   for (w, src) in ws do
-    if w.startsWith "-flto" || w.startsWith "-fno-lto" || w.startsWith "-fuse-ld=" || w == "-debug" then
+    if collect2Drops w then
       throw (rejectMsg src s!"gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them")
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as

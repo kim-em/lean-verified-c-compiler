@@ -97,10 +97,13 @@ one): the
 operand of `-T` or of an ld option that searches (the scripts, the
 version, dynamic-list, symbol-list and section-ordering files; the
 last `--default-script` only, without a `-T` script, which overrides it,
-or with `-T` scripts that all use `INSERT`, which augment it); if
+or with `-T` scripts that all use `INSERT`, which augment it; a control
+character, which ld skips, splits the words); if
 it names an MRI script (`-c`, `--mri-script`) or chooses an input format
-(`-b`, `--format`); and if a linker script it names (by `-T`, an ld
-option, or as an input reaching ld that is no ELF file, archive (ordinary
+(`-b`, `--format`); if gcc's plan for ld has a word collect2 removes
+(below), the operand of the driver's `-T` too; and if a linker script it
+names (by `-T`, an ld option, a section-ordering file, which may
+`INCLUDE` one, or as an input reaching ld that is no ELF file, archive (ordinary
 or thin), x86-64 COFF object (classic or BigObj) nor PE file; a C or assembly source reaches it as its object) is
 not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
 `SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose

@@ -1916,8 +1916,8 @@ theorem link_enum_signature_gap : True := by
   -- here, as the frontend says; #220), so the link C allows is made.
   run_tac expectEq ((elabUnit? "enum e { M = -1 }; enum e f(void); int main(void) { return 0; }").map
     (·.enums.toList.map (·.compatible))) (some [.int])
-  -- Both units pass intake (Codex round 9 on PR #155), so the refusal is
-  -- the link check's.
+  -- Both units pass intake (Codex round 9 on PR #155), and the link
+  -- check accepts the pair (Codex round 18).
   run_tac expectEq (sliceIds? "enum e { M = -1 }; enum e f(void); int main(void) { return 0; }") (some [])
   run_tac expectEq (sliceIds? "int f(void) { return 0; }") (some [])
   run_tac expectEq (links? ["enum e { M = -1 }; enum e f(void); int main(void) { return 0; }", "int f(void) { return 0; }"]) (some true)

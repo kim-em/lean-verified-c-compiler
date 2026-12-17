@@ -993,8 +993,9 @@ linker may read a file the driver does not see as it reads it:
   without a `-T` script or when every `-T` script uses `INSERT`, which
   augments it rather than replacing it);
 * an input format chosen (`-b`, `--format`);
-* a linker script (of `ldScriptNames`, `-T`, or an input reaching ld
-  that is no ELF file nor archive, ordinary or thin) that is not a
+* a word gcc's collect2 removes (`collect2Drops`), wherever it is;
+* a linker script (of `ldScriptNames`, `-T`, a section-ordering file, or
+  an input reaching ld that is no ELF file nor archive, ordinary or thin) that is not a
   regular file, or that uses a word of `ldScriptReadWords`
   (`scriptReadWord?`).
 A link with an option after which ld exits without linking
@@ -1026,6 +1027,13 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
       if base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
           ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) then
         die s!"lean-cc: this build replaces an existing file, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
+  -- collect2 removes a word of gcc's plan (`collect2Drops`) wherever it
+  -- is, the operand of the driver's `-T` too, so the words after it bind
+  -- otherwise than the plan shows (Codex round 18 on PR #155). Refused.
+  for a in ldArgs do
+    let ws := match a with | .opt _ _ ws => ws | .operand w => [w]
+    if let some w := ws.find? collect2Drops then
+      die s!"lean-cc: this build replaces an existing file, and gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them; not supported"
   -- The objects the build itself makes are no input of the user's to scan.
   let made := madeObjects p
   -- A file named relative to the sysroot is another file than the one
@@ -1052,7 +1060,10 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
     try
       if (← System.FilePath.metadata f).type != .file then return true
       match String.fromUTF8? (← IO.FS.readBinFile f) with
-      | some t => return UnitRecord.scriptInserts t
+      -- ld skips a character its lexer does not take (a form feed
+      -- between INSERT and AFTER; Codex round 18 on PR #155): read as a
+      -- blank here, which only splits tokens.
+      | some t => return UnitRecord.scriptInserts (t.map fun c => if c.toNat < 0x20 || c.toNat >= 0x7f then ' ' else c)
       | none => return true
     catch _ => return true
   let defaults := if explicit.isEmpty || augments then
@@ -1063,7 +1074,10 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
   -- The inputs that reach ld: every operand of those words.
   let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
-  let scripts := explicit ++ defaults ++ (← positional.filterM notElfOrArchive)
+  -- A section-ordering file is read as a script fragment: ld takes an
+  -- INCLUDE in it (Codex round 18 on PR #155).
+  let scripts := explicit ++ defaults ++ opsOf ["-section-ordering-file", "--section-ordering-file"] ++
+    (← positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
     if (← System.FilePath.metadata f).type != .file then

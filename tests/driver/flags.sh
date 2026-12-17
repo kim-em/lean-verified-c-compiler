@@ -844,7 +844,21 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }
 # reads: a default script found through -L is refused.
 printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$tmpl/aug.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/vs/dflt.ld"
 refused_with "-T with INSERT and a --default-script found through -L, replacing a file" "ld would search its directories for 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
+# Also when a form feed, which ld skips, splits INSERT from AFTER (Codex
+# round 18 on PR #155).
+printf 'SECTIONS { .t2 : { *(.t2) } } INSERT\fAFTER .text;\n' > "$tmpl/aug.ld"
+refused_with "-T with INSERT, a form feed, AFTER and a --default-script found through -L" "ld would search its directories for 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
 rm -f "$tmpl/aug.ld" "$tmpl/vs/dflt.ld"
+# ld takes an INCLUDE in a section-ordering file (Codex round 18 on PR
+# #155): not followed.
+printf 'INCLUDE frag.ld\n' > "$tmpl/ord.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
+refused_with "a section-ordering file INCLUDE-ing frag.ld, -o frag.ld" "uses INCLUDE" -nostdlib f.s -Wl,-e,f -Wl,--section-ordering-file,ord.ld -o frag.ld
+rm -f "$tmpl/ord.ld" "$tmpl/frag.ld"
+# collect2 drops a -flto that is the operand of the driver's -T, so the
+# next word is the script (Codex round 18 on PR #155).
+printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/lay.ld"; printf 'old\n' > "$tmpl/old.out"
+refused_with "-T -flto lay.ld, replacing a file" "collect2 removes the linker word '-flto'" -nostdlib f.s -Wl,-e,f -T -flto lay.ld -o old.out
+rm -f "$tmpl/lay.ld" "$tmpl/old.out"
 # A -T script with INSERT beside a plain one: the plain one replaces the
 # default script, which ld does not read (Codex round 7 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$work/aug.ld"
