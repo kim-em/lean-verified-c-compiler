@@ -67,20 +67,25 @@ exp, want = sys.argv[1], sys.argv[2:]
 # Names are compared as tuples of typed components ("s", string) or
 # ("n", number), never as dotted text, so distinct Lean names that print
 # alike cannot stand in for each other; text is for messages only.
-def parse(text):  # a Lean name as written: dot-separated, «» quotes a part,
-    parts, i, cur, quoted = [], 0, "", False  # an unquoted number is numeric
-    def part():
-        return ("n", int(cur)) if cur.isdigit() and cur.isascii() and not quoted else ("s", cur)
-    while i < len(text):
-        c = text[i]
-        if c == "«":
-            j = text.index("»", i); cur += text[i + 1:j]; i = j + 1; quoted = True
-        elif c == ".":
-            parts.append(part()); cur = ""; quoted = False; i += 1
+def parse(text):  # a Lean name as written: dot-separated components,
+    # each either wholly «quoted» (any text but ») or unquoted, nonempty
+    # and free of « » and dots; an unquoted all-digit component is numeric.
+    # Anything else (spike_«correct», «a»b, a..b, an unclosed «) is malformed.
+    parts, i = [], 0
+    while True:
+        if text.startswith("«", i):
+            j = text.find("»", i + 1)
+            if j < 0: sys.exit(f"kernel-check: malformed theorem name {text!r}")
+            parts.append(("s", text[i + 1:j])); i = j + 1
         else:
-            cur += c; i += 1
-    parts.append(part())
-    return tuple(parts)
+            j = i
+            while j < len(text) and text[j] != ".": j += 1
+            cur = text[i:j]
+            if not cur or "«" in cur or "»" in cur: sys.exit(f"kernel-check: malformed theorem name {text!r}")
+            parts.append(("n", int(cur)) if cur.isdigit() and cur.isascii() else ("s", cur)); i = j
+        if i == len(text): return tuple(parts)
+        if text[i] != ".": sys.exit(f"kernel-check: malformed theorem name {text!r}")
+        i += 1
 def show(n):
     return ".".join(v if k == "s" else str(v) for k, v in n)
 allowed = {parse(a) for a in ("propext", "Classical.choice", "Quot.sound")}
@@ -110,7 +115,11 @@ PY
 do_export() { # file, modules, names...
   local f=$1 mods=$2; shift 2
   # shellcheck disable=SC2046
-  lake env "$bin/leanexport" $(tr , ' ' <<<"$mods") -- "$@" > "$f" || return 1
+  # leanexport can print a panic (for one, on a name it cannot parse) and
+  # still exit 0: any panic fails the export.
+  lake env "$bin/leanexport" $(tr , ' ' <<<"$mods") -- "$@" > "$f" 2> "$f.err" || { cat "$f.err" >&2; return 1; }
+  if grep -qi panic "$f.err"; then echo "kernel-check: leanexport panicked: $(head -c 300 "$f.err")" >&2; return 1; fi
+  cat "$f.err" >&2
   # (A process substitution: its producer's SIGPIPE, when grep stops at
   # the match, is no failure of the test; #58, #68.)
   grep -q "\"format\":{\"version\":\"$export_format\"}" < <(head -1 "$f") \
@@ -204,6 +213,17 @@ refuse "the export scan compares names by components, not text" 1 "$so" '^kernel
 expect "the export scan finds a theorem whose name has a numeric component" accept run_scan "$pg" "$priv"
 refuse "the export scan tells a numeric component from a quoted one" 1 "$so" 'is not a theorem' \
   run_scan "$pg" _private.VerifiedCC.KernelProbe.«0».probePriv
+# Lean's name grammar: a component is wholly «quoted» or unquoted. A
+# mixed one (spike_«correct») is no name; it must not pass for the name
+# that prints alike when that one is in the export (Codex round 5).
+expect "the export scan accepts a wholly quoted component" accept run_scan "$pg" '«probeGood»'
+for m in 'probe«Good»' '«probe»Good' 'probeGood..x' '«probeGood' 'probeGood.'; do
+  refuse "the export scan refuses the malformed name $m" 1 "$so" '^kernel-check: malformed theorem name' run_scan "$pg" "$m"
+done
+# leanexport panics on such a name but exits 0; do_export fails.
+export_panic() { do_export "$scratch/panic.ndjson" VerifiedCC.KernelProbe probeGood 'probe«Good»' 2> "$scratch/panic.out"; }
+refuse "a leanexport panic (a malformed name) fails the export" 1 "$scratch/panic.out" '^kernel-check: leanexport panicked' export_panic
+rm -f "$scratch/panic.ndjson" "$scratch/panic.ndjson.err"
 # An unused non-standard axiom (sorryAx exported beside the good probe):
 # the scan refuses it; con-leche and con-ron accept it (pinned, so that
 # the docs' account of their exceptions stays true), which is why the
