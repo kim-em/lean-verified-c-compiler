@@ -2,8 +2,8 @@
 
 Status: **design; implements decisions 72(d) and 72(e) (the choice oracle
 and placement pinning) and 70(b) (the per-unit edition). Section 6's
-change to `VerifiedCCSpec/Correctness.lean` is a change of statement text
-and waits for Kim's review.**
+change to `VerifiedCCSpec/Correctness.lean` is a change of statement text.
+It is a draft here, and goes to Kim for review with PR 4 (section 10).**
 
 ## 1. The problem
 
@@ -346,15 +346,11 @@ this to docs/design/HYGIENE.md's review checklist.
 This PR adds a dated note to PLAN.md, *The source semantics*, under
 *Nondeterminism*:
 
-> Direction principle (decision 72, 2026-12-17): the semantics is
-> parametrised by a choice record σ (docs/design/CHOICE-ORACLE.md).
-> `Allowed` must match C17: it allows exactly the freedom the edition
-> leaves. σ_gcc, the record lvcc implements, must satisfy `Allowed` for
-> every edition. No proof may rely on determinism. The semantics may fix
-> a choice C17 leaves open, but may never allow a behaviour or undefined
-> behaviour that C17 or the image excludes.
+> Direction principle (decision 72, 2026-12-17): `Allowed` must match
+> C17; σ_gcc must satisfy `Allowed`; no proof may rely on determinism
+> (docs/design/CHOICE-ORACLE.md).
 
-## 9. Later work: a planned milestone
+## 9. Later work: the widening milestone (unnumbered)
 
 Decision 72(d) and (e) schedule two pieces of work after the refactor,
 alongside the external C99 bridge.
@@ -365,6 +361,27 @@ S_std, C17's behaviour set for the unit's edition:
 * the behaviours of S(std, σ) for every σ with `Allowed std σ`;
 * the C17 undefined behaviour that lvcc defines, made undefined again
   (section 2).
+
+The second item is the widening's S_std work. docs/C-SEMANTICS.md marks
+each such place "more defined than C" (about 35 of them, most in *Known
+imprecisions*). The main groups are:
+
+* indeterminate values that lvcc reads or copies: 6.3.2.1p2's
+  uninitialised automatic objects, character and bit-field accesses to
+  indeterminate bytes, and indeterminate unnamed bit-fields and padding
+  at startup, which lvcc reads as zero (6.7.9p9, p10);
+* bounds that lvcc reads wider than C17 does: a character view bounded by
+  the whole object, and rows of arrays of arrays;
+* sequencing: the operators on `_Atomic` objects are sequenced as the
+  generic functions are (6.5.2.2p10), so `x = x++` on an `_Atomic int`
+  is defined, where 6.5p2 makes it undefined;
+* conversions and compatibility: a `void *` that converts back to a
+  pointer equal to the original (6.3.2.3p1) even when misaligned, and
+  structure types whose members differ only in an alignment specifier
+  treated as compatible.
+
+S_std gets an undefined-behaviour rule for each of them, read only by
+S_std. S_lvcc keeps its definition, which is the safe direction.
 
 S_std becomes the trusted source. S_lvcc = S(std, σ_gcc) moves out of the
 trusted base, and a proved lemma states that S_lvcc refines S_std. The
@@ -467,5 +484,7 @@ to keep.
 * Mutation targets for the new trusted definitions: a mutant that adds
   an outcome to `C17.f`, or drops σ_gcc's only outcome, must be killed
   by a test in `VerifiedCC/C/SemTests*.lean`.
-* Whether the widening milestone gets a number in PLAN.md's
-  *Milestones*, and its place beside the external C99 bridge.
+* The widening milestone's number and its place beside the external C99
+  bridge in PLAN.md's *Milestones*, which are Kim's. These are raised
+  with Kim when PR 4 goes for review; until then the milestone is
+  unnumbered.
