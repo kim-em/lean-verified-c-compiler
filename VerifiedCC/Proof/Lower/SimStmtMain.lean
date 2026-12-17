@@ -86,8 +86,8 @@ def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
       (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (cs ++ cf ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
-/-- The zero initialisations: of a subobject, of a whole aggregate before
-its steps (see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
+/-- The zero initialisations: of a subobject, the whole-object prefill
+(see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
 subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/

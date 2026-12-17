@@ -1010,7 +1010,7 @@ theorem pieceLen_take {α : Type} (bs : List α) : pieceLen (bs.take 8).length =
 constant of its bytes (`C.natOfBytes`), stored at its offset with
 alignment 1. -/
 def strStores (s : SlotId) (off : Nat) (bs : List (BitVec 8)) : LM Unit :=
-  if h : bs = [] then pure () else do
+  if _h : bs = [] then pure () else do
     let k := pieceLen (bs.take 8).length
     let some w := bitsOf (8 * k) | fail "a string initialisation piece of an unsupported size"
     let a ← offsetAddr (.slot s) off
@@ -1020,7 +1020,7 @@ termination_by bs.length
 decreasing_by
   have := pieceLen_pos (bs.take 8).length
   rw [pieceLen_take] at this ⊢
-  have : bs.length ≠ 0 := by simpa using h
+  have : bs.length ≠ 0 := by simpa using _h
   simp only [List.length_drop]; omega
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
@@ -1053,7 +1053,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "a string initialisation of a subobject outside the lowering's scope"
     let some (k, n) := strArr? sty.ty
-      | fail "a string initialisation of other than an array of a non-enumerated integer type"
+      | fail "a string initialisation of other than an array of a known length of a non-enumerated integer type"
     let w := C.unitSize X.E.T k
     let (st, _) ← sub do
       strStores s off (strData w units count)

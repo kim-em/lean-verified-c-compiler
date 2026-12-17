@@ -31,7 +31,7 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,s
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope,
-  a file-scope `NAME[]` only if NAME is declared nowhere else (see
+  a file-scope `NAME[]` only if it is NAME's only declarator (see
   `declarators`);
   and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,
   one the generator writes, see `fn_header`): the token prefix
@@ -426,11 +426,24 @@ def fn_header(toks, k):
     return header_sig(toks, match_open(toks, k - 1), k - 1, True)
 
 
+def block_brace(toks, o):
+    """Whether the `{` at toks[o] opens a block: it follows `else`, `do`,
+    `;`, `}`, `:` or the file's start, or the `)` of a header or of a
+    control statement's condition; not an initialiser's or a compound
+    literal's (`(int){0}`) brace."""
+    if o == 0 or toks[o - 1][2] in ("else", "do", ";", "}", ":"):
+        return True
+    if toks[o - 1][2] != ")":
+        return False
+    c = match_open(toks, o - 1)
+    return c >= 1 and (is_name(toks[c - 1]) or toks[c - 1][2] == ")" or toks[c - 1][2] in CONTROL_KEYWORDS)
+
+
 def declarator_comma(toks, j):
     """Whether the `,` at toks[j] separates declarators: it is outside
-    any parentheses, brackets and initialiser braces of its block item
-    (read back to `;` or a block's `{` or `}`), and a specifier precedes
-    it there."""
+    any parentheses, brackets, initialiser braces and compound literals
+    of its block item (read back to `;` or a block's `{` or `}`, see
+    `block_brace`), and a specifier precedes it there."""
     lvl, i = 0, j - 1
     while i >= 0:
         v = toks[i][2]
@@ -447,14 +460,13 @@ def declarator_comma(toks, j):
                 if n == 0:
                     break
                 o -= 1
-            if o <= 0 or toks[o - 1][2] not in ("=", ",", "{"):
+            if o < 0 or block_brace(toks, o):
                 break
             i = o
-        elif v == "{":
-            if lvl == 0 and i >= 1 and toks[i - 1][2] in ("=", ",", "{"):
+        elif v == "{" and lvl == 0:
+            if not block_brace(toks, i):
                 return False
-            if lvl == 0:
-                break
+            break
         elif v == ";" and lvl == 0:
             break
         elif lvl == 0 and v in NESTED_SPECIFIERS:

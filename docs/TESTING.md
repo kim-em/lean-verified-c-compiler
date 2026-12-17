@@ -292,8 +292,8 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
   at file scope only, with `N` a positive decimal constant of at most
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
-  not), and a file-scope `NAME[]` only if `NAME` is declared nowhere
-  else (see `check_slice.declarators`);
+  not), and a file-scope `NAME[]` only if it is `NAME`'s only
+  declarator (see `check_slice.declarators`);
 - `sizeof LIT` opening a call's arguments in a function body (whose
   outermost brace follows a header the generator writes, see
   `check_slice.fn_header`; braces nested inside the body, a compound

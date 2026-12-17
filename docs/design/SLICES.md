@@ -915,7 +915,8 @@ later declaration (6.2.7p4), and zero-fills it. A later designator
 overriding an element (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the
 fixture's `so` and `gso`, with ASCII units; a code unit above 127,
 `"\xff"`, converts to the signed element type, which the fixture tests
-only in a string step, `sc`) is in the slice:
+only in a string step, `sc`; for the override see the pinned frontend's
+`tests/interp/progs/string_init_designator_high.c`) is in the slice:
 the frontend's expansion gives element initialisers, scalar ones and
 implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;
 static: a typed array of scalar and `StaticInit.zero` entries), not the
@@ -950,8 +951,8 @@ place the literal's block at its label, which the main statements'
   its run-time premises `Proof.Progress.fits_bound` and the progress
   invariant; for the frontend's own check see `StringStepOK`; for the
   facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`.
-  A `volatile char s[3] = "ab"` is refused as a volatile object
-  (`slice.type`) and by the string step (`slice.init`); a designated
+  For a `volatile char s[3] = "ab"` see `Slice.compInitStep`
+  (automatic) and `Slice.checkGlobal` (file scope); a designated
   initialiser of an automatic volatile object is refused first, by the
   driver (see `Driver.VolInit`; `slice.volatile-designator`,
   tests/intake/reject/string-init-volatile-designator.c).

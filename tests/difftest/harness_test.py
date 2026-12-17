@@ -973,11 +973,13 @@ def run(d):
           "static int f(const int *restrict a, const int *restrict b);\n"))
       and not check_slice.check("static char f(int x) { return x; }\nstatic int g(char x) { return x; }\n"
                                 "static int h(const int *p) { return *p; }\n" + P, ("ints", "const", "strinit")))
-    # An earlier (or later) declaration would give a file-scope `NAME[]`
-    # its bound (C17 6.2.7p3, p4): a unit declaring the name elsewhere
-    # gets no allowance for it. Uses in calls and initialisers, and
+    # An earlier declaration would give a file-scope `NAME[]` its bound
+    # (C17 6.2.7p3, p4); the fallback conservatively withholds the
+    # allowance for any other declarator of the name (a later one, a
+    # block-scope one, one after a compound literal), see
+    # `check_slice.declarators`. Uses in calls and initialisers, and
     # parameter names, do not count.
-    M = " int main(void) { return a[7]; }\n"
+    M = " int main(void) { return a[0]; }\n"
     t("lexical slice check: --allow strinit takes nothing from a file-scope NAME[] declared elsewhere",
       all(bool(check_slice.check(x + M, ("ints", "strinit"))) for x in (
           'char a[8]; char a[] = "ab";', 'extern char a[8]; char a[] = "ab";',
@@ -985,7 +987,9 @@ def run(d):
           'extern unsigned char a[1]; unsigned char a[] = "ab";', 'char x, a[8]; char a[] = "ab";',
           'int b[1] = {0}; char x = 0, a[8]; char a[] = "ab";', 'char a[] = "ab"; char a[8];',
           'char (a)[8]; char a[] = "ab";', 'int f(void) { extern char a[8]; return 0; } char a[] = "ab";',
-          'int f(void) { extern char x, a[8]; return 0; } char a[] = "ab";'))
+          'int f(void) { extern char x, a[8]; return 0; } char a[] = "ab";',
+          'char a[] = "ab"; int f(void) { extern char b[sizeof (int){0}], a[]; return 0; }',
+          'char a[] = "ab"; int f(void) { int t = sizeof (int){0}, a = 1; return t + a; }'))
       and not check_slice.check('char a[] = "ab"; int g(int x, int y) { return x; } int main(void) { '
                                 'int n = g(1, a[0]); int m[2] = {n, a[1]}; return g(n, a[1]) * (a[0]); }\n',
                                 ("ints", "strinit"))
