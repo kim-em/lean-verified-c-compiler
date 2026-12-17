@@ -463,8 +463,10 @@ def option_spellings(argv):
     alias = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
     out += [alias[a] for a in argv if a in alias]
     out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a.startswith("-")]
+    # (An empty -B operand stays a separate word; an empty --sysroot is
+    # `--sysroot=`.)
     out += [f"--sysroot={v}" if a == "--sysroot" else f"-B{v}"
-            for a, v in zip(argv, argv[1:]) if a in ("--sysroot", "-B") and v]
+            for a, v in zip(argv, argv[1:]) if a == "--sysroot" or (a == "-B" and v)]
     return out
 
 
@@ -630,16 +632,26 @@ OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
                                         errno.ELOOP, errno.ENAMETOOLONG)) + r")$")
 
 
+# The options a path operand may be joined to (`-I/x`, `-isystem/x`,
+# `-MF/x`): any one-letter option, and the longer ones GCC's driver and
+# preprocessor take a joined path after.
+JOINED_PATH_OPTION = (r"-(?:isystem|iquote|idirafter|imacros|include|iprefix|iwithprefixbefore|iwithprefix"
+                      r"|isysroot|imultilib|MF|MT|MQ|[A-Za-z])")
+
+
 def redact_arg(a, roots):
     """Argument A as published: an absolute path operand in it (the `/`
     that begins the argument or its operand: after `=`, a space or a
-    comma, or a one-letter option, `-fprofile-generate=/a b/c`, `-I/x`,
-    `-D N=/x`) shown as display_path shows it, whole, spaces and all,
-    which strip_paths, not knowing where the operand ends, could not do.
-    A relative operand (`-fprofile-generate=logs/current`) is no host
-    path and stays as it is."""
-    m = re.search(r"(?:^|(?<=[= ,])|(?<=^-[A-Za-z]))/", a)
-    return a if m is None else a[:m.start()] + display_path(a[m.start():], roots)
+    comma, or an option it is joined to, JOINED_PATH_OPTION,
+    `-fprofile-generate=/a b/c`, `-I/x`, `-isystem/x`, `-D N=/x`) shown as
+    display_path shows it, whole, spaces and all, which strip_paths, not
+    knowing where the operand ends, could not do. A relative operand
+    (`-fprofile-generate=logs/current`, `-Ilogs/x`) is no host path and
+    stays as it is."""
+    j = re.match(JOINED_PATH_OPTION + "(?=/)", a)
+    m = re.search(r"(?:^|(?<=[= ,]))/", a)
+    i = j.end() if j else m.start() if m else None
+    return a if i is None else a[:i] + display_path(a[i:], roots)
 
 
 def redact_args(text, argv, roots):
@@ -676,6 +688,10 @@ def strip_paths(text, roots):
         text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
     text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])+)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
+    # A path joined to an option (`-isystem/x`), which the next pattern,
+    # not taking a path inside a word, leaves.
+    text = re.sub(r"(?<![\w.-])(" + JOINED_PATH_OPTION + r")(/[^\s:'\"]+)",
+                  lambda t: t.group(1) + display_path(t.group(2), roots), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 
 
@@ -836,12 +852,14 @@ class Program:
         compiler. None, or why it failed."""
         if not self.gen:
             return None
-        gendir = os.path.join(tmp, self.name + "-generated")
+        # A directory of its own: under a name no row's build directory
+        # (TMP/NAME, NAME without a dot) can have, `foo-generated` a row's
+        # name or not.
+        gendir = tempfile.mkdtemp(dir=tmp, prefix=".gen-")
         # A step must stay waitable (waitid below): an inherited ignored
         # SIGCHLD would have the kernel reap it at exit.
         if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
             signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-        os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
         g = os.path.join(REPO, self.gen[0])
         # Published (results.json, the program page): the step's path in
@@ -870,13 +888,14 @@ class Program:
             # The leader is waited for without being reaped (WNOWAIT), so
             # its PID, the group's ID, cannot be reused before the group is
             # signalled; only then is it reaped.
+            # A signal stays held through the wait and the cleanup, so that
+            # it cannot cut the group's kill and reap short; the wait ends
+            # as soon as one is held, and it is acted on once the step is
+            # reaped.
             deadline = time.monotonic() + TIMEOUT
             timed_out = True
             try:
-                _CANCEL["defer"] = False
-                if _CANCEL["pending"] is not None:
-                    raise SystemExit(128 + _CANCEL["pending"])
-                while time.monotonic() < deadline:
+                while time.monotonic() < deadline and _CANCEL["pending"] is None:
                     if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                         timed_out = False
                         break
@@ -887,6 +906,9 @@ class Program:
                 except (ProcessLookupError, PermissionError):
                     pass
                 p.wait()
+                _CANCEL["defer"] = False
+            if _CANCEL["pending"] is not None:
+                raise SystemExit(128 + _CANCEL["pending"])
             if timed_out:
                 return f"{shown}: TimeoutExpired"
             if p.returncode != 0:
@@ -1117,6 +1139,16 @@ def main(argv=None):
     for v in br.UNSET_ENV:
         os.environ.pop(v, None)
     specs = tomlsubset.load(a.programs)["program"]
+    # A row's name names its build directories and its page (p/NAME.html):
+    # lower-case letters, digits and dashes, one row each.
+    seen = set()
+    for s in specs:
+        n = s.get("name")
+        if not isinstance(n, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", n):
+            ap.error(f"program name {n!r}: lower-case letters, digits and dashes only")
+        if n in seen:
+            ap.error(f"program name {n!r} is used by more than one row")
+        seen.add(n)
     if a.only:
         names = set(a.only.split(","))
         unknown = names - {s["name"] for s in specs}
@@ -1305,8 +1337,8 @@ _CANCEL = {"defer": False, "pending": None}
 def _terminate(signum, _frame):
     """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
     (a generation step's process group, in its own session, is killed;
-    the scratch directory is removed). Held, while a step is being
-    launched, until the code that will kill it owns it."""
+    the scratch directory is removed). Held while a step is launched, run,
+    killed and reaped, and acted on once it is reaped."""
     if _CANCEL["defer"]:
         _CANCEL["pending"] = signum
         return
