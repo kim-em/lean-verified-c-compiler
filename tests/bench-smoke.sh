@@ -803,20 +803,24 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/data.tsv" | cut -f2,3 | sort -u)" = "$(printf 'ok\t0')" ] \
     && pass "codegen-baseline: a data-only unit is ok with 0 bytes of .text" \
     || fail "codegen-baseline with a data-only unit (rc=$rc): $(tr '\n' ' ' < "$cb/data.tsv")"
-  # One --timeout 2, in the list's order: tests/a.c takes 0.5 s and is
-  # ok; tests/sub/b.c, after it, would take 10 s and times out (its
-  # completion marker never written), its row fails and the run goes on
-  # to the generated programs, which are ok. This checks that the
-  # deadline fires, after a completed compilation too, not its precision:
-  # the margins are wide, for a loaded host.
-  stub hang "case \$PWD in */tests) sleep 0.5 ;; */sub) sleep 10; touch '$cb/hang.done' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
-  rm -f "$cb/hang.done"
-  rc=0; cbrun hang --seeds 1 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
-  [ $rc -eq 1 ] && [ ! -e "$cb/hang.done" ] \
-    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1,2 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok gen/slice-1.c:ok tests/a.c:ok tests/sub/b.c:failed TOTAL(3 ok):- " ] \
+  # One --timeout 2 and --reps 2, in the list's order: tests/a.c takes
+  # 0.5 s and is ok; tests/sub/b.c, after it, is quick on its first
+  # repetition and would take 10 s on its second, which times out: its
+  # row fails with no measurements, and the run goes on to the generated
+  # programs, which are ok. The stub logs each compilation's start and
+  # end, so the order is checked too. This checks that the deadline
+  # fires, not its precision: the margins are wide, for a loaded host.
+  stub hang "echo \"start \${src##*/}\" >> '$cb/hang.log'
+case \$PWD in */tests) sleep 0.5 ;; */sub) [ -e '$cb/hang.once' ] && sleep 10; touch '$cb/hang.once' ;; esac
+echo \"end \${src##*/}\" >> '$cb/hang.log'; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rm -f "$cb/hang.log" "$cb/hang.once"
+  rc=0; cbrun hang --seeds 1 --reps 2 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
+  [ $rc -eq 1 ] \
+    && [ "$(tr '\n' ' ' < "$cb/hang.log")" = "start a.c end a.c start a.c end a.c start b.c end b.c start b.c start slice-1.c end slice-1.c start slice-1.c end slice-1.c start ctl-1.c end ctl-1.c start ctl-1.c end ctl-1.c " ] \
+    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-3 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1 gen/slice-1.c:ok:1 tests/a.c:ok:1 tests/sub/b.c:failed:- TOTAL(3 ok):-:3 " ] \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
-    && pass "codegen-baseline: a compilation past --timeout times out, fails its row, and the run goes on; those within it are ok" \
-    || fail "codegen-baseline with --timeout 2 and compilations of 0.5 s and 10 s (rc=$rc)"
+    && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
+    || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log")"
   # A compiler that itself exits 124 or 137 (timeout's statuses) did not
   # time out: its row fails with its own exit status.
   for x in 124 137; do

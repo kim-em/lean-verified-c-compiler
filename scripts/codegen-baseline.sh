@@ -186,7 +186,7 @@ while [ "$s" -le "$seeds" ]; do
     stage="$gendir/.$name-$s.c.$$"
     grc=0
     # shellcheck disable=SC2086
-    python3 -I "$gen" --seed "$s" ${v#*:} > "$stage" || grc=$?
+    python3 -I "$gen" --seed "$s" ${v#*:} < /dev/null > "$stage" || grc=$?
     if [ "$grc" -ne 0 ] || ! mv -f "$stage" "$gendir/$name-$s.c"; then
       echo "codegen-baseline: the generator failed for $name-$s.c" >&2; exit 2
     fi
