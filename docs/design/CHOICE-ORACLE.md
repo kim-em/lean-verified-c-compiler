@@ -123,8 +123,8 @@ C17's freedom.
 | `indet.charRead` | 3.19.3 with 6.2.6.1p4, p5 (an `unsigned char` has no trap representation, so an indeterminate one is unspecified) | any byte value for a character read of a never-written byte (`unsigned char a[1]; return a[0];`), and repeated reads with no write between may differ (DR 260, DR 451) | **partly fixed**: any byte, chosen at the first read and then kept, once the pre-PR-3 fix lands (today such a read is undefined: *Known imprecisions*) | `Mem.Load` of a character type, `Mem.intByte` |
 | `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays), 6.5.2.5p7 (const-qualified compound literals may share storage, with each other and with string literals: `(const char []){"abc"} == "abc"` may be true) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), for string literals and const compound literals alike (docs/C-SEMANTICS.md, *Compound literals*), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock`; for block-scope const compound literals, which are automatic objects (`&(const int){n} == &(const int){n}`), `AllocLocals` and the literal's start rule. Two kinds of sharing are distinct. **Same-object sharing**: identical string literals may designate one array (6.4.5p7), so `"x" - "x"` may be 0, and two const literals with the same type and value may designate one object (6.5.2.5p7), so `&(const int){1} - &(const int){1}` is defined and 0 (6.5.6p7, p9). That needs one block for both, not two blocks at one address, since `Mem.SameObj` asks for one object. **Suffix overlap**: a string literal inside a longer one keeps its own block and bounds. For automatic literals the sharing rule must account for later initialisation writes. The sharing choice must stay valid for the objects' whole lifetimes: it is never split while they live (6.2.4p2, 6.5.2.5p5). So literals are shared only if no re-initialisation in their lifetimes can give them different values. Tests: the subtraction for same-object sharing, of string literals and of const compound literals, the separate-bounds check for overlap, and an address observed before a re-evaluation, with both saved pointers used after it |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`), and parameter binding, where a K&R function's `float` parameter narrows the promoted `double` argument (`BindParams.consFlt`), with a test that the callee receives a permitted encoding, not the excluded one; at startup, a static initialiser's NaN (`static double x = 0.0/0.0;`) is a **fixed** startup choice, the encoding the frontend's flattened data holds (`InitBlock.objUnit`), and the widening admits the others through `InitMem` with the startup fields |
-| `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes kept, or modified in any way: made indeterminate, or changed to concrete bytes (cleared, say), which a program may inspect through an `unsigned char` lvalue; the ended state is tracked apart from the bytes | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined. The widening's kept-bytes outcome needs an ended state distinct from an untracked list, since `Red.vaArgReg`, `Red.vaArgOvf` and the `VaListGet`/`VaStarted` fallback do not check `vaLive`; `Red.vaCopy` reads its source through `VaListGet` the same way, so the ended-state check covers the source of `va_copy` too, while an ended destination may still be initialised from a live source; its tests are that `va_arg`, a second `va_end` and a `va_copy` from an ended list stay undefined with the bytes kept (7.16.1.1p2, 7.16.1.3p2) | `Red.vaEnd` |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`), and parameter binding, where a K&R function's `float` parameter narrows the promoted `double` argument (`BindParams.consFlt`), with a test that the callee receives a permitted encoding, not the excluded one; at startup, a static initialiser's NaN is **fixed**, the encoding the frontend's flattened data holds (`InitBlock.objUnit`). A NaN produced by an exceptional condition is not a C17 choice at all: the dialect does not claim Annex F (docs/design/FLOATS.md, F7, F8), so `0.0/0.0` is undefined by 6.5.5p5 and `inf - inf` by 6.5p5, and lvcc defines them as its own rules. That is more-defined dialect behaviour (section 2), not an outcome of `S_std`, which makes those operations undefined, so the widening admits no other encodings for them, at startup (`static double x = 0.0/0.0;`) or at run time. The field's C17 freedom is the payload of a NaN from an operation C17 itself leaves to the implementation |
+| `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes kept, or modified in any way: made indeterminate, or changed to concrete bytes (cleared, say), which a program may inspect through an `unsigned char` lvalue; the ended state is tracked apart from the bytes | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined. The widening's kept-bytes outcome needs an ended state distinct from an untracked list, since `Red.vaArgReg`, `Red.vaArgOvf` and the `VaListGet`/`VaStarted` fallback do not check `vaLive`; `Red.vaCopy` reads its source through `VaListGet` the same way, so the ended-state check covers the source of `va_copy` too, while an ended destination may still be initialised from a live source. A byte copy (`memcpy`, or character by character) of an ended list's kept bytes into another `va_list` object does not initialise it, since 7.16.1.1p2 requires `va_start` or `va_copy`, so the widened `Red.vaArgReg` and `Red.vaArgOvf` must not decode the cursor of such an untracked destination while the variadic frame lives; a test copies an ended list into a fresh `va_list` and requires `va_arg` on the copy to be undefined, while inspecting the copy's bytes through `unsigned char` stays defined; its other tests are that `va_arg`, a second `va_end` and a `va_copy` from an ended list stay undefined with the bytes kept (7.16.1.1p2, 7.16.1.3p2) | `Red.vaEnd` |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 That is a separate rule of the dialect (signalling NaNs are outside
@@ -286,7 +286,7 @@ those extensions keep the C11 freedom.
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`) | undefined, by decision 70(b) (C99's 6.5.5p6 states its identity only when the quotient is representable; C11 made the case explicit) | undefined, 6.5.5p6 | undefined in both (`intArith`): no change |
-| uninitialised automatic object whose address is never taken | no such clause | undefined, 6.3.2.1p2 | not undefined in either (more defined than C, docs/C-SEMANTICS.md): no change; a later strict rule would read `std` |
+| uninitialised automatic object whose address is never taken | no such clause | undefined, 6.3.2.1p2 | only the immediate lvalue conversion is not undefined, in either edition (more defined than C, docs/C-SEMANTICS.md): a copy such as `unsigned char y = x;` copies the indeterminate value, while other uses, such as `return x + 1;`, are already `wrong` (section 9); no change; the strict rule, `S_std`'s, reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value is C11/17-only and reads `std` |
 | `realloc(p, 0)` with `p` not null | — | — | undefined in C23 only (with `p` null it is `malloc(0)`, whose zero-size result is implementation-defined); that comes with C23 |
 
@@ -498,13 +498,20 @@ The rest of the file is unchanged:
   positive transitions that allocate: the `Step` rules that use
   `AllocLocals` or `Enter`, and those that bind parameters
   (`BindParams`, on internal calls, callbacks and `CStep.boot`) or
-  allocate a variadic call's two blocks (`CallStep.internalVa`). Each
-  checks that the successor memory has a permitted placement.
-  `AllocLocals` and `BindParams` themselves are unchanged, since the UB
-  checks (`blockUB`, the jump checks, `callUB`, `callInUB`,
+  allocate a variadic call's two blocks (a `CallStep.internalVa`
+  witness). Each checks that the successor memory has a permitted
+  placement. For calls the guard is a premise of `Step.call` on the
+  witness it selects, not a premise inside `CallStep`: `CallStep` is the
+  relation `Step.callUB` negates, so a guard there would turn an excluded
+  placement into undefined behaviour instead of an unavailable choice.
+  `AllocLocals`, `BindParams` and `CallStep` themselves are unchanged,
+  since the UB checks (`blockUB`, the jump checks, `callUB`, `callInUB`,
   `bootParamsUB`) negate them. A call-entry test under an oracle that
   forbids the parameter block's placement has neither the forbidden
-  success nor spurious undefined behaviour. Otherwise
+  success nor spurious undefined behaviour. A variadic call-entry test
+  under an oracle that forbids the save-area block's placement while
+  permitting the ordinary parameter blocks has the same two properties,
+  and a second oracle permitting both still has the successful call. Otherwise
   an oracle could require the new block to overlap a live static, and
   the run would continue with no permitted placement, making the
   quantified tests vacuously true. `Step.blockUB`'s negated allocation
@@ -599,7 +606,21 @@ and one progress proof."
 * **One progress proof.** `C.progress_units` is proved once, at σ_gcc,
   by the existing proof with σ threaded through. The liveness conjunct of
   `Allowed` makes a σ-generic progress proof possible later (section 9),
-  without a second proof.
+  without a second proof. Liveness alone does not give it: the conjunct
+  transfers a successor only where `Choice.top` steps from the same
+  state, and an allowed σ can reach states that `Choice.top` does not
+  (the aligned-only cast test of section 10 succeeds where `Choice.top`
+  has the undefined-behaviour transition). So the progress proof is
+  stated over an invariant `Inv L E`, the well-formedness a progress proof
+  carries (typed and scoped code, a consistent memory, a
+  well-formed continuation and stack), not over reachability at one σ. It
+  has two parts: every transition of `Step L σ E` at any σ preserves
+  `Inv`, and `Choice.top` has a step from every nonterminal state
+  satisfying `Inv`. Since `Reach L σ E` implies `Inv`, liveness then gives
+  a step at σ from every nonterminal σ-reachable state. Proving the first
+  part for every σ, not only σ_gcc, is the milestone's (section 9); PR 4
+  proves both parts at σ_gcc and `Choice.top`, which is what keeps one
+  proof.
 
 **No proof may rely on determinism** (decision 72(a)). No lemma may say
 that a σ-consulting rule has a unique outcome at σ_gcc, and no simulation
@@ -961,7 +982,17 @@ to keep.
    * the profile threaded through the separate-link replay.
      `compileRecorded` (`Driver/CUnit.lean`) passes `C.Profile.base` today,
      so the replay reads the unit's edition from its record. A test checks
-     the profile passed to compilation;
+     the profile passed to compilation. The replay also refuses a recorded
+     C23 dialect: `replayOptions` calls `frontendOptions` without
+     `Driver.parse` (`Driver/CUnit.lean`), so the refusal sits where both
+     paths pass, and a regression replays a record whose `std` is `c2x`
+     (an object recorded before PR 2) and requires the refusal;
+   * `C.progress_units` (`VerifiedCC/Proof/Progress/Main.lean`)
+     generalised from `fun _ => Profile.base` to the units' own profiles,
+     since the external-call rules now read each unit's edition, so that
+     `compile_no_stuck` keeps proving its unchanged statement for a link
+     of mixed editions (`progressUnits`, `Main/Theorems.lean`, applies it
+     at `srcOf`, whose profiles are the units' own);
 
    No undefined-behaviour rule reads `std` yet. The external-call rules
    do: they select an edition-indexed contract by the calling unit's
@@ -1044,6 +1075,11 @@ to keep.
      `int *` conversion whose unrevealed address may be aligned or
      misaligned succeeds under that oracle and has no undefined-behaviour
      transition (at σ_gcc it is undefined, as today);
+   * a placement test on ordinary pointer equality (`Red.ptrEq`): `a + 1
+     == b` for two unrevealed character arrays that could be adjacent,
+     under an oracle that forbids adjacency. The unequal successor is
+     required and the equal one ruled out, which catches both a missing
+     guard and a guard that suppresses the comparison;
    * a volatile RMW event-address test: an overflowing volatile increment
      of an unrevealed object, under an oracle that allows one address and
      forbids another. The read-then-UB trace is required at the allowed
