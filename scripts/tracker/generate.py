@@ -127,20 +127,11 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
 
 
 def response_file(flags):
-    """Whether FLAGS name a response file (`@FILE`, not as an option's
-    operand): the compiler reads more arguments from it, which the results
-    file does not record."""
-    skip = False
-    for f in flags if isinstance(flags, list) else []:
-        if skip:
-            skip = False
-        elif not isinstance(f, str):
-            continue
-        elif f in OPERAND_OPTS:
-            skip = True
-        elif f.startswith("@"):
-            return True
-    return False
+    """Whether FLAGS name a response file (`@FILE`, in any position: GCC,
+    Clang and lean-cc expand response files before they parse options, so
+    even an option's operand may be one): the compiler reads more arguments
+    from it, which the results file does not record."""
+    return isinstance(flags, list) and any(isinstance(f, str) and f.startswith("@") for f in flags)
 
 
 def split_flags(flags):
@@ -271,6 +262,8 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "different protocol versions"
     if pa.get("inputs") is None or pa.get("inputs") != pb.get("inputs"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
+    if any(not isinstance(x.get(k), list) for x in (a, b) for k in ("cflags", "ldflags")):
+        return "flags not recorded"
     if other_flags(a) != other_flags(b):
         return "different flags"
     if timed and (pa.get("mode") != "target" or pb.get("mode") != "target"):

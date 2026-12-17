@@ -49,8 +49,9 @@ jobs:
           persist-credentials: false
 
       # The key is ci.yml's, on the same commit, so this restores the cache
-      # CI's build saved, or else the newest one of the same toolchain and
-      # manifest, or none.
+      # CI's build saved; or else this workflow's own cache of the commit
+      # (below); or else the newest cache of the same toolchain and
+      # manifest, CI's first; or none.
       - name: Restore CI's elan and Lake cache
         id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -60,7 +61,9 @@ jobs:
             .lake
           key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
+            tracker-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
             lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            tracker-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -76,19 +79,23 @@ jobs:
         run: lake build lean-cc
 
       # Saved straight after the build, so a later failure does not lose
-      # it; skipped when the restore hit this exact key (the cache exists,
-      # and cache keys are immutable). The key is the one the restore
-      # computed on the fresh checkout, as CI computes it: recomputing it
-      # here would also hash the .lean files the build fetched into
-      # .lake/packages.
-      - name: Save the elan and Lake cache
-        if: steps.cache.outputs.cache-hit != 'true'
+      # it, under a key of its own: `tracker-` and CI's key, as the restore
+      # computed it on the fresh checkout (recomputing it here would also
+      # hash the .lean files the build fetched into .lake/packages). It
+      # holds lean-cc's build only, so it must never take CI's key, which
+      # is immutable and would then stop CI from saving its full build.
+      # CI's restore-keys (`lean-...`) never match it. Skipped when the
+      # restore hit CI's key or this one (cache keys are immutable).
+      - name: Save the elan and Lake cache (lean-cc's build only)
+        if: >-
+          steps.cache.outputs.cache-hit != 'true' &&
+          steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.elan
             .lake
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+          key: tracker-${{ steps.cache.outputs.cache-primary-key }}
 
       # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's
       # clang; collect.py records both versions.

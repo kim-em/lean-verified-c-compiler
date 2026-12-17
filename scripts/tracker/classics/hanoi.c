@@ -12,6 +12,10 @@
 #ifndef DISCS
 #define DISCS 20
 #endif
+/* hanoi() stops at 0 discs; 40 already takes days. */
+#if DISCS < 0 || DISCS > 40
+#error "DISCS must be between 0 and 40"
+#endif
 
 static unsigned long moves;
 static unsigned long check;

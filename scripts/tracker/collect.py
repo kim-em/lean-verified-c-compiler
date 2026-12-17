@@ -77,6 +77,16 @@ BUG = re.compile(
 # can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
 PANIC = re.compile(r"^((INTERNAL )?PANIC at |uncaught exception)")
 DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
+
+
+def failure_line(x):
+    return bool(BUG.search(x)) or (bool(PANIC.match(x)) and not DIAGLINE.search(x))
+
+
+def failure_in(lines):
+    return any(failure_line(x) for x in lines)
+
+
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -257,18 +267,21 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
         best, rc, err = None, None, ""
+        # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
+        # only the last, makes the unit an error, whatever its exit status
+        # (scripts/codegen-baseline.sh).
+        failed = False
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
             best = sec if best is None else min(best, sec)
+            failed = failed or (lean and failure_in(err.splitlines()))
             if rc != 0:
                 break
         d, o = parse_diagnostics(err)
         lines = err.splitlines()
         # A refusal is lean-cc's exit status 1 whose last line is one of the
-        # driver's rejections, with no sign of a failure (BUG) anywhere;
-        # anything else that fails is an error (scripts/codegen-baseline.sh).
-        panic = lean and any(PANIC.match(x) and not DIAGLINE.search(x) for x in lines)
-        failed = panic or any(BUG.search(x) for x in lines)
+        # driver's rejections, with no failure; anything else that fails is
+        # an error.
         last = [x for x in lines if x.strip()][-1:]
         rejected = bool(last) and bool(REJECTED.search(last[0]))
         refused_unit = lean and rc == 1 and rejected and not failed
@@ -277,9 +290,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
-        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, panic=panic)
+        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
-        if rc != 0 or panic:
+        if rc != 0 or failed:
             ok = False
         if keep_diags:
             for x in d:
@@ -296,7 +309,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all((u["rc"] == 0 and not u["panic"]) or u["refused"] for u in units):
+    elif lean and all((u["rc"] == 0 and not u["failed"]) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
@@ -319,6 +332,8 @@ def run_verdict(ref, got):
     gcc's run did not complete): a timeout is never agreement."""
     if got[0] == "timeout":
         return "timeout"
+    if isinstance(got[0], int) and got[0] < 0:
+        return "crashed"
     if ref is None:
         return "no reference"
     return "same" if got == ref else "differs"
@@ -465,12 +480,15 @@ def main(argv=None):
                         # cause of an error.
                         entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
+                        # Failure lines first, so the cap cannot drop the cause.
+                        other.sort(key=lambda x: not failure_line(x.split(": ", 1)[-1]))
                         entry["other_errors"] = other[:MAX_OTHER]
                     if prog.run and exe:
                         got = run_exe(exe, prog.args, bdir, prog.stdin)
                         if cname == "gcc" and lv == "-O1":
-                            ref_out = got if got[0] != "timeout" else None
-                            res["run"] = "reference" if ref_out else "timeout"
+                            ref_out = got if isinstance(got[0], int) and got[0] >= 0 else None
+                            res["run"] = ("reference" if ref_out else
+                                          "timeout" if got[0] == "timeout" else "crashed")
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:

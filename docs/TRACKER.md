@@ -41,7 +41,9 @@ keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
 benchmarks and the classics), the link succeeds. A classic is also run (with its
 `stdin` file, if any) at every level, and its standard output and exit
-status are compared with gcc `-O1`'s. A run whose output matches is then
+status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
+by a signal is `crashed`, never a reference or a match, and is not
+timed). A run whose output matches is then
 timed `--run-reps` more times (default 5; the checked run is the
 warm-up), each timed run's output and status checked again, and the
 median wall-clock time is recorded with the samples (none, and why, if a
@@ -52,7 +54,8 @@ runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
 levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
-are sized for runs of about 0.2 s or more at gcc `-O1`.
+are sized for runs of about 0.2 s or more at gcc `-O1`; each source
+rejects a value outside its range with `#error`.
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -73,9 +76,10 @@ check that a missing include, `[cpp.include-not-found]`, is a failure,
 which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
 an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
-exception (even when lean-cc then exits 0; a rendered diagnostic whose
-file name begins so is not one) makes the unit an *error*, and so does
-any other failure. An error's coded diagnostics are listed on its page,
+exception (a rendered diagnostic whose file name begins so is not one),
+in any of the `--reps` attempts and whatever lean-cc's exit status, makes
+the unit an *error*, and so does any other failure. Uncoded failure lines
+are kept ahead of the cap on other messages (20). An error's coded diagnostics are listed on its page,
 under *Diagnostics*, the failures first and marked, so the display limit
 (50) never hides the cause. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
@@ -128,7 +132,9 @@ measurement (an older success does not stand in for it). A file whose
 compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
 ignored, since those flags are not in `cflags`, as `compare.py` refuses
 it; so is a file whose `cflags` or `ldflags` name a response file
-(`@FILE`), whose contents are not recorded.
+(`@FILE`, in any position, since compilers expand response files before
+they parse options), whose contents are not recorded. Both files must
+record `cflags` and `ldflags` (a missing list is not an empty one).
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
 to the manifest separates new results from the baselines measured before
@@ -173,10 +179,14 @@ rebuilds nothing. Otherwise (the daily or a manual run on a commit CI has
 not built, or after the cache was evicted) it restores the newest cache of
 the same toolchain and manifest, or none, and builds what that lacks on
 the hosted runner, up to the whole compiler; the build job's timeout (240
-minutes) leaves room for a cold build. It then saves what it built under
-CI's key for the commit (`actions/cache/save`, straight after the build,
-and skipped when the restore hit that exact key, since cache keys cannot
-be overwritten), so the next run, or CI on the same commit, starts warm. It fetches the inputs, collects,
+minutes) leaves room for a cold build. It then saves what it built
+(`actions/cache/save`, straight after the build) under a key of its own,
+`tracker-` followed by CI's key for the commit, which it restores ahead of
+older caches: so the next tracker run on the commit starts warm. It never
+saves under CI's key: that cache would hold lean-cc's build only, and,
+keys being immutable, CI could then not save its full build under it.
+CI's restore-keys (`lean-...`) never match the tracker's caches. The save
+is skipped when the restore hit CI's key or the tracker's own. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to

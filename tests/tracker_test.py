@@ -423,7 +423,7 @@ try:
     check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
           gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "@opts.rsp"])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["@l.rsp"])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) == ("gcc", "-O1"))
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) is None)
     # A timed lean-cc run that succeeds, then a size-only run that fails:
     # the runtime stays, the size is gone (each metric its own last file).
     so = json.loads(json.dumps(fake))
@@ -452,7 +452,10 @@ try:
     nobuild["workloads"]["coremark"].pop("build_id", None)
     noargs = json.loads(json.dumps(fake))
     noargs["workloads"]["coremark"].pop("args", None)
+    noldf = json.loads(json.dumps(fake))
+    noldf.pop("ldflags", None)
     for label, d_, why in (("a smoke-mode run", smoke, "not both target mode"),
+                           ("a file without recorded link flags", noldf, "flags not recorded"),
                            ("a file without a protocol version", nover, "different protocol versions"),
                            ("a run without a build id", nobuild, "different builds or arguments"),
                            ("a run without recorded arguments", noargs, "different builds or arguments"),
@@ -492,14 +495,14 @@ try:
             f.write("#!/bin/sh\n" + body)
         os.chmod(path, 0o755)
 
-    def run_collect(lean_body, out, gcc_body=None):
+    def run_collect(lean_body, out, gcc_body=None, extra=("--levels=-O1",)):
         stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
                  'for a; do case $a in *.c) src=$a;; esac; done\n' + lean_body)
         stand_in("gcc", gcc_body or f'exec {host_gcc} "$@"\n')
         os.chdir(work)
         try:
             rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
-                                "--levels=-O1", "--only", "wc", "--out", out])
+                                *extra, "--only", "wc", "--out", out])
         finally:
             os.chdir(cwd)
         with open(os.path.join(work, out)) as f:
@@ -570,8 +573,8 @@ try:
                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c11.json")
     check("collect: a diagnostic whose file name begins 'PANIC at' is no panic",
           c11["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused")
-    _, c12 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
-                         + "".join(f'echo "$src:{i}:1: error: r{i} [slice.string]" >&2\n' for i in range(2, 70))
+    _, c12 = run_collect("".join(f'echo "$src:{i}:1: error: r{i} [slice.string]" >&2\n' for i in range(2, 70))
+                         + 'echo "$src:99:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
                          + 'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c12.json")
     c12 = c12["programs"][0]
     with open(rpath, "w") as f:
@@ -593,6 +596,38 @@ try:
     check("collect: a timed run whose output differs from the checked run's gives no time",
           rt13["run"] == "reference" and rt13["runtime"]["median"] is None
           and rt13["runtime"]["failed"] == "differs")
+    _, c14 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
+                         'exec ' + host_gcc + ' "$@"\n', "c14.json")
+    check("collect: a failure diagnostic makes an error even when lean-cc exits 0",
+          c14["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    # Each attempt runs in the same build directory: the first panics, the second does not.
+    _, c15 = run_collect('if [ -e seen ]; then exec ' + host_gcc + ' "$@"; fi\n: > seen\n'
+                         'echo "PANIC at X.y X:1:2: first attempt" >&2\nexec ' + host_gcc + ' "$@"\n',
+                         "c15.json", extra=("--levels=-O1", "--reps", "2"))
+    check("collect: a panic in an earlier attempt (--reps 2) is still an error",
+          c15["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c16 = run_collect('echo "uncaught exception: boom" >&2\n'
+                         + "".join(f'echo "lean-cc: note {i}" >&2\n' for i in range(30)) + 'exit 3\n', "c16.json")
+    check("collect: an uncoded failure line is kept ahead of the message cap",
+          any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
+          and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
+    crash = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+             'printf \'#!/bin/sh\\nkill -SEGV $$\\n\' > "$out"; chmod +x "$out"\n')
+    _, c17 = run_collect(f'exec {host_gcc} "$@"\n', "c17.json", gcc_body=crash)
+    r17 = c17["programs"][0]["results"]
+    check("collect: a run killed by a signal is no reference and is not timed",
+          r17["gcc"]["-O1"]["run"] == "crashed" and "runtime" not in r17["gcc"]["-O1"]
+          and r17["lean-cc"]["-O1"]["run"] == "no reference")
+    check("run_verdict: a crash is never agreement", collect.run_verdict((-11, b""), (-11, b"")) == "crashed")
+    bylevel = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+               'for a; do [ "$prev" = -o ] && out=$a; case $a in -O*) lv=$a;; esac; prev=$a; done\n'
+               'printf \'#!/bin/sh\\necho %s\\n\' "$lv" > "$out"; chmod +x "$out"\n')
+    _, c18 = run_collect(f'exec {host_gcc} "$@"\n', "c18.json", gcc_body=bylevel, extra=("--levels=-O0,-O1",))
+    r18 = c18["programs"][0]["results"]["gcc"]
+    check("collect: gcc -O1 is the reference before -O0 runs (-O0's different output is 'differs')",
+          r18["-O1"]["run"] == "reference" and r18["-O0"]["run"] == "differs"
+          and "runtime" in r18["-O1"] and "runtime" not in r18["-O0"])
     rt = wc["results"]["gcc"]["-O1"].get("runtime") or {}
     check("collect: a classic's correct run timed (median of the timed runs, with the samples)",
           isinstance(rt.get("median"), float) and len(rt.get("samples", [])) == 5
@@ -757,12 +792,18 @@ check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
 keys_ = re.findall(r"(?m)^\s*key: (.*)$", wf)
 with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
-    ci_keys = re.findall(r"(?m)^\s*key: (.*)$", f.read())
-check("tracker.yml: restores under CI's key, and saves under the key the restore computed, unless it hit",
-      len(keys_) == 2 and keys_[0] in ci_keys and keys_[1] == "${{ steps.cache.outputs.cache-primary-key }}"
+    ci_wf = f.read()
+ci_keys = re.findall(r"(?m)^\s*key: (.*)$", ci_wf)
+ci_restore = re.findall(r"(?m)^\s+(lean-\$\{\{ runner\.os.*-)$", ci_wf)
+check("tracker.yml: restores under CI's key, and saves lean-cc's build under a key of its own, "
+      "which CI's restore-keys never match",
+      len(keys_) == 2 and keys_[0] in ci_keys
+      and keys_[1] == "tracker-${{ steps.cache.outputs.cache-primary-key }}"
+      and ci_restore and not any(keys_[1].startswith(r_) for r_ in ci_restore)
+      and "steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)" in wf
       and re.search(r"id: cache\n\s*uses: actions/cache/restore@", wf) is not None
-      and re.search(r"if: steps\.cache\.outputs\.cache-hit != 'true'\n\s*uses: actions/cache/save@", wf)
-      is not None)
+      and re.search(r"if: >-\n\s*steps\.cache\.outputs\.cache-hit != 'true' &&\n\s*steps\.cache\.outputs\."
+                    r"cache-matched-key != [^\n]*\n\s*uses: actions/cache/save@", wf) is not None)
 check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
