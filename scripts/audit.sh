@@ -24,7 +24,7 @@ for f in "${files[@]}"; do
     *) m=${f%.lean}; mods+=("${m//\//.}") ;;
   esac
 done
-LAKE_ARTIFACT_CACHE=false lake build "${mods[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
+LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
 lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
 # The specification imports nothing from the compiler (with its self-test).
 scripts/spec-imports.sh || status=1

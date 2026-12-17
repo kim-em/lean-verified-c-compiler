@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprIte
 /-!
 # The offset conversion and negation of pointer arithmetic
 
-`StepParts.ptrConv`, at either flag, as `ptrConv_headsAt`.
+`StepPartsAt.ptrConv`, at either flag, as `ptrConv_headsAt`.
 
 * The conversion of the index to `ptrdiff_t` (`PtrConvHeadAt.conv`): C
   catches up on both operands. The index has any integer type (`Typed`,
