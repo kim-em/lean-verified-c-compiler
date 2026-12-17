@@ -320,7 +320,9 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   decision-72 refusals*), a member access to a union of two or more
   members holding a pointer at some depth (`slice.ptr-bytes`), the
   address of a union's member or a subobject of one other than where it
-  is only dereferenced (`slice.union-addr`), and a union member access in
+  is only dereferenced (`slice.union-addr`; under pointer arithmetic,
+  only an array's elements are exempt, also through `&*`, so
+  `*(&g.c + (1 - 1))` is refused), and a union member access in
   a full expression with a possibly overlapping write not at its root
   (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
@@ -624,7 +626,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   decision-72 refusals*): when either pointer's target holds a pointer
   at some depth (an incomplete structure or union counts as one), both
   must point to the same type up to qualifiers (the same slice type) and
-  `n` be a multiple of its size, or the
+  `n` be a multiple of its size, and an operand that is the address of
+  a subobject `e` of a structure or union holding a pointer (`&e`, or
+  `e` decayed) may copy at most `sizeof e` bytes, or the
   copy is refused (`slice.ptr-bytes`: `__builtin_memcpy(&q, &n, 8)` with
   `int *q` and `long n`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is

@@ -142,7 +142,8 @@ docs/design/SLICES.md).
     members holding a pointer (a one-member union is admitted), and a
     `__builtin_memcpy` to or from an object holding a pointer (an
     incomplete structure or union counts as one) other than between
-    objects of one type, up to qualifiers, in a multiple of its size;
+    objects of one type, up to qualifiers, in a multiple of its size, or
+    past a subobject of a structure or union holding one;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a call or builtin, and a write not at the root
@@ -2075,6 +2076,37 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
     else true
   | _, _ => true
 
+/-- The lvalue is a member, at some depth (through members and the
+elements of member arrays), of a structure or union holding a pointer
+(`compHoldsPtr`). -/
+def Expr.inPtrHolder (cs : Array Composite) : Expr → Bool
+  | .mk (.member e c _) _ _ _ => compHoldsPtr cs c || Expr.inPtrHolder cs e
+  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _) _ _ _) _ _ _) _ _ _) _) _ _ _ =>
+    Expr.inPtrHolder cs e
+  | _ => false
+
+/-- `[slice.ptr-bytes]`, for an operand of `__builtin_memcpy(d, s, n)`:
+the address of a subobject `e` of a structure or union holding a
+pointer (`&e`, or `e` decayed) is copied through only within `e`, `n`
+at most its size. `Red.memcpy` bounds a copy by the complete object
+(the whole-object reading of 7.24.2.1p2, as for character views, and
+GCC's `_FORTIFY_SOURCE` object-size mode 0), so a copy past `e` can
+reach a pointer with an integer's bytes though the two pointee types
+agree (`__builtin_memcpy(&s.tag, words, sizeof s)`). Conservative: an
+element (`&s.a[k]`) copied past itself is refused too; a pointer
+variable aimed at the subobject is not seen (docs/C-SEMANTICS.md, *Not
+yet kept out*). -/
+def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
+  match x with
+  | .mk (.conv .pointerToPointer (.mk (.addrOf e) _ _ _) _ _) _ _ _
+  | .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay e _ _) _ _ _) _ _) _ _ _ =>
+    if Expr.inPtrHolder cs e then
+      match VerifiedCC.C.objSize Target.x86_64_linux cs e.ty.ty, memcpyLen? n with
+      | some sz, some k => decide (k ≤ (sz : Int))
+      | _, _ => false
+    else true
+  | _ => true
+
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
 whatever it then selects. -/
 def Expr.derefBase : Expr → Bool
@@ -2129,7 +2161,8 @@ variables, neither is an access through a pointer while the other names
 an automatic object no pointer reaches (`Access.unreached`), and their
 sizes may alias (`sizeMayAlias`). Two accesses naming such an object do
 meet: a call sequenced after a write to it can reveal the order by its
-own effects (`(n = 1, set()) + (flag && n)`). -/
+own effects (`(n = 1, set()) + (flag && n)`, with `flag` 0 initially and
+`set` doing `flag = 1`). -/
 def mayMeet : Access → Access → Bool
   | (v, a), (w, b) =>
     (match v, w with
@@ -2151,7 +2184,9 @@ def AccSet.meet (w : Access) (s : AccSet) : Nat :=
 
 /-- A write other than at the root of its full expression: its access,
 how many accesses that may meet it (`mayMeet`) it is sequenced with
-(`ordered`: itself, those of its own operands, and those across a
+(`ordered`: itself, those of its own operands' value computations, which
+its store follows (6.5.16p3; not their side effects: in `x = (x = 1)` the
+pair is counted from the inner write), and those across a
 sequence point from it), whether it is sequenced
 before the root's store (`beforeRoot`: it is before a sequence point, or
 `byCall`), and whether it is in a call's designator or arguments
@@ -2201,7 +2236,9 @@ read-modify-write is exempt: its store comes after the value
 computations of its operands, and with respect to a call in its right
 operand it is a single evaluation, sequenced after the call
 (6.5.16.2p3, 6.5.2.2p10), as the semantics models (`Red.compoundRead`
-gives up an early read when a call is ready). A read-modify-write in a
+takes the early read, held, only while no call in the right operand is
+ready, and `Red.compoundDrop` discards the hold when one becomes
+ready). A read-modify-write in a
 sibling of a builtin is what `slice.builtin-rmw` refuses: the builtin,
 modelled as a callee, may run between its read and its deferred store.
 For `slice.call-order`: whether it
@@ -2360,10 +2397,12 @@ initialiser's value).
   same object (`mayMeet`). The body of a call is indeterminately
   sequenced with every other evaluation of the expression (6.5.2.2p10),
   so it can order any two of them, and the program can depend on which
-  order it took: with `x = y = 0`, `*pick() += (x = 1, v, 1)` (`pick`
+  order it took: with `x = y = flag = 0`, `*pick() += (x = 1, v, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
-  mark()) + (flag && x)` (`mark` doing `flag = x`), `(x = 1, y = 1) + (x
-  = get())` and `(n = 1, set()) + (flag && n)` are defined in C17. The
+  mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
+  1, y = 1) + (x = get())` (`get` looping unless `y`) and `(n = 1, set())
+  + (flag && n)` (`set` doing `flag = 1` and returning 0) are defined in
+  C17. The
   semantics checks sibling operands' footprints against each other
   whatever settled them (`Conflict`), a store against its operands' side
   effects unless a sequence point settled them (`WriteClash`), and a
@@ -2371,7 +2410,8 @@ initialiser's value).
   settled them (`CompoundNoConflict`, `byCall`), so each of these can go
   wrong in the semantics on an execution C17 defines (`peek()` running
   after `x = 1` and returning it).
-  Sequenced pairs are not counted: a write's own operands, accesses
+  Sequenced pairs are not counted: a write's own operands' value
+  computations (the store follows their value computations, 6.5.16p3, not their side effects: in `x = (x = 1)` the pair is still counted, from the inner write), accesses
   across a sequence point from it (`NestedWrite.seq`), the root's store
   after a write before a sequence point or in a call's arguments, and the
   root compound assignment's read after a write the semantics marks
@@ -2495,9 +2535,9 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e
   | .deref p _ => d72Ptr cs p
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
-    (if memcpyPtrOk cs d s n then ok else
+    (if memcpyPtrOk cs d s n && memcpyRangeOk cs d n && memcpyRangeOk cs s n then ok else
       reject "slice.ptr-bytes" loc
-        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
+        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the member within a structure or union holding a pointer: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
     d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
   | .builtin _ args _ _ => d72Args cs args
   | .call f args _ => d72Expr cs f ++ d72Args cs args
@@ -2528,9 +2568,11 @@ def d72Ptr (cs : Array Composite) : Expr → Result
 /-- The pointer operand of pointer arithmetic under `*`: an array's decay
 (`g.b + 1`) or the address of an array element (`&g.b[0] + 1`) moves
 within the array, whose elements are designated (`C.elemRepr`); the
-address of any other subobject (`&g.c + 0`, a scalar byte member) is
-classified a representation access through it, so it is
-`[slice.union-addr]` (`d72Node`). -/
+address of any other subobject is `[slice.union-addr]` (`d72Node`). With
+a computed index (`*(&g.c + (1 - 1))`, a scalar byte member) the
+semantics classifies the access a representation access; with the
+literal `0` (`*(&g.c + 0)`) `C.elemRepr` recognises the member, and the
+refusal is conservative. -/
 def d72PtrArith (cs : Array Composite) : Expr → Result
   | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs e
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs p

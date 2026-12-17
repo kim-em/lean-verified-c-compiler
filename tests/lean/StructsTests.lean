@@ -617,6 +617,13 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
 #guard ids? "int a; long n = 5;
   int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
+-- Through a member's address, past the member, in a structure holding a
+-- pointer (the copy's bound is the whole object; Codex round 13): refused;
+-- within the member, not.
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tag, w, sizeof s); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(&s.tag, w, sizeof s.tag); }" == some []
 -- Pointers to qualified and unqualified versions of a type have one
 -- representation (C17 6.2.5p28): the types are compared up to qualifiers.
 #guard ids? "int a[1];
@@ -687,7 +694,8 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int ten(int); int f(void) { int x = 1; x += ten(x = 4); return x; }" == some []
 #guard ids? "int x, y, skip; int noop(void); int *pick(void);
   void f(void) { *pick() += (x = 1, skip && noop(), 1); }" == some ["slice.call-order"]
--- A write's own operands are sequenced before it.
+-- A write's store follows its own operands' value computations (6.5.16p3;
+-- their side effects are counted from the inner write).
 #guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
@@ -703,7 +711,8 @@ def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
 def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 
 /-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not, and
-`*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`). -/
+`*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`; with the
+literal `0` conservatively: the source guards use the computed `1 - 1`). -/
 theorem d72_union_addr :
     rejIds (Slice.d72Expr cs addrGC) = ["slice.union-addr"] ∧
       rejIds (Slice.d72Expr cs (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
@@ -740,10 +749,11 @@ def ovf : Expr := .mk (.builtin (.overflow .add) #[one, one, addrR] "__builtin_a
   (.mk (.int .bool) {} none) .rvalue pos0
 def voidPtr0 : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false) voidPtr0 .rvalue pos0
-/-- `(void)__builtin_memcpy(&r, &r, 4)`, as an `int` operand `((void)..., 0)`
-would be; its value is discarded. -/
+def sL : Expr := .mk (.var (.local "s")) intTy .lvalue pos0
+/-- `((void)__builtin_memcpy(&i, &s, 4), 0)`: a copy onto `i`, from a
+separate `s`; its value is discarded. -/
 def mcpy : Expr :=
-  .mk (.comma (.mk (.builtin .memcpy #[toVoid0 addrR, toVoid0 addrR,
+  .mk (.comma (.mk (.builtin .memcpy #[toVoid0 (.mk (.addrOf iL) ipTy0 .rvalue pos0), toVoid0 (.mk (.addrOf sL) ipTy0 .rvalue pos0),
       .mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0] "__builtin_memcpy" false) voidPtr0 .rvalue pos0)
     zero) intTy .rvalue pos0
 
@@ -781,6 +791,19 @@ theorem d72_ptr_bytes :
     Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false ∧
       Slice.compHoldsPtr ptrCs 2 = true ∧ Slice.compHoldsPtr cs 11 = false ∧
       Slice.compHoldsPtr ptrCs 3 = true ∧ Slice.unionPtrBad ptrCs 4 = true := by
+  decide +kernel
+
+def gP0 : Expr := .mk (.var (.global "g")) (compTy 0) .lvalue pos0
+/-- `(void *)&g.n`, for `g` a `union { int *p; long n; }`. -/
+def addrGN : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.member gP0 0 1) longTy .lvalue pos0)) (.mk (.pointer longTy) {} none)
+    .rvalue pos0) false false) voidPtr .rvalue pos0
+def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
+
+/-- A copy through a member's address in a union holding a pointer is
+refused past the member (`Slice.memcpyRangeOk`), not within it. -/
+theorem d72_ptr_bytes_range :
+    Slice.memcpyRangeOk ptrCs addrGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrGN n8 = true := by
   decide +kernel
 
 /-- `__builtin_memcpy` onto a pointer from a `long` is refused
@@ -854,7 +877,7 @@ def manyWn (n : Nat) : Expr := (manyVars.take n).foldl (fun e _ => cm e (asg xG 
 with `n` automatic, `*pick() + (n = 1)` is only when `n`'s address is
 taken, and `(n = 1) + (pick(), n)` is;
 `(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the write's
-own operands); `(x = 1, x) + pick()` is not (a sequence point); `x =
+own operands' value computations, which its store follows); `(x = 1, x) + pick()` is not (a sequence point); `x =
 h(x = 1)` is not (an argument's write before the root's store), and `x =
 (x = 1) + pick()` is; `x += h(x = 1)` and `x += (x = 1, pick())` are
 not (the semantics settles the write by the call), nor is `x += (x = 1,

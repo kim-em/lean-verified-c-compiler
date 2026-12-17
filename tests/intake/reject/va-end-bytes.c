@@ -5,7 +5,8 @@
    and GCC's no-op va_end leaves the initialised bytes unchanged
    (7.16.1.3p2, 6.2.6.1p4; docs/C-SEMANTICS.md, Variadic
    functions; decision 72). Variadic definitions (slice.function) and the
-   varargs builtins (slice.expr) are outside the slice.
+   varargs builtins (slice.expr) are outside the slice; there is no
+   caller here, so the slice.function diagnostic is the definition's.
    expect: slice.function */
 #include <stdarg.h>
 int f(int n, ...) {
@@ -16,4 +17,3 @@ int f(int n, ...) {
   __builtin_memcpy(&copy, &ap, sizeof ap);
   return n + ((unsigned char *)&copy)[0];
 }
-int main(void) { return f(1, 2); }

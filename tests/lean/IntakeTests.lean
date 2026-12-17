@@ -381,6 +381,16 @@ theorem memcpy_type_unqualified :
       [["slice.expr"], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
 
+/-- The `slice.type` messages of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def sig23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else
+    some (((check p).toList.filter (·.id == "slice.type")).map (·.message))
+
 /-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
 if elaboration failed. -/
 private def ids23? (src : String) : Option (List String) :=
@@ -888,6 +898,10 @@ Each new node, statement and flag of the frontend's AST is rejected with
 a named reason, except `sizeof` and `_Alignof` of a type, which the
 frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
 
+/-- The `slice.type` messages of `check`, or `none` if elaboration failed. -/
+private def sig? (src : String) : Option (List String) :=
+  (elab? src).map fun p => ((check p).toList.filter (·.id == "slice.type")).map (·.message)
+
 /-- The rejection identifiers contain `id`. -/
 private def has (id : String) (src : String) : Bool :=
   (ids? src).map (·.contains id) == some true
@@ -919,6 +933,14 @@ private def has (id : String) (src : String) : Bool :=
   " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
 -- And a result of atomic structure type (`Step.retOutUB`, same entry).
 #guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
+-- Each by the signature check itself (its message names the role): a
+-- called declaration (its call needs an atomic argument, refused too), and
+-- a definition with nothing else refused.
+#guard (sig? ("struct S { int a; }; " ++ "ext" ++ "ern" ++
+    " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")).map
+  (·.any (·.startsWith "a parameter of 'g'")) == some true
+#guard (sig? "struct S { int a; }; _Atomic(struct S) g(void) { for (;;) ; }").map
+  (·.any (·.startsWith "the result of 'g'")) == some true
 -- A lock-free query the frontend folds to a constant leaves no atomic
 -- node, so `check` alone accepts it, its dropped side effect included
 -- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,
@@ -1130,9 +1152,10 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- C23 `nullptr_t`: an object, a volatile one, and a volatile array
 -- zero-initialised.
 #guard ((ids23? "void f(void) { typeof(nullptr) x = nullptr; (void)x; }").map (·.contains "slice.type")) == some true
--- ... and in signatures: a parameter and a result (decision 72).
-#guard ((ids23? "void f(typeof(nullptr) p) { (void)p; }").map (·.contains "slice.type")) == some true
-#guard ((ids23? "typeof(nullptr) g(void); void f(void) { (void)g(); }").map (·.contains "slice.type")) == some true
+-- ... and in signatures: a parameter and a result (decision 72), each
+-- refused by the signature check itself (its message names the role).
+#guard (sig23? "void f(typeof(nullptr) p) { }").map (·.any (·.startsWith "a parameter of 'f'")) == some true
+#guard (sig23? "typeof(nullptr) g(void) { for (;;) ; }").map (·.any (·.startsWith "the result of 'g'")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
   (·.contains "slice.type")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map
