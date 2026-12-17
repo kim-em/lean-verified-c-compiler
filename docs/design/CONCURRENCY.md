@@ -446,8 +446,8 @@ anyway; section 5.3 and 7.2 give the argument.
    go `wrong`.
    **Ordinary storage reached through the GNU builtins** follows the
    same rule with its declared alignment, so a builtin on a 3-byte
-   `char` array goes `wrong` unless the program aligns it
-   (`_Alignas(4)`), a restriction of this item that the R13 tests
+   structure of `char` members (alignment 1) goes `wrong` unless the
+   program aligns it (`_Alignas(4)`), a restriction of this item that the R13 tests
    observe by aligning their storage. Tests: the generic load on an
    unrevealed `_Atomic` 3-byte local (alignment 4 by the rule) is
    defined in every execution, with a cast before the call too, and the
@@ -455,8 +455,13 @@ anyway; section 5.3 and 7.2 give the argument.
    sixteen such objects, a load of element 0 is defined and a load of
    element `i` chosen at run time is `wrong` in every execution for
    `i = 1` (offset 3 can land at 7 modulo 16 for a 4-aligned base) and
-   defined for `i = 4`; the builtin on an unaligned 3-byte `char` array
-   is `wrong` and on an `_Alignas(4)` one defined; a unit passes the
+   defined for `i = 4`; the builtin on such a 3-byte structure is
+   `wrong` on an object with its declared alignment of 1, and defined on
+   an `_Alignas(4)` one. Both fixtures pass `&s` of the same structure
+   type, so both reach the same three-byte helper. A `char[3]` is not
+   used, because the pinned frontend's `atomicObjArg` rejects a pointer
+   to an array, and the array without `&` decays to a one-byte
+   `char *` access; a unit passes the
    address of a foreign nine-byte `_Atomic` aggregate at a
    16-byte-aligned address to an external function without accessing
    it, which is defined; and a 3-byte member at offset 7 of a
@@ -671,6 +676,16 @@ anyway; section 5.3 and 7.2 give the argument.
    registration releases and the exiting thread takes before each
    handler (2.1), which gives that ordering; the contracts follow it with
    a channel, outside the C17 corollary (6.2). It binds only the runtime.
+28. **A condition wait on a recursive mutex held more than once keeps
+   the mutex (follows the pinned runtime).** 7.26.3.6p2 says that the
+   wait "atomically unlocks the mutex", and does not say what happens
+   when the caller holds a recursive mutex at more than one level. The
+   pinned glibc drops one level only, so the caller still owns the
+   mutex during the wait and no other thread can lock it. On return it
+   holds the original number of levels (observed: a peer's
+   `mtx_trylock` returns `thrd_busy` during a depth-two
+   `cnd_timedwait`, and two unlocks after it both succeed). The design
+   follows it (2.2). It binds only the runtime.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -872,8 +887,12 @@ call into the units at `start` with argument `arg`. So:
      follows the pinned runtime, which leaves it unchanged; the pinned glibc fails the first non-null set of a
      higher-numbered key when its allocation fails, and returns
      `thrd_nomem` rather than C17's `thrd_error`, a status departure
-     recorded in `docs/TRUST.md`; a regression checks that the rejected
-     value is neither returned by `tss_get` nor passed to a destructor)
+     recorded in `docs/TRUST.md`. That failure also leaves `errno` at
+     the failed `calloc`'s `ENOMEM` (observed), a write that the
+     contract performs by 2.3's rule, as for the failed `atexit`
+     registration. A regression clears `errno`, forces the failure, and
+     checks that `errno` is `ENOMEM` and that the rejected value is
+     neither returned by `tss_get` nor passed to a destructor)
      sets the calling thread's value for a
      live key, `tss_get` reads it, and `tss_delete` removes the key.
      Using a deleted key is undefined. **Destructor-phase rules**: each
@@ -1071,10 +1090,15 @@ call into the units at `start` with argument `arg`. So:
      block of slots when the current one is full, and when that
      `calloc` returns null (the call at `0x4167d`, tested at `0x41688`)
      the registration returns nonzero (7.22.4.2p4, 7.22.4.3p4) with
-     nothing queued and registration still open. A contract test fails
-     one registration that way before the cutoff, and checks that its
-     handler never runs, that a later registration still succeeds, and
-     that the list is not closed. **The cutoff is
+     nothing queued and registration still open. **That failure writes
+     `errno`**: the failed `calloc` sets it to `ENOMEM`, and the
+     registration does not restore it (observed: `errno` cleared before
+     the call is `ENOMEM` after it). So the contract performs that write
+     by 2.3's rule: `tlsPriv` before `errno` is shared, and an ordinary
+     write with origin `prog` after. A contract test fails one
+     registration that way before the cutoff. It checks that `errno`
+     is `ENOMEM`, that the handler never runs, that a later
+     registration still succeeds, and that the list is not closed. **The cutoff is
      one flag for both lists**: `quick_exit` runs its handlers through
      the same `__run_exit_handlers`, and `at_quick_exit` reaches the
      same `__new_exitfn` test, so once either exit path has closed
@@ -1273,8 +1297,32 @@ harness checks it at startup.
   completed holds the bytes the environment last wrote, which differ
   from them in the pinned glibc's encoding. The contract's
   `Contract.allowed` therefore takes the bytes its `objAcc` read, and a
-  call that reads the initial representation runs the initialiser as
-  the effective call, with no completion. **A reset is the other way
+  call whose **claim** reads the initial representation runs the
+  initialiser as the effective call, with no completion. **The claim
+  is a locked update that reads the latest bytes**, not a read
+  of whatever the caller's view allows. The pinned glibc's fast path
+  (`0x90584`) is a plain load that only tests for completion. Any other
+  value goes to the slow path, which claims the flag with
+  `lock cmpxchg` (`0x90419`) and retries on failure. The completion
+  store (`0x904bf`) is a plain `movl` that may still be buffered. So
+  the contract's call takes the effective call only through its claim,
+  an `objAcc` update that is atomic as a read-modify-write is:
+
+  - on the source, the claim reads the last bytes in the flag's
+    modification order (5.1.2.4p7, as for 7.17.7's operations);
+  - on the target, it is a locked update that drains the caller's
+    buffer and reads and writes memory (the `locked` form, 5.2).
+
+  Once one call has claimed the flag, no later call's claim reads
+  `ONCE_FLAG_INIT` from that live flag. A call made after the effective
+  call completed, while its completion store is still in that thread's
+  buffer, reads the in-progress representation. It then waits like any
+  call made during the effective call, and it acquires the completion
+  once the completion store drains. It never runs the initialiser a
+  second time. A fixed-schedule test makes the second call after the
+  first returns and before its buffer drains. It checks that the
+  initialiser runs once, and that the second call returns only after
+  the drain, with the completion acquired. **A reset is the other way
   back to it**: an initialiser that ends its thread makes the
   environment restore the initial bytes in the same live block (the
   unwind rule below), with waiters pending on that generation. The
@@ -1317,7 +1365,11 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      `call_once`, whose concurrent calls on one flag must not race
      (7.26.2.1p2). Updates make a history like any atomic object's. It
      implies no ordering, which is the channels', and no barrier
-     (above); on the target it goes through the thread's buffer;
+     (above). On the target, an update goes through the thread's
+     buffer, except where the pinned library performs it with a locked
+     instruction (a `call_once` claim, below). That update is
+     `locked`: it drains the buffer first and writes memory, as
+     `astore`'s `locked` flag does (C2e);
   2. **a program read of the object's bytes** (through `unsigned
      char`) is defined and returns whatever the environment last
      wrote, an unspecified value, not undefined behaviour. A plain
@@ -1560,7 +1612,22 @@ The contracts use them like this:
   unlocks are then needed before another thread's `mtx_trylock`
   succeeds. The unlock and
   relock of a condition wait are such transitions, so a wait on a mutex
-  the caller does not own is undefined as well (7.26.3.6p2). A
+  the caller does not own is undefined as well (7.26.3.6p2). **A wait
+  entered at depth greater than one does not hand off the mutex**
+  (1.2.28). The pinned glibc's wait unlocks through
+  `__pthread_mutex_unlock_usercnt`, which on a recursive mutex only
+  drops one level while the depth stays above zero, and its relock adds
+  the level back for the same owner. So at depth `d > 1` the wait's
+  first step makes its `objAcc` updates of the condition variable and
+  the mutex and sets the depth to `d − 1`, keeping the owner, with no
+  `syncRel`. Its relock step restores depth `d` with no `syncAcq`.
+  Every other thread's lock attempt fails or waits for the whole wait.
+  A fixed-schedule test enters `cnd_timedwait` at depth 2 and lets it
+  time out. It checks that a peer's `mtx_trylock` during the wait
+  returns `thrd_busy`, and that two unlocks after the return both
+  succeed. Its depth-one control checks that the peer's `mtx_trylock`
+  succeeds (observed on the pinned runtime: `thrd_busy` at depth 2 and
+  `thrd_success` at depth 1). A
   fixed-schedule test locks a recursive mutex twice, unlocks once, and
   checks that another thread's `mtx_trylock` returns `thrd_busy`. Once-initialisation (`call_once`,
   7.26.2.1p2: "completion of an effective call … synchronizes with all
