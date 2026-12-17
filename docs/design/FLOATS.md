@@ -1346,11 +1346,17 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     `-fno-math-errno` matters: without it, GCC lowers a non-constant
     `__builtin_sqrt(x)` to a call of libm's `sqrt` (to set `errno` for
     negative inputs), and a test without `-lm` fails to link (checked
-    with GCC 11.5). The dialect's `__builtin_sqrt` is the pure `sqrtsd`
-    (the frontend's `Builtin.sqrt`), which does not set `errno`, so the
-    reference must be built the same way. `docs/C-SEMANTICS.md` says
-    so. Calls of the C library's `sqrt` are tested separately, as
-    external calls under their contract;
+    with GCC 11.5). The dialect's `__builtin_sqrt` (the frontend's
+    `Builtin.sqrt`, `Red.fltBuiltin`) gives the correctly rounded
+    result, as `sqrtsd` does, and leaves `errno` alone, for every
+    operand without a domain error. A domain error (a negative operand
+    other than `-0.0`) sets `errno` and is outside the semantics
+    (`docs/C-SEMANTICS.md`, *Floating builtins*). So the reference may
+    be built with `-fno-math-errno`, which agrees on every other
+    operand, and a program that takes `__builtin_sqrt` of a negative
+    operand is outside the comparison domain: its NaN is not a
+    required result. Calls of the C library's `sqrt` are tested
+    separately, as external calls under their contract;
   - the frontend interpreter, once repinned after #41.
 - **Corpora:**
   - c-testsuite's floating-point programs;

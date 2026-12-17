@@ -35,7 +35,8 @@ docs/design/SLICES.md).
   `short`, `unsigned short`, `int`, `unsigned int`, `long`, `unsigned
   long`, `long long` and `unsigned long long` (`intKindOk`, with the LP64
   sizes of the frontend's `Target.x86_64_linux`), and pointers to slice
-  types (`int *`, `char **`, ...), all unqualified. Objects (globals and locals) may also be
+  types (`int *`, `char **`, ...), qualified by `const` and `restrict` or
+  not, at any level (`sliceQuals`), but not `volatile`. Objects (globals and locals) may also be
   one-dimensional arrays of a fixed, positive number of elements of a
   slice type, as in the shared two-unit fixture's `int table[4]`.
   Objects may also be structures and unions, and one-dimensional arrays
@@ -43,16 +44,16 @@ docs/design/SLICES.md).
   packed and without a flexible array member (`compOk`), with their
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`) and to `void`
-  (`Ty.void`: `void *`, unqualified, as are the others).
+  (`Ty.void`: `void *` and `const void *`, qualified as the others are).
   Function types are prototyped, not variadic, take slice types and
   return a slice type or `void`. Nothing else: not `__int128`
   or `unsigned __int128`, no
-  pointer to qualified `void` (`const void *`), no multidimensional arrays or pointers to arrays, no
+  pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
   structure or union parameters or results, no enums, floating types or
   function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
-  `const`, `volatile`, `restrict` or alignment (an aligned typedef,
-  `Quals.align`).
+  `volatile` or alignment (an aligned typedef, `Quals.align`); no
+  structure or union with a `const` member (`memberOk`).
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
@@ -201,11 +202,12 @@ def intKindOk : IntKind → Bool
 
 /-- The slice's object types: the integer types of `intKindOk`, and
 pointers to slice types, to structures and unions and to `void`. `comp c`, the
-unqualified structure or union at entry `c` of the unit's composite table,
+structure or union at entry `c` of the unit's composite table, of any
+qualifiers of the slice (`sliceQuals`),
 is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
-objects are `QualType.compObject?`). So is `void`, unqualified: `ptr void`
-is `void *` (C17 6.2.5p28), which converts to and from every other
+objects are `QualType.compObject?`). So is `void`, of any qualifiers of
+the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), which converts to and from every other
 pointer type of the slice (`checkConv`, 6.3.2.3p1). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
@@ -243,9 +245,21 @@ def Quals.show (q : Quals) : String :=
 
 /-- No qualifier, and no alignment of an aligned typedef (`Quals.align`,
 GNU `__attribute__((aligned(N)))` on a typedef or at a pointer
-declarator): the slice's types are unqualified, and their objects and
-accesses have their natural alignment. -/
+declarator): `void` and the floating types of the slice are unqualified
+(`isVoidTy`, `QualType.flt?`). -/
 def plainQuals (q : Quals) : Bool := q.isNone && q.align == 0
+
+/-- The qualifiers of the slice's types (milestone 4, *Qualifiers*,
+docs/design/SLICES.md): `const` and `restrict`, but not `volatile`, and
+no alignment of an aligned typedef. A slice type (`Ty`) does not record
+them: `const` changes no value, size, alignment or access of an object
+(C17 6.2.5p26: the qualified and unqualified versions of a type have the
+same representation and alignment), only whether it may be modified,
+which the semantics reads from the declared type (`C.objKind`,
+`C.localKind`: a modification is undefined, 6.7.3p6); `restrict` the
+semantics ignores (docs/C-SEMANTICS.md: its violations are undefined,
+6.7.3.1p4). -/
+def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0
 
 mutual
 /-- A type, spelt for diagnostics (in the order the parts are read, so
@@ -272,17 +286,18 @@ def QualType.show : QualType → String
 end
 
 mutual
-/-- The slice type of an unqualified `CType`, if it has one. -/
+/-- The slice type of a `CType` (without its own qualifiers), if it has one. -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
-  | .pointer (.mk (.composite c) q _) => if plainQuals q then some (.ptr (.comp c)) else none
-  | .pointer (.mk .void q _) => if plainQuals q then some (.ptr .void) else none
+  | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
+  | .pointer (.mk .void q _) => if sliceQuals q then some (.ptr .void) else none
   | .pointer q => (QualType.slice? q).map .ptr
   | _ => none
 
-/-- The slice type of a qualified type: unqualified, and a slice type. -/
+/-- The slice type of a qualified type: with the slice's qualifiers
+(`sliceQuals`, which it forgets), and a slice type. -/
 def QualType.slice? : QualType → Option Ty
-  | .mk t q _ => if plainQuals q then CType.slice? t else none
+  | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
 
 /-! ### The floats slice behind its flag
@@ -317,19 +332,20 @@ frontend keeps an array's qualifiers on its element type). The result is
 the element type and the number of elements (`1` for a scalar). -/
 def QualType.object? : QualType → Option (Ty × Nat)
   | .mk (.array e (.fixed n)) q _ =>
-    if plainQuals q && n > 0 then (QualType.slice? e).map (·, n) else none
+    if sliceQuals q && n > 0 then (QualType.slice? e).map (·, n) else none
   | t => (QualType.slice? t).map (·, 1)
 
 /-- The object types of the slice that are structures or unions (of the
-unit's table, by entry): an unqualified structure or union, or a
-one-dimensional array of a positive, fixed number of them, unqualified.
+unit's table, by entry): a structure or union, or a one-dimensional
+array of a positive, fixed number of them, with the slice's qualifiers
+(`sliceQuals`: `const` or not, never `volatile`).
 The result is the entry and the number of elements (`1` for a structure
 or union). Which entries are in the slice is checked where they are
 used (`checkComps`). -/
 def QualType.compObject? : QualType → Option (Nat × Nat)
-  | .mk (.composite c) q _ => if plainQuals q then some (c, 1) else none
+  | .mk (.composite c) q _ => if sliceQuals q then some (c, 1) else none
   | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
-    if plainQuals q && plainQuals q' && n > 0 then some (c, n) else none
+    if sliceQuals q && sliceQuals q' && n > 0 then some (c, n) else none
   | _ => none
 
 /-- The type is `void`, unqualified. -/
@@ -345,9 +361,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, const or not, not volatile)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, or a one-dimensional array of either. -/
@@ -357,9 +373,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them other than of float and double, unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them other than of float and double, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not volatile)"
 
 /-- Check a function type: prototyped, not variadic, slice parameters and
 a slice or `void` result. -/
@@ -608,16 +624,16 @@ def memcpySize? (ty : QualType) (v : Int) : Option Int :=
 /-- The size of `__builtin_memcpy(d, s, n)` the slice admits, as a
 number (`memcpySize?`): an integer constant or `sizeof` of type `size_t`
 (`16UL`, `sizeof x`), or an integer constant of another integer type of
-the slice, unqualified, converted to `size_t` as an argument or by a cast
+the slice, not `volatile`, converted to `size_t` as an argument or by a cast
 (`16`, `(size_t)16`).
 This is a pattern on the operand, not constant folding. The lowering
 copies that many bytes by a fixed sequence of moves. -/
 def memcpyLen? : Expr → Option Int
   | .mk (.intConst v) ty _ _ => memcpySize? ty v
   | .mk (.sizeofType _ v) ty _ _ => memcpySize? ty v
-  -- The constant converted has an unqualified integer type of the slice
-  -- (issue #28: the judgement admits an enumerated, `__int128` or
-  -- qualified one, which the frontend never gives a literal).
+  -- The constant converted has an integer type of the slice, not
+  -- `volatile` (issue #28: the judgement admits an enumerated, `__int128`
+  -- or `volatile` one, which the frontend never gives a literal).
   | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _) ty _ _ =>
     if (k == .assign || k == .cast) && isIntTy ty₀ then memcpySize? ty v else none
   | _ => none
@@ -883,7 +899,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     checkMemcpyPtr loc d fl ++ checkMemcpyPtr loc s fl ++
       (if (memcpyLen? n).isSome then ok else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an unqualified integer type of the slice (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .., _ => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins

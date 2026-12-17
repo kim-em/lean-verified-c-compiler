@@ -5,8 +5,7 @@
    pointer types (C17 6.3.2.3p1), implicit and cast, and null pointer
    constants, 0 and (void *)0. A linked list is built from malloc'd nodes,
    summed and freed; a structure is cleared by memset and copied by
-   __builtin_memcpy. The C library's memcpy takes a const void *, outside
-   the slice for now. */
+   __builtin_memcpy (the C library's memcpy: memcpy.c). */
 #include <stdlib.h>
 #include <string.h>
 int putchar(int c);

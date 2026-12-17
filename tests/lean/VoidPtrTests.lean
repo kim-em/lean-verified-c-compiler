@@ -11,7 +11,7 @@ import CFrontend.Frontend
 `void *` objects, parameters and results, the conversions between `void *`
 and the other pointer types of the slice, and between those (C17
 6.3.2.3p1, p7), implicit and cast, and null pointer constants; and what
-stays outside (arithmetic on `void *`, `const void *`, pointer–integer
+stays outside (arithmetic on `void *`, `volatile void *`, pointer–integer
 conversions). Each theorem is the named test of a mutation of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md). This module
 imports no proof, so that a mutant the proofs would also reject is still
@@ -78,11 +78,15 @@ theorem voidptr_types : True := by
   run_tac expectEq (rejections "void *f(int c, int *a, void *b) { return c ? a : b; }") []
   trivial
 
-/-- **`const void *` and other qualified `void` stay outside** (a later
-step, with `const`). -/
+/-- **`const void *` is in, `volatile void *` stays outside**: `void` as a
+pointer's target takes the slice's qualifiers (`Slice.sliceQuals`, the
+qualifiers slice: `const` or not, not `volatile`). The library's
+`memcpy`, whose source parameter is a `const void *`, is called. -/
 theorem voidptr_qualified : True := by
-  run_tac expectEq (rejections "void f(const void *p) { }") ["slice.type", "slice.type"]
   run_tac expectEq (rejections "void f(volatile void *p) { }") ["slice.type", "slice.type"]
+  run_tac expectEq (rejections "void f(const volatile void *p) { }") ["slice.type", "slice.type"]
+  run_tac expectEq (rejections "int f(const void *p) { return *(const unsigned char *)p; }") []
+  run_tac expectEq (rejections "void *memcpy(void *restrict d, const void *restrict s, unsigned long n); struct s { int a; } x, y; void f(void) { memcpy(&x, &y, sizeof y); }") []
   trivial
 
 /-- **The conversions between pointer types of the slice** (C17

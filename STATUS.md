@@ -67,6 +67,23 @@ waiting for the language slices.
   GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
   refused.
 
+- *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
+  at any level of a type (`Slice.sliceQuals`): `const` objects at file
+  scope (in `.rodata` unless the initialiser holds an address) and
+  automatic locals (block-scope statics, `const` or not, stay refused:
+  `names.symbol`), `const` parameters, arrays of `const`
+  elements, `const` structures and unions, pointers to `const`, `const`
+  pointers, `restrict` pointers, and the qualification conversions
+  (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's
+  `<string.h>`, `<stdio.h>` and `<stdlib.h>` functions with `const` and
+  `restrict` parameters (`strlen`, `strcpy`, `strcmp`, `puts`, `fopen`,
+  ...) are in. Widened in place, so the four main theorems cover it with
+  unchanged statements. Still outside: `volatile`, a structure or union
+  with a `const` member (the semantics does not yet track `const` per
+  member), and `volatile void *` (`const void *` is in since the
+  `void *` slice; docs/design/SLICES.md, *Qualifiers*). Tests:
+  `tests/intake/accept/const.c`, the glibc header check in
+  `tests/run.sh`, difftest feature `+const`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
@@ -93,12 +110,13 @@ waiting for the language slices.
   parameters, results, comparisons and truth values, and the conversions
   between pointer types of the slice, `void *` included, implicit or cast
   (C17 6.3.2.3p1, p7; no code: the value is kept), so calls of the C
-  library's `malloc`, `free` and `memset` from the real headers compile
-  and run (`tests/intake/accept-libc/list.c`, a linked list of
-  `malloc`'d nodes, linked with the C library; `tests/intake/accept/voidptr.c`,
-  `void *` across the ABI to a foreign allocator). Still outside:
-  arithmetic on `void *`, `const void *` (so the library's `memcpy`, with
-  the const slice), pointer–integer conversions. The library functions
+  library's `malloc`, `free`, `memset` and `memcpy` from the real headers
+  compile and run (`tests/intake/accept-libc/list.c`, a linked list of
+  `malloc`'d nodes, linked with the C library; `accept-libc/memcpy.c`,
+  the library's `memcpy` of a structure; `tests/intake/accept/voidptr.c`,
+  `void *` across the ABI to a foreign allocator), with `const void *`
+  as the const slice admits it. Still outside: arithmetic on `void *`,
+  `volatile void *`, pointer–integer conversions. The library functions
   have no specific contracts yet (`Contract.any`): refinement covers the
   calls, and the safety corollary holds in any environment in which the
   program is safe, but no libc environment guaranteeing, say, that a

@@ -1576,6 +1576,60 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
+# The placement of const globals from C source (docs/design/SLICES.md,
+# *Qualifiers*): `k` and the tentative `tentative` in .rodata, the
+# address-initialised `pc` in .data, `counter` in .bss. objdump's table
+# goes to a file first, so that objdump failing fails the test.
+if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err" \
+   && LC_ALL=C objdump -t "$out/const.o" > "$out/const.syms"; then
+  place() { awk -v s="$1" '$NF == s { print $(NF-2) }' "$out/const.syms"; }
+  if [ "$(place k)" == .rodata ] && [ "$(place tentative)" == .rodata ] && [ "$(place pc)" == .data ] \
+     && [ "$(place counter)" == .bss ]; then
+    pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
+  else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
+else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
+# glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
+# restrict parameters are in the slice when called (the qualifiers slice,
+# docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
+# not linked.
+cat > "$out/libc-const.c" <<'EOF'
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+  char a[8]; char b[8];
+  a[0] = 'h'; a[1] = 'i'; a[2] = 0;
+  strcpy(b, a); strcat(b, a); strncpy(b, a, 2);
+  const char *c = strchr(b, 'i');
+  int r = (int)strlen(b) + strcmp(a, b) + strncmp(a, b, 2) + (c != 0) + (strstr(b, a) != 0);
+  r += atoi(a) + (int)strtol(a, 0, 10) + (getenv(a) != 0);
+  FILE *f = fopen(a, a);
+  if (f) { fputs(a, f); fclose(f); }
+  puts(b);
+  return r;
+}
+EOF
+if "$cc" -fsyntax-only "$out/libc-const.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  pass "intake: calls of glibc's string.h, stdio.h and stdlib.h functions with const and restrict parameters are in the slice"
+else fail "intake: glibc const declarations: $(head -3 "$out/s1.err")"; fi
+# And a linked one: calls through the qualified prototypes reach glibc's
+# code (the slice's ABI guidance, docs/design/SLICES.md) and return what
+# gcc's build of the same file returns (status 0).
+cat > "$out/libc-const-run.c" <<'EOF'
+#include <string.h>
+int main(void) {
+  const char s[6] = {'h', 'e', 'l', 'l', 'o', 0};
+  char d[8];
+  strcpy(d, s);
+  const char *l = strchr(s, 'l');
+  return strlen(s) == 5 && strcmp(d, s) == 0 && l == s + 2 && strncmp(l, d + 2, 3) == 0 ? 0 : 1;
+}
+EOF
+if "$cc" -fvcc-require-image-check "$out/libc-const-run.c" -o "$out/libc-const-run" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+   && gcc "$out/libc-const-run.c" -o "$out/libc-const-run-gcc" && "$out/libc-const-run-gcc"; then
+  if "$out/libc-const-run"; then pass "intake: lean-cc's code calls glibc's strcpy, strchr, strlen, strcmp and strncmp through const prototypes, linked and run"
+  else fail "intake: the glibc const calls returned $? (gcc's build returns 0)"; fi
+else fail "intake: glibc const calls, compiled and linked: $(head -3 "$out/s1.err")"; fi
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }

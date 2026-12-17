@@ -247,8 +247,9 @@ def bitBuiltinOk (b : Builtin) (arg res : Option Ty) : Bool :=
   | _ => false
 
 /-- The object an overflow-checking builtin stores to (`C.ovfTarget`)
-has an unqualified integer type of the slice, so that the lowering has
-its type, and the store is not volatile. -/
+has an integer type of the slice, so that the lowering has its type, and
+the store is not volatile (`Slice.sliceQuals`; a store to a `const` one
+is undefined, docs/C-SEMANTICS.md, *Builtins*). -/
 def ovfTargetOk (es : List Expr) : Bool :=
   match C.ovfTarget es with
   | some (k, pq) => QualType.slice? pq == some (.int k)
@@ -434,7 +435,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .builtin b ⟨[]⟩ _ _, _ => (b == .unreachable || b == .trap) && isVoidTy ty
   -- An overflow-checking addition, subtraction or multiplication
   -- (`C.Red.overflow`): two integer operands and a
-  -- pointer to an unqualified integer type of the slice (`ovfTargetOk`),
+  -- pointer to a non-volatile integer type of the slice (`ovfTargetOk`),
   -- of type `_Bool`.
   | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _, fl => expr X a fl && expr X b fl && expr X p fl && isIntTy a &&
       isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
