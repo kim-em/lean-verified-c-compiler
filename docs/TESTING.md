@@ -145,7 +145,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 960 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch` and 120 with `+memcpy,+loops,+switch`), and the lexical check to
+quick mode applies it to 1080 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -205,10 +205,21 @@ destination assignable, so never a loop counter), a multiple of 4 bytes
 within both of two distinct `int` arrays, or 0 bytes between any two
 pointers to live `int` objects. Its value is discarded, as a statement
 or the left operand of a comma. The lexical check admits it only with
-`--allow memcpy` (`difftest.py` passes it for `+memcpy`). The quick mode
-runs the compiler under test on all five (`+loops`, `+switch,+loops`,
-`+goto,+switch,+loops`, `+bits,+loops,+switch` and
-`+memcpy,+loops,+switch`). `gen_slice.py --list-features` lists all
+`--allow memcpy` (`difftest.py` passes it for `+memcpy`). The opt-in
+feature `+strinit` adds `char` and `unsigned char` arrays, local and
+global, initialised from string literals (in the first slice since
+milestone 4): `char s[] = "..."` (the size from the literal, its null
+included), `char s[N]` with `N` the literal's length (the null dropped,
+C17 6.7.9p14) or larger (zero fill, 6.7.9p21), the literals made of
+letters, digits, spaces, three-digit octal escapes and two-digit hex
+escapes (each ended by an empty literal, `"\x41" ""`). The arrays are only
+read, through `dt_idx`, so every read is in bounds, and `sizeof` of a
+literal is an `int` operand of `dt_add`. The lexical check admits string
+literals (never character literals) and `char`, `unsigned` and `sizeof`
+only with `--allow strinit` (`difftest.py` passes it for `+strinit`).
+The quick mode runs the compiler under test on all six (`+loops`,
+`+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
+`+memcpy,+loops,+switch` and `+strinit,+loops,+switch`). `gen_slice.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

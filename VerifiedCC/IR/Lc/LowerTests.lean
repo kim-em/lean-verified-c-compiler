@@ -509,7 +509,11 @@ def checkSlice : IO PUnit := do
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
         if accept then throw (IO.userError s!"{f.path}: {e}")
-      | .ok p =>
+      | .ok p₀ =>
+        -- The driver's intake (`Slice.intake`) of a file with no system
+        -- header: only the literals no definition designates are removed
+        -- (`sizeof "abc"`'s, which the frontend records though it folds it).
+        let p := Frontend.Slice.prune (fun _ => false) p₀
         match lower p, accept with
         | .ok u, true =>
           unless Frontend.Typed p do throw (IO.userError s!"{f.path}: not Typed")
@@ -571,6 +575,35 @@ def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
 def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) intPtrTy .rvalue pos0
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
+
+/-! A string step (the strings slice) is `Typed` when `C.Step.initString`
+takes it (`Slice.strArrOk`): `char s[3] = "ok"` and `char s[2] = "ab"`
+(the null dropped) are, a step copying fewer units than fit or dropping
+more than the null is not, nor is one into an array of a volatile type. -/
+
+def chArr (n : Nat) (q : Ast.Quals := {}) : Ast.QualType := .mk (.array (.mk (.int .char) q none) (.fixed n)) {} none
+
+theorem typed_string_step :
+    (Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[111, 107, 0] 3) = true ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 0] 2) = true) ∧
+    (Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[97, 0] 1) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 99, 0] 2) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 3 { volatile := true }) (.string #[] #[97, 0] 2) = false) := by
+  decide +kernel
+
+/-- The bytes a string step stores before its zero fill: the copied
+units, each in its width, little-endian (`Lower.strData`), and the sizes
+of the stores of 23 bytes (`Lower.pieceLen`: 8, 8, 4, 2, 1). -/
+theorem string_step_bytes :
+    Lower.strData 2 #[0x1234, 0x7a, 0] 2 = [0x34, 0x12, 0x7a, 0] ∧
+      [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
+  decide +kernel
+
+-- Arrays initialised from string literals lower, and a volatile one is
+-- refused by `compInitStep` (`slice.init`) besides its type.
+#guard rejections "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }" = []
+#guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
+#guard rejections "int f(void) { char m[2][4] = {\"ab\", \"cd\"}; return m[1][0]; }" ≠ []
 
 -- `p ? p : p` at type `void`, alone or as a null pointer constant
 -- (whose lowering, null, would differ from the C semantics' `p`), is

@@ -749,6 +749,22 @@ theorem testS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n
 theorem initStep_store_expr {ty path e} (h : Typed.initStep Y ty (.store path e) = true) : Typed.expr Y e = true := by
   revert h; simp only [Typed.initStep]; split <;> simp_all
 
+theorem strSt_ok {sl : SlotId} (hs : sl < N) {off bs n cs n'} (h : StrSt sl off bs n cs n') : CodeOk N cs := by
+  induction h with
+  | nil => simp [CodeOk]
+  | cons _ _ ho _ ih =>
+    have h3 := offR_ok (N := N) ho (by simpa using hs)
+    simp_all [constOf]
+
+theorem strFill_ok {sl : SlotId} (hs : sl < N) {o w count M n cs n'} (h : StrFill sl o w count M n cs n') :
+    CodeOk N cs := by
+  cases h with
+  | none => simp [CodeOk]
+  | some _ ho hz =>
+    have h3 := offR_ok (N := N) ho (by simpa using hs)
+    have h4 := zeroL_ok hz h3.2
+    simp_all
+
 theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
     ∀ {steps n sts n'}, LowIs X sl ty steps n sts n' → (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e = true) →
       CodeOk N sts
@@ -765,6 +781,8 @@ theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl 
       have h3 := offR_ok (N := N) ho (by simpa using hs)
       have h4 := zeroL_ok hz h3.2
       exact every_seqList' (by simp_all)
+    | string _ _ hst hf =>
+      exact every_seqList' (codeOk_append.2 ⟨strSt_ok hs hst, strFill_ok hs hf⟩)
   | _, _, _, _, .zrun _ _ _ _ ho hz his, ht => by
     have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ (List.mem_append_right _ hst))
     refine codeOk_cons.2 ⟨?_, h2⟩

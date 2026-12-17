@@ -67,6 +67,21 @@ waiting for the language slices.
   GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
   refused.
 
+- *(milestone 4, strings, first part)* Arrays of an integer type
+  initialised from string literals (C17 6.7.9p14, p15), automatic and
+  static: `char a[] = "ok";`, `char a[8] = "ab";` (zero fill), `char
+  a[2] = "ab";` (the null dropped), `unsigned char`, `signed char`, `L`,
+  `u` and `U` literals into `int`, `unsigned short` and `unsigned int`
+  arrays, structure members; `sizeof "abc"`. The lowering stores the
+  units in 8/4/2/1-byte pieces and zero-fills the rest, proved against
+  `Step.initString` (docs/design/SLICES.md, *Arrays initialised from
+  string literals*). String literals as expressions (`char *p = "hi"`,
+  calls, `.rodata`) are still refused, until the start memory places
+  literal objects (ledger decision 49). Tests:
+  `tests/intake/accept/string-init.c`, `tests/intake/accept-env/string-init.c`,
+  `tests/intake/reject/string-init-volatile.c`, intake tests in
+  `tests/lean/IntakeTests.lean` with their mutations, difftest feature
+  `+strinit`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,

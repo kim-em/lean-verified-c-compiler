@@ -130,8 +130,9 @@ class Config:
         """The lexical fallback checks the first slice, as the real check
         does: an opt-in future-slice feature (fnptr) is generated but never
         allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits) and __builtin_memcpy (memcpy) are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy") if f in self.features)
+        bit counts (bits), __builtin_memcpy (memcpy) and char arrays
+        initialised from string literals (strinit) are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "strinit") if f in self.features)
 
 
 def observe(exe, timeout, env=None, merge=False):

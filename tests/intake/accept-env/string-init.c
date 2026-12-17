@@ -1,0 +1,9 @@
+/* The foreign component of accept/string-init.c (original work,
+   Apache-2.0), compiled by gcc. */
+int ext_sum(char *s, int n) {
+  int t = 0;
+  for (int i = 0; i < n; i++) t = t * 31 + s[i];
+  return t;
+}
+
+int ext_ok(unsigned char *s) { return s[0] == 255 && s[1] == 128 && s[2] == 127 && s[3] == 0; }

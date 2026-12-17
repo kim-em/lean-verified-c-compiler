@@ -1,0 +1,70 @@
+/* In the slice since milestone 4 (original work, Apache-2.0): arrays
+   initialised from string literals (C17 6.7.9p14, p15). An automatic
+   array is written from the literal's code units, the terminating null
+   included if there is room, and the elements left over are zero
+   (6.7.9p21); a static array holds the same bytes from startup. The
+   literal of `sizeof "abc"` is never evaluated. Wide and UTF-16/32
+   literals initialise arrays of their element types. */
+int putchar(int c);
+int ext_sum(char *s, int n);
+int ext_ok(unsigned char *s);
+
+char g[] = "global";
+static char gs[10] = "st";
+unsigned char gu[4] = "\xff\x80";
+static char ls[] = "file static";
+
+struct rec { int n; char name[6]; unsigned char tag[3]; };
+
+static int sum(char *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) s = s * 31 + p[i];
+  return s;
+}
+
+static void puts_n(char *p) { while (*p) putchar(*p++); putchar('\n'); }
+
+int main(void) {
+  char a[] = "ok";
+  if (sizeof a != 3 || a[0] != 'o' || a[1] != 'k' || a[2] != 0) return 1;
+  char b[8] = "hi";
+  for (int i = 2; i < 8; i++) if (b[i] != 0) return 2;
+  char c[3] = "abc";
+  if (c[2] != 'c') return 3;
+  if (sizeof "abc" != 4) return 4;
+  /* Pieces of 8, 4, 2 and 1 bytes: 23 bytes with the null. */
+  char d[] = "the quick brown fox ju";
+  if (sizeof d != 23 || d[21] != 'u' || d[22] != 0) return 5;
+  puts_n(d);
+  /* A long zero fill, as a loop. */
+  char buf[300] = "x";
+  for (int i = 1; i < 300; i++) if (buf[i] != 0) return 6;
+  unsigned char hi[] = "\xff\x80\x7f";
+  if (hi[0] != 255 || hi[1] != 128 || hi[2] != 127 || hi[3] != 0) return 7;
+  signed char sc[] = "\xff";
+  if (sc[0] != -1) return 8;
+  int w[4] = L"ab";
+  if (w[0] != 'a' || w[1] != 'b' || w[2] != 0 || w[3] != 0) return 9;
+  unsigned short u16[] = u"\x1234z";
+  if (sizeof u16 != 6 || u16[0] != 0x1234 || u16[1] != 'z' || u16[2] != 0) return 10;
+  unsigned int u32[2] = U"\x10ffff";
+  if (u32[0] != 0x10ffff || u32[1] != 0) return 11;
+  struct rec r = { 3, "abc", "xy" };
+  if (r.n != 3 || r.name[2] != 'c' || r.name[3] != 0 || r.name[5] != 0 || r.tag[1] != 'y') return 12;
+  /* Re-initialised on every pass. */
+  int t = 0;
+  for (int k = 0; k < 3; k++) {
+    char e[4] = "pq";
+    t += e[0] + e[3];
+    e[0] = 'z'; e[3] = 'w';
+  }
+  if (t != 3 * 'p') return 13;
+  /* Statics, and arrays passed to a function compiled by gcc. */
+  puts_n(g); puts_n(gs); puts_n(ls);
+  if (gu[0] != 255 || gu[2] != 0) return 14;
+  if (ext_sum(a, 2) != sum(a, 2)) return 15;
+  if (ext_sum(d, 22) != sum(d, 22)) return 16;
+  if (!ext_ok(hi)) return 17;
+  puts_n(r.name);
+  return 0;
+}

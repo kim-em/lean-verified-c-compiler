@@ -369,10 +369,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this; simp only [hv] at this
     simp at this
   | initString hi =>
-    -- No string step is in the slice (`Typed.initStep`).
-    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
-    simp [Typed.initStep] at this
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>

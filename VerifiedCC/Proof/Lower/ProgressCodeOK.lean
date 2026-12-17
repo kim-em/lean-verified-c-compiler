@@ -156,6 +156,11 @@ theorem lowStep_plain {X : SCtx} {s n st n'} (h : LowStep X s n st n') : Plain (
   | some hl => rw [(lowR_plain hl).seqFlat]; exact lowR_plain hl
   | none => exact Plain.nil
 
+theorem strSt_plain {s : SlotId} {off bs n cs n'} (h : StrSt s off bs n cs n') : Plain cs := by
+  induction h with
+  | nil => exact Plain.nil
+  | cons _ _ ho _ ih => exact ((offR_plain ho).append (Plain.instr _)).append ih
+
 /-- The lowered code of an initialisation step: instructions, and the
 loop of a zero initialisation (`ZeroL`), whose `exit` leaves it. -/
 theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : AllOK fn (flatS st) B := by
@@ -166,6 +171,17 @@ theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n'
     cases hz
     · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
     · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
+  | string _ _ hs hf =>
+    rw [flatS_seqList, List.flatMap_append, (strSt_plain hs).flatMap]
+    cases hf with
+    | none => simpa using (strSt_plain hs).allOK
+    | some _ ho hz =>
+      rw [List.flatMap_append, (offR_plain ho).flatMap]
+      refine (strSt_plain hs).allOK.append ?_
+      generalize hkk : (_ : Nat) - (_ : Nat) = kk at hz
+      cases hz
+      · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
+      · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
 
 /-- The lowered code of a zero initialisation, of any number of elements. -/
 theorem zero_allOK {fn B} {s : SlotId} {off n co base n₁ es kk cs n₂}

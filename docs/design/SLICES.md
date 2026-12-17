@@ -529,3 +529,67 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 Missing: a size that is not a constant (a loop of byte copies, or a call
 to the C library), sizes above 4096, other constant expressions as the
 size, and uses of the value.
+
+## Arrays initialised from string literals (decision 46, first part)
+
+An array of an integer type initialised from a string literal is in the
+slice (C17 6.7.9p14 and p15): `char a[] = "ok";`, `char a[8] = "ab";`
+(zero fill, 6.7.9p21), `char a[2] = "ab";` (the null dropped),
+`unsigned char`, `signed char`, `wchar_t w[4] = L"ab"` (`int`),
+`unsigned short u[] = u"..."`, `unsigned int U[2] = U"..."`, the member
+of a structure (`struct S { char s[4]; } x = { "ab" };`), with automatic
+or static storage duration. Its semantics is `Step.initString` (automatic
+storage) and the startup memory's flattened bytes (static storage), in
+*String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
+initialiser's source of values: the frontend gives the step with no
+`StringData`, so no literal object exists, and `InSlice.strings` (every
+unit has no `StringData` after `prune`) is unchanged. A literal as an
+expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
+(`slice.string`, `slice.expr`): its object needs the start memory to
+place the literal's block at its label, which the main statements'
+`ImageMem` does not yet say (ledger decision 49; the next PRs).
+
+* The intake (`Slice.checkInitStep`, `checkStaticInit`, `compInitStep`,
+  `strArrOk`; `Typed.initStep`): a static `StaticInit.string` is
+  accepted as any flattened initialiser. An automatic
+  `InitStep.string path units count` is accepted when its subobject
+  exists within the object (`initFits`), its path meets no array of
+  arrays (`rowsOnPath`, as for every initialiser: `char a[2][4] = {"ab",
+  "cd"};` is refused), and `strArrOk` holds: the subobject is an array
+  of a known number `n` of elements of an integer type of the slice, with
+  no volatile part and inside no volatile object, and `count = min n
+  units.size` and `units.size ≤ n + 1`, exactly `Step.initString`'s
+  premises. The frontend's `WellTyped` gives only `count ≤ n` and
+  `count ≤ units.size`, so these are checked here (`slice.init`, *a
+  string initialiser of a subobject of type ... is outside the slice*)
+  and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).
+  A `volatile char s[3] = "ab"` is refused already as a volatile object.
+* The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
+  (`strData`, each unit little-endian at the element's width), stored
+  in pieces of 8, 4, 2 and 1 bytes (`pieceLen`: the largest that fits),
+  each one `init` of a constant at its offset in the object, then, when
+  `count < n`, the zero loop of `initZero` over the remaining `n - count`
+  elements. The IR and the back end are unchanged.
+* In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
+  relational form, and `zgood_strSt` (`Proof/Lower/InitString.lean`)
+  shows the stores and the zero loop write the bytes
+  `strInitBytes` gives (`strInitBytes_split`: the copied units, then
+  `(n - count) * w` zero bytes), so the step simulates `initString` as
+  the zero steps do (`StrH` in `ZeroH`). Progress (`Progress/Step.lean`)
+  takes `initString` from `Typed.strStep_facts`.
+* Tests: `tests/intake/accept/string-init.c` and
+  `tests/intake/accept-env/string-init.c` (end to end, against gcc: every
+  form above, `sizeof "abc"`, a 23-byte copy and a 300-byte zero fill,
+  re-initialisation in a loop, arrays passed as `char *` and `unsigned
+  char *` to functions compiled by gcc), `tests/lean/IntakeTests.lean`
+  (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
+  `string_arr_kind`, `static_string_init_accepted`, with their
+  mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,
+  `string_step_bytes`), and the difftest generator's opt-in feature
+  `strinit` (gen_slice.py; check_slice.py `--allow strinit`).
+
+Missing: string literals as expressions (decay to a pointer, arguments,
+`static const char *p = "hi";`) and their emission into `.rodata`, which
+wait on decision 49; arrays of arrays initialised from literals; a block
+scope `static` array (refused as every block-scope static is,
+`names.symbol`).

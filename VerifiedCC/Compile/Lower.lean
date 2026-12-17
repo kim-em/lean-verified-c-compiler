@@ -975,6 +975,40 @@ def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat �
   | some (n, es) => if (bitsOf (8 * es)).isSome then some (n, es) else (C.objSize T cs q.ty).map ((·, 1))
   | none => (C.objSize T cs q.ty).map ((·, 1))
 
+/-- The element kind and length of an array of an integer type of known
+length: the arrays a string step initialises (`C.Step.initString`). -/
+def strArr? : CType → Option (IntKind × Nat)
+  | .array (.mk (.int k) _ _) (.fixed n) => some (k, n)
+  | _ => none
+
+/-- The bytes of the first `count` code units of a string step, each `w`
+bytes, little-endian (`C.strInitBytes` without its zero fill). -/
+def strData (w : Nat) (units : Array Nat) (count : Nat) : List (BitVec 8) :=
+  (List.range count).flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)
+
+/-- The size of the next store of `n` bytes: 8, 4 or 2 bytes while that
+many are left, else 1. -/
+def pieceLen (n : Nat) : Nat := if 8 ≤ n then 8 else if 4 ≤ n then 4 else if 2 ≤ n then 2 else 1
+
+theorem pieceLen_pos (n : Nat) : 0 < pieceLen n := by unfold pieceLen; split <;> (try split) <;> (try split) <;> omega
+
+/-- The stores of the bytes `bs` from offset `off` of the object of slot
+`s`: pieces of 8, 4, 2 and 1 bytes (`pieceLen`), each an integer
+constant of its bytes (`C.natOfBytes`), stored at its offset with
+alignment 1. -/
+def strStores (s : SlotId) (off : Nat) (bs : List (BitVec 8)) : LM Unit :=
+  if h : bs = [] then pure () else do
+    let k := pieceLen bs.length
+    let some w := bitsOf (8 * k) | fail "a string initialisation piece of an unsupported size"
+    let a ← offsetAddr (.slot s) off
+    emitI (.init a (constOf w false (C.natOfBytes (bs.take k) : Nat)) 1)
+    strStores s (off + k) (bs.drop k)
+termination_by bs.length
+decreasing_by
+  have := pieceLen_pos bs.length
+  have : bs.length ≠ 0 := by simpa using h
+  simp only [List.length_drop]; omega
+
 /-- One initialisation step of the automatic object `x` (slot `s`, type
 `ty`). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
@@ -997,7 +1031,21 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
       let base ← offsetAddr (.slot s) off
       zeroLoop base es n
     pure st
-  | .string _ _ _, _ => fail "string initialisers are outside the lowering's scope"
+  -- An array initialised from a string literal (`C.Step.initString`): the
+  -- bytes of the units copied, in pieces (`strStores`), then the zero
+  -- fill of the elements left over, as a zero initialisation's loop.
+  | .string path units count, _ => do
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
+      | fail "a string initialisation of a subobject outside the lowering's scope"
+    let some (k, n) := strArr? sty.ty
+      | fail "a string initialisation of other than an array of an integer type"
+    let w := C.unitSize X.E.T k
+    let (st, _) ← sub do
+      strStores s off (strData w units count)
+      if count < n then do
+        let base ← offsetAddr (.slot s) (off + count * w)
+        zeroLoop base w (n - count)
+    pure st
 
 /-- An initialisation step, or a run of zero initialisations of adjacent
 subobjects lowered as one: from offset `off`, `k` elements of `es` bytes. -/

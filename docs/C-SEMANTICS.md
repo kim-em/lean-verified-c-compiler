@@ -175,9 +175,9 @@ point*; the intake refuses it), variadic functions in the intake (the
 semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals in
-the intake (the semantics has their rules: *String literals*; the intake
-refuses them), compound literals and
+those with a floating computation type have none yet), string literals as
+expressions in the intake (the semantics has their rules: *String
+literals*; the intake accepts only arrays initialised from them), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 TLS, atomics.
@@ -4720,9 +4720,16 @@ startup memory holds them like any other static initialiser.
   `Step.initString` asks for an integer element type, and an object of
   enumerated type has no access anywhere in the semantics (`chunkOf`);
   enumerated types are not types of the slice.
-* The intake refuses every unit with a string literal (`slice.string`,
-  `InSlice.strings`), as it refuses their uses (`slice.expr`,
-  `slice.init`): the compiler emits no literal objects yet. The check is
+* The intake refuses every unit with a string literal object
+  (`slice.string`, `InSlice.strings`), as it refuses their uses
+  (`slice.expr`): the compiler emits no literal objects yet. An array
+  initialised from a literal is in the intake (docs/design/SLICES.md,
+  *Arrays initialised from string literals*): its step has no
+  `StringData`, and the intake checks `Step.initString`'s premises
+  (`Slice.strArrOk`: an integer element type of the slice, no volatile
+  part or enclosing volatile object, `count = min N units.size`,
+  `units.size ≤ N + 1`; `slice.init` otherwise). Arrays of arrays
+  initialised from literals stay refused (`Slice.rowsOnPath`). The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the

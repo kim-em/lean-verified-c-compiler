@@ -314,11 +314,14 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     rw [hU.target, comps_of_unit hP] at hsub
     have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
     rw [hv] at this; cases this
-  | initString hi =>
-    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
-    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_of_getElem? hi)
-    simp [Typed.initStep] at h₁
+  | @initString b ty steps i path units count k a stk m off sty q n ek blk hi _ _ _ _ _ _ _ hblk =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
+    obtain ⟨hm', hkp⟩ := hm.pres (pres_update
+      (blk' := Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n)) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
+      .inl ⟨fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩⟩
   | @initStoreBF _ _ _ _ _ _ _ a _ _ _ _ hi hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)

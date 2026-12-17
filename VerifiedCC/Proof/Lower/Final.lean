@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.SimStmtMain
-import VerifiedCC.Proof.Lower.InitZero
+import VerifiedCC.Proof.Lower.InitString
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Lower.ExprStepOf

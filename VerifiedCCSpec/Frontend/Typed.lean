@@ -480,7 +480,9 @@ exists (`C.subobject`) within the object (`fits`), and a store stores a
 value of its type; a zero initialisation zeroes an object of the slice
 (a scalar, a structure or union, or an array of either) with no volatile
 part (`C.hasVolatile`: the slice has no volatile objects, and zeroing one
-is a volatile write, `C.Step.initZeroVol`). -/
+is a volatile write, `C.Step.initZeroVol`); a string step initialises an
+array that `Slice.strArrOk` admits (one with a step of
+`C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool
   | .store path e, false => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
@@ -494,7 +496,10 @@ def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) �
   | .zero path, _ => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
-  | .string _ _ _, _ => false
+  -- An array initialised from a string literal (`C.Step.initString`).
+  | .string path units count, _ => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count
+    | none => false
 
 mutual
 /-- The ranges of the `case` labels of a statement, outside nested

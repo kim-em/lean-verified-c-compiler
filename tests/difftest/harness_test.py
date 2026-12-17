@@ -524,6 +524,19 @@ def run(d):
       and len(re.findall(r"__builtin_", big[0])) == gen_slice.BITS_CAP)
     t("difftest: +bits allows the builtins in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
+    strs = [gen_slice.generate(s, gen_slice.parse_features("+strinit"), "medium") for s in range(40)]
+    for what, pat in (("char s[] = literal", r"char s[0-9]+\[\] = \""), ("char s[N] = literal", r"char s[0-9]+\[[0-9]+\] = \""),
+                      ("a hex escape", r"\\x[0-9a-f]{2}\"\""), ("an octal escape", r"\\[0-7]{3}"),
+                      ("sizeof of a literal", r"sizeof \""), ("a read of an initialised array", r"s[0-9]+\[dt_idx\(")):
+        n = sum(1 for x in strs if re.search(pat, x))
+        t(f"generator: {what} occurs with +strinit ({n} of {len(strs)})", n >= len(strs) // 4)
+    t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
+    t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
+      all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
+    t("lexical slice check: --allow strinit still refuses character literals",
+      bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
+    t("difftest: +strinit allows string literals in the lexical check",
+      difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d).lexical_allow() == ("strinit",))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

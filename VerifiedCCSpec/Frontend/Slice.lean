@@ -848,7 +848,9 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
-  | .string _ _ _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: checked
+  -- with the object's type (`compInitStep`, `strArrOk`).
+  | .string _ _ _, _ => ok
 
 /-! ### GNU range designators without a temporary
 
@@ -1206,7 +1208,10 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
   | .zero, _ => ok
-  | .string _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: its
+  -- bytes are among the flattened ones, as for any other array (the
+  -- frontend's `StaticInit.string`; no string literal object).
+  | .string _, _ => ok
 
 def checkStaticInits (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result
   | [], _ => ok
@@ -1656,11 +1661,28 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
     | none => false
   | _, _ => false
 
+/-- The array `sty` at `path` in an object of type `ty`, initialised
+from the code units `units` of a string literal, `count` of them copied
+(the frontend's `InitStep.string`), has a step of the semantics
+(`C.Step.initString`): an array of a known number `n` of elements of an
+integer type of the slice (`intKindOk`), with no volatile part and not
+inside a volatile object (`C.volAbove`), and `count` and `units` as the
+rule asks: `count = min n units.size`, and at most the terminating null
+dropped (`units.size ≤ n + 1`). The frontend's `WellTyped` gives only
+`count ≤ n` and `count ≤ units.size` (`StringStepOK`). -/
+def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
+    (units : Array Nat) (count : Nat) : Bool :=
+  match sty.ty with
+  | .array (.mk (.int k) _ _) (.fixed n) => intKindOk k && !VerifiedCC.C.hasVolatile sty &&
+      !VerifiedCC.C.volAbove cs ty path.toList && count == min n units.size && decide (units.size ≤ n + 1)
+  | _ => false
+
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a zero
-initialisation's is an object of the slice. These are `Typed.initStep`'s
+initialisation's is an object of the slice, and a string step's an
+array `strArrOk` admits. These are `Typed.initStep`'s
 facts of the subobject, so that an initialiser the lowering cannot store
 is refused here, never an internal error. Its path also meets no array
 of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
@@ -1687,7 +1709,14 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
     | some (off, sty) => if initFits cs ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
-  | .string _ _ _, _ => ok
+  | .string path units count, _ =>
+    if rowsOnPath cs ty path.toList then
+      reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    | some (off, sty) => if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
+        reject "slice.init" loc
+          s!"a string initialiser of a subobject of type '{QualType.show sty}' is outside the slice (only arrays of a known length of an integer type, not volatile)"
+    | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 
 mutual
 /-- The member accesses and initialisations of a statement of a function

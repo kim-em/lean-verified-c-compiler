@@ -389,6 +389,77 @@ theorem string_unit_rejected :
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
 
+/-! Arrays initialised from string literals (the strings slice, C17
+6.7.9p14, p15) are in: a string step of an automatic array
+(`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
+flattened string initialiser of a static one (`StaticInit.string`). The
+literal of such an initialiser is no object of the unit (no
+`Program.strings`), so the unit is no unit with string literals. The
+counts must be the ones `C.Step.initString` takes (`count = min n
+units.size`, at most the null dropped), the elements of an integer type of
+the slice, with no volatile part and not inside a volatile object. -/
+
+#guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
+#guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []
+#guard ids? "struct S { int n; char s[4]; }; int f(void) { struct S x = { 1, \"ab\" }; return x.s[1]; }" == some []
+#guard ids? "int f(void) { int w[3] = L\"ab\"; unsigned short u[] = u\"a\"; return w[0] + u[0]; }" == some []
+#guard ids? "char g[] = \"hey\"; static char h[9] = \"x\"; int f(void) { return g[1] + h[8]; }" == some []
+-- The literal itself, as an expression, stays outside.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+
+private def chQ : QualType := .mk (.int .char) {} none
+private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
+private def sVar (ty : QualType) : LocalVar := { name := "s", source := "s", type := ty, align := 1, loc := at_ "t.c" }
+/-- `int f(void) { T s = ...; return 0; }`, the initialiser's steps `steps`. -/
+private def withS (ty : QualType) (steps : Array InitStep) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[sVar ty] (.block #["s"] #[.init "s" steps, .ret (some i0)])]
+
+/-- `char s[] = "ok"`, `char s[8] = "hi"` (zero-filled) and `char s[3] =
+"abc"` (the null dropped) are accepted. -/
+theorem string_init_accepted :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[111, 107, 0] 3])),
+      idsOf (check (withS (arrOf chQ 8) #[.string #[] #[104, 105, 0] 3])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 98, 99, 0] 3]))) = ([], [], []) := by
+  decide +kernel
+
+/-- A string step whose counts are not those of `C.Step.initString` (fewer
+units copied than fit, or more than the null dropped) is refused. -/
+theorem string_init_counts :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 1])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2]))) = (["slice.init"], ["slice.init"]) := by
+  decide +kernel
+
+/-- `strArrOk` refuses an array with a volatile element type, and one
+inside a volatile array (`C.volAbove`: a row of `volatile char a[2][3]`,
+whose own type carries no qualifier). -/
+theorem string_arr_volatile :
+    (strArrOk #[] (arrOf (.mk (.int .char) { volatile := true } none) 3) #[]
+        (arrOf (.mk (.int .char) { volatile := true } none) 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2 { volatile := true }) #[.element 0] (arrOf chQ 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2) #[.element 0] (arrOf chQ 3) #[97, 0] 2) = (false, false, true) := by
+  decide +kernel
+
+/-- `strArrOk` refuses elements of a kind outside the slice (`__int128`). -/
+theorem string_arr_kind :
+    (strArrOk #[] (arrOf (.mk (.int .int128) {} none) 2) #[] (arrOf (.mk (.int .int128) {} none) 2) #[97, 0] 2,
+      strArrOk #[] (arrOf (.mk (.int .int) {} none) 2) #[] (arrOf (.mk (.int .int) {} none) 2) #[97, 0] 2) =
+      (false, true) := by
+  decide +kernel
+
+/-- A string step into a row of an array of arrays is refused by
+`compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
+the same step into a one-dimensional array is accepted. -/
+theorem string_init_rows :
+    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+      (["slice.init"], []) := by
+  decide +kernel
+
+/-- A static array's string initialiser (its flattened bytes) is accepted. -/
+theorem static_string_init_accepted :
+    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+  decide +kernel
+
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
 `switch` one of whose labels is past the initialisation of an object in

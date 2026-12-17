@@ -15,12 +15,15 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy] FILE...
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,strinit] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
   (BIT_BUILTINS, in the first slice since milestone 4), memcpy
-  __builtin_memcpy (in the first slice since milestone 4).
+  __builtin_memcpy (in the first slice since milestone 4), strinit string
+  literals (not character literals) and the keywords char, unsigned and
+  sizeof (char arrays initialised from a literal and sizeof of one, in the
+  first slice since milestone 4).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -43,7 +46,7 @@ C_KEYWORDS = {
 TOKEN = re.compile(r"""
     (?P<ws>\s+)
   | (?P<comment>/\*.*?\*/|//[^\n]*)
-  | (?P<str>"|')
+  | (?P<str>"(?:[^"\\\n]|\\.)*"|')
   | (?P<num>\.?[0-9][0-9a-zA-Z_.]*(?:[eEpP][+-][0-9a-zA-Z_.]*)*)
   | (?P<id>[A-Za-z_][A-Za-z_0-9]*)
   | (?P<punct>\.\.\.|<<=|>>=|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
@@ -82,14 +85,16 @@ def tokens(text):
 def check(text, allow=()):
     errs = []
     ints = "ints" in allow
-    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
+    strinit = "strinit" in allow
+    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | \
+        ({"char", "unsigned", "sizeof"} if strinit else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
         ({"__builtin_memcpy"} if "memcpy" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
             errs.append((ln, f"unexpected character {val!r}"))
-        elif kind == "str":
+        elif kind == "str" and not (strinit and val.startswith('"')):
             errs.append((ln, "string or character literal"))
         elif kind == "num" and not lit.match(val):
             errs.append((ln, f"not a plain int literal: {val}"))
