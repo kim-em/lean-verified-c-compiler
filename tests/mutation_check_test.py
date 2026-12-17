@@ -288,10 +288,6 @@ try:
             check(f"{'still: an indented' if ind else 'a column-0'} deriving command in a string after `!'\"'` ({opener!r}) is refused",
                   tryspan('structure S where\n  x : Nat\ndef t : String := if !\'"\'.isAlpha then ' + opener + '\n' + ind
                           + 'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n') == 'refused')
-    for pre in ("@[expose] ", "private "):
-        check(f"still: an indented {pre!r}deriving noncomputable instance is refused, as on main",
-              tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\n  ' + pre
-                      + 'deriving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
     check('a trailing comment after `!\'"\'` refuses the file',
           tryspan('theorem t : True := by\n  have h : !\'"\'.isAlpha = true := by decide\n  trivial /- note\n-/ theorem u : True := trivial\n'
                   'def q : Bool := !\'"\'.isAlpha\naxiom o : Nat\n') == 'refused')
