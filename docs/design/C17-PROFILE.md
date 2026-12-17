@@ -1236,10 +1236,9 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   as is a call on a byte copy of one before an initialisation (7.26.1p4),
   and a write into or end of one's storage while a call on it is pending;
   blocking, on #414, which relaxes it only if a real program needs it.
-- planned (milestone 10, #149): a successful `free`'s or `realloc(p, 0)`'s `errno` restore, `p` non-null,
-  follows its allocator release, as in the pinned glibc, so the 7.22.3p2
-  edge does not order it, nor any `errno` write a `malloc`,
-  `calloc`, `realloc` or `aligned_alloc` makes before its acquire (CONCURRENCY.md 2.2); blocking, on #428.
+- planned (milestone 10, #149): the model keeps the pinned glibc's `errno` accesses in the
+  allocator calls, which 7.22.3p2 leaves out of race determination, so a race
+  on a published `errno` slot with one is `wrong` (CONCURRENCY.md 2.2); blocking, on #428.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

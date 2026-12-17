@@ -1745,7 +1745,7 @@ dispatch: PR C4c):
   ordinary accesses after), with origin `prog` like the call's other
   accesses; a race with a compiled peer's unordered access of a published `errno`
   is the program's, and one with a foreign peer's access on its own account takes 3.3's attribution, as with any library call that may set `errno`.
-  Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2); likewise, any `errno` write a `malloc`, `calloc`, `realloc` or `aligned_alloc` call makes before its acquire (a failed `mremap`, arena or cache-setup attempt, `tcache_init` included) is not ordered by the edge from the storage's earlier deallocation. *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
+  C17 leaves every `errno` access of an allocator call out of race determination (7.22.3p2: the call behaves as though it accesses only locations reachable through its arguments), these and any a `malloc`, `calloc`, `realloc` or `aligned_alloc` call makes (a failed `mremap`, arena or cache-setup attempt's, `tcache_init`'s, a completed failure's `ENOMEM` included), whether or not the call acquires or reuses storage; the model keeps them, so a race on a published `errno` slot with one is *less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
   Tests: deferred to PR C4c.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
@@ -4900,7 +4900,7 @@ execution only under these hypotheses, each stated in 3.1:
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
 - no read in it, atomic or ordinary, takes a value no C17 side
   effect supplies (an automatic atomic's implicit initial entry, untouched `malloc`,
-  `aligned_alloc` or `realloc` bytes, an uninitialised automatic's, 6.3.2.1p2; 1.2.12, 3.1), and the program reads no `mtx_t`'s or `cnd_t`'s bytes while a call on it is pending (2.2);
+  `aligned_alloc` or `realloc` bytes, an uninitialised automatic's, 6.3.2.1p2; 1.2.12, 3.1), and the program reads no `mtx_t`'s or `cnd_t`'s bytes where 2.2's representation rule makes them unspecified;
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
@@ -4962,7 +4962,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, or a write into or end of one's storage while a call on it is pending, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with any `errno` write an allocation call makes before its acquire, that the allocator edge would order were the call to succeed, whether or not the prefix reaches that acquire, #428),
+  a byte copy of one before an initialisation, or a write into or end of one's storage while a call on it is pending, #414; a race on a published `errno` slot with any `errno` access an allocator call makes, which C17 leaves out of race determination (7.22.3p2), #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); each foreign action it replays needs a C17 witness, an access of the kind, type and order C17 permits for that object (6.5p7, 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2), and an execution with one that has none is outside the corollary;
@@ -5678,7 +5678,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while a call on it is pending (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and any `errno` write an allocation call makes before its acquire (#428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while a call on it is pending (#414, 2.2); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5836,7 +5836,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
-- Round 145, part 1 #2: #428 covers `errno` writes before an actual reuse acquire, a prefix cut before it included; a completed allocation failure has no allocator edge.
+- Round 145, part 1 #2; round 149, part 1 #4: #428 covers every allocator-call `errno` access (round 149); 2.2's zero-size sentence says an otherwise valid access to the reserved byte is the one the model defines (C17 7.22.3p1 forbids it).
 - Round 145, part 2 #1: C4c's regression for 2.2's no-waiter `cnd_signal`/`cnd_broadcast`: an unordered representation read does not race; C6's corollary check excludes the execution (6.2).
 - Round 146, part 1 P3: 2.2's `aligned_alloc` size rule cites N2176 7.22.3.1p2 directly, not DR 460.
 - Round 146, part 2 #5: §6.1 says "one modelled thread" and ties the silent-helper exception to *Restrictions* item 16.
