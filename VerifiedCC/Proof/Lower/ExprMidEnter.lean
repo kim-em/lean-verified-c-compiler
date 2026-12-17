@@ -244,8 +244,11 @@ theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀
   · have hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hty.slice⟩
     refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
@@ -267,8 +270,10 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
   · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
     refine Wrongs.of_nored (inSlice1 rfl hns) ?_
-    rintro ⟨r', m', hr⟩
+    refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
     cases hr with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
