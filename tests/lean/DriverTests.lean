@@ -1809,6 +1809,11 @@ theorem link_enum_signature_gap : True := by
   -- Both pass intake (Codex round 10 on PR #155), so the gap is reachable.
   run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
   run_tac expectEq (sliceIds? "enum q { B, C }; enum q f(void);") (some [])
+  -- Objects too (Codex round 12 on PR #155): unused, incompatible
+  -- declarations of an object pass intake and link.
+  run_tac expectEq (sliceIds? "extern int x; int main(void) { return 0; }") (some [])
+  run_tac expectEq (sliceIds? "extern long x;") (some [])
+  run_tac expectEq (links? ["extern int x; int main(void) { return 0; }", "extern long x;"]) (some true)
   run_tac expectEq (links? ["enum e { A }; enum e f(void); int main(void) { return 0; }", "enum q { B, C }; enum q f(void);"]) (some true)
   trivial
 

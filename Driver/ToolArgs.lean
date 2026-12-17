@@ -453,6 +453,18 @@ def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)
     else some (throw w)
   else none
 
+/-- ld's `-G` with a size, as `ldPre` reads it (a number from the next word,
+or joined), for reading a command gcc plans (`Tool.parse`), whose other
+words are ld's own; a `-G` without a size is left to the table. -/
+def ldSizePre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
+  if w == "-G" then
+    match rest with
+    | v :: _ => if isLdNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2)) else none
+    | [] => none
+  else if w.startsWith "-G" && !w.startsWith "--" && isLdNumber (drop'' w 2) then
+    some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
+  else none
+
 /-- Read the words the linker sees from the link items (the user's
 forwarded words, in gcc's order, with the argument each came from): a
 request for a shared object, a response file and any word the model does
@@ -542,7 +554,7 @@ def Dest.resolve (isDir : String → Bool) : Dest → Option String
 def Tool.parse : Tool → List String → Except String (List Arg)
   | .cpp => parseArgs cppTable .asFlag (fun _ _ => none)
   | .as => parseArgs asTable .asFlag asPre
-  | .ld => parseArgs ldTable .asFlag (fun _ _ => none)
+  | .ld => parseArgs ldTable .asFlag ldSizePre
 
 /-- The files one command of `gcc -###` writes, run by `tool` with `args`:
 the operands of the options marked `writes`, separate or joined, the last

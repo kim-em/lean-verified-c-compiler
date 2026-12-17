@@ -594,7 +594,7 @@ one of its tools is refused, as its writes cannot be known; so is a map
 name with `%` for a linker other than GNU ld, and an argument containing
 a newline, which `-###` prints across lines. `none` if gcc rejects `args`
 (it would then run nothing). -/
-def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
+def gccWrites (args : Array String) : IO (Option (List String × Bool × Option (List String))) := do
   if let some a := args.find? (·.contains '\n') then
     die s!"lean-cc: the argument '{a}' contains a newline, so the files this build writes cannot be read from gcc's plan (gcc -###); it is not supported"
   let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
@@ -603,6 +603,7 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
   let ldProg := (progs.getLast?.map (·.1)).getD "ld"
   let mut ws : List String := []
   let mut runsCpp := false
+  let mut ldWords : Option (List String) := none
   for l in out.stderr.splitOn "\n" do
     unless l.startsWith " " do continue
     match (splitResponse l).toList with
@@ -611,6 +612,7 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
       let some t := progs.lookup prog
         | die s!"lean-cc: cannot tell which files the host program '{prog}' would write (gcc selects {", ".intercalate (progs.map (·.1))})"
       if t == .cpp then runsCpp := true
+      if t == .ld then ldWords := some rest
       for d in toolWrites t rest do
         let isDir ← match d with
           | .ldMap m _ =>
@@ -619,16 +621,16 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
             System.FilePath.isDir m
           | .file _ => pure false
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
-  return some (ws, runsCpp)
+  return some (ws, runsCpp, ldWords)
 
 /-- The plans `gccWrites` found in this invocation, by the arguments of
 the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
 the alias checks ask for the same steps' plans several times, and each
 plan runs gcc several times). -/
-abbrev GccPlans := IO.Ref (Std.HashMap (Array String) (Option (List String × Bool)))
+abbrev GccPlans := IO.Ref (Std.HashMap (Array String) (Option (List String × Bool × Option (List String))))
 
 /-- `gccWrites`, from `cache` when it has the plan. -/
-def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (List String × Bool)) := do
+def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (List String × Bool × Option (List String))) := do
   let some c := cache | gccWrites args
   if let some r := (← c.get).get? args then return r
   let r ← gccWrites args
@@ -860,9 +862,11 @@ def scriptWord? (words : List String) (b : ByteArray) : Option String :=
 def scriptReadWord? (b : ByteArray) : Option String := scriptWord? ldScriptReadWords b
 
 /-- Is the file at `f` neither an ELF file, an archive (ordinary or thin)
-nor an x86-64 COFF or PE file (`0x8664`, `MZ`), which GNU ld reads as
-objects without `-b` (Codex round 11 on PR #155), so that ld may read it
-as a linker script? True when it is not a regular file, which is not
+nor an x86-64 COFF object (`0x8664`, no optional header: two zero bytes
+at 16) or a PE file (`MZ`, and `PE\0\0` where its offset at `0x3c`
+says), which GNU ld reads as objects without `-b` (Codex rounds 11 and
+12 on PR #155: a text script may begin `MZ = 1;`), so that ld may read
+it as a linker script? True when it is not a regular file, which is not
 opened (a FIFO's bytes would be consumed); false when it cannot be
 read. Another binary format ld recognises is scanned as a script,
 conservatively. -/
@@ -870,10 +874,15 @@ def notElfOrArchive (f : String) : IO Bool := do
   try
     if (← System.FilePath.metadata f).type != .file then return true
     let h ← IO.FS.Handle.mk f .read
-    let b ← h.read 8
+    let b ← h.read 4096
+    let head := b.extract 0 8
+    let coff := b.size ≥ 20 && b[0]! == 0x64 && b[1]! == 0x86 && b[16]! == 0 && b[17]! == 0
+    let pe := b.size ≥ 0x40 && b[0]! == 0x4d && b[1]! == 0x5a &&
+      (let off := b[0x3c]!.toNat + 256 * b[0x3d]!.toNat + 65536 * b[0x3e]!.toNat + 16777216 * b[0x3f]!.toNat
+       off + 4 ≤ b.size && b[off]! == 0x50 && b[off + 1]! == 0x45 && b[off + 2]! == 0 && b[off + 3]! == 0)
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
-      !(b.size == 8 && (String.fromUTF8? b == some "!<arch>\n" || String.fromUTF8? b == some "!<thin>\n")) &&
-      !(b.size ≥ 2 && ((b[0]! == 0x64 && b[1]! == 0x86) || (b[0]! == 0x4d && b[1]! == 0x5a)))
+      !(head.size == 8 && (String.fromUTF8? head == some "!<arch>\n" || String.fromUTF8? head == some "!<thin>\n")) &&
+      !coff && !pe
   catch _ => return false
 
 /-- Can ld open the file at `f` for reading: a regular file that opens? -/
@@ -923,22 +932,33 @@ def linkerNoOutput (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
-/-- The words gcc passes the linker when run with `args`, as it plans them
-(`gcc -###`): those of its last command that runs ld (`collect2` or ld,
-`hostPrograms`), or `none` when gcc rejects `args`, plans no link, or an
-argument holds a newline (which `-###` prints across lines). -/
-def gccLinkArgs (args : Array String) : IO (Option (List String)) := do
-  if args.any (·.contains '\n') then return none
-  let out ← IO.Process.output { cmd := "gcc", args := #["-###"] ++ args }
-  if out.exitCode != 0 then return none
-  let progs ← hostPrograms args
-  let mut r := none
-  for l in out.stderr.splitOn "\n" do
-    unless l.startsWith " " do continue
-    match (splitResponse l).toList with
-    | prog :: rest => if progs.lookup prog == some .ld then r := some rest
-    | [] => pure ()
-  return r
+/-- ld's words in the plan `p`'s link step, as gcc plans them (`gcc -###`,
+from `cache` as the write checks asked it: `gccWrites`, the last command
+that runs ld), parsed with ld's table; `none` when the build does not
+link; an error when they cannot be had (gcc rejects the step's arguments,
+or plans no link) or read. -/
+def linkPlan (o : Options) (p : Plan) (cache : Option GccPlans) : IO (Option (Except String (List Arg))) := do
+  unless runsLinker o do return none
+  let some largs := p.steps.toList.findSome? (fun | .host "link" "gcc" a _ => some a | _ => none) | return none
+  match ← gccWritesIn cache largs with
+  | some (_, _, some ws) => return some ((Tool.ld.parse ws).mapError fun e => s!"the words gcc passes the linker cannot be read ({e})")
+  | _ => return some (.error "the words gcc passes the linker cannot be read from its plan (gcc -###)")
+
+/-- The objects the plan `p` makes before its link (a C or assembly
+input's), which reach ld by their scratch names. -/
+def madeObjects (p : Plan) : List String :=
+  (p.steps.toList.filter fun | .host "link" .. => false | _ => true).flatMap (·.writes)
+
+/-- The files ld's words `as` name as files it reads (the operands of its
+options that read one, `Spec.reads`, and its inputs), but the objects the
+plan makes (`made`): reads of the build, which no output may replace
+(Codex round 12 on PR #155: read as ld binds them, not as the forwarded
+words alone bind them). -/
+def ldPlanReads (as : List Arg) (made : List String) : List String :=
+  as.filterMap fun
+    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
+    | .opt _ none _ => none
+    | .operand w => if made.contains w then none else some w
 
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
@@ -965,21 +985,17 @@ each binds to the option ld binds it to; a link whose words cannot be
 had or read is refused. The files named as ld reads them are protected
 by `forwardedReads`. A library `-l` finds that is a linker script is not
 followed (a known gap: docs/DRIVER.md). -/
-def refuseLinkSearch (o : Options) (p : Plan) : IO Unit := do
-  unless runsLinker o do return
-  let some largs := p.steps.toList.findSome? (fun | .host "link" "gcc" a _ => some a | _ => none) | return
+def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (List Arg))) : IO Unit := do
+  let some plan := plan | return
   let query := linkerNoOutput o
   -- The words ld reads, as gcc runs it. Under a query, ld exits when it
   -- meets it, so only the words before it are read (as measured: `ld
   -- --version -T absent.ld` answers, `ld -T absent.ld --version` fails).
-  let ldArgs ← match ← gccLinkArgs largs with
-    | none => die "lean-cc: this build replaces an existing file, and the words gcc passes the linker cannot be read from its plan (gcc -###), so which files ld reads cannot be checked; not supported"
-    | some ws => match Tool.ld.parse ws with
-      | .ok as => pure as
-      | .error e => die s!"lean-cc: this build replaces an existing file, and the words gcc passes the linker cannot be read ({e}), so which files ld reads cannot be checked; not supported"
-  -- The objects the build itself makes (a C or assembly input's), which
-  -- reach ld by their scratch names, are no input of the user's to scan.
-  let made := (p.steps.toList.filter fun | .host "link" .. => false | _ => true).flatMap (·.writes)
+  let ldArgs ← match plan with
+    | .ok as => pure as
+    | .error e => die s!"lean-cc: this build replaces an existing file, and {e}, so which files ld reads cannot be checked; not supported"
+  -- The objects the build itself makes are no input of the user's to scan.
+  let made := madeObjects p
   let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs
   let opsOf (names : List String) : List String :=
     ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
@@ -1217,7 +1233,7 @@ def buildWrites (o : Options) (p : Plan) (extra : List String := []) (cache : Op
     let writes ← match s with
       | .host _ "gcc" args side => do
         match ← gccWritesIn cache args with
-        | some (fs, runsCpp) => pure (fs ++ (if runsCpp && !side then envDeps else []))
+        | some (fs, runsCpp, _) => pure (fs ++ (if runsCpp && !side then envDeps else []))
         | none => pure s.writes
       | _ => pure s.writes
     for w in writes do
@@ -1252,7 +1268,11 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
-  named := named ++ forwardedReads o ++ (← extraReads)
+  -- ld's reads as gcc's plan binds them too (`ldPlanReads`), when it
+  -- can be had; when not, `refuseLinkSearch` refuses the build below.
+  let plan ← linkPlan o p cache
+  let ldReads := match plan with | some (.ok as) => ldPlanReads as (madeObjects p) | _ => []
+  named := named ++ forwardedReads o ++ ldReads ++ (← extraReads)
   -- In the stable root, as every scratch directory (PR #43's fourth
   -- review: it is removed recursively).
   let tmp ← mkTempDir
@@ -1266,7 +1286,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   onReads named
   refuseOverwrites ws named
   -- After the direct overwrites, which say more.
-  refuseLinkSearch o p
+  refuseLinkSearch o p plan
 
 /-- Is the file `f` one of the files `reads` (the same real path, or the
 same device and inode)? -/

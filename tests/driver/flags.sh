@@ -771,16 +771,16 @@ refused_with "-nostdlib --time-report=pm.c -fmacro-prefix-map" "is not supported
 # is made (Codex rounds 8 and 11 on PR #155): its TMPDIR cannot be written,
 # so making one first would fail otherwise.
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -m 500 "$work/tmp"
-if (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
+if [ -w "$work/tmp" ]; then echo "SKIP: -nostdlib -fmacro-prefix-map scratch test (a mode-500 directory is writable here)"
+elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
 elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
 else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
 chmod 700 "$work/tmp"
-# With a time report, -fsyntax-only lists the headers it reads first and
-# writes none over one (Codex round 11 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'int h;\n' > "$work/cfg.h"; cp "$work/cfg.h" "$out/cfg.keep"
-printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$work/usecfg.c"
-(cd "$work" && "$cc" -fsyntax-only --time-report=cfg.h usecfg.c 2>/dev/null) && cmp -s "$work/cfg.h" "$out/cfg.keep" \
-  && pass "-fsyntax-only --time-report=cfg.h over an included header: checked, the header kept" || fail "-fsyntax-only --time-report over an included header changed it or failed"
+# With a time report, -fsyntax-only is refused: the files it reads are not
+# known (Codex rounds 11 and 12 on PR #155).
+printf 'int h;\n' > "$tmpl/cfg.h"; printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$tmpl/usecfg.c"
+refused_with "-fsyntax-only --time-report=cfg.h (an included header)" "'--time-report' is not supported with -fsyntax-only" -fsyntax-only --time-report=cfg.h usecfg.c
+rm -f "$tmpl/cfg.h" "$tmpl/usecfg.c"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
   || fail "-fdebug-prefix-map with C input"
@@ -902,6 +902,19 @@ ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' | grep -v SEARCH_DIR 
 if printf '\t.text\n\t.globl INPUT\nINPUT:\n\tret\n' > "$work/coff.s" && as "$work/coff.s" -o "$work/coff.o" && objcopy -O pe-x86-64 "$work/coff.o" "$work/c.coff" 2>/dev/null; then
   (cd "$work" && "$cc" -r c.coff -o cr.o && "$cc" -r c.coff -o cr.o) && pass "-r of a COFF object with a symbol INPUT: rebuilt" || fail "-r of a COFF object rebuilt"
 else echo "SKIP: objcopy cannot write pe-x86-64"; fi
+# ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8; a text
+# script beginning MZ is no PE file; and a forwarded --version-script that
+# takes the driver's -T as its file is protected from the output (Codex
+# round 12 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
+(cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null) \
+  && pass "-Wl,-G,8 with a file 8 holding INPUT: rebuilt" || fail "-Wl,-G,8 rebuilt"
+: > "$tmpl/old.out"; printf 'MZ = 1;\nINCLUDE frag.ld\n' > "$tmpl/mz.ld"; printf '/* f */\n' > "$tmpl/frag.ld"
+refused_with "-r of a text script beginning MZ, replacing a file" "'mz.ld' uses INCLUDE" -nostdlib -r f.s mz.ld -o old.out
+printf '{ global: f; local: *; };\n' > "$tmpl/v.map"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,--version-script -T v.map -o v.map (the script is the version script)" v.map -nostdlib -r f.s -Wl,--version-script -T v.map -o v.map
+rm -f "$tmpl/old.out" "$tmpl/mz.ld" "$tmpl/frag.ld" "$tmpl/v.map"
 # A word binds to the option ld binds it to over the whole link line: in
 # `-Wl,-e f.o -Wl,-e,f`, f.o is the first entry name and f the second,
 # not an input, so a file f holding INPUT is not scanned (Codex round 9

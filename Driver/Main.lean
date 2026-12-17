@@ -159,21 +159,6 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
     die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
 
-/-- The files the frontend's preprocessing of the C file `path` reads with
-the options `fo`: its own command (`ExternalCpp.cppArgs`, as
-`CUnit.replayDeps` runs it) with `-M`, the source and every header and
-forced include, or why they cannot be had. -/
-def frontendReads (fo : CFrontend.Options) (path : String) : IO (Except String (List String)) := do
-  match ← CFrontend.ExternalCpp.probeChecked fo with
-  | .error d => return .error s!"the frontend's preprocessor probe failed: {d.message} [{d.id}]"
-  | .ok checked =>
-    let args := CFrontend.ExternalCpp.cppArgs checked.env fo path ++ #["-w", "-M", "-MT", "lean-cc-reads"]
-    match ← CFrontend.ExternalCpp.runCapture checked.env.compiler args with
-    | .error e => return .error e
-    | .ok out =>
-      if out.exitCode != 0 then return .error s!"its preprocessor failed: {out.stderr.trimAscii}"
-      return .ok (path :: makePrereqs out.stdout)
-
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/
 def fileStamp (path : String) : IO (Option String) := do
@@ -241,23 +226,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Issue #19: refused before the dry run too.
     if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
       die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+    -- The files the check reads (a header too) are not known without a
+    -- second preprocessing pass, so a time report could be written over
+    -- one (Codex rounds 11 and 12 on PR #155).
+    if o.timeReport.isSome then
+      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
         IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
       return
     checkDepEnv
-    -- The check reads its inputs and their headers: with a time report,
-    -- those are listed first, and none is written over one (or when they
-    -- cannot be listed: Codex round 11 on PR #155).
-    if o.timeReport.isSome then
-      let mut rs : Array String := #[]
-      let mut known := true
-      for i in cs do
-        match ← frontendReads fo i.path with
-        | .ok fs => rs := rs ++ fs.toArray
-        | .error _ => known := false
-      ref.modify fun t => { t with readsKnown := known, reads := t.reads ++ rs }
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
