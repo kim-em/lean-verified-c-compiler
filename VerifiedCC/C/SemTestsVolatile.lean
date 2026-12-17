@@ -1117,6 +1117,40 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
         exact hno ⟨a₁, m₁, [1], hb'⟩
     · simp [mK, h0] at hb
 
+/-- `g` is the only function the environment may call at 64. -/
+theorem knr_target_unique {u d body} (h : CallInTarget LK mK 64 u d body) :
+    u = 0 ∧ d = knrDecl ∧ body = knrBody := by
+  obtain ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩ := h
+  by_cases h0 : b = 0
+  · subst h0
+    simp only [mK, ite_true, Option.some.injEq] at hb
+    subst hb
+    cases hk
+    cases hd
+    exact ⟨rfl, rfl, rfl⟩
+  · simp [mK, h0] at hb
+
+/-- **A forbidden callback of `g` with an SSE `double` is the
+environment's violation**: the shape rule reads `g`'s parameter with the
+type it receives, the promoted `double` (C17 6.5.2.2p6), so the SSE64
+argument has the right shape and the forbidding contract decides. -/
+theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
+    (hc : ¬ E.topLevel log (.callIn 64 [.sse 64 d2p24p1] [])) :
+    EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] []) :=
+  ⟨.inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
+    .inr ⟨mK, .nil, .inl hc⟩⟩
+
+/-- **The same callback with an SSE `float` is impossible**, not a
+violation, whatever the contract: `g`'s `float` parameter is received as
+a `double`, so a 32-bit SSE argument has the wrong shape. -/
+theorem knr_float_callIn_sse32_impossible (E : EnvSpec) (log : List Event) (x : BitVec 32) :
+    ¬ EnvViolation LK E log [] mK (.callIn 64 [.sse 32 x] []) := by
+  rintro ⟨hn | ⟨u, d, body, h, -, hsh⟩, -⟩
+  · exact hn ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := knr_target_unique h
+    rw [show [AbiVal.sse 32 x].map (fun a => some a.shape) = [some (AbiVal.sse 32 0).shape] from rfl] at hsh
+    exact absurd hsh (by decide +kernel)
+
 /-- **A call of `g` from the units with the `double` `16777217.0`
 enters its body** (`CallStep.internal`), `x` holding `16777216.0f`:
 through `g`'s own type, a call without a prototype (C17 6.5.2.2p6), and

@@ -933,6 +933,10 @@ private def has (id : String) (src : String) : Bool :=
 -- 50): a `va_list` parameter. A pointer to a structure of the program's
 -- own named `__va_list_tag` is an ordinary parameter.
 #guard ids? "typedef __builtin_va_list va_list; int cb(va_list ap) { return 0; }" == some ["slice.abi"]
+-- A variadic definition is outside the ABI relation's domain as a whole,
+-- and the `slice.abi` message says so rather than naming a parameter.
+#guard (elab? "int f(int x, ...) { return x; }").map (fun p => (check p).toList.filterMap fun r =>
+  if r.id == "slice.abi" then some (decide ((r.message.splitOn "is variadic").length > 1)) else none) == some [true]
 #guard ids? "struct __va_list_tag { int x; }; int cb(struct __va_list_tag *p) { return 0; }" == some []
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,

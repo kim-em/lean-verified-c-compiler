@@ -937,8 +937,9 @@ its boundary assumes of the other code in the process:
   `long double`, aggregate or enum parameter) at an address
   `CallInTarget` accepts is the event `callInUncovered`, which carries no
   arguments and is an environment violation unless a read in its
-  operations disagrees with memory (then, as for every response, it is
-  impossible). A definition `CallInTarget` refuses (a variadic one, or a
+  operations disagrees with memory before any violation (then, as for
+  every response, it is impossible; a mismatch after an earlier violation,
+  such as a zero-length allocation, is excused with the rest). A definition `CallInTarget` refuses (a variadic one, or a
   static one the environment never saw) is a no-target `callIn`
   violation instead. `AbiVal.unread` is a covered callback's stack argument whose
   slot is not readable (unmapped, or outside the window the callee may

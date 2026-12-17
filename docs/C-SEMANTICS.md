@@ -6029,7 +6029,10 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. With no pending call, any return is a violation.
+  call returns `none`. With no pending call, a return is a violation
+  whatever result it carries, except an `unread` one, and unless a read
+  in its operations disagrees with memory before any violation: those
+  are impossible, as for every response.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -6048,8 +6051,9 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   its own event, `callInUncovered fa ops`, which carries no arguments. It
   is the environment's violation when `fa` is a function the environment
   may call (`CallInTarget`) whose definition is not covered, and the
-  operations do not have a read that disagrees with memory (as for every
-  response, such a read makes it impossible). A definition `CallInTarget`
+  operations do not have a read that disagrees with memory before any
+  violation (as for every response, such a read makes it impossible; one
+  after an earlier violation is excused with the rest). A definition `CallInTarget`
   refuses (a variadic one, or a static one the environment never saw)
   takes no `callInUncovered`: a `callIn` there with any arguments is the
   no-target violation above. A `callIn` at an uncovered definition is impossible,
