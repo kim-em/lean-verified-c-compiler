@@ -2,10 +2,10 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Syntax.Parser
-import CFrontend.Elab.Decl
-import CFrontend.Elab.Dump
-import CFrontend.Check.Checker
+import LeanCFrontend.Syntax.Parser
+import LeanCFrontend.Elab.Decl
+import LeanCFrontend.Elab.Dump
+import LeanCFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
@@ -21,7 +21,7 @@ preprocessed text (no external preprocessor, so no headers).
   the slice every byte of an initialised object is defined, so the flat
   items alone give its initial bytes (`VerifiedCC.C.initBytes`). -/
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend.Slice
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend.Slice
 
 /-- Elaborate preprocessed text, or `none` if the frontend reports an error. -/
 private def elab? (src : String) : Option Ast.Program :=

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # GNU `case` ranges
@@ -32,7 +32,7 @@ lifted when the frontend is fixed.
 
 namespace Driver.CaseRange
 
-open CFrontend CFrontend.Syntax
+open LeanCFrontend LeanCFrontend.Syntax
 
 /-- The label whose tokens start `ts` (those after its `case`) is a
 range: a `...` at depth 0 before the `:` that ends it. `d` is the nesting

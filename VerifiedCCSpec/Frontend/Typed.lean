@@ -72,7 +72,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Frontend.Typed
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy)
 
 /-- The context of a function body: the target, the unit, and the types
@@ -834,13 +834,13 @@ end VerifiedCC.Frontend.Typed
 namespace VerifiedCC.Frontend
 
 /-- The typing facts with or without the floats slice (`Typed.checkAt`). -/
-def TypedAt (floats : Bool) (p : CFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
+def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
 lowering (`Typed.check`), without the floats slice (`TypedAt false`):
 those of the language the compiler accepts. -/
-def Typed (p : CFrontend.Ast.Program) : Prop := Typed.check p = true
+def Typed (p : LeanCFrontend.Ast.Program) : Prop := Typed.check p = true
 
-instance (p : CFrontend.Ast.Program) : Decidable (Typed p) := inferInstanceAs (Decidable (_ = true))
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Typed p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

@@ -41,7 +41,7 @@ the domain (`VaCallOut`).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### The psABI's constants (§3.5.7) -/
 

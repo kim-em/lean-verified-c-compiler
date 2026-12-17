@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -68,19 +68,19 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsCompLitFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source in a dialect (`gnu17` by default):
 its program, or the identifiers of its error diagnostics. -/
-def parse (src : String) (d : CFrontend.Dialect := .default) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := { dialect := d }
+def parse (src : String) (d : LeanCFrontend.Dialect := .default) : Except (List String) Ast.Program :=
+  let opts : LeanCFrontend.Options := { dialect := d }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
 
 /-- The body of the function `f` of a C source. -/
-def bodyOf (src : String) (d : CFrontend.Dialect := .default) : Except String Stmt :=
+def bodyOf (src : String) (d : LeanCFrontend.Dialect := .default) : Except String Stmt :=
   match parse src d with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with

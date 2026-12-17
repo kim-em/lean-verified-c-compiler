@@ -41,7 +41,7 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
 
 namespace VerifiedCC.C.SemTestsEnumFloat
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 abbrev T : Target := Target.x86_64_linux
 

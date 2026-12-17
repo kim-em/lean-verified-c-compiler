@@ -45,7 +45,7 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
 
 namespace VerifiedCC.C.SemTestsMemcpy
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 
 def voidTy : QualType := .mk .void {} none

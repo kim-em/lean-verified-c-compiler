@@ -51,7 +51,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
 which `lower` and the driver's `-fsyntax-only` both call, accepts
 exactly the units of `TotalIntakeStatement` (`Intake ∧ Bounds ∧
 Names`). -/
-theorem sourceCheck_ok_iff (p : CFrontend.Ast.Program) :
+theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     sourceCheck p = .ok () ↔ Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p := by
   constructor
   · intro h

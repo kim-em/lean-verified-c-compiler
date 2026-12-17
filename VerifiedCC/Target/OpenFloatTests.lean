@@ -233,7 +233,7 @@ theorem callIn_needs_fit (I : Image) (s : MachineState) (ctl : List Ctl) (h : He
 
 /-! ### Slots of C types -/
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A `long double` has no slot even where it has the format of a
 `double` (a distinct type, outside the slice). -/

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -30,7 +30,7 @@ driver's link check of such globals is in `tests/lean/DriverTests.lean`
 namespace VerifiedCC.C.SemTestsMultidim
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 -- The trace before a step: the tests hold after any.
@@ -410,7 +410,7 @@ theorem init_zero_row (E : EnvSpec) (k : Cont) :
 
 
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu

@@ -32,7 +32,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (checkExpr checkNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 open VerifiedCC.Proof.Progress (scE scN scArgs scList scStep scS scSs scSL convOk)

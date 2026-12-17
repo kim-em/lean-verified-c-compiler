@@ -23,7 +23,7 @@ in the startup memory; `Red.stringLit` (`Expr.lean`) designates them;
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The width in bytes of a code unit of element type `k` (the
 frontend's `Target` record). -/

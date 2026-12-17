@@ -128,10 +128,10 @@ waiting for the language slices.
   link is not checked (a note, or a refusal under
   `-fvcc-require-image-check`; docs/TRUST.md).
 - *(milestone 3)* `VerifiedCC.Frontend.Slice`: the decidable
-  first-slice predicate `InSlice` over `CFrontend.Ast.Program`
+  first-slice predicate `InSlice` over `LeanCFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`
   refuses a program that the frontend's own checker
-  (`CFrontend.Check.checkWellTyped`) rejects before it checks the slice.
+  (`LeanCFrontend.Check.checkWellTyped`) rejects before it checks the slice.
 - *(milestone 3)* Linked programs (`VerifiedCCSpec/Target/X64/Link.lean`,
   `docs/design/LINKING.md`): static linking of our units with foreign
   pieces, read-only data in the image (`Image.readOnly`,
@@ -140,7 +140,7 @@ waiting for the language slices.
   program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
   `spike_correct_single`).
 - *(milestone 3)* The C source semantics of the first slice over
-  `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`), the source
+  `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`), the source
   side of the main theorems.
 - *(milestone 3)* The open target semantics with the C
   semantics' events (`VerifiedCCSpec/Target/X64/Open.lean`, `Open.lts`,
@@ -238,8 +238,8 @@ slices).
 - `docs/PROFILE.md` is version 0, a proposal. Each entry names its owning
   repository; owners please confirm or correct through a `cross-repo`
   issue.
-- Dependency renames: `lean-c-frontend` is the Lake package `CFrontend`
-  (library and namespace `CFrontend`, formerly `LeanCFrontend`), checked
-  out under `.lake/packages/CFrontend`; `lean-x86-64-asm` is now the
+- Dependency renames: `lean-c-frontend` is the Lake package `LeanCFrontend`
+  (library and namespace `LeanCFrontend`; it was `CFrontend` until lean-c-frontend#221 renamed it back), checked
+  out under `.lake/packages/LeanCFrontend`; `lean-x86-64-asm` is now the
   repository `kim-em/lean-verified-asm`, pinned by that URL, with its Lake
   package and library names unchanged (`docs/TOOLCHAIN.md`).

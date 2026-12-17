@@ -54,7 +54,7 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
 namespace VerifiedCC.C.SemTestsCharMember
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy ctxA plusNode)
 open VerifiedCC.C.SemTestsFloatFrontend (parse)
 

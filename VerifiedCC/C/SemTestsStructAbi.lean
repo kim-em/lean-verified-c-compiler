@@ -71,7 +71,7 @@ and entry 5 `union ub { _Bool b; char c; }`; entry 6 is
 
 namespace VerifiedCC.C.SemTestsStructAbi
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy blk0 mem1)
 open VerifiedCC.C.SemTestsStructs (charTy longTy ptComp ptTy cs)
 open VerifiedCC.C.SemTestsR1 (aligned_of)

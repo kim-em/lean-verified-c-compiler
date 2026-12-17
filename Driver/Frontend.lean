@@ -8,10 +8,10 @@ import Driver.BoolInit
 import Driver.VolInit
 import Driver.CaseRange
 import Driver.Overflow
-import CFrontend.Frontend
-import CFrontend.Check.Checker
-import CFrontend.Syntax.Print
-import CFrontend.Syntax.Lexer
+import LeanCFrontend.Frontend
+import LeanCFrontend.Check.Checker
+import LeanCFrontend.Syntax.Print
+import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
 
@@ -19,7 +19,7 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`CFrontend.elaborateFile`, with the host `gcc` as its external
+(`LeanCFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
 decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
@@ -27,7 +27,7 @@ bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
 `Typed` and `Scoped`; exactly the accepted set of
 `Main.TotalIntakeStatement`, `Main.sourceCheck_ok_iff`), so that
 `-fsyntax-only` accepts exactly what compilation does not reject. Before that, the
-frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
+frontend's own checker (`LeanCFrontend.Check.checkWellTyped`, the `WellTyped`
 judgement that `lean-cfront` runs on every output) must accept it.
 
 A constant expression whose signed arithmetic overflows (the frontend's
@@ -92,7 +92,7 @@ and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
 
 namespace Driver
 
-open CFrontend
+open LeanCFrontend
 
 /-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
 a `-U` argument, as gcc reads it (`macroOperandName`: `-U ' /**/N'`
@@ -104,7 +104,7 @@ def macroName (arg : String) : String :=
   if n.isEmpty then String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(') else n
 
 /-- The macros that the frontend's force-included header
-(`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
+(`LeanCFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
 undefines: `__has_builtin`, `__has_extension`, `__has_feature` and the
 `__lean_cfront_has_builtin_…` table. The frontend processes the
 command line's `-D` and `-U` before that header, so it would silently
@@ -174,7 +174,7 @@ def pthreadIn : List String → Bool
 `pthread` holds: `_REENTRANT` defined (to `1`) before every macro of the
 command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
 `cpp_options`, which come before `%{D*&U*&A*}`). -/
-def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
+def pthreadFirst (pthread : Bool) (f : LeanCFrontend.Options) : LeanCFrontend.Options :=
   if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
 
 /-- lean-c-frontend's profile for C input. Without Annex F (no
@@ -189,14 +189,14 @@ profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
 preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : CFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
 (C17 6.10.8.3): the slice has no thread-local storage (`slice.global`),
 so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
-def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+def frontendMacros : Array LeanCFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
 /-- The refusal of a `-U` whose operand names no macro, as gcc refuses
 it ("macro names must be identifiers"; an invalid universal character
@@ -254,11 +254,11 @@ leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
 compile default (`Options.hostPieLevel`), so
 the host preprocessing pass, which gets the user's flags and gcc's own
 default, agrees. -/
-def pieMacros (level : Nat) : Array CFrontend.MacroOption :=
+def pieMacros (level : Nat) : Array LeanCFrontend.MacroOption :=
   if level == 0 then #[] else
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
 
-def frontendOptions (o : Options) : Except String CFrontend.Options := do
+def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
@@ -295,7 +295,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
-  let rec go : List String → CFrontend.Options → Except String CFrontend.Options
+  let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
       -- `-pthread` is GCC's `-D_REENTRANT` at preprocessing (its Linux
@@ -346,7 +346,7 @@ def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
     s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)"
 
 section ForDecl
-open CFrontend.Syntax
+open LeanCFrontend.Syntax
 
 /-- What a declarator makes of the identifier it declares, from the
 derivation nearest to the name: `0` nothing (the type is the specifiers'),
@@ -596,7 +596,7 @@ asked for. The driver refuses such a build before any step runs
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
-def frontendSlice (fo : CFrontend.Options) (path : String)
+def frontendSlice (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Ast.Program) := do
   if let some m := macroMaps.head? then
@@ -610,7 +610,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- its `noWarnings`); `-w` only hides them from the output.
   -- `elaborateFile`, keeping the files that the preprocessor flags as
   -- system headers, which the intake needs (`Slice.prune`).
-  let fo' : CFrontend.Options := { fo with noWarnings := false }
+  let fo' : LeanCFrontend.Options := { fo with noWarnings := false }
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path

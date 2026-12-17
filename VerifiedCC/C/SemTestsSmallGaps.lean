@@ -50,7 +50,7 @@ mutations:
 
 namespace VerifiedCC.C.SemTestsSmallGaps
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 -- The trace before a step: the tests hold after any.

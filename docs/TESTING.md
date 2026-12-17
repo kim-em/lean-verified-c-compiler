@@ -429,7 +429,7 @@ program complete on its own (no `rt.c`):
 - `--dir D`: every `.c` file under `D`;
 - `--frontend`: the frontend corpus, the files of lean-c-frontend's
   `tests/` listed in its `tests/MANIFEST` record (from
-  `.lake/packages/CFrontend`, present once lean-c-frontend is a
+  `.lake/packages/LeanCFrontend`, present once lean-c-frontend is a
   dependency; none from its `fail/` directories of rejection tests);
 - `--c-testsuite`: c-testsuite's `tests/single-exec`, fetched by
   `bench/fetch.sh c-testsuite` at the revision, checksum and licence
@@ -552,7 +552,7 @@ on the interpreter, never a verdict about the program. The interpreter has to mo
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
 interpreter's external-contract format. Writing that adapter is part of
-connecting the interpreter, once `CFrontend.Interp` exists.
+connecting the interpreter, once `LeanCFrontend.Interp` exists.
 
 ### Reproducers
 

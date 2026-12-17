@@ -31,7 +31,7 @@ a violation, and the compiler refuses a call out of a type that is not
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The direction of a call across the boundary. -/
 inductive Dir where
@@ -66,7 +66,7 @@ def abiScalar (T : Target) (es : Array EnumInfo) (t : CType) : Bool :=
 /-- The type `__va_list_tag *`, which a `va_list` parameter has after
 adjustment (C17 6.7.6.3p7; psABI §3.5.7): a pointer to the built-in
 `va_list` structure, composite 0, which the frontend creates before any
-declaration (`CFrontend.Elab.initState`) with the tag `__va_list_tag`. A
+declaration (`LeanCFrontend.Elab.initState`) with the tag `__va_list_tag`. A
 structure the program declares with that tag is another composite, and a
 pointer to it is an ordinary parameter. -/
 def isVaListParam (cs : Array Composite) : CType → Bool

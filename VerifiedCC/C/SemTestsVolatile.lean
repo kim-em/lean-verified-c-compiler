@@ -20,7 +20,7 @@ the event is the block's plus the offset.
 
 namespace VerifiedCC.C.SemTestsVolatile
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 

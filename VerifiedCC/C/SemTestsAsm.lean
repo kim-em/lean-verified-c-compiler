@@ -26,7 +26,7 @@ shared with the environment and exposed.
 
 namespace VerifiedCC.C.SemTestsAsm
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 

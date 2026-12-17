@@ -110,7 +110,7 @@ inductive Event where
   address of a memory operand (which exposes its object); `none` for a
   write-only (`=`) register output. The environment then has control,
   until the block ends (`asmRet`), terminates the process, or diverges. -/
-  | asm (info : CFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
+  | asm (info : LeanCFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
   /-- The innermost pending `asm` block ends, after its operations `ops`
   (on the memory its contract lets it access: `Mem.AsmOps`), with the
   values `outs` of its register outputs, in order, as ABI values, and
@@ -207,7 +207,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × CFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -271,7 +271,7 @@ structure Contract where
   undefined. With the type, the unit of the linked program in whose
   composite and enumeration tables it is read (the definition's home,
   `ExtDefOK`): the environment's definition belongs to no unit. -/
-  type : Option (Nat × CFrontend.Ast.FunType) := none
+  type : Option (Nat × LeanCFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or
@@ -356,7 +356,7 @@ structure EnvSpec where
   (`AsmInfo`: its template, operands' constraints, clobbers and position,
   so two blocks with the same text at different places may have
   different contracts). -/
-  asm : CFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
+  asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates: the
   stack, and the static storage and code of the image (the units' objects

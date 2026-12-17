@@ -18,7 +18,7 @@ exists, and otherwise the names the owning lane must use.
 ## 1. The pipeline
 
 ```
- CFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
+ LeanCFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
    │  Slice.check, Bounds           named, decidable source predicates
    │  lower                ─────────  Compile/Lower.lean          (lane A)
    ▼
@@ -122,7 +122,7 @@ are about.
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
   `VerifiedCC/Backend/Target.lean`): a machine language, a total
   selection, an emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`CFrontend.Target`) and the
+  through the frontend's data layout (`LeanCFrontend.Target`) and the
   flat layout's stack convention.
 
 ## 2. Intermediate languages (skeleton in this commit)

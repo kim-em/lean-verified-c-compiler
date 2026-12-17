@@ -73,7 +73,7 @@ def errorMessage (path : String) (e : Compile.CompileError) : String :=
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
 its flags select (`Codegen.profile`), or the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (p : LeanCFrontend.Ast.Program) :
     Except String Backend.X64.Obj :=
   match Compile.compileUnit { unitTag := tag, profile := prof } p with
   | .ok o => .ok o
@@ -86,7 +86,7 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : LeanCFrontend.Ast.Program) :
     compileProgram path tag prof p =
       Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof } p) := by
   unfold compileProgram
@@ -99,12 +99,12 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (p : LeanCFrontend.Ast.Program) :
     Except String (Backend.X64.Obj × String) :=
   (compileProgram path tag prof p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : LeanCFrontend.Ast.Program) :
     emitText path tag prof p =
       Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof p) :=
   rfl
@@ -118,7 +118,7 @@ check replays those the unit was compiled with (PR 21's fourth review).
 being replayed: the tag is `uniqueTag used` of the resolved path, as the
 driver gives it (PR 21's fifth review: one file given twice). -/
 def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
-    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj)) := do
+    IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
@@ -163,7 +163,7 @@ def includePathVars : List String := ["CPATH", "C_INCLUDE_PATH"]
 an empty element is the current directory) read against the working
 directory? -/
 def relativeSearchPath (v : String) : Bool :=
-  (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
+  (LeanCFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
@@ -199,7 +199,7 @@ writes nothing. -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
 /-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`CFrontend.Options.hostCC`): in the recorded working
+preprocessor `cc` (`LeanCFrontend.Options.hostCC`): in the recorded working
 directory `cwd`, with `replayClearedEnv` cleared, so that the source path
 and the arguments, passed as they were spelled, read as they did at the
 compile (`-include` looking in the working directory first, `__FILE__`
@@ -214,7 +214,7 @@ def replayCppScript (cwd cc : String) : String :=
 validated as the driver validates a compile's (`frontendOptions`, the
 frontend's allowlist), or why they are not ones it takes. Nothing of a
 record reaches a subprocess but through these (PR 61's second review). -/
-def replayOptions (r : UnitRecord.Record) : Except String CFrontend.Options :=
+def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options :=
   frontendOptions { cppArgs := r.cppArgs.toArray,
                     std := if r.std.isEmpty then none else some r.std,
                     cppFlags := if r.noWarnings then #["-w"] else #[],
@@ -249,7 +249,7 @@ directory of the build (PR #43's fourth review), so that neither the
 script run nor the recursive removal is in a directory another user can
 change. -/
 def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
-    (k : CFrontend.Options → IO (Except String α)) : IO (Except String α) := do
+    (k : LeanCFrontend.Options → IO (Except String α)) : IO (Except String α) := do
   let fo ← match replayOptions r with
     | .ok fo => pure fo
     | .error e => return .error e
@@ -280,7 +280,7 @@ elaborated source, the compiled unit, and whether its printed assembly
 has the recorded hash (when not, the source, a header or an option
 changed since the compile: a diagnostic only, the image decides). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
-    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
+    IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
@@ -298,11 +298,11 @@ added, so that it lists the files the replay reads (PR 61's second
 review), or why it cannot be had. -/
 def replayDeps (scratch : IO String) (r : UnitRecord.Record) : IO (Except String String) :=
   withReplayCpp scratch r fun fo => do
-    match ← CFrontend.ExternalCpp.probeChecked fo with
+    match ← LeanCFrontend.ExternalCpp.probeChecked fo with
     | .error d => return .error s!"the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok checked =>
-      let args := CFrontend.ExternalCpp.cppArgs checked.env fo r.path ++ #["-M", "-MT", "lean-cc-reads"]
-      match ← CFrontend.ExternalCpp.runCapture checked.env.compiler args with
+      let args := LeanCFrontend.ExternalCpp.cppArgs checked.env fo r.path ++ #["-M", "-MT", "lean-cc-reads"]
+      match ← LeanCFrontend.ExternalCpp.runCapture checked.env.compiler args with
       | .error e => return .error e
       | .ok out =>
         if out.exitCode != 0 then return .error s!"its preprocessor failed: {out.stderr.trimAscii}"
@@ -319,13 +319,13 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
 in link order) with the environment (`Open.ifaceOf`, the statements'
 `Main.ifaceOf`). -/
-def ifaceOfTagged (srcs : List (CFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
+  Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
 and elaborated source, in link order) with the environment, the units'
 tags `tagOf` the paths, as `compileCSrc` gives them. -/
-def ifaceOfC (srcs : List (String × CFrontend.Ast.Program)) : Target.Open.Iface :=
+def ifaceOfC (srcs : List (String × LeanCFrontend.Ast.Program)) : Target.Open.Iface :=
   ifaceOfTagged (srcs.map fun (path, p) => (p, tagOf path))
 
 /-- The compiled unit as the linked-image check's input: its sections as
@@ -349,8 +349,8 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
 arities: the target interface's external functions (`Open.extOf`: the
 prototyped declarations of external functions no unit defines and some
 unit uses), each with its number of integer arguments. -/
-def foreignOf (ps : List CFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.Open.extOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, sig) =>
+def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
+  ((Target.Open.extOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, sig) =>
     ({ name := n, arity := sig.args.length } : Target.ImageCheck.ForeignFn)).eraseDups
 
 end Driver.CUnit

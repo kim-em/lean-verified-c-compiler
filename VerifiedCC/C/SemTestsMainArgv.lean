@@ -52,7 +52,7 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
 
 namespace VerifiedCC.C.SemTestsMainArgv
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### The fixture -/

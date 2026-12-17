@@ -81,7 +81,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Compile
 
-open CFrontend CFrontend.Ast VerifiedCC.IR
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR
 
 namespace Lower
 
@@ -1248,7 +1248,7 @@ is an internal error: the lowering's correctness is proved for `Typed`
 units only, so that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first
-(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
+(`LeanCFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
 check all of C's constraints on `switch` (a promoted controlling
 expression, `case` and `default` only inside a `switch`, distinct `case`
 values, at most one `default`; docs/TRUST.md, *Callers of the AST API

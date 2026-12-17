@@ -45,7 +45,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Live objects keep positive sizes -/
@@ -238,7 +238,7 @@ theorem DefOK.incoming_nonAtomic {P : Program} {d : FunctionDecl} {body : Functi
   exact this
 
 /-- With no floating parameter, readable arguments are read. -/
-theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} {es : Array CFrontend.Ast.EnumInfo} :
+theorem ofAbiList_of_readable {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo} :
     ∀ {m : C.Mem} {ts : List CType} {as : List C.AbiVal}, (∀ t ∈ ts, C.isFltTy t = false) →
       C.ArgsReadable T cs es m ts as → ∃ m₂ vs, C.OfAbiList T cs es m ts as m₂ vs
   | _, [], [], _, _ => ⟨_, _, .nil⟩

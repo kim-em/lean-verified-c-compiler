@@ -45,7 +45,7 @@ rules of `C.Step`; docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
 
 namespace VerifiedCC.C.SemTestsJump
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 variable (log : List Event)

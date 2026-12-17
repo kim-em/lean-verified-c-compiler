@@ -9,7 +9,7 @@ regression tests must catch. `scripts/mutation-check.sh` does this.
 The mutations change trusted code only (`trusted` in
 `scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
 semantics, the intake's checks, the x86-64 model, linking and the open
-loader assumption), the pinned frontend it includes (`CFrontend`), and the
+loader assumption), the pinned frontend it includes (`LeanCFrontend`), and the
 linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
 `LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
 specification*). For that code the regression tests are the only check
@@ -1948,15 +1948,15 @@ breaks `Linearise.correct`.
 
 A `switch` on a missing value, the blocks `switchV` enters, the
 frontend's conversion of `case` values and its duplicate check (mutated
-in the scratch copy's CFrontend package, which the check does not
+in the scratch copy's LeanCFrontend package, which the check does not
 change).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
 | `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |
-| `m4-fe-case-noconv` | CFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
-| `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
+| `m4-fe-case-noconv` | LeanCFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
+| `m4-fe-case-nodup` | LeanCFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
 
 ## Issue 55 (`switch` from its statement, placed jumps)
 
@@ -2495,7 +2495,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
 | `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
 | `m4v-param-read-vol` | C/Step | paramRead: the bound value is read through a volatile lvalue (an extra read event) | C/SemTestsVolatile `vol_param_entry` | not measured |
-| `m4v-fe-discard` | CFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
+| `m4v-fe-discard` | LeanCFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
 | `m4v-ptr-expose-init` | C/Step | Step.initVol: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_init_private` | not measured |
 | `m4v-ptr-expose-load` | C/Step | VolStep.load: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_load_private` | not measured |
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
@@ -3003,7 +3003,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
-## The CFrontend repin (lean-c-frontend's current AST)
+## The LeanCFrontend repin (lean-c-frontend's current AST)
 
 The repin binds the frontend's new fields in every rule and refuses its
 new nodes at intake. The new premises of the semantics, and the intake's

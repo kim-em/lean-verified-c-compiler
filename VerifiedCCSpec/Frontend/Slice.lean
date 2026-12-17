@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Step
 
 /-!
@@ -12,7 +12,7 @@ The first language slice (PLAN.md, milestone 3) is `int`, pointers,
 functions, `if`/`while`, globals and calls to external functions;
 milestone 4 adds `do`, `for`, `switch`, `break` and `continue`. This
 module decides whether an elaborated translation unit of
-`lean-c-frontend` (`CFrontend.Ast.Program`, `docs/AST.md` of that
+`lean-c-frontend` (`LeanCFrontend.Ast.Program`, `docs/AST.md` of that
 repository) lies in the slice, and otherwise says precisely why not.
 
 The adapter is kept thin on purpose: the frontend's AST is not yet stable,
@@ -149,7 +149,7 @@ so is an unused definition with internal linkage from a system header
 
 namespace VerifiedCC.Frontend.Slice
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ## Diagnostics -/
 
@@ -2071,7 +2071,7 @@ checks the rest (`check`): a use of a helper, through a macro or
 directly, keeps it, and it is checked whole like any other definition.
 
 The provenance is the frontend's: the files that the preprocessor's line
-markers flag as system headers (flag 3, `CFrontend.FrontendResult.systemFiles`).
+markers flag as system headers (flag 3, `LeanCFrontend.FrontendResult.systemFiles`).
 These are the host's headers and the frontend's own, which it puts on the
 `-isystem` path; a user file is one only with `#pragma GCC system_header`.
 The pruned unit, not the elaborated one, is the unit of the slice predicate

@@ -1023,7 +1023,7 @@ section unit
 variable (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment)
 
 /-- The unit's defined objects, with their initialisers and sections. -/
-def uDefined : List (Lc.Global × Array CFrontend.Ast.DataItem × Target.Link.SecKind) :=
+def uDefined : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind) :=
   m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
 
 def uText : List EItem :=
@@ -1097,11 +1097,11 @@ theorem flatMap_single {α β : Type} (f : α → β) : ∀ l : List α, l.flatM
   | [] => rfl
   | x :: l => by simp [flatMap_single f l]
 
-theorem elabs_emitGlobal (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) (bss : Bool) :
+theorem elabs_emitGlobal (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
     elabs (emitGlobal o m g items bss) = [symLabel o g.name] := by
   have hd : ∀ d, itemLabel (EItem.toItem (dataItem o m d)) = none := by
     intro d; cases d <;> simp only [dataItem, EItem.toItem, itemLabel] <;> split <;> rfl
-  have hb : ∀ es : List CFrontend.Ast.DataItem, elabs (es.map (dataItem o m)) = [] := by
+  have hb : ∀ es : List LeanCFrontend.Ast.DataItem, elabs (es.map (dataItem o m)) = [] := by
     intro es; simp only [elabs, List.map_map, List.filterMap_map]
     exact List.filterMap_eq_nil_iff.mpr fun d _ => hd d
   unfold emitGlobal
@@ -1124,7 +1124,7 @@ theorem mem_zipIdx_of {α : Type} {l : List α} {x : α} (h : x ∈ l) : ∃ i, 
   obtain ⟨⟨y, i⟩, hp, rfl⟩ := List.mem_map.mp h
   exact ⟨i, hp⟩
 
-theorem uDefined_mem {x : Lc.Global × Array CFrontend.Ast.DataItem × Target.Link.SecKind}
+theorem uDefined_mem {x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind}
     (hx : x ∈ uDefined m) : x.1 ∈ m.globals ∧ x.1.init = some x.2.1 ∧ x.2.2 = globalKind x.1 x.2.1 ∧
       x.2.2 ≠ .text := by
   simp only [uDefined, List.mem_filterMap] at hx
@@ -1151,7 +1151,7 @@ theorem uDefined_sublist : ∀ l : List Lc.Global,
       simp only [List.filterMap_cons, hi, Option.map_some, List.map_cons]
       exact (uDefined_sublist l).cons_cons _
 
-abbrev DTriple := Lc.Global × Array CFrontend.Ast.DataItem × Target.Link.SecKind
+abbrev DTriple := Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind
 
 theorem kind_perm {β : Type} (F : DTriple → β) : ∀ D : List DTriple, (∀ x ∈ D, x.2.2 ≠ .text) →
     ((D.filter (·.2.2 == .rodata)).map F ++ ((D.filter (·.2.2 == .data)).map F ++
@@ -1591,7 +1591,7 @@ name that is not a section's; `NamesOk.dataRefs` only excludes the
 reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    CFrontend.Ast.DataItem.addr s off ∈ items.toList → NameOk s
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → NameOk s
 
 theorem mem_labelsOf_of {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.sections) {l : String}
     (hi : (.kraken (.label l) : Item x86_64) ∈ s.items) : (l, s.name) ∈ labelsOf p := by

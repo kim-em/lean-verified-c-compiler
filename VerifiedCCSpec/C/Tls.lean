@@ -51,7 +51,7 @@ violation, `Mem.EnvBadOps.threadStart`). docs/C-SEMANTICS.md,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- Symbol `s` names a thread-local object: some declaration of it is
 thread-local (by `Linked.WF.tlsAgree`, then every one is). -/

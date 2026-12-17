@@ -6,7 +6,7 @@ import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Float
 import VerifiedCCSpec.C.Complex
 import VerifiedCCSpec.C.SmallGaps
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # Types, integer arithmetic, conversions and ABI values
@@ -23,7 +23,7 @@ environment (`docs/C-SEMANTICS.md`, *Values*, *Integers*, *Conversions*,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Scalar types -/
 

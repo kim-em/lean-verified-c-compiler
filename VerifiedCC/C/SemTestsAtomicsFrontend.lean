@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Atomic
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -80,12 +80,12 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsAtomicsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) (dialect : Dialect := Dialect.default) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := { dialect }
+  let opts : LeanCFrontend.Options := { dialect }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -255,10 +255,10 @@ theorem frontend_operators : True := by
   run_tac do
     expectOk (atomicsOf "_Atomic int x; int f(void) { x; x = 1; x += 2; x++; --x; x *= 3; return x; }")
       ["load seq_cst true", "store seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 old seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.sub CFrontend.Ast.ArithKind.signed 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.mul CFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 old seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.sub LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.mul LeanCFrontend.Ast.ArithKind.signed 32 seq_cst true",
        "load seq_cst true"]
   trivial
 
@@ -267,10 +267,10 @@ theorem frontend_builtins : True := by
     expectOk (atomicsOf ("int x; int f(void) { __atomic_fetch_add(&x, 1, 0); __atomic_add_fetch(&x, 1, 5); " ++
         "__sync_fetch_and_add(&x, 1); __atomic_fetch_nand(&x, 3, 0); __atomic_exchange_n(&x, 1, 4); " ++
         "__atomic_load_n(&x, 1); __atomic_store_n(&x, 1, 3); return 0; }"))
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old relaxed true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old seq_cst true",
-       "rmw nand CFrontend.Ast.ArithKind.unsigned 32 old relaxed true", "xchg acq_rel true", "load consume true",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old relaxed true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old seq_cst true",
+       "rmw nand LeanCFrontend.Ast.ArithKind.unsigned 32 old relaxed true", "xchg acq_rel true", "load consume true",
        "store release true"]
     -- The `__sync` lock operations are not `seq_cst`: an acquire exchange
     -- and a release store, as GCC documents them.
@@ -307,7 +307,7 @@ theorem frontend_pointers : True := by
     expectOk (atomicsOf "_Atomic(int *) q; int f(void) { __atomic_fetch_add ((&q), (1), 5); return 0; }")
       ["rmw ptrAdd 1 address old seq_cst true"]
     expectOk (operandConvsOf "int *p; int f(void) { __atomic_fetch_add(&p, -4, 0); return 0; }")
-      [["CFrontend.Ast.ConvKind.pointerToInt", "CFrontend.Ast.ConvKind.intToPointer"]]
+      [["LeanCFrontend.Ast.ConvKind.pointerToInt", "LeanCFrontend.Ast.ConvKind.intToPointer"]]
   trivial
 
 /-- `__atomic_is_lock_free` on a lock-free object is folded to 1 with its
@@ -317,19 +317,19 @@ kim-em/lean-c-frontend#147). -/
 theorem frontend_lock_free_eval : True := by
   run_tac do
     expectOk (retNodeOf "int side; _Atomic int x; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }")
-      "conv CFrontend.Ast.ConvKind.assign (intConst 1)"
+      "conv LeanCFrontend.Ast.ConvKind.assign (intConst 1)"
   trivial
 
 theorem frontend_floats : True := by
   run_tac do
     expectOk (atomicsOf "_Atomic double d; _Atomic float g; int f(void) { d += 1.0; g++; d = d * 2; return 0; }")
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.double seq_cst true",
-       "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.float old seq_cst true",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.double seq_cst true",
+       "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.float old seq_cst true",
        "store seq_cst true", "load seq_cst true"]
     -- On an `_Atomic _Bool`: a `double` operation, converted back as if by
     -- assignment (`SemTestsAtomics.rmw_bool_double`).
     expectOk (atomicsOf "_Atomic _Bool x; int f(void) { x += 0.5; return 0; }")
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.double seq_cst true"]
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.double seq_cst true"]
   trivial
 
 theorem frontend_invalid_order : True := by
@@ -356,7 +356,7 @@ theorem frontend_invalid_order : True := by
     -- `seq_cst`: an atomic node, not a call (GCC does the same).
     expectOk (atomicsOf ("int x; int f(int o) { __atomic_fetch_add(&x, 1, o); __atomic_thread_fence(o); " ++
         "__atomic_test_and_set(&x, o); __atomic_clear(&x, o); __atomic_signal_fence(o); return 0; }"))
-      ["rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.unsigned 32 old seq_cst true", "fence seq_cst",
+      ["rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.unsigned 32 old seq_cst true", "fence seq_cst",
        "xchg seq_cst true", "store seq_cst true", "signalFence seq_cst"]
   trivial
 
@@ -365,7 +365,7 @@ theorem frontend_outside : True := by
     expectOk (atomicsOf "_Atomic struct S { int a; } s; struct S t; int f(void) { t = s; s = t; return 0; }")
       ["load seq_cst false", "store seq_cst false"]
     expectOk (atomicsOf "volatile _Atomic int v; int f(void) { v = 1; v += 1; return v; }")
-      ["store seq_cst true", "rmw arith CFrontend.Ast.ArithOp.add CFrontend.Ast.ArithKind.signed 32 seq_cst false",
+      ["store seq_cst true", "rmw arith LeanCFrontend.Ast.ArithOp.add LeanCFrontend.Ast.ArithKind.signed 32 seq_cst false",
        "load seq_cst true"]
   trivial
 
@@ -454,14 +454,14 @@ theorem frontend_flags : True := by
   run_tac do
     expectOk (objTysOf ("volatile _Atomic _Bool flag; volatile int x; int f(void) { __atomic_clear(&flag, 5); " ++
         "__atomic_test_and_set(&flag, 5); __atomic_store_n(&x, 1, 5); flag = 1; return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)", "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)",
-       "CFrontend.Ast.CType.int (CFrontend.IntKind.int) volatile",
-       "CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.bool)) 1 1 volatile"]
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)", "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int) volatile",
+       "LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.bool)) 1 1 volatile"]
     -- On a `volatile unsigned char` the qualifier is kept.
     expectOk (objTysOf ("volatile unsigned char c; int f(void) { __atomic_clear(&c, 5); " ++
         "__atomic_test_and_set(&c, 5); return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar) volatile",
-       "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar) volatile"]
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
+       "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
     -- `consume` on a clear is rejected, which C17 allows for
     -- `atomic_flag_clear_explicit` (7.17.8.2p2; GCC's header maps it to
     -- `__atomic_clear`): a frontend gap, kim-em/lean-c-frontend#149.
@@ -477,7 +477,7 @@ theorem frontend_flags : True := by
     -- `SemTestsAtomics.atomic_flag_decl_not_ok`).
     expectOk (objTysOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; " ++ "ext" ++ "ern" ++ " volatile atomic_flag g; " ++
         "int f(void) { __atomic_test_and_set(&g, 5); __atomic_clear(&g, 5); return 0; }"))
-      ["CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)", "CFrontend.Ast.CType.int (CFrontend.IntKind.uchar)"]
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)", "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)"]
   trivial
 
 /-- `__c11_atomic_init` (Clang's `atomic_init`, 7.17.2.2) is a `relaxed`
@@ -526,8 +526,8 @@ theorem frontend_atomic_param : True := by
                 (ft.params.map (fun q => s!"param {repr q.ty}")) ++ (args.toList.map fun a => s!"arg {repr a.ty.ty}")
             | _ => [])
         | _ => .error "no function f with a block body"
-    expectOk r ["param CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.int)) 4 4",
-      "arg CFrontend.Ast.CType.int (CFrontend.IntKind.int)"]
+    expectOk r ["param LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)) 4 4",
+      "arg LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)"]
   trivial
 
 /-- A K&R definition's parameter types as the caller passes them
@@ -542,8 +542,8 @@ theorem frontend_knr_atomic_param : True := by
       | .ok p => .ok (p.functions.toList.flatMap fun d => match d.body with
           | some b => b.params.toList.map fun q => s!"{d.name} {repr q.incoming.ty}"
           | none => [])
-    expectOk r ["g CFrontend.Ast.CType.atomic (CFrontend.Ast.CType.int (CFrontend.IntKind.short)) 2 2",
-      "h CFrontend.Ast.CType.int (CFrontend.IntKind.int)"]
+    expectOk r ["g LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.short)) 2 2",
+      "h LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)"]
   trivial
 
 /-- **Frontend gap (lean-c-frontend#152).** A non-constant order on a

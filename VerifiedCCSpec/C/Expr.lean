@@ -16,7 +16,7 @@ import VerifiedCCSpec.C.EnumFloat
 # Expressions
 
 Expressions are evaluated by small steps over the frontend's elaborated
-expressions (`CFrontend.Ast.Expr`), in the style of Plotkin's
+expressions (`LeanCFrontend.Ast.Expr`), in the style of Plotkin's
 structural operational semantics. A runtime expression (`RExpr`) is the
 frontend's expression as far as it has been evaluated: an untouched
 subexpression (`src`), a value or a designated object (`val`, `loc`), or
@@ -48,7 +48,7 @@ rules (`VerifiedCCSpec/C/Step.lean`).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Footprints -/
 

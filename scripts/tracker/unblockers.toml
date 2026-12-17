@@ -555,7 +555,7 @@ unblocker = "volatile"
 code = "bounds.*"
 unblocker = "bounds"
 
-# lean-c-frontend's elaboration profile (CFrontend/Profile.lean: the
+# lean-c-frontend's elaboration profile (LeanCFrontend/Profile.lean: the
 # classes the verified compiler asks the frontend to reject).
 
 [[rule]]

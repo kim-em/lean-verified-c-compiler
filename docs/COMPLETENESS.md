@@ -58,7 +58,7 @@ the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).
 
 The source predicates of the totality premise (`Accepted`) are the
-frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice`
+frontend's `WellTyped` (`LeanCFrontend.Check.WellTyped`), `InSlice`
 (row 1), `Bounds` (row 2) and `Names` (row 2a): `Main.TotalWTStatement`,
 proved (`Main.compile_total_wt`; docs/TRUST.md, *Totality against the
 frontend's `WellTyped`*), from `Main.TotalIntakeStatement`, the form for

@@ -42,7 +42,7 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
 
 namespace VerifiedCC.C.SemTestsCompat
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 
 /-- No enumerated types: no entries related, none with a compatible
@@ -223,7 +223,7 @@ theorem bitField_eq_of_beq : ∀ {a b : Option BitFieldLayout}, (a == b) = true 
     obtain ⟨a1, a2, a3, a4, a5⟩ := a
     obtain ⟨b1, b2, b3, b4, b5⟩ := b
     simp only [BEq.beq, instBEqOption.beq] at h
-    simp only [CFrontend.Ast.instBEqBitFieldLayout.beq, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [LeanCFrontend.Ast.instBEqBitFieldLayout.beq, Bool.and_eq_true, beq_iff_eq] at h
     simp [h]
   | none, some _, h => by cases h
   | some _, none, h => by cases h

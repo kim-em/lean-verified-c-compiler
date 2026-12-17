@@ -94,8 +94,8 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 
 ## The input: the frontend's elaborated AST
 
-The semantics is defined directly over `CFrontend.Ast` (lean-c-frontend,
-Lake package `CFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
+Lake package `LeanCFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -588,7 +588,7 @@ type through the compiler against gcc.
 GCC's builtins are not C17; the semantics follows GCC's manual (*Other
 Builtins*) for the ones in the slice.
 
-The frontend (lean-c-frontend `CFrontend/Elab/Body.lean`, `docs/AST.md`,
+The frontend (lean-c-frontend `LeanCFrontend/Elab/Body.lean`, `docs/AST.md`,
 *Builtins*) gives each byte swap or bit count one operand, converted to
 an exact parameter type, and an exact result type:
 
@@ -1669,7 +1669,7 @@ bits of the structure the field occupies) follows the System V x86-64
 ABI (§3.1.2, *Bit-Fields*) as GCC applies it; the tests check the
 frontend's layouts and startup bytes against GCC's
 (`frontend_s1_layout`, `frontend_startup_bytes`). The *recorded unit* is
-a separate choice of the frontend (`CFrontend.Layout.bitFieldUnit`): the
+a separate choice of the frontend (`LeanCFrontend.Layout.bitFieldUnit`): the
 naturally aligned unit of the declared type that contains the field
 when the declared type's alignment is at most the composite's, that
 unit lies within the composite and, in a structure, shares no byte with
@@ -3570,7 +3570,7 @@ The frontend gives `switch (e) body` with `e` already promoted (6.8.4.2p5)
 and every `case` value already converted to the promoted type of `e`
 (6.8.4.2p5), as `case lo hi s` (`lo = hi` but for the GNU range
 `case lo ... hi`), `default s`, `label l s` and `goto l`. It checks the
-constraints (`CFrontend.Check`): the controlling expression has integer
+constraints (`LeanCFrontend.Check`): the controlling expression has integer
 type (6.8.4.2p1), no two `case` values of one `switch` are equal after
 conversion and there is at most one `default` (6.8.4.2p3), `case` and
 `default` only inside a `switch` (6.8.1p2), labels unique in the function

@@ -38,7 +38,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Frontend.Bounds
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
 /-- The largest number of parameters of the first slice. -/
@@ -190,8 +190,8 @@ function the unit defines, or declares and uses, and no call in it, has
 more than six parameters, no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more, and every global's
 alignment is a positive power of two (`Bounds.alignPow2`). -/
-def Bounds (p : CFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true
+def Bounds (p : LeanCFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true
 
-instance (p : CFrontend.Ast.Program) : Decidable (Bounds p) := inferInstanceAs (Decidable (_ = true))
+instance (p : LeanCFrontend.Ast.Program) : Decidable (Bounds p) := inferInstanceAs (Decidable (_ = true))
 
 end VerifiedCC.Frontend

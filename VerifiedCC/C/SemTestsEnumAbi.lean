@@ -58,7 +58,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
 
 namespace VerifiedCC.C.SemTestsEnumAbi
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 variable (log : List Event)

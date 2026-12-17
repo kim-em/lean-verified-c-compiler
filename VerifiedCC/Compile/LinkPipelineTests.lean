@@ -105,7 +105,7 @@ def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Open
   let p ← match IR.Lc.LowerTests.parse "int f(int x) { return x; }" with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"f: {e}")
-  let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, p)]
+  let units : List (Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, p)]
   let objs ← match units.mapM (fun u => compileUnit u.1 u.2) with
     | .ok os => pure os
     | .error e => throw (IO.userError s!"f: compileUnit fails: {reprStr e}")
@@ -115,7 +115,7 @@ def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Open
   match link ((objs.zip bases).map (fun (o, b) => o.component b) ++ [startC]) envRetL with
   | .error es => return (shape, startC.foreign, es, false, false, [], none)
   | .ok L =>
-    let F := Open.ifaceOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } ["u"]
+    let F := Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } ["u"]
     return (shape, startC.foreign, L.wfErrors, Open.objsFit L F, Open.declsFit L F, F.entries,
       Open.addrNat L "f")
 

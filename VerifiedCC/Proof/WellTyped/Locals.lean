@@ -19,7 +19,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 
 /-- No variable length array is declared in the environment, and it is
 not an inline definition's (where `__builtin_va_arg_pack()` may be an

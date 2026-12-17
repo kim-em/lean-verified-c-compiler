@@ -58,7 +58,7 @@ before the side effects of its right operand (`Red.compoundRead`,
 
 namespace VerifiedCC.C.SemTestsEvalOrder
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (X ex uTy charTy)
 open VerifiedCC.C.SemTestsCharMember (uBlk uMem uMem_low_byte gB1 gMemberC kInt rv)

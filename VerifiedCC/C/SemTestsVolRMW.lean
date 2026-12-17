@@ -16,7 +16,7 @@ the fixtures of `SemTestsVolatile`: an 8-byte block revealed at 16, the
 
 namespace VerifiedCC.C.SemTestsVolRMW
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 open VerifiedCC.C.SemTestsVolatile
 
 /-! ### The pending events: `Step.emitCons`, `Step.emitNil` -/

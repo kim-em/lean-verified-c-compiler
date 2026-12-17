@@ -45,7 +45,7 @@ docs/C-SEMANTICS.md, *Atomics*, explains each choice.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- What an atomic operation did, for the concurrency milestone. The
 sequential semantics does not observe it. -/

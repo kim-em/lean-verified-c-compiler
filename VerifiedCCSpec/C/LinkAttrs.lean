@@ -79,7 +79,7 @@ docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 
 /-! ### The rest of the link -/
 

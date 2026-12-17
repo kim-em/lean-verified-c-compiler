@@ -22,7 +22,7 @@ the semantics; `redexesOf` decides `C.VolRMWRedex`, `rmwB_iff`). The checks run 
 namespace VerifiedCC.C.SemTestsVolRMWFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.C.SemTestsVolatileFrontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.SemTestsVolatileFrontend
 
 /-- The read-modify-write form of an expression statement, as
 `C.VolRMWRedex` classifies it once its operands are evaluated. -/

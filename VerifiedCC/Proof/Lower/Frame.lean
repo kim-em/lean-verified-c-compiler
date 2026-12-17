@@ -37,7 +37,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-! ### Types at the ABI boundary -/
 
@@ -105,7 +105,7 @@ theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q,
   · exact ⟨_, rfl⟩
   · cases h
 
-variable {tb : Array CFrontend.Ast.Composite} {te : Array CFrontend.Ast.EnumInfo}
+variable {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
 
 theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
     (hb : k.isBits = false) (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :

@@ -86,8 +86,8 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
-    IO CFrontend.Ast.Program := do
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) (macroMaps : List String := []) :
+    IO LeanCFrontend.Ast.Program := do
   match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
   | .error e => die e
@@ -98,7 +98,7 @@ its source, its program, the compiled unit and its record's descriptor
 (`UnitRecord.Record.encode`), for the linked-image check after the link. -/
 structure Compiled where
   path : String
-  prog : CFrontend.Ast.Program
+  prog : LeanCFrontend.Ast.Program
   obj : Backend.X64.Obj
   record : String
 
@@ -112,7 +112,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -156,7 +156,7 @@ def macroMapRefusal? (o : Options) : Option String :=
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
 (`frontendOptions`), and C from standard input. -/
-def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit := do
+def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Unit := do
   let cs := o.inputs.filter (·.lang == .c)
   if cs.isEmpty then return
   if let .error e := fo then die e

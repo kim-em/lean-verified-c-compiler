@@ -2411,12 +2411,12 @@ where
     if (a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString then [a] else []
 
 /-- `-std=` as the frontend's host preprocessor gets it
-(`CFrontend.Dialect.hostStdFlags`, its last, most widely accepted
+(`LeanCFrontend.Dialect.hostStdFlags`, its last, most widely accepted
 spelling: GCC 11 and 13 take `c2x`, not `c23`). -/
 def probeStd (o : Options) : Array String :=
   match o.std with
-  | some s => match CFrontend.Dialect.parse? s with
-    | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
+  | some s => match LeanCFrontend.Dialect.parse? s with
+    | some d => ((LeanCFrontend.Dialect.hostStdFlags d).getLast?).toArray
     | none => #[s!"-std={s}"]
   | none => #[]
 
@@ -2463,7 +2463,7 @@ frontend does; #187's eighteenth review). Each option is read with
 its separate operand (`-I -Dinc` is a directory, kept), as the parser
 stored them. With `flags := false`, without the code-generation, warning
 and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
-frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
+frontend's host preprocessor gets it (`LeanCFrontend.Dialect.hostStdFlags`,
 its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
 `c23`). -/
 def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : Array String := Id.run do

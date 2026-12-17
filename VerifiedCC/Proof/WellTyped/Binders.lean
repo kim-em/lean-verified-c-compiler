@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 
 /-- `L` is contained in `A`, up to order, with multiplicities. -/
 def Sub (L A : List String) : Prop := ∃ R, A.Perm (L ++ R)

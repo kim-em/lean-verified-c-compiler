@@ -24,7 +24,7 @@ alive and is not one the environment allocated (`Keep`).
 namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### `update`, `alloc` and `free` -/
 
@@ -225,7 +225,7 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
-theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : CFrontend.Ast.FunType) (knr : Bool) :
+theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
     Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
 /-! ### Revealing, exposing and sharing -/
@@ -606,7 +606,7 @@ theorem ofAbiList_pres {T : Target} {cs es} {m m' : Mem} {ts : List CType} {as :
   | nil => exact Pres.refl _
   | cons h₁ _ ih => exact (ofAbi_pres h₁).trans ih
 
-theorem conv_pres {T : Target} {m m' : Mem} {k : CFrontend.Ast.ConvKind} {s d : CFrontend.Ast.CType}
+theorem conv_pres {T : Target} {m m' : Mem} {k : LeanCFrontend.Ast.ConvKind} {s d : LeanCFrontend.Ast.CType}
     {v v' : Val} (h : Conv T m k s d v m' v') : Pres m m' := by
   cases h with
   | ptrToInt _ _ hp => exact ptrToInt_pres hp

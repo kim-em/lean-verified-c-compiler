@@ -43,7 +43,7 @@ initialiser is not found so is refused, unless its declarator has none.
 
 namespace Driver.VolInit
 
-open CFrontend CFrontend.Ast CFrontend.Syntax Driver.BoolInit
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Syntax Driver.BoolInit
 
 /-- The position of the first designator among the tokens `ts` (starting
 after a `{`, `,` or other token `prev`): a `[` or `.` after a `{` or a

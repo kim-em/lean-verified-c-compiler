@@ -153,10 +153,10 @@ the object it links agree.
 the definitions they depend on (`tests/statement-deps/`), use these
 pinned packages (lakefile.toml, lake-manifest.json), which are trusted
 as part of the specification:
-- lean-c-frontend (`CFrontend`): the source language, `Ast.Program`,
+- lean-c-frontend (`LeanCFrontend`): the source language, `Ast.Program`,
   `Ast.Expr` and `Ast.Types`, its `Target` (the data model), its
   `Diagnostic` (in `CompileError`), and the typing judgement
-  `CFrontend.Check.WellTyped`, which `TotalWTStatement` quantifies over;
+  `LeanCFrontend.Check.WellTyped`, which `TotalWTStatement` quantifies over;
 - lean-verified-asm (`VerifiedAsm.Program`, the checked assembly program
   of `Object.asm` and its checker; `X86Asm.Program`, `X86Asm.Encode`,
   `X86Asm.Link`, the x86-64 instance);
@@ -558,7 +558,7 @@ floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
-for the pinned frontend's judgement (`CFrontend.Check.WellTyped`), and
+for the pinned frontend's judgement (`LeanCFrontend.Check.WellTyped`), and
 `Main.compile_total_wt` proves it (issue #28): it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
@@ -628,7 +628,7 @@ char` controller passes `Compile.sourceCheck` and `Compile.compileUnit`,
 and is compiled correctly with respect to the semantics' rules
 (`selectCase` takes the first match), but those rules then describe no C
 program. The driver runs the frontend's checker
-(`CFrontend.Check.checkWellTyped`) on every unit before the intake
+(`LeanCFrontend.Check.checkWellTyped`) on every unit before the intake
 (`Driver.frontendSlice`); any other caller of `sourceCheck` or
 `compileUnit` must do the same. (TODO, issue #72: check these
 constraints in `Typed` itself, so the API boundary enforces them.)

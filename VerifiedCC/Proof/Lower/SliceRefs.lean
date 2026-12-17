@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Lower.SliceRefs
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append)
 
 /-- If `r` has no rejection, the symbols `l` are among its references. -/

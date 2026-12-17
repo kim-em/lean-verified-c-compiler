@@ -68,7 +68,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # linked-image check (docs/TRUST.md, *Trusted tooling outside the
 # specification*). scripts/mutation_trim.py deletes the mutations of any
 # other file; tests/mutation_check_test.py checks that none is listed.
-TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/CFrontend/")
+TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/")
 TRUSTED_FILES = frozenset((
     "VerifiedCC/Target/ImageCheck.lean",
     "VerifiedCC/Target/ImageUnits.lean",
@@ -4055,10 +4055,10 @@ MUTATIONS += [
 ]
 
 # PR 49, Codex round 1: the frontend's case conversion and duplicate
-# check (mutated in the scratch copy's CFrontend package; the package
+# check (mutated in the scratch copy's LeanCFrontend package; the package
 # itself is not changed), and the jump kinds and exit depth of Lc.
 JUMPFE_TESTS = "VerifiedCC/C/SemTestsJumpFrontend.lean"
-CFE_BODY = ".lake/packages/CFrontend/CFrontend/Elab/Body.lean"
+CFE_BODY = ".lake/packages/LeanCFrontend/LeanCFrontend/Elab/Body.lean"
 MUTATIONS += [
     dict(id="m4-fe-case-noconv",
          what="the frontend's addCase: case values not converted to the promoted controlling type",
@@ -7338,7 +7338,7 @@ MUTATIONS += [
          test=(IMGTESTS, "image_fast_sort")),
 ]
 
-# --- The CFrontend repin (lean-c-frontend's current AST): the new
+# --- The LeanCFrontend repin (lean-c-frontend's current AST): the new
 # premises of the semantics and the intake's new refusals.
 MUTATIONS += [
     dict(id="cfr-sizeof-value",

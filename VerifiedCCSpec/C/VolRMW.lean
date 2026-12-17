@@ -18,7 +18,7 @@ two events, the read's and then the write's (docs/C-SEMANTICS.md,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A volatile read-modify-write with its operands evaluated: the
 compound assignment, or the `++`/`--`, of a volatile-qualified lvalue

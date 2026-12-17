@@ -78,7 +78,7 @@ interpreter-referenced difftests, and R8's oracle for the corpora.
 | Kraken (`kim-em/kraken`) | `b20d1148` | scalar SSE (`add`/`sub`/`mul`/`div`/`sqrt`/`min`/`max` `ss`/`sd`, `ucomis*`/`comis*`, `cvtsi2s*`, `cvtts*2si`, `cvtss2sd`/`cvtsd2ss`), with `lean-hardware-float` semantics | `integration` `3c7208bc7`. `lean-verified-asm` pins `00992c82d` |
 | `lean-verified-asm` | `49b9461f` | the SSE encoder, decoder and checker; the shared classifier (`X86Asm.Call.Classify`, `Properties`); `Builtin.u64ToFloat`/`floatToU64`/`u32ToFloat`/`floatToU32`; `SseStep` lemmas | classifier `13fe129`; SSE `5f42cf0`; head `e539766` |
 | `lean-hardware-float` | not a dependency | `X86Float` (`F32`/`F64`), the C view `X86Float.C.Double`/`Single`, `C/Permitted.lean`, and the theory (`Compare`, `ToIntBasic`, `QuietNaN`, `NaNRel`) | `6e4f0bc5`, through Kraken's manifest (requirement name `x86float`) |
-| `lean-c-frontend` | `16f7e47f` | `CFrontend.Interp` with floating point on the C view; float constants as `BitVec` (its issue #41, in progress on `float-bitvec`, which pins `lean-hardware-float` `e6f0ab9`) | after #41, and after one float-library revision serves both it and Kraken (below) |
+| `lean-c-frontend` | `16f7e47f` | `LeanCFrontend.Interp` with floating point on the C view; float constants as `BitVec` (its issue #41, in progress on `float-bitvec`, which pins `lean-hardware-float` `e6f0ab9`) | after #41, and after one float-library revision serves both it and Kraken (below) |
 
 When the pins move (lane R is doing the first repin now):
 - **The asm/Kraken repin is not a manifest-only change.** Kraken
@@ -1811,7 +1811,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 > **From:** `lean-verified-c-compiler`. The floats slice of its
 > milestone 4 can proceed with a trust assumption until this lands.
 >
-> **What:** `elabPragma` (`CFrontend/Elab/Types.lean`) accepts every
+> **What:** `elabPragma` (`LeanCFrontend/Elab/Types.lean`) accepts every
 > `#pragma STDC …` silently. `FP_CONTRACT` and `CX_LIMITED_RANGE` are
 > safe to ignore. `FENV_ACCESS ON` is not (C11 7.6.1): the program then
 > relies on the status flags and the dynamic rounding mode, which the

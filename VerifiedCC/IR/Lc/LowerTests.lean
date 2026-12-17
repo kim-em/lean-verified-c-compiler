@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Tests of the lowering (`Compile/Lower.lean`)
@@ -29,7 +29,7 @@ Owner: lane A.
 
 namespace VerifiedCC.IR.Lc.LowerTests
 
-open CFrontend VerifiedCC.IR VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile
 
 /-- Parse and elaborate a C source without preprocessing. -/
 def parse (src : String) : Except String Ast.Program :=

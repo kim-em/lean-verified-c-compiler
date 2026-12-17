@@ -76,7 +76,7 @@ mutations. The frontend's side (which C gives which node) is in
 
 namespace VerifiedCC.C.SemTestsAtomics
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 
 /-! ### Fixtures -/

@@ -20,7 +20,7 @@ convention: lane A3's files here are prefixed `Sim`.
 
 namespace VerifiedCC.Proof.CStep
 
-open VerifiedCC.C VerifiedCC.Sem CFrontend CFrontend.Ast
+open VerifiedCC.C VerifiedCC.Sem LeanCFrontend LeanCFrontend.Ast
 
 /-! ### `Plug` -/
 

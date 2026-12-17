@@ -63,7 +63,7 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
 namespace VerifiedCC.C.SemTestsCompLitBF
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem bfNone XV bfsTy LV slots_nil slots_open slots_lit)
 open VerifiedCC.C.SemTestsBitfields (bfA bfB s1Ty outerTy blkO afterStore memB blkB bfRead_ints exposeFrags_ints

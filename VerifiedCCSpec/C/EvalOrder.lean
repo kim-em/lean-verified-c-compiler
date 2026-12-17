@@ -20,7 +20,7 @@ any call in the right one (6.5.16.2p3, 6.5.2.2p10).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 mutual
 /-- The expression evaluates no builtin, statement expression or atomic

@@ -26,7 +26,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-- The blocks `bs` are objects (where they exist). -/
 def ScopeObjs (m : Mem) (bs : List BlockId) : Prop := ∀ b ∈ bs, ∀ blk, m.blocks b = some blk → blk.isObject = true

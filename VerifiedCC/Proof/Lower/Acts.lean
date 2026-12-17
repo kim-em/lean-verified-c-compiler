@@ -23,7 +23,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The activation runs a definition of the units. -/
 def ActIn (L : Linked) (a : Act) : Prop := ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)

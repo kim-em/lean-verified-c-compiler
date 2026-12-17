@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -48,7 +48,7 @@ checks that they reject their mutations.
 namespace VerifiedCC.C.SemTestsStrings
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -57,7 +57,7 @@ abbrev T : Target := Target.x86_64_linux
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -147,7 +147,7 @@ keeps the first two units, as GCC does: the step has no null, and
 `Step.initString` runs it (`init_string_truncated`). -/
 theorem frontend_permissive_truncation : True := by
   run_tac do
-    let opts : CFrontend.Options := { permissive := true }
+    let opts : LeanCFrontend.Options := { permissive := true }
     let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" "void f(void) { char s[2] = \"abc\"; }"
     if ds.any (·.severity == .error) then throwError "parse"
     let (p, ds) := Elab.elaborate opts sys tu
