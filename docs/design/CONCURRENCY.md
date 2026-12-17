@@ -255,12 +255,15 @@ anyway; section 5.3 and 7.2 give the argument.
    overlapping location of another offset or width is another member's
    object: the access retires the overlapping histories and starts its
    own location's history, with an initial entry of the current bytes,
-   when every access in the retired histories happens before it, and
-   otherwise it conflicts with them as an access to the same bytes
-   (5.1.2.4p4). The restriction stays for the GNU builtins on ordinary
+   when every access in the retired histories happens before it.
+   Otherwise the change is unordered, and the machine gives it a verdict
+   of its own, an **overlap verdict** (`wrong`, labelled as such and not
+   as a data race, since both accesses may be atomic), the same as for
+   the GNU case. An execution with an overlap verdict is outside the C17
+   corollary (6.2), like this item's restriction. The restriction stays for the GNU builtins on ordinary
    storage. A test stores to each member in turn with `atomic_store` on
    one thread and expects no `wrong`; another does the two stores on two
-   threads with no ordering and expects the race.
+   threads with no ordering and expects the overlap verdict, not a race.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -677,15 +680,33 @@ outside the fragment, not given a different meaning.
   `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
   with the refusal's message naming the aggregate; R13 turns that test
   into the positive one of 4.2.
-- **GNU `__atomic` buffer operations on `_Bool` buffers**
-  (`__atomic_load`, `__atomic_store`, `__atomic_exchange`, and
-  `__atomic_compare_exchange`'s desired buffer), until
-  kim-em/lean-c-frontend#154. The pinned frontend lowers them to typed
-  `_Bool` accesses, which are undefined for a byte other than 0 and 1,
-  where GCC copies the byte (`docs/C-SEMANTICS.md`). `_Bool` passes
-  `atomicScalarOk`, so `Intake` keeps a targeted refusal of these forms.
-  The reject test from `tests/lean/IntakeTests.lean` stays, with a
-  buffer holding byte 2 written through an `unsigned char *`.
+- **The atomics forms of the documented frontend gaps**
+  (`docs/C-SEMANTICS.md`, *Atomics*), each until its frontend fix.
+  `Intake` lifts its blanket refusal of atomics only with a targeted
+  refusal of each of these, made by the pre-lowering check (1.2.13),
+  which still sees the builtin's name and argument types:
+  - the GNU buffer operations (`__atomic_load`, `__atomic_store`,
+    `__atomic_exchange`, and `__atomic_compare_exchange`'s desired
+    buffer) on `_Bool` **and pointer** buffers (kim-em/lean-c-frontend#154).
+    The typed lowering is undefined for a `_Bool` byte other than 0 and
+    1, and freezes a pointer's provenance from integer bytes, where GCC
+    copies the bytes. Reject tests: a `_Bool` buffer holding byte 2
+    written through an `unsigned char *` (the existing test of
+    `tests/lean/IntakeTests.lean`), and a pointer buffer whose bytes
+    spell an address exposed only after the copy;
+  - GCC's fetch builtins on a pointer object, whatever the operand
+    (#146: the operand becomes `(long)(T *)n`, undefined for a negative
+    `n`). Reject tests: `__atomic_fetch_add(&p, -4, __ATOMIC_RELAXED)`
+    and `atomic_fetch_sub(&p, 4)`. The scaled operators (`++`, `--`,
+    `+=`, `-=`) on an `_Atomic` pointer lower otherwise and stay;
+  - `__atomic_test_and_set` and `__atomic_clear` on a `volatile` object
+    of a type other than `unsigned char` (#144: the qualifier is
+    dropped);
+  - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
+    argument has side effects (#147: a folded query drops them);
+  - a non-constant order argument with side effects where the frontend
+    selects `seq_cst` without evaluating it (#152).
+  Each has a reject test naming the gap.
 - **Inline atomic operations on scalar types the sequential rules do
   not step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
@@ -829,7 +850,9 @@ harness checks it at startup.
 **Keys.** A `Key` is one of:
 - `thread t`, for a thread's start and its end;
 - `obj g`, for one initialisation (a generation `g`) of a
-  synchronisation object: a mutex, a once-flag or a condition variable;
+  synchronisation object: a mutex, a once-flag, a condition variable or a stream;
+- `exitFuncs` and `streamList`, for the exit-handler list and the
+  stream list, each a constructor of its own;
 - `byte a g`, for the allocator, by address and deallocation generation.
 
 How the generations are chosen, the synchronisation-object accesses
@@ -2099,7 +2122,21 @@ Steps:
   thread's buffer into `mem`, oldest first, as part of the step.** The
   library code it stands for does the same: its locked instruction or
   `mfence` waits for the buffer to drain. Other threads take no steps
-  inside the list.
+  inside the list. **So a list must be linearisable as one step**: a
+  contract groups operations into one list only where no peer can
+  observe an interleaving inside it, that is, one locked instruction
+  with its drains, a whole-object access (D14), or accesses of the
+  acting thread's private storage around one shared access. Operations
+  that a peer could observe in between, such as a foreign call's store
+  of `x` followed by its load of `y`, are separate `envStep`s while the
+  call is pending (2.2), so a peer can run between them, on both sides
+  alike. A foreign component's contract therefore issues each shared
+  access as its own step. C5 proves, for each grouped list of the
+  `libatomic` and library contracts, that the pinned code's
+  instructions linearise to it. A fixed-schedule test has a foreign call
+  store `x = 1` and then load `y`, both `seq_cst`, while a peer waits
+  for `x == 1` and stores `y = 1`, and checks that the load may return
+  1.
   The source applies the list in one step as well (3.3), so the two
   match operation by operation:
   - a read reads through the thread's buffer;
@@ -2185,7 +2222,10 @@ Steps:
     write of `*ret` follows from `rOld`, buffered (`writeRep`), as for
     the exact-width exchange. A regression exchanges two 16-byte
     aggregates holding pointers and checks that the returned pointers
-    stay usable and that their pointees are not exposed. Two fixed-schedule
+    stay usable and that their pointees are not exposed. Its peer
+    installs the pointer-bearing old value after the helper's `extCall`
+    (the call's `Mem.ExposeClosure` would otherwise expose the pointees
+    through the object argument), as 1.2.9 does for the helper load. Two fixed-schedule
     tests have a peer store `(B, B)` over `(A, A)`, once between the
     two half-loads (a torn sample) and once between the sample and the
     attempt, and check that the exchange returns `(B, B)`, the value its
