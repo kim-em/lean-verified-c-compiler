@@ -70,11 +70,12 @@ def abiFmt (T : Target) : FloatKind → Option FFmt
   | .longDouble => none
   | k => fltFmt T k
 
-/-- A floating type (`float`, `double`, `long double`). An atomic
-floating type is one too: its values are its base's (docs/C-SEMANTICS.md,
-*Atomics*). -/
+/-- A floating type (`float`, `double`, `long double`) or a complex type
+(`float _Complex`, ...). An atomic floating type is one too: its values
+are its base's (docs/C-SEMANTICS.md, *Atomics*). -/
 def isFltTy : CType → Bool
   | .float _ => true
+  | .complex _ => true
   | .atomic b _ _ => isFltTy b
   | _ => false
 
@@ -85,9 +86,13 @@ the frontend refuses its values). It concerns floating types only:
 `false` for any other type, which says nothing of whether that type has
 an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain
-(`FltCallOut`, `Step.retOutUB`; a call in, through `DefCovered`). -/
+(`FltCallOut`, `Step.retOutUB`; a call in, through `DefCovered`). The
+complex types are excluded the same way for now (docs/C-SEMANTICS.md,
+*Complex types*: the SysV classes of `float _Complex` and `double
+_Complex` come later). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
+  | .complex _ => true
   -- Atomics: an atomic type is passed as its base (`CType.nonAtomic`).
   | .atomic b _ _ => noAbiTy T b
   | _ => false

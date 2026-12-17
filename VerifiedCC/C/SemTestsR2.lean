@@ -63,8 +63,8 @@ def orNode : ExprNode := .logOr (ex (.intConst 1)) (ex (.intConst 1))
 point after the left one (C11 6.5.13p4) still settles its accesses, so
 the assignment to `x` does not clash with the increment. -/
 theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
-      r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
+    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) m r m' →
+      r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩] := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -72,8 +72,8 @@ theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
 
 /-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
 theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
-      r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
+    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) m r m' →
+      r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩] := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -89,7 +89,7 @@ def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0
 read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
 6.5.16.2p3): undefined. -/
 theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -110,7 +110,7 @@ def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
 
 /-- The same for `p += (p = q, 1)` on a pointer. -/
 theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -513,7 +513,7 @@ theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
 /-! ### A call's operands are kept in its hole: `x += add(40, x = 2)` -/
 
 /-- The write of `x = 2`, `x` the `int` at block 0. -/
-def wX : Touch := ⟨true, 0, 0, 4, false, false, false⟩
+def wX : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 
 /-- `x += add(40, x = 2)` with the call's operands evaluated (the second
 argument's footprint is `x`'s write). -/

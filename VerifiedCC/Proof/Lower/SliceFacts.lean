@@ -190,14 +190,6 @@ theorem access_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> first | rfl | simp [retFnPtr, QualType.ty] at hn
 
-/-- A type that is no pointer to a function, as `AbiTyR` asks. -/
-theorem noFn_of_retFnPtr {q : QualType} (h : retFnPtr q = false) :
-    ∀ q', q.ty = .pointer q' → ∀ g, q'.ty ≠ .function g := by
-  intro q' hq g hg
-  obtain ⟨t', qs', w'⟩ := q'
-  simp only [QualType.ty] at hg; subst hg
-  simp [retFnPtr, hq] at h
-
 /-! ### The facts of a definition -/
 
 /-- What `Slice.check` and `Typed` say of a definition of a unit that
@@ -336,34 +328,15 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
       exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl⟩
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
-/-- **A lowered function's result type.** -/
-theorem retTyR_of {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) (hr : retFnPtr f.ret = false) :
-    RetTyR T f.ret sig.ret := by
-  unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty) with
-  | none => rw [hm] at h; cases h
-  | some ps =>
-    rw [hm] at h
-    simp only [Option.bind_eq_bind, Option.bind_some] at h
-    split at h
-    · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
-    · cases hs : styOf? T f.ret.ty with
-      | none => rw [hs] at h; cases h
-      | some t =>
-        rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr⟩
-
 end SF
 
 open SF in
 /-- **The facts of the first slice, of units that lower.** -/
 theorem sliceFacts_setting {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) :
     DefsOK ps ∧ RetsOK ps ∧ ObjsPos ps := by
-  refine ⟨fun u sym P d body fn hP hd hf => ?_, fun u P d body fn _ hf => ?_, fun u sym d body hd => ?_⟩
+  refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt false ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     exact defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf
-  · obtain ⟨-, hsig, -⟩ := func_inv hf
-    exact retTyR_of hsig (func_retFnPtr hf)
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     rw [CStep.comps_of_unit hP]

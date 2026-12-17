@@ -43,6 +43,11 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
   | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => exprEarlyOk calls e
+  -- Complex types: a complex constant has no effect, and a part
+  -- (`__real__`, `__imag__`) is as its operand (docs/C-SEMANTICS.md,
+  -- *Complex types*).
+  | .complexConst .. => true
+  | .complexPart _ e => exprEarlyOk calls e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ => exprEarlyOk calls a && exprEarlyOk calls b
@@ -93,6 +98,9 @@ def liftThrough : ExprNode → Bool
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .bitField ..
   | .arith .. | .cmp .. | .ptrAdd .. | .ptrDiff .. | .assign .. | .compoundAssign ..
   | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec .. => true
+  -- Complex types: a part (`__real__`, `__imag__`) of its one operand,
+  -- with no sequence point (docs/C-SEMANTICS.md, *Complex types*).
+  | .complexPart .. => true
   | _ => false
 
 /-- A sequenced operator a pending store of its last operand may be

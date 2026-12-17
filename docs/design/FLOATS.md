@@ -1077,11 +1077,80 @@ at the flag), and calls and returns. The names without `At` are the
 simulation and its source of the typing (`Progress.Units.typed`, of
 `Typed`) are unchanged.
 
+**Status (floats PR 3b-2h1, the relations at the flag).** The
+relations of the lowering of statements are indexed by the flag
+(`LowSAt`, `LowStepAt`, `LowSLAt`, `LowIAt`, `LowIsAt`, `LowGAt`,
+`CondSAt`, `TestSAt`, `SwVAt`; `Proof/Lower/CodeStmt.lean`), with the
+expressions' (`LowRAt`, `CondRAt`) and the scalar types (`styOf? … fl`)
+at the same flag, and `stmt_inv` and `func_inv` describe the lowering at
+either flag. So are the continuations (`LowKAt`), the full expressions'
+uses (`FullRAt`, `DecRAt`), the starts (`StartAt`), the expression match
+(`FullMAt`, `MidMAt`, `exprMatchAt`, with its resumes) and the
+activations (`ActRAt`, the function lowered at the flag). The match of an
+initialiser's value (`StartAt.init`, `FullRAt.init`) asks the subobject
+for a type of `initTy fl`: one of the slice's types, and with the flag
+also an unqualified floating one, as `Typed.initStep` does. The raw
+lowering (`initStep`, `LowIAt.store`) has no such guard: it also lowers
+a store to a `const double` subobject, which the match leaves to the
+typing. A floating condition
+branches on its truth value (`CondRAt.flt`, `ftruth`). Every start
+matches at the flag (`exprMatch_start`, from `TInvAt ps fl`); for
+`return e` the lowered result has the function's lowered result type
+(`retR_start`): with the flag, `Typed` asks `e` for the function's
+slice or floating type (`sameVal`), and the lowered function's result
+type is its lowered type (`sigOf?_ret_of`). The names without `At` are
+the `false` instances, so the statement simulation is unchanged.
+
 The rest of floats PR 3b-2, and where each assumption is discharged:
-- floats PR 3b-2h: the statement relations (`LowS`, `LowK`, `FullR`,
-  `Start`), `FullM`, `MidM` and `exprMatch` at the flag, and the seams
-  (`MidEnter`, `MidStep`), with the heads' typing at `true` from
-  `TInvAt ps true`;
+- floats PR 3b-2h1: the relations at the flag, above;
+- floats PR 3b-2h2: the relations and statements of the step at the
+  flag. These are the overall relation's parts (`StRAt`, `MSAt`,
+  `SuspRAt`, `FrameRAt`, `StkRAt`, `ReachAt`, `HandoffAt`, `ExprAtAt`,
+  `StepOutAt`). They also cover the setting and the invariants:
+  `SettingAt`, which lowers with `lowerAt fl`, the intake's decision at
+  the flag (`sourceCheckAt`) and then `Lower.unit` at the flag; and
+  `InvAt`, which takes `TInvAt ps fl`. Finally they cover the step's
+  parts as statements: `StepPartsAt`, `MidStepAt` and `MidEnterAt`.
+  Symbol resolution and the functions and declarations of the lowered
+  units hold at either flag (`resolve_refOfAt`, `funcIn_of_funDefInAt`,
+  `decls_protoAt`, `ActRAt.atomR`). The results' fact `RetsOKAt` holds
+  at either flag (`retsOKAt`): it asks a result type that is not
+  floating, which the returning state's `SInv` gives. At `true`,
+  `SettingAt` and `InvAt` still restrict the floats, by predicate:
+  - `SettingAt`'s `Progress.Units` asks `Typed`, at `false`. That
+    refuses, in the function bodies, every floating expression and
+    floating store of a runtime initialisation step, and a floating
+    parameter or result of the function type of a definition or of a
+    declaration the unit uses. It admits what it does not check: a
+    floating object no expression uses, with a static initialiser or
+    none (`double g = 1.0; int f(void) { return 0; }`), and a prototype
+    the unit does not use (`double ext(double); int f(void) { return 0; }`).
+    Both pass `Typed` at `false` and lower at `true`;
+  - `SettingAt`'s `DefsOKAt` asks `DefOK`, whose `ParamOK` refuses a
+    floating parameter of a definition. `Typed` refuses it already;
+  - `InvAt`'s `SInv`, by state: at `.stmt` and in the continuations of
+    `.expr`, the statements are `Typed` at `false` (`GoodS`, `GoodK`,
+    `GoodC`); at `.expr` and in suspended frames, `GR` admits floating
+    values but no floating constant, and `NodeOK` no call with a
+    floating argument or result; at `.ret`, the activation's declared
+    result type is not floating (it asks nothing of the returned value
+    itself). So `.expr (.val …) .ret` may hold a floating value, while
+    the `.ret` state after it has no `SInv` when the function's declared
+    result type is floating;
+  - `MSAt`'s `FrameRAt.pending` asks `RetTyR` (of `AbiTyR`, at `false`)
+    of a pending external call's result type, which refuses a floating
+    one.
+  Their docstrings say so;
+- floats PR 3b-2h3: `Progress.UnitsAt fl` and the progress invariant at
+  the flag (`Progress.SInv`, `GE`, `GR`, `NodeOK`), with `SInv` kept by
+  the steps at `true`, and the ABI facts of definitions and results at
+  the flag;
+- floats PR 3b-2h4: the proofs at `true` of the expression step's parts
+  (`StepPartsAt`' `done`, `dec` and `ready`: `ExprDone`,
+  `ExprDoneCond`, `ExprRet`) and of the seams (`MidEnterAt`,
+  `MidStepAt`, `exprMatch_step_of`), with the heads' typing at `true`
+  from `TInvAt ps true`. The statement simulation (`SimStmt*`) stays at
+  `false`: it is the assembly's;
 - the assembly: `Lower.correct` at the flag, its units' typing as
   `∀ P ∈ L.units, TypedAt fl P` (`Progress.Units.typed` at the flag);
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
@@ -1091,13 +1160,17 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   instances have no caller at the top level, and no hypothesis of
   theirs reaches it.
 
-Deferred: the progress invariant these take, `Progress.GE`/`GR`, does
-not yet admit the floats slice. It has no floating constant, and
-`NodeOK` no call with a floating argument or result. With the flag the
-theorems above hold, but only of expressions without either, until the
-C invariant is extended.
+Deferred to floats PR 3b-2h3: the progress invariant, `Progress.GE`/`GR`, does not yet
+admit the floats slice. It has no floating constant, and `NodeOK` no
+call with a floating argument or result. With the flag the results that
+take it hold only of expressions without either, until the C invariant
+is extended. The relations and
+`exprMatch_start` do not take it: `exprMatch_start` covers every start
+with its premises (`TInvAt ps fl`, an activation `ActRAt fl` in the
+function's context, and a `StartAt fl` start), floating constants and
+calls included.
 
-Deferred too, for the assembly: the rest of the progress invariant,
+Deferred too, to floats PR 3b-2h3: the rest of the progress invariant,
 `Progress.SInv`, is at `false`. Its statements and initialisation steps
 are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
 returning state excludes a floating result type (`SInv`'s `.ret` case).
