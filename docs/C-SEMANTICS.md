@@ -687,11 +687,13 @@ The varargs builtins (`va_start`, `va_end`, `va_copy`) and `va_arg`
 have rules: *Variadic functions*. The object sizes and the overflow
 predicates have rules of their own (*Object sizes, overflow predicates
 and the checking functions*), and so do `__builtin_fabs` and
-`__builtin_sqrt` (*Floating builtins*). The other builtins
-(`__builtin_va_arg_pack`, `__builtin_complex` and the embedder's) are
-outside the slice (`Slice`, `ExprNode.forbidden?`: `slice.builtin` for
-the varargs packs and the embedder's builtins, `slice.complex` for
-`__builtin_complex`), and outside the semantics
+`__builtin_sqrt` (*Floating builtins*). `__builtin_complex` has a rule
+too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
+operands are evaluated, with the same conflict checks as any operator's;
+the intake still refuses it, like every complex form (`Slice`,
+`ExprNode.forbidden?`: `slice.complex`). The other builtins
+(`__builtin_va_arg_pack` and the embedder's) are outside the slice
+(`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -751,8 +753,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, `__builtin_complex` and the embedder's
-builtins. The intake still refuses all of these (`Frontend/Slice`:
+`__builtin_va_arg_pack_len`, and the embedder's builtins
+(`__builtin_complex` has its own rule, `Red.builtinComplex`, under
+*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
 `slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
 new rules yet. Semantics tests:

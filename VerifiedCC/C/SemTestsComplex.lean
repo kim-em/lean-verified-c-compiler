@@ -1195,8 +1195,13 @@ x86-64 only (`CplxOpOk`): on AArch64 GCC fuses the multiply-adds of
 Smith's algorithm, which `CplxArith` does not model, so there it is
 outside the slice (stuck). A quotient by a real value (two divisions),
 a `float _Complex` quotient (computed in binary64 on both targets) and
-a `double _Complex` product (no fused multiply-add on either) stay in
-it. -/
+a `double _Complex` product stay in it. That the product's computation
+(`CplxArith`: the four products each rounded, then the recovery of
+C11 G.5.1 Example 1) is GCC's on AArch64 too rests on lean-c-frontend's
+black-box profile (`docs/INTERP.md`, *Complex arithmetic*, GCC 15 on
+AArch64), not on this theorem, which shows only that the operation is
+admitted; no AArch64 result is checked here, the recovery path's
+included. -/
 theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
     NodeInSlice T (.arith .div .complexDouble a zLv false) ty ∧
       ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
