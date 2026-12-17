@@ -560,10 +560,10 @@ Then:
   `-U` of the PIE macros too, and must define the four macros exactly as
   a reference run of gcc's preprocessor prints the frontend's (the level
   with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). The flags change nothing else
-  but `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3):
-  for the same preprocessed translation unit the code is the same
-  (section 1), though
+  #187's sixteenth to twentieth reviews). Beyond the macros, the flags
+  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
+  and the level the unit record holds: for the same preprocessed
+  translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
@@ -1575,7 +1575,14 @@ Each PR is reported before it starts.
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
-   (`Proof/Emit/SimCall.lean`); tests: `Compile/CodeModelTests.lean`.
+   (`Proof/Emit/SimCall.lean`): a placed import call has its ABI
+   signature and an address `Image.addr`, and its step pushes the return
+   address and jumps there; `ev_call_direct` uses its effect
+   (`importCall_wp`). For a checked dynamic import that address is the
+   PLT entry, by `Elf.File.pltSymbols` (PR 4). The tests
+   (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
+   and the placed targets of the calls in model links (PIC with PIC, with
+   non-PIC, and with a foreign `imp`).
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols

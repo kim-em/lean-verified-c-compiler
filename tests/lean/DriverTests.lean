@@ -3284,6 +3284,13 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1}}}"
     Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codeModel\":\"pie\"}}"
+-- A record with no PIE level, or a fractional one, has no identity.
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1.5}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- A record's writer refuses a code model other than its PIE level's
 -- (`AstRecord.toJson`), and takes the PIE level's.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord.Source := do
@@ -3291,11 +3298,18 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
-  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" default
+  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pie 2).map Driver.AstRecord.encode with
-  | some (.ok _) => true | _ => false)
+  | some (.ok r) => (do
+      let j ← CFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
+        == some ("2", "2", 2)
+  | _ => false)
 -- The driver's code model of each PIE level.
 #guard Driver.CUnit.codeModelOf 0 == .nonPic && Driver.CUnit.codeModelOf 1 == .pie && Driver.CUnit.codeModelOf 2 == .pie
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).

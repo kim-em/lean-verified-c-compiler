@@ -158,7 +158,10 @@ PIE level beyond its code model, the other `codegen` settings, how the record wa
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. A link's
-identity is the ordered list of its units' identities.
+identity is the ordered list of its units' identities. The version covers
+the record's members, not the identity's rendering: identities are
+compared as one lean-cc computes them, not persisted across lean-cc
+versions.
 
 **Fields that depend on the producer.** `producer.input`, the `kind` of
 `intakeInputs` and its other members, `config.unitTag`'s `namespace`

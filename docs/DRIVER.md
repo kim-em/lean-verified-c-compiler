@@ -871,8 +871,9 @@ and fifth reviews). The link's kind is not read: gcc's link default,
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
-checked under the PIE rules: the level selects only the macros and the
-code model, whose code is the same at levels 0, 1 and 2. What
+checked under the PIE rules: the level selects only the macros, the
+code model, whose code is the same at levels 0, 1 and 2, and the level
+the unit record holds. What
 can prevent a PIE link is a foreign object's relocation a PIE cannot
 hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check

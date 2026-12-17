@@ -874,6 +874,64 @@ theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E
       exact absurd (by rw [hname]) (mx_findDef_none h hU (List.mem_of_getElem? hget))
   · simp [symLabel, hint]
 
+/-- **An import call's effect** (`ev_call_direct`'s foreign case): a
+placed direct call of an external function that no unit defines is
+`call f.name`, `f.name` has an ABI signature and an address `pc`, and when
+the push succeeds the call pushes the return address and jumps to `pc`
+(`JumpWp`). -/
+theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl : List Open.Ctl}
+    {u : Nat} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {jc : Nat}
+    {old : List (BitVec 8)}
+    (hcall : CallIn E u (.call f args ret)) (hint : f.internal = false) (hfd : Mx.findDirect E.P u f = none)
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (callLabel (E.opts u) (E.fns u) f)) false) false))
+    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩)
+    (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
+    (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
+      ¬ E.I.base.ReadOnlyAt x) :
+    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
+      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
+      JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc)
+        ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩
+        (· = ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩) t.data := by
+  have hLf := callLabel_foreign hfd hint
+  obtain ⟨hext, -, pc, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
+  refine ⟨hLf, pc, haddr, hext, ?_⟩
+  have hc' := hc
+  rw [hLf] at hk hc' ⊢
+  have hex := hk.at_.exec
+  rw [← addrOf_succ_eq hc'] at hex
+  simp only [] at hex
+  have e := addrOf_succ_eq hc'
+  dsimp only at e
+  rw [← e, ← Kraken.Labels.label!_of_label? haddr]
+  exact jumpWp_callRel hex hold hW rfl
+
+/-- **An import call's lowering.** A placed direct call of an external
+function that no unit defines is `call f.name`, `I.ext f.name = some sig`
+(its ABI signature) and `Image.addr f.name = some pc`, and when the return
+slot is readable and writable the call's step pushes the return address
+and lands at `pc`.
+The step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
+premises. For a dynamic import, that `Image.addr f.name` is its PLT entry
+is the image model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
+theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
+    {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}
+    {ret : Option (Bits × Option Mx.VReg)} {jc : Nat} {old : List (BitVec 8)}
+    (hcall : CallIn E u (.call f args ret)) (hint : f.internal = false) (hfd : Mx.findDirect E.P u f = none)
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (callLabel (E.opts u) (E.fns u) f)) false) false))
+    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩)
+    (hpc : t.pc = E.I.base.exe.addrOf jc)
+    (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
+    (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
+      ¬ E.I.base.ReadOnlyAt x) :
+    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
+      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
+      Open.Step E.I (.run t ctl h) none
+        (.run ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩ ctl h) := by
+  obtain ⟨hLf, pc, haddr, hext, hw⟩ := importCall_wp hX hcall hint hfd hk hc hold hW
+  obtain ⟨s', hst, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
+  exact ⟨hLf, pc, haddr, hext, hst⟩
+
 /-- **A direct call at its `call` instruction** (the arguments moved). -/
 theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
@@ -895,6 +953,8 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
   have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have henv := hst.rest.envForeign
+  have hk0 := hk
+  have hc0 := hc
   generalize hL : callLabel (E.opts a.unit) (E.fns a.unit) f = L at hk hc hRA
   have hex := hk.at_.exec
   rw [← addrOf_succ_eq hc] at hex
@@ -910,17 +970,16 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   have hw : ∀ (J : MachineState → Prop), J ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩ →
       JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callRel L, dirSize (callRel L)⟩ J t.data := by
     intro J hJ; rw [← hRAd] at hJ; exact jumpWp_callRel hex hold hW hJ
-  refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
-    (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) ?_
-  rintro t' rfl
   rcases hfd : Mx.findDirect E.P a.unit f with _ | ⟨u, fn⟩
-  · -- foreign
+  · -- foreign: the import call's effect (`importCall_wp`)
     have hint := hC.noUndefInternal _ _ _ _ hcall hfd
-    obtain ⟨hext, hlen, pc0, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
-    have hLf : L = f.name := by rw [← hL]; exact callLabel_foreign hfd hint
-    subst hLf
-    have hlab : @Kraken.label! E.I.base.exe.labels f.name = pc0 := Kraken.Labels.label!_of_label? haddr
-    rw [hlab]
+    obtain ⟨-, pc0, haddr, hext, hw0⟩ := importCall_wp hX hcall hint hfd hk0 hc0 hold hW
+    obtain ⟨-, hlen, -⟩ := hX.direct _ _ _ _ hcall hint hfd
+    have e := addrOf_succ_eq hc
+    dsimp only at e
+    rw [← e, hRAd] at hw0
+    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0 ?_
+    rintro t' rfl
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩)
       (sig := ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩) (ra := RA)
@@ -942,6 +1001,9 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       rw [hret]
       exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA rfl
   · -- internal
+    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
+      (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) ?_
+    rintro t' rfl
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
     rw [hL] at hlab
@@ -956,42 +1018,6 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       show PFault E _ ctl
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
-
-/-- **An import call's lowering.** A placed direct call of an external
-function that no unit defines is `call f.name`, `f.name` has the ABI
-signature `I.ext f.name` and the address `Image.addr f.name`, and when the
-push succeeds the call's step pushes the return address and lands there.
-The step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
-premises. For a dynamic import, that `Image.addr f.name` is its PLT entry
-is the image model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
-theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
-    {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}
-    {ret : Option (Bits × Option Mx.VReg)} {jc : Nat} {old : List (BitVec 8)}
-    (hcall : CallIn E u (.call f args ret)) (hint : f.internal = false) (hfd : Mx.findDirect E.P u f = none)
-    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (callLabel (E.opts u) (E.fns u) f)) false) false))
-    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩)
-    (hpc : t.pc = E.I.base.exe.addrOf jc)
-    (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
-    (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
-      ¬ E.I.base.ReadOnlyAt x) :
-    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
-      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
-      Open.Step E.I (.run t ctl h) none
-        (.run ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩ ctl h) := by
-  have hLf := callLabel_foreign hfd hint
-  obtain ⟨hext, -, pc, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
-  refine ⟨hLf, pc, haddr, hext, ?_⟩
-  rw [hLf] at hk hc
-  have hex := hk.at_.exec
-  rw [← addrOf_succ_eq hc] at hex
-  simp only [] at hex
-  generalize hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel f.name))).toBitVec = RA
-  have hw : JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callRel f.name, dirSize (callRel f.name)⟩
-      (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels f.name⟩) t.data := by
-    rw [← hRA]; exact jumpWp_callRel hex hold hW rfl
-  obtain ⟨s', hst, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
-  rw [← addrOf_succ_eq hc, hRA, ← Kraken.Labels.label!_of_label? haddr]
-  exact hst
 
 /-! ## Calls at body positions -/
 
