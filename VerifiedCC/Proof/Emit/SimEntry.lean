@@ -298,7 +298,7 @@ theorem seq_saves (fr : Frame) :
 boundary whose innermost call in returns to foreign code. -/
 theorem placed_func_run {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) (henv : EnvForeign E.I ctl) :
-    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (E.al f))) := by
+    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f))) := by
   intro m c hm hc
   by_cases hz : c.size = 0
   · exact .inr hz
@@ -457,12 +457,12 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   generalize hS0 : (Frame.ofFunc a.fn (E.al a.fn)).size = S at hsz h16
   have hspS : a.sp + S = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
   have hfS : (fctx E a).fr.size = S := hS0
-  generalize hcdef : sctxOf (E.opts a.unit) (fidx E a) a.fn (E.al a.fn) = c
+  generalize hcdef : sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn) = c
   have hcf : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   -- the code
   generalize hL : blockLabel (E.opts a.unit) (fidx E a) a.fn.entry = L
-  have hcode : emitFunc (E.opts a.unit) (fidx E a) a.fn (E.al a.fn) =
-      [.label (symLabel (E.opts a.unit) a.fn.name)] ++ (prologue c.toFCtx a.fn.params ++ jumpTo L) ++
+  have hcode : emitFunc (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn) =
+      entryLabels (E.opts a.unit) (fidx E a) a.fn ++ (prologue c.toFCtx a.fn.params ++ jumpTo L) ++
         (blocksCode c 0 a.fn.blocks ++ trampsCode c 0 a.fn.blocks ++ [.label (endLabel (E.opts a.unit) (fidx E a))]) := by
     rw [emitFunc_eq, hcdef, hL]; simp only [List.append_assoc]
   have hpl := hP.func a.unit un (fidx E a) a.fn hu hf
@@ -471,13 +471,11 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hlab := hpl.append.1.append.1
   have hpl2 := hpl.append.1.append.2
   have hrun2 := hrun.append.1.append.2
-  generalize hj : E.pl.entry a.unit (fidx E a) + (sized [Kraken.Directive.label (symLabel (E.opts a.unit) a.fn.name)]).length = j at hpl2 hrun2
-  have hj1 : j = E.pl.entry a.unit (fidx E a) + 1 := by rw [← hj]; rfl
-  have hpc : s.pc = E.I.base.exe.addrOf j := by
-    have hc : E.I.base.exe.program[E.pl.entry a.unit (fidx E a)]? =
-        some ⟨.label (symLabel (E.opts a.unit) a.fn.name), 0⟩ := by
-      have := hlab 0 (by simp [sized]); simpa [sized, dirSize] using this
-    rw [hj1, ← addrOf_succ_eq hc, hpc0]; simp; rfl
+  have hpc : s.pc = E.I.base.exe.addrOf
+      (E.pl.entry a.unit (fidx E a) + (sized (entryLabels (E.opts a.unit) (fidx E a) a.fn)).length) := by
+    rw [entryLabels_addr hlab, hpc0]; rfl
+  generalize E.pl.entry a.unit (fidx E a) + (sized (entryLabels (E.opts a.unit) (fidx E a) a.fn)).length = j
+    at hpl2 hrun2 hpc
   -- the straight-line part and the jump
   rw [hcf] at hpl2 hrun2
   generalize hPdef : prologue (fctx E a) a.fn.params = P at hpl2 hrun2
@@ -728,8 +726,8 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
   have hnext : E.pl.body a.unit (fidx E a) l (k' + 1) = jc + (sized (callRet (fctx E a) (Mx.Instr.retReg ret))).length := by
     have hb1 := hP.body _ _ _ _ _ _ (k' + 1) hu hf hbb
     have hb0 := hP.body _ _ _ _ _ _ k' hu hf hbb
-    have : (sctxOf (E.opts a.unit) (fidx E a) a.fn (E.al a.fn)).instr i = c.instr i := by rw [← hcdef]; rfl
-    rw [hb1, instrOff_succ _ _ _ _ _ _ hi, ← hjc, hb0, sized_length, sized_length, this, hinstr, hcf,
+    have : (sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn)).instr i = c.instr i := by rw [← hcdef]; rfl
+    rw [hb1, instrOff_succ _ _ _ _ _ _ _ hi, ← hjc, hb0, sized_length, sized_length, this, hinstr, hcf,
       List.length_append]; omega
   cases hrr : Mx.Instr.retReg ret with
   | none =>

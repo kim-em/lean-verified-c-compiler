@@ -449,7 +449,8 @@ stricter alignment and structure or union destinations outside its
 recognised forms, and `checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
-the operand's, under the alignment premises of `C.Conv.ptrToPtr`. -/
+the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
+none (`C.Red.convQualImplicit`). -/
 def ptrToPtrConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.ptr _), some (.ptr _) => true

@@ -127,6 +127,7 @@ theorem conv_flt_wrongs {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> cases hc <;>
         first | (simp_all [TyOK]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
+    | convQualImplicit hq => rw [he, hty] at hq; simp [C.qualsOnly] at hq
     | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)

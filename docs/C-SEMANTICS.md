@@ -87,7 +87,7 @@ summarised here, not re-argued.
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsQualCmp.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
@@ -450,8 +450,13 @@ the same GNU alignment (`int *` to `const int *`) is not checked either
 (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
 integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
 int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
-`const int *` to `int *` are checked (`qual_conv_other_type_ub`,
-`qual_conv_drop_ub`).
+the cast `(int *)q` of a `const int *q` are checked
+(`qual_conv_other_type_ub`, `qual_conv_drop_ub`). The removal of a
+qualifier between pointees of the same type and GNU alignment is not
+checked when it is implicit (`Red.convQualImplicit`), which in the
+driver's intake only a comparison's operand conversion makes: `p == q`
+for `int *p` and `const int *q` has no alignment requirement (6.5.9p2,
+p6; SemTestsQualCmp).
 The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
@@ -10372,8 +10377,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out* |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
-| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #406) |
-| Alignment | 6.3.2.3p2, 6.5.9p2 | blocking: #406, `p == q` for `void **p` and `void *const *q` (admitted since #221; see #406) |
+| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -10849,7 +10853,7 @@ the environment's contract), and no syntactic refusal of the
 elaborated program short of refusing common programs keeps them out;
 each waits for a ruling (decision 72), or, where one is recorded, for
 its agreed fix (`__builtin_expect`, issue #358: a frontend node or
-profile refusal; the qualifier-removing comparison, issue #406):
+profile refusal):
 
 * *Pointers the environment hands over* (*A byte member reached through
   a pointer*, *Union members of the same size at the same offset*):
@@ -10946,19 +10950,6 @@ profile refusal; the qualifier-removing comparison, issue #406):
   11.5 stores 3). And the hint is dropped: GCC evaluates `c`
   (`__builtin_expect(v, (hint = 1, 1L))` stores to `hint`), the
   frontend keeps only `e`, so every execution here omits that store.
-* *A pointer comparison whose typing converts away a qualifier*
-  (issue #406; blocking: #406). `int eq(int *p, const int *q) { return
-  p == q; }` is elaborated with the operands converted to a common
-  pointer type by a pointer-to-pointer conversion that removes
-  `const`, which is not a qualification-adding conversion, so
-  `Conv.ptrToPtr` checks the referenced type's alignment (*Alignment*):
-  with a misaligned pointer the environment passes, the comparison is
-  undefined here, where C17 allows the equality comparison of two
-  pointers to qualified or unqualified versions of compatible types
-  (6.5.9p2) and defines its result (6.5.9p6) with no alignment
-  requirement: the qualifier-removing conversion is the frontend's, not
-  the program's, and C17's comparison has no conversion that could fail.
-  The fix is in the comparison's typing.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,

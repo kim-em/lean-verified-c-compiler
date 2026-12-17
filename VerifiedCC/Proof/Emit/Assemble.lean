@@ -235,15 +235,6 @@ def ExtDecl (E : ECtx) : Prop :=
     Mx.findDef E.P ⟨none, d.name.name⟩ = none → d.sig.params.length ≤ 6 →
     E.I.ext d.name.name = some ⟨d.sig.params.map (fun t => .int (Mx.width t).n), d.sig.ret.map (fun t => .int (Mx.width t).n)⟩
 
-theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
-    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
-  intro u un f hu hf heq
-  have hmem : (u, f) ∈ Mx.funcsOf P := by
-    simp only [Mx.funcsOf, List.mem_flatMap, List.mem_map]
-    exact ⟨(un, u), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hu), f, hf, rfl⟩
-  have := List.find?_eq_none.mp h _ hmem
-  simp [heq] at this
-
 /-- The function symbol at an address is declared by a unit when no unit
 defines it. -/
 theorem decl_of_symAt {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {sym : C.Sym}
