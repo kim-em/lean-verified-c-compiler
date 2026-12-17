@@ -34,7 +34,7 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   one the generator writes, see `fn_header`): the token prefix
   `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within
   the allowlist gets the strinit allowance (see `PLAIN_BYTES`,
-  `headers_ok`, `nested_def` and `ALT_SPELLING`). The check does not parse: a
+  `headers_ok`, `nested_def`, `block_fn_decl` and `ALT_SPELLING`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
   classified invalid or cut-compile-fail in a generated run, and the
@@ -55,7 +55,7 @@ import sys
 # The strinit allowance is an allowlist (the ruling on #226): a unit gets
 # it only if every byte is printable ASCII, a newline or a tab
 # (`PLAIN_BYTES`), every function header and parameter list is one the
-# generator writes (`headers_ok`, `nested_def`), and no spelling the token
+# generator writes (`headers_ok`, `nested_def`, `block_fn_decl`), and no spelling the token
 # walk does not model appears anywhere, comments and literals included:
 # a line splice (C17 5.1.1.2p1 phase 2), a digraph (6.4.6p3) or a
 # trigraph (5.2.1.1) (`ALT_SPELLING`).
@@ -285,17 +285,23 @@ def nested_def(toks, depth):
     return False
 
 
-# The integer type spellings the generator writes (with `ints`) in its
-# headers; without `ints` the keyword check refuses all but `int`.
-GEN_INT_TYPES = {"int", "char", "short", "long", "long long", "signed char", "unsigned", "unsigned char",
-                 "unsigned short", "unsigned long", "unsigned long long", "_Bool"}
+# The generator's header spellings, exactly (gen_slice.py `sig`,
+# gen_ints.py's helpers): parameters, each a token sequence before the
+# name, and return types, without and with `static`.
+GEN_PARAMS = {("int",), ("const", "int"), ("int", "*"), ("int", "*", "const"), ("const", "int", "*"),
+              ("const", "int", "*", "restrict"), ("char",), ("short",), ("long",), ("long", "long"),
+              ("signed", "char"), ("unsigned",), ("unsigned", "char"), ("unsigned", "short"),
+              ("unsigned", "long"), ("unsigned", "long", "long")}
+GEN_RETS = {("int",), ("void",), ("int", "*")}
+GEN_STATIC_RETS = GEN_RETS | {("_Bool",), ("char",), ("short",), ("long",), ("long", "long"), ("signed", "char"),
+                              ("unsigned",), ("unsigned", "char"), ("unsigned", "short"), ("unsigned", "long"),
+                              ("unsigned", "long", "long")}
 
 
 def params_ok(vals, ptoks):
     """Whether the tokens between a header's parentheses are one of the
     generator's parameter lists: `void`, or parameters joined by commas,
-    each `[const] T NAME` with `T` in `GEN_INT_TYPES`, or `[const] int *
-    [const|restrict] NAME`."""
+    each a spelling of `GEN_PARAMS` and a name."""
     if vals == ["void"]:
         return True
     if not vals:
@@ -306,35 +312,22 @@ def params_ok(vals, ptoks):
             continue
         p, pt = vals[start:i], ptoks[start:i]
         start = i + 1
-        if len(p) < 2 or not is_name(pt[-1]):
-            return False
-        p = p[:-1]
-        if p[0] == "const":
-            p = p[1:]
-        if len(p) >= 2 and p[-1] in ("const", "restrict") and p[-2] == "*":
-            p = p[:-1]
-        if p and p[-1] == "*":
-            if p[:-1] != ["int"]:
-                return False
-        elif " ".join(p) not in GEN_INT_TYPES:
+        if len(p) < 2 or not is_name(pt[-1]) or tuple(p[:-1]) not in GEN_PARAMS:
             return False
     return True
 
 
 def ret_ok(toks, j):
     """Whether the declarator name at toks[j + 1] follows one of the
-    generator's return types, `[static] T` with `T` `void` or in
-    `GEN_INT_TYPES`, or `[static] int *`, at the file's start or after
-    `;` or `}`."""
+    generator's return types (`GEN_RETS`, or with `static`
+    `GEN_STATIC_RETS`), at the file's start or after `;` or `}`."""
     r = []
     while j >= 0 and toks[j][2] not in (";", "}"):
         r.insert(0, toks[j][2])
         j -= 1
     if r and r[0] == "static":
-        r = r[1:]
-    if r and r[-1] == "*":
-        return r[:-1] == ["int"]
-    return " ".join(r) in GEN_INT_TYPES | {"void"}
+        return tuple(r[1:]) in GEN_STATIC_RETS
+    return tuple(r) in GEN_RETS
 
 
 def headers_ok(toks, depth):
@@ -352,6 +345,10 @@ def headers_ok(toks, depth):
         elif v == ";":
             in_init = False
         elif in_init:
+            # A later declarator after an initialiser (`int n = 0, f(int);`)
+            # is not the generator's.
+            if v == ",":
+                return False
             continue
         elif v == "(":
             c = k
@@ -367,6 +364,38 @@ def headers_ok(toks, depth):
         elif v == "{" and not fn_header(toks, k):
             return False
     return True
+
+
+def block_fn_decl(toks, depth):
+    """Whether a declaration inside a function body may declare a
+    function (the generator writes its prototypes at file scope only): in
+    a block item that starts with a specifier, a `(` at the item's own
+    level outside an initialiser."""
+    k, n = 0, len(toks)
+    while k < n:
+        if not depth[k] or not (k == 0 or toks[k - 1][2] in (";", "{", "}")) \
+                or toks[k][2] not in NESTED_SPECIFIERS:
+            k += 1
+            continue
+        d, pl, init = depth[k], 0, False
+        while k < n and depth[k] >= d:
+            v = toks[k][2]
+            if depth[k] == d:
+                if v in ("(", "["):
+                    if v == "(" and pl == 0 and not init:
+                        return True
+                    pl += 1
+                elif v in (")", "]"):
+                    pl -= 1
+                elif pl == 0 and v == "=":
+                    init = True
+                elif pl == 0 and v == ",":
+                    init = False
+                elif pl == 0 and v in (";", "{", "}"):
+                    break
+            k += 1
+        k += 1
+    return False
 
 
 def fn_header(toks, k):
@@ -430,6 +459,10 @@ def strinit_ok(toks, depth, body):
 
 
 def check(text, allow=()):
+    # The byte allowlist reads the text as given; the rest reads lines as
+    # universal newlines do (as the file readers did before).
+    plain = PLAIN_BYTES.fullmatch(text) is not None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     errs = []
     ints = "ints" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
@@ -438,7 +471,7 @@ def check(text, allow=()):
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     strinit = set()
-    if "strinit" in allow and PLAIN_BYTES.fullmatch(text) and not ALT_SPELLING.search(text):
+    if "strinit" in allow and plain and not ALT_SPELLING.search(text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
         # function definition's header, `int NAME (...)`, `void NAME (...)`
@@ -456,7 +489,7 @@ def check(text, allow=()):
                 d -= 1
         # Every header the generator's (file scope), and none nested (GNU
         # C, which would take its enclosing function's header).
-        if headers_ok(toks, depth) and not nested_def(toks, depth):
+        if headers_ok(toks, depth) and not nested_def(toks, depth) and not block_fn_decl(toks, depth):
             strinit = strinit_ok(toks, depth, body)
     for i, (ln, kind, val) in enumerate(toks):
         if i in strinit:
@@ -580,7 +613,8 @@ def main(argv):
             k += 1
     bad = 0
     for f in files:
-        with open(f) as fh:
+        # newline="": the byte allowlist sees the file's own line endings.
+        with open(f, newline="") as fh:
             for ln, msg in check(fh.read(), allow):
                 print(f"{f}:{ln}: {msg}")
                 bad += 1

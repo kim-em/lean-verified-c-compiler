@@ -682,18 +682,10 @@ with a different fixed bound from the literal's,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with
 `extern char a[3];` the bounds agree and it is accepted), where
 C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
-later declaration (6.2.7p4), and zero-fills it. It also
-rejects, as an internal error of its checker, a literal with a byte
-above 127 that survives (no later designator replaces it) into a `char`
-array that a later designator then overrides elsewhere
-(`struct S { char a[4]; } s = { .a = "\xff" "BC", .a[2] = 'x' };`): it
-expands the literal into scalar stores and then finds 255 not
-representable in the signed `char`. GCC accepts it (lean-c-frontend
-issue #187). The same holds for any surviving code unit outside a
-signed destination type's range (a `signed char` array from `"\xff"`,
-an `int` array member from `L"\xffffffff"`, a later designator
-overriding another element). Without such a unit the override is in the slice
-(`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the fixture's `so` and `gso`):
+later declaration (6.2.7p4), and zero-fills it. A later designator
+overriding an element (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the
+fixture's `so` and `gso`; a code unit above 127, `"\xff"`, converts to
+the signed element type) is in the slice:
 the frontend's expansion gives element initialisers, scalar ones and
 implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;
 static: a typed array of scalar and `StaticInit.zero` entries), not the
@@ -767,8 +759,8 @@ place the literal's block at its label, which the main statements'
   copied from `grw`), the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
-  designated out of order, refused by the initialiser-order check of
-  #212, `slice.init-order`, as for any other member), `tests/lean/IntakeTests.lean`
+  designated out of order, refused as a hoisted value, see
+  `Slice.checkHoisted`, `slice.init-order`), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their
   mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,

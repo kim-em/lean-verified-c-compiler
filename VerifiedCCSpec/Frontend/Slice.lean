@@ -2204,10 +2204,8 @@ an array `strArrOk` admits. A zero step checks only its path and fit
 here. For typing see `Typed.initStep`. Its path also meets no array
 of arrays (`rowsOnPath`), a restriction of the intake (see
 `Typed.initStep`, which does not ask it), which keeps the slice as it was before `C.subobject` had
-paths through arrays of arrays. For when a store is exempt from the
-subobject's type check, see the `.store` case below (both object
-classifiers, `QualType.object?` and `QualType.compObject?`, `none`);
-objects of types outside the slice are refused for their type (see
+paths through arrays of arrays. For the `.store` case's exemption see
+`compInitStep`; objects of types outside the slice are refused for their type (see
 `checkObjTy` and `checkCompObj`). For the zero case's volatility check
 in typing see `Typed.initStep` and `C.hasVolatile`. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result

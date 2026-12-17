@@ -70,7 +70,8 @@ static int sum(char *p, int n) {
 
 static void puts_n(char *p) { while (*p) putchar(*p++); putchar('\n'); }
 
-/* Every element, in hexadecimal, then a newline. */
+/* One value, in hexadecimal, then a space (the dump helpers below end
+   each array's line). */
 static void hex(unsigned int v) {
   unsigned int d = 1;
   while (v / d >= 16) d *= 16;

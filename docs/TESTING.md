@@ -298,7 +298,8 @@ optional final two-digit hex escape. Every other string or character literal, an
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
 refused, as is every such literal in a unit outside the allowance's
 allowlist (see `check_slice.PLAIN_BYTES`, `check_slice.headers_ok`,
-`check_slice.nested_def` and `check_slice.ALT_SPELLING`),
+`check_slice.nested_def`, `check_slice.block_fn_decl` and
+`check_slice.ALT_SPELLING`),
 including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
 the check over-refuses rather than parse C. Not parsing, it may also
@@ -312,7 +313,7 @@ preserves (see `difftest.classify` and `REFUSAL_EXIT`); it never counts
 as agreement. Corpus mode
 (`difftest.py corpus`) passes no feature allowances, so its lexical
 fallback is the base check and excludes even `char a[] = "ok";`, which
-the real check admits. Such a program is excluded
+the real check admits. A program the active check refuses is excluded
 from the comparison (an `out-of-slice` failure, a `not-in-slice` corpus
 file, an uninteresting reduction candidate), never counted as agreeing.
 The corpus summary reports, for each corpus with candidates, its excluded count and the check

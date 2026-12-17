@@ -8,6 +8,8 @@ one PASS/FAIL line per test and exits non-zero if any fails.
 Usage: python3 -I harness_test.py
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -770,7 +772,7 @@ def run(d):
           ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)),
           ("char a[] = \"x\"; // t \\\r", ("strinit",)))))
     # gcc splices a backslash, a NUL and a newline: any NUL withholds the
-    # allowance (ALT_SPELLING).
+    # allowance (PLAIN_BYTES).
     t("lexical slice check: --allow strinit takes nothing from a unit with a NUL byte",
       bool(check_slice.check("int main(void) { // c \\\x00\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n",
                              ("strinit",))))
@@ -824,6 +826,25 @@ def run(d):
     t("lexical slice check: the base check still refuses `int extern (f)(void)` as a cast",
       [m for _, m in check_slice.check("int extern (f)(void); int f(void) { return 0; } "
                                        "int main(void) { return f(); }\n", ())] == ["cast"])
+    # The header allowlist's other parts: a declarator after an
+    # initialiser at file scope, a function declaration in a body, and
+    # parameter or return spellings the generator does not write.
+    P = "char s[] = \"x\"; int main(void) { return s[0] != 120; }\n"
+    t("lexical slice check: --allow strinit takes nothing from a unit with a header spelling the generator does not write",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int n = 0, f(int);\n" + P, ("strinit",)), ("int n[1] = {0}, f(int);\n" + P, ("strinit",)),
+          ("int main(void) { int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int (f)(void); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { extern int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n = 0, f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int f(_Bool b) { return b; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(const char b) { return b; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(int *restrict p) { return *p; }\n" + P, ("ints", "const", "strinit")),
+          ("int f(const int *const p) { return *p; }\n" + P, ("ints", "const", "strinit")),
+          ("char f(void) { return 0; }\n" + P, ("ints", "strinit"))))
+      and not check_slice.check("static char f(void) { return 0; }\nstatic int g(unsigned long x, const int *restrict p);\n"
+                                "char s[] = \"x\"; int main(void) { int a = 1, b = (a + 2); int c[2] = {a, b}; "
+                                "return s[0] != 120 + c[0]; }\n", ("ints", "const", "strinit")))
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
     # `??/` is a backslash, so it splices the comment's line and hides the
     # `}` after it. Any trigraph withholds the allowance.
@@ -910,6 +931,18 @@ def run(d):
     cfgd = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d, deliver=False)
     t("membership: the lexical check takes a +strinit program under +strinit and refuses it under the default features",
       difftest.membership(gsrc, cfgs)[0] == "in" and difftest.membership(gsrc, cfgd)[0] == "out")
+    def quiet(f, *a):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return f(*a)
+    # Both file readers keep the file's line endings for the byte
+    # allowlist: CRLF and a lone CR withhold the allowance, LF does not.
+    crs = {e: open(os.path.join(d, f"le{len(e)}{ord(e[-1])}.c"), "w", newline="") for e in ("\n", "\r\n", "\r")}
+    for e, fh in crs.items():
+        fh.write("char s[] = \"x\";" + e + "int main(void) { return s[0] != 120; }" + e)
+        fh.close()
+    t("membership and the CLI: a CRLF or CR file gets no strinit allowance, an LF file does",
+      [difftest.membership(fh.name, cfgs)[0] for fh in crs.values()] == ["in", "out", "out"]
+      and [quiet(check_slice.main, ["--allow", "strinit", fh.name]) for fh in crs.values()] == [0, 1, 1])
     by, ni = difftest.corpus_tally([{"corpus": "dir", "class": "not-in-slice"}, {"corpus": "dir", "class": "agree"},
                                     {"corpus": "dir", "class": "not-in-slice"},
                                     {"corpus": "frontend", "class": "agree"}, {"corpus": "frontend", "class": "slice-check-error"}])

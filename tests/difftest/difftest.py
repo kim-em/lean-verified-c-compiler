@@ -231,7 +231,8 @@ def membership(src, cfg):
     if cfg.slice_argv:
         v, diag = harness.slice_check(cfg.slice_argv, src)
         return v, "" if v == "in" else "slice check (lean-cc -fsyntax-only): " + diag
-    with open(src, errors="replace") as f:
+    # newline="": the byte allowlist sees the file's own line endings.
+    with open(src, errors="replace", newline="") as f:
         errs = check_slice.check(f.read(), cfg.lexical_allow())
     return ("out" if errs else "in"), "; ".join(f"line {ln}: {m}" for ln, m in errs[:5])
 

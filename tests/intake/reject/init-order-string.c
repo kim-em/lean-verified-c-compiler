@@ -4,8 +4,7 @@
    gives the string step without a position, in layout order (s.s before
    s.b), which would write "ab" first and leave the comma's 'z'. A value
    that names the object being initialised, with a zero or string step,
-   is refused until the frontend gives the list order
-   (lean-c-frontend#166). The string step itself is in the slice; only
+   is refused (Slice.checkInitOrder; lean-c-frontend#166). The string step itself is in the slice; only
    the order is refused.
    expect: slice.init-order */
 struct S { char s[4]; int b; };
