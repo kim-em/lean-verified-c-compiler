@@ -283,8 +283,8 @@ real path, which must be stable, `stableDir`) a
 private directory is made under a fresh name (`mkdir -m 0700`, checked
 `privateStaging`), the record written to a new file in it
 (`.writeNew`) through that one handle and flushed (an error writing or
-flushing refuses), synchronised (`sync FILE`: a write error that the
-close met is reported) and read back, the destination checked again
+flushing refuses), synchronised (`sync FILE`, which must succeed) and
+read back exactly, the destination checked again
 (`astRecordDestRefusal?`), and the file renamed over `f`; then the
 directory is removed. No other user can open or replace the file before
 the rename. The record is a new file, as GNU ld's output is: its mode is
@@ -324,10 +324,10 @@ def publishAstRecord (f text : String) : IO Unit := do
       | .error e => pure (.error s!"the record cannot be written: {e}")
       | .ok _ =>
         -- The handle is closed, and its close status is not seen: so the
-        -- file is synchronised (`sync FILE`, coreutils: fsync, which reports
-        -- a write error the close met, as on NFS near its quota) and read
-        -- back before the rename, so that an incomplete record never
-        -- replaces the old one.
+        -- rename requires a successful synchronisation (`sync FILE`,
+        -- coreutils fsync) and an exact read-back. This narrows, without
+        -- closing in general, the case of a write error reported only at
+        -- close.
         let s ← IO.Process.output { cmd := "sync", args := #["--", tmp] }
         let back ← try some <$> IO.FS.readFile tmp catch _ => pure none
         if s.exitCode != 0 then pure (.error s!"the record cannot be written: {s.stderr.trimAscii}")
@@ -799,6 +799,9 @@ def main (args : List String) : IO UInt32 := do
         -- it, refused before the compile, not after the object is written.
         unless ← System.FilePath.pathExists "/proc/self/exe" do
           IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+          return 1
+        if let .error e ← AstRecord.executablePath then
+          IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: {e}; refused"
           return 1
         for (d, isRec) in [(o.output.getD "", false), (f, true)] do
           if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1

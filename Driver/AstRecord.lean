@@ -162,15 +162,16 @@ def toJson (s : Source) : Except String Json := do
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
 
-/-- SHA-256 of the running `lean-cc` executable (`/proc/self/exe`,
+/-- The running `lean-cc` executable, whose SHA-256 a record names (`/proc/self/exe`,
 through the process directory `/proc/self` resolves to, so that a `/proc`
 of another PID namespace names this process too; the
 file the process runs even if its path was replaced meanwhile; else
 `IO.appPath`), by the
 host's `sha256sum` (coreutils): the executable is large (about 150 MB),
 which `Sha256.hashBytes` takes seconds for. Not trusted for soundness:
-the record names the compiler, and the check compares it with its own. -/
-def executableSha256 : IO String := do
+the record names the compiler, and the check compares it with its own.
+Refused when lean-cc was started through the dynamic loader. -/
+def executablePath : IO (Except String String) := do
   let procSelf : Option System.FilePath ←
     try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self"))) catch _ => pure none
   -- `IO.appPath` only as the fallback (on Linux it reads /proc too).
@@ -179,6 +180,19 @@ def executableSha256 : IO String := do
       let e : System.FilePath := d / "exe"
       if ← e.pathExists then pure e.toString else pure (← IO.appPath).toString
     | none => pure (← IO.appPath).toString
+  -- Started through the dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`),
+  -- the process's executable is the loader, not lean-cc: refused.
+  let real ← try pure (← IO.FS.realPath (System.FilePath.mk exe)).toString catch _ => pure exe
+  let base := ((System.FilePath.mk real).fileName).getD ""
+  if base.startsWith "ld-" && (base.splitOn ".so").length > 1 then
+    return .error s!"lean-cc was started through the dynamic loader ({real}), so its executable cannot be named; run it directly"
+  return .ok exe
+
+/-- The SHA-256 of `executablePath`'s file, by `sha256sum`. -/
+def executableSha256 : IO String := do
+  let exe ← match ← executablePath with
+    | .ok e => pure e
+    | .error e => throw (IO.userError e)
   let out ← IO.Process.output { cmd := "sha256sum", args := #["--", exe], env := #[("LC_ALL", some "C")] }
   -- GNU sha256sum escapes a name with a backslash or newline, and then
   -- starts its line with a backslash.

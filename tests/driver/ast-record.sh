@@ -450,9 +450,20 @@ if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.l
    && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
   pass "record: a replaced record has a new file's mode (umask 077: $want, as a new file there), no private directory left"
 else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
-# A write error reported only at synchronisation (as NFS reports a quota
-# error at close): with a `sync` that fails, the record is refused and the
-# old one kept.
+# Started through the dynamic loader, whose file /proc/self/exe names: the
+# record is refused before the compile, and the check refuses too.
+ldso=/lib64/ld-linux-x86-64.so.2
+if [ -x "$ldso" ]; then
+  rm -f ld.o ld.rec
+  if ! "$ldso" "$cc" -c fnv1a.c -o ld.o -fvcc-ast-record=ld.rec > r.log 2>&1 && [ ! -e ld.o ] && [ ! -e ld.rec ] \
+     && has "started through the dynamic loader" < r.log \
+     && ! "$ldso" "$cc" --check-ast-record=fnv1a.rec fnv1a.o > r.log 2>&1 && has "started through the dynamic loader" < r.log \
+     && "$cc" --check-ast-record=fnv1a.rec fnv1a.o > /dev/null 2>&1; then
+    pass "record: started through the dynamic loader, the writer and the check refuse; run directly, the check passes"
+  else fail "record: through the dynamic loader: $(tail -2 r.log)"; fi
+else echo "SKIP record: no $ldso"; fi
+# An injected synchronisation failure (a `sync` on PATH that fails): the
+# record is refused and the old one kept.
 mkdir -p failsync; printf '#!/bin/sh\necho "sync: Disk quota exceeded" >&2\nexit 1\n' > failsync/sync; chmod +x failsync/sync
 cp fnv1a.rec fs.rec; cp fs.rec fs.keep
 if PATH=$PWD/failsync:$PATH "$cc" -c fnv1a.c -o fs.o -fvcc-ast-record=fs.rec > r.log 2>&1; then fail "record: a failing synchronisation accepted"
