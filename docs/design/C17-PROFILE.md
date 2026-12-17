@@ -13,7 +13,10 @@ Inputs:
   the concurrency note);
 - PLAN.md (*The source semantics*, *Memory*, *Effective types*; *Language
   scope*), `docs/C-SEMANTICS.md`, `docs/PROFILE.md`, `docs/DRIVER.md`;
-- C17 (N2176): 3.14, 5.1.2.4p4 and p25, 6.2.5p20 and p26, 6.2.6.1p4–p7,
+- C17 (N2176), cited, like docs/C-SEMANTICS.md, by N1570's clause and
+  paragraph numbers (its opening: C17 changes nothing used here), which N2176 numbers differently in places (6.7.3 among
+  them: N1570's 6.7.3p6 and p9, cast-away qualifiers and array element
+  qualifiers, are N2176's p7 and p10): 3.14, 5.1.2.4p4 and p25, 6.2.5p20 and p26, 6.2.6.1p4–p7,
   6.2.6.2p1–p2, 6.4.5p7, 6.5p2, 6.5p6–p8, 6.5.2.3p3 and p5, 6.5.2.5p7,
   6.7.2.1p11–p18, 6.7.3p6 and p9, 6.7.3.1, 6.7.9p10, 6.8.5p6,
   7.17.7.4p2–p4 (with its NOTE), 7.24.2.1;
@@ -783,11 +786,12 @@ unreachable, and decision 52 makes it exact.
   tagged bytes of the range must either carry tags of one object `O` at
   consecutive offsets, the same check then being made in `O`, or, only
   when they carry tags of more than one object, agree with the accessed
-  type run by run: each run of tags `(T, i)` starting at offset `k` of
-  the access matches when, for some choice of one alternative in each
-  union of the lvalue's type (one coherent reading, not all of them),
-  every scalar leaf of that reading that overlaps the run, at offset
-  `k + j` of the access, is a type that
+  type run by run, under one coherent reading of the lvalue's type
+  (one alternative in each of its unions, chosen once for the whole
+  access, not per run, and not all alternatives at once): each run of
+  tags `(T, i)` starting at offset `k` of the access matches when every
+  scalar leaf of that reading that overlaps the run, at offset `k + j`
+  of the access, is a type that
   6.5p7 allows as the access type for the subobject of `T` at `i + j`
   (through `Sub`; the lvalue's subobject is the access type, the tag's
   the effective type, not the reverse), so the run is checked over its
@@ -797,7 +801,9 @@ unreachable, and decision 52 makes it exact.
   reads the second `float`, and after `p->u.i = 1; p->n = 2;` through a
   `malloc`-backed `struct S { union { int i; float f; } u; int n; } *p`,
   `struct S copy = *p;` is defined through the reading with `u.i`,
-  though `f` matches no run. A range tagged as one object is checked by the
+  though `f` matches no run; two `int` runs at offsets 0 and 4 read
+  through a union of `struct { int a; float b; }` and `struct { float a;
+  int b; }` are rejected, since no one reading matches both runs. A range tagged as one object is checked by the
   first case alone, with the object selection above: a full `struct S {
   int x; }` tag read through an unrelated `struct T { int x; }` is
   rejected when the `S` designation is known, and accepted through the
@@ -1013,11 +1019,16 @@ stores are owed as any store is.
 
 `Bridge.ByteRel` relates a `bits` byte to a machine byte by
 `ByteConcr` (each determinate bit equal); identities are not related to
-machine bytes. That is enough while
-no compiled code compares indeterminate bytes (atomic aggregates are not
-in the intake). When they are, the bridge invariant adds, per bit, that
-two bits indeterminate in the semantics with the same identity and bit
-index have equal machine bits. It is per bit because a copy followed by
+machine bytes. That is not enough once PR 4 gives values correlated
+unknown bits (section 5.1's sign-extended bit-field promotion): an ABI
+transfer or environment read of such a value uses one valuation
+(section 5.1), and a bridge relating only determinate bits would relate
+the source's 0 or -1 to a machine `int` of 1. So PR 4's bridge
+invariant adds, per bit, that two bits indeterminate in the semantics
+with the same identity and bit index have equal machine bits, for
+every byte that can reach `AbiBytes.cons` or `Mem.ReadOK`, not only
+once compiled code compares indeterminate bytes (a compare-exchange,
+with atomic aggregates in the intake, which uses the same invariant). It is per bit because a copy followed by
 a partial write keeps it, where a per-byte form does not: after copying
 an indeterminate byte and writing a bit-field in one copy, both bytes
 keep the identity for their untouched bits but differ in the machine in
