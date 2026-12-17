@@ -503,6 +503,8 @@ try:
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
     check("generate: the headline counts refusals only, not missing results",
           ">1 compile<" in idx and ">1 refused<" in idx and ">1 other<" in idx)
+    check("generate: the programs table's name cells and the unblockers table's code cells wrap (class name, codes)",
+          '<td class="name"><a href="p/fib.html">' in idx and '<td class="codes"><code>' in idx)
     check("generate: the Apache License is published and linked",
           os.path.isfile(os.path.join(outdir, "static", "LICENSE-Apache-2.0.txt"))
           and 'href="static/LICENSE-Apache-2.0.txt"' in idx)
@@ -1543,6 +1545,14 @@ with open(os.path.join(ROOT, "scripts", "tracker", "static", "tracker.css"), enc
     tcss = f.read()
 check("tracker.css: the second header row's first cell is unstuck by a rule more specific than style.css's",
       ".sticky-table thead tr:not(:first-child) th:first-child" in tcss)
+# The tables fit the 1200 px content column (measured in headless Chromium
+# at 1280 to 1920 px wide): every text column wraps, names and codes
+# anywhere if they must, and the numeric columns' padding is tighter.
+check("tracker.css: the programs and unblockers tables' text cells wrap, so they fit the content column",
+      all(re.search(r"td\." + c + r" \{ white-space: normal;[^}]*min-width: [0-9.]+em;", tcss)
+          for c in ("wrap", "tags", "name", "codes"))
+      and all(re.search(r"td\." + c + r" \{[^}]*overflow-wrap: anywhere", tcss) for c in ("wrap", "name", "codes"))
+      and "table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }" in tcss)
 
 # --- The workflow ------------------------------------------------------------------
 wf_path = os.path.join(ROOT, ".github", "workflows", "tracker.yml")

@@ -6,8 +6,16 @@
  */
 p.intro { max-width: 60em; margin-left: auto; margin-right: auto; }
 .small { font-size: 0.8em; }
-td.wrap { white-space: normal; min-width: 16em; max-width: 50em; }
-td.tags { white-space: normal; min-width: 18em; max-width: 36em; }
+/* Tables fit the 1200 px content column without sideways scrolling: the
+   text cells wrap (a long code, name or URL anywhere, if it must), and
+   the sticky-table box scrolls only on a narrower screen. */
+td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 12em; max-width: 50em; }
+td.tags { white-space: normal; min-width: 15em; max-width: 36em; }
+td.name { white-space: normal; overflow-wrap: anywhere; min-width: 14em; max-width: 20em; }
+td.codes { white-space: normal; overflow-wrap: anywhere; min-width: 8em; max-width: 24em; }
+td.codes code { white-space: nowrap; }
+table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }
+table th.num { white-space: normal; }
 td.tags .tag { margin: 0.1rem 0; }
 tr.kind-row th {
   text-align: left;

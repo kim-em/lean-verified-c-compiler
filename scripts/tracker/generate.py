@@ -702,7 +702,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
             rs = per_prog.get(name, {})
             tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
                             for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-            cells = [f'<td><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
+            cells = [f'<td class="name"><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
                      f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
@@ -739,7 +739,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                    f'<td class="num">{len(s["programs"])}</td>'
                    f'<td class="num">{len(s["only"])}</td>'
                    f'<td class="num">{s["diags"]}</td>'
-                   f"<td>{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
+                   f"<td class=\"codes\">{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
                    f"<td class=\"wrap\">{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
 
