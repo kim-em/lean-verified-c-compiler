@@ -240,18 +240,30 @@ def rejection_ids(text):
 # error) do not, and stay checker errors.
 DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
 SUBSET_REFUSAL = "outside the verified subset"
+# The driver's own failures, refused whatever else a line says: a line
+# naming one is never a subset refusal, even if its path holds the
+# phrase above (so a path can only make a refusal fail closed).
+DRIVER_FAILURE = ("preprocessor probe failed", "internal compiler error", "a bug in",
+                  "could not be started", "cannot run")
+# Diagnostics the frontend prints and still accepts the unit: warnings and
+# notes, before the driver's refusal.
+NONFATAL = re.compile(r"^.+?:\d+:\d+: (warning|note): ")
 
 
 def is_driver_refusal(st, err):
     """Exit 1, a last line that is the driver's summary of rejected C
-    inputs, and before it only `lean-cc: ` reason lines (at least one),
-    each saying that its input is outside the verified subset: lean-cc
-    refused the input on purpose, not on a failure of its own or of a
-    tool it runs."""
+    inputs, and before it `lean-cc: ` reason lines (at least one), each
+    saying that its input is outside the verified subset, besides the
+    frontend's warnings and notes: lean-cc refused the input on purpose,
+    not on a failure of its own or of a tool it runs (no line names one)."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     lines = [l for l in text.splitlines() if l.strip()]
-    return (st == 1 and len(lines) >= 2 and bool(DRIVER_REFUSED.match(lines[-1]))
-            and all(l.startswith("lean-cc: ") and SUBSET_REFUSAL in l for l in lines[:-1]))
+    if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
+        return False
+    if any(f in l for l in lines for f in DRIVER_FAILURE):
+        return False
+    reasons = [l for l in lines[:-1] if not NONFATAL.match(l)]
+    return bool(reasons) and all(l.startswith("lean-cc: ") and SUBSET_REFUSAL in l for l in reasons)
 
 
 def slice_check(argv, path, timeout=120, exempt=()):

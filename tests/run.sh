@@ -2122,6 +2122,15 @@ ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/stub-shellcheck" PATH=/nonexi
 if [ "$wc_rc" -eq 0 ] && grep -qx -- "-shellcheck=$out/stub-shellcheck" "$out/al.args" && grep -qx -- '-pyflakes=' "$out/al.args"
 then pass "workflows: SHELLCHECK is the shellcheck actionlint runs"
 else fail "workflows: SHELLCHECK: exit $wc_rc, $(tr '\n' ' ' < "$out/al.args" 2>&1)"; fi
+wc_rc=0; rm -f "$out/al.args"
+(cd "$out" && ACTIONLINT="$out/stub-actionlint" SHELLCHECK=stub-shellcheck PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1) || wc_rc=$?
+if [ "$wc_rc" -eq 0 ] && grep -qx -- "-shellcheck=$out/stub-shellcheck" "$out/al.args"
+then pass "workflows: a relative SHELLCHECK is passed to actionlint as an absolute path"
+else fail "workflows: a relative SHELLCHECK: exit $wc_rc, $(tr '\n' ' ' < "$out/al.args" 2>&1)"; fi
+mkdir -p "$out/sc-dir"; wc_rc=0; rm -f "$out/al.args"
+ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
+if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
+else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 fi # workflows
 
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):

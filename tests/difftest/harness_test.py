@@ -179,8 +179,16 @@ def run(d):
              'echo "lean-cc: $2: the frontend\'s preprocessor probe failed: x" >&2\n'
              'echo "lean-cc: 2 of 2 C inputs rejected" >&2\nexit 1\n', "error",
              "a subset refusal next to a tool failure is a checker error"),
-            ('echo "lean-cc: $2:1:1: x" >&2\necho "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 2\n', "error",
-             "the driver's refusal lines with another exit status are a checker error"),
+            ('echo "lean-cc: $2:2:12: this token ... outside the verified subset (...)" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 2\n', "error",
+             "a subset refusal with another exit status is a checker error"),
+            ('echo "$2:1:1: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
+             'echo "lean-cc: $2:2:12: a \'%\' ... is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a subset refusal after the frontend's warnings is a rejection"),
+            ('echo "lean-cc: /x/outside the verified subset/a.c: the frontend\'s preprocessor probe failed: x" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
+             "a tool failure whose path holds the subset phrase is a checker error"),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, "chk-" + want + str(len(body)), body)

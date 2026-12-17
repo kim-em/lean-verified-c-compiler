@@ -87,6 +87,13 @@ def main(argv):
         return 1
     if al:
         sc = os.environ.get("SHELLCHECK") or shutil.which("shellcheck")
+        # A bare name is looked up on PATH, as actionlint would; whatever
+        # is found is passed as an absolute path, so actionlint runs
+        # exactly the file checked here.
+        if sc and os.sep not in sc:
+            sc = shutil.which(sc) or sc
+        if sc:
+            sc = os.path.abspath(sc)
         if sc and not (os.path.isfile(sc) and os.access(sc, os.X_OK)):
             print(f"workflow_check: SHELLCHECK={sc} is not an executable file", file=sys.stderr)
             return 1

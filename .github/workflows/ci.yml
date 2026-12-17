@@ -32,11 +32,14 @@ jobs:
       image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     # The steps run as the unprivileged user ci (made in the first step),
     # not as the container's root: the tests check refusals of unreadable
-    # files and unsafe directories, which root would bypass. -m keeps the
-    # job's environment (HOME, PATH with what GITHUB_PATH adds).
+    # files and unsafe directories, which root would bypass. as-ci (also
+    # written in the first step) runs the step's bash script with
+    # `runuser -m`, which keeps the job's environment (HOME, PATH with
+    # what GITHUB_PATH adds). The shell is still bash to actionlint, so
+    # it shellchecks every step.
     defaults:
       run:
-        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
+        shell: bash /usr/local/bin/as-ci {0}
     steps:
       # As root. Everything the job runs comes from the image's apt
       # archive, at the versions of the pinned image's release: the
@@ -44,21 +47,30 @@ jobs:
       # tests/driver/probes.sh runs with CC=lean-cc, and with which
       # tests/build-systems/run.sh builds its toy projects; and
       # shellcheck, which tests/workflow_check.py hands to actionlint and
-      # requires under REQUIRE_ACTIONLINT. The versions are logged, so
-      # that drift is visible.
+      # requires under REQUIRE_ACTIONLINT; and clang, whose
+      # -ftrivial-auto-var-init and sanitizers the differential harness's
+      # corpus guard and sanitizer checks use (GCC 11 has neither; gcc
+      # stays the reference). The versions are logged, so that drift is
+      # visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc libc6-dev binutils make python3 file unzip xz-utils zstd \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           useradd -u 1001 -M -d "$HOME" -s /bin/bash ci
+          cat > /usr/local/bin/as-ci <<'AS_CI'
+          #!/bin/bash
+          exec runuser -m -u ci -- bash --noprofile --norc -eo pipefail "$1"
+          AS_CI
+          chmod 0755 /usr/local/bin/as-ci
           gcc --version
           as --version
           ldd --version
+          clang --version
 
       - uses: actions/checkout@v4
 
