@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Backend.X64.Obj
 import X86Asm.Encode.Lower
+import Std.Data.HashSet
 
 /-!
 # Emission: the asm library's program and its Kraken model
@@ -58,15 +59,18 @@ inductive EItem where
 emitted instruction encodes, `Proof/Emit` tests; a failure would make
 the linked-image check reject the image, never a wrong model). -/
 def instrSize (i : _root_.Instr) : Nat :=
+  if relaxable i then 0 else
   match X86Asm.Encode.encode i .near with
   | .ok f => f.size
   | .error _ => 0
 
+/-- A directive's size: `dirSize?`'s, `0` where it has none (a refused
+word; `unitChecks`' `dirPlaceable` then refuses the unit). -/
 def dirSize : Directive → Nat
   | .instr i => instrSize i
   | .label _ => 0
   | .byteArray b => b.size
-  | .word n _ => n
+  | .word n e => if wordOk n e then n else 0
 
 /-- The program items and the model's directives of a list of items, from
 section offset `pos`. -/
@@ -132,6 +136,11 @@ def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
     let e : ConstExpr := if off < 0 then .sub (.label (refLabel o u s)) (.int64 (Int64.ofInt (-off)))
       else .add (.label (refLabel o u s)) (.int64 (Int64.ofInt off))
     .dir (.word 8 e)
+
+/-- An address word (`dataItem`'s `.addr`) is one the model keeps
+(`wordOk`: `label + addend`). -/
+@[simp] theorem wordOk_add (l : Kraken.Label) (x : Int64) : wordOk 8 (.add (.label l) (.int64 x)) = true := rfl
+@[simp] theorem wordOk_sub (l : Kraken.Label) (x : Int64) : wordOk 8 (.sub (.label l) (.int64 x)) = true := rfl
 
 def DataItem.size : CFrontend.Ast.DataItem → Nat
   | .zeros n => n
@@ -328,12 +337,19 @@ theorem dirSize?_of_placeable {d : Directive} (h : dirPlaceable ⟨d, dirSize d�
   | instr i =>
     simp only [dirPlaceable, dirSize, instrSize] at h
     simp only [dirSize?, dirSize, instrSize]
-    cases he : X86Asm.Encode.encode i .near with
-    | ok f => rfl
-    | error _ => simp [he] at h
+    cases hr : relaxable i
+    · cases he : X86Asm.Encode.encode i .near with
+      | ok f => rfl
+      | error _ => simp [hr, he] at h
+    · simp [hr] at h
   | label _ => rfl
   | byteArray _ => rfl
-  | word _ _ => rfl
+  | word n e =>
+    simp only [dirPlaceable, dirSize] at h
+    simp only [dirSize?, dirSize]
+    cases hw : wordOk n e
+    · simp only [hw] at h; simp_all [wordOk]
+    · rfl
 
 theorem lower_model : ∀ (pos : Nat) (es : List EItem),
     (∀ d ∈ (EItem.lower pos es).2, dirPlaceable d = true) →
@@ -619,6 +635,55 @@ theorem emitUnit_defNames (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignme
     simp only [Bool.not_eq_true', Function.comp_apply] at hx ⊢
     simp [symLabel, hx]
 
+theorem emitUnit_anchors (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ s ∈ (emitUnit o u alloc).sections, ∃ sym ∈ (emitUnit o u alloc).asm.symbols,
+      sym.name = s.start ∧ sym.binding = .local ∧ sym.definition.isSome := by
+  intro s hs
+  simp only [emitUnit, List.map_map, List.mem_map] at hs
+  obtain ⟨⟨k, es⟩, hk, rfl⟩ := hs
+  refine ⟨(⟨startLabel o k, .local, .default, .notype, some (.atLabel (.bytes 0))⟩ : VerifiedAsm.Symbol), ?_,
+    rfl, rfl, rfl⟩
+  simp only [emitUnit, List.mem_append, List.mem_map]
+  exact Or.inl (Or.inr ⟨(k, es), hk, rfl⟩)
+
+/-- Whether no name of `l` occurs twice or in `seen`: linear, with a
+hash set (`nodupB_nodup`). -/
+def nodupB : List String → Std.HashSet String → Bool
+  | [], _ => true
+  | x :: xs, seen => !seen.contains x && nodupB xs (seen.insert x)
+
+theorem nodupB_spec : ∀ (l : List String) (seen : Std.HashSet String), nodupB l seen = true →
+    l.Nodup ∧ ∀ x ∈ l, seen.contains x = false
+  | [], _, _ => ⟨List.nodup_nil, fun _ h => nomatch h⟩
+  | x :: xs, seen, h => by
+    simp only [nodupB, Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨ih1, ih2⟩ := nodupB_spec xs (seen.insert x) h.2
+    have hne : ∀ y ∈ xs, y ≠ x ∧ seen.contains y = false := fun y hy => by
+      have := ih2 y hy
+      rw [Std.HashSet.contains_insert, Bool.or_eq_false_iff] at this
+      exact ⟨fun he => by subst he; simp at this, this.2⟩
+    refine ⟨List.nodup_cons.mpr ⟨fun hx => (hne x hx).1 rfl, ih1⟩, fun y hy => ?_⟩
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact h.1
+    · exact (hne y hy).2
+
+theorem nodupB_of_nodup : ∀ (l : List String) (seen : Std.HashSet String), l.Nodup →
+    (∀ x ∈ l, seen.contains x = false) → nodupB l seen = true
+  | [], _, _, _ => rfl
+  | x :: xs, seen, hn, hs => by
+    have hn' := List.nodup_cons.mp hn
+    simp only [nodupB, Bool.and_eq_true, Bool.not_eq_true']
+    refine ⟨hs x (List.mem_cons_self ..), nodupB_of_nodup xs _ hn'.2 fun y hy => ?_⟩
+    rw [Std.HashSet.contains_insert, Bool.or_eq_false_iff]
+    refine ⟨?_, hs y (List.mem_cons_of_mem _ hy)⟩
+    simp only [beq_eq_false_iff_ne, ne_eq]
+    exact fun he => hn'.1 (he ▸ hy)
+
+theorem nodupB_iff {l : List String} : nodupB l ∅ = true ↔ l.Nodup :=
+  ⟨fun h => (nodupB_spec l ∅ h).1, fun h => nodupB_of_nodup l ∅ h fun _ _ => Std.HashSet.contains_empty⟩
+
+theorem nodupB_nodup {l : List String} (h : nodupB l ∅ = true) : l.Nodup := nodupB_iff.mp h
+
 /-- **The emitted model is the emitted program's**, given that its
 definitions are named once (which `emit` checks). -/
 theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
@@ -632,6 +697,7 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
   defNames := hd
   globals := emitUnit_globals o u alloc
   noCommon := emitUnit_noCommon o u alloc
+  anchors := emitUnit_anchors o u alloc
 
 end Models
 
@@ -643,9 +709,9 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
     if hu : unitChecks u e.sections = true then
-      if hd : (e.defs.map (·.name)).Nodup then
+      if hd : nodupB (e.defs.map (·.name)) ∅ = true then
         .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
-              models := emitUnit_models o u alloc hu hd, frames := e.frames,
+              models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
               tag := o.unitTag, writable := e.writable }
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")

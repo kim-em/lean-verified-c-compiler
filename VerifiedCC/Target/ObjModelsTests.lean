@@ -37,6 +37,24 @@ theorem comment_none : (itemsModel 0 [.comment "x"]).isNone = true := rfl
 /-- A section's alignment is its largest alignment item's. -/
 theorem alignOf_max : alignOf [.kraken (.label "a"), .align 4 .explicit, .align 2 .explicit] = 16 := rfl
 
+/-- Offsets advance over the items: three bytes of zero fill, then five
+of padding to 8, then a label. -/
+theorem align_after_items :
+    (itemsModel 0 [.zero 3, .align 3 .explicit, .kraken (.label "x")]).map (·.map (·.size)) = some [3, 5, 0] := by
+  decide
+
+/-- A `jmp` to a label is refused: the assembler chooses its size. -/
+theorem relaxable_refused :
+    (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label "x") .after_current_instruction))
+      false) false))]).isNone = true := rfl
+
+/-- A word `label + addend` is kept; a difference of labels, which the
+assembler may fold, is refused. -/
+theorem word_abs_kept : (itemsModel 0 [.kraken (.word 8 (.add (.label "a") (.int64 1)))]).map (·.map (·.size)) =
+    some [8] := rfl
+
+theorem word_diff_refused : (itemsModel 0 [.kraken (.word 8 (.sub (.label "a") (.label "b")))]).isNone = true := rfl
+
 /-! ## A section -/
 
 def secA : Section X86Asm.x86_64 :=
@@ -128,6 +146,10 @@ theorem defNames_rejected :
     ¬ Object.Models { asmA with symbols := [symF "s" .global .object (some (.atLabel (.bytes 1)))] } [objA]
       [{ name := "s", func := false, size := 1 }, { name := "s", func := false, size := 1 }] :=
   fun h => by have := h.defNames; simp at this
+
+/-- A section's start label must be a symbol the assembler keeps. -/
+theorem anchors_rejected : ¬ Object.Models asmA [objA] [] :=
+  fun h => by obtain ⟨_, hs, -⟩ := h.anchors _ (List.mem_singleton_self _); simp [asmA] at hs
 
 /-- A local common symbol allocates storage outside the sections. -/
 theorem noCommon_rejected :

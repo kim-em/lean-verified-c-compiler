@@ -3834,3 +3834,7 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
 | `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
 | `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-relaxable` | Target/X64/Obj | relaxable: no branch is relaxable, so a jmp to a label gets its near size | Target/ObjModelsTests `relaxable_refused` | not measured |
+| `m53-wordok` | Target/X64/Obj | wordOk: every word is kept, a difference of labels the assembler folds included | Target/ObjModelsTests `word_diff_refused` | not measured |
+| `m53-itemsmodel-pos` | Target/X64/Obj | itemsModel: the offset does not advance over the items | Target/ObjModelsTests `align_after_items` | not measured |
+| `m53-obj-anchors` | Target/X64/Obj | Object.Models: a section's start label need not be a symbol | Target/ObjModelsTests `anchors_rejected` | not measured |

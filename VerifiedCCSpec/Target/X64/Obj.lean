@@ -60,19 +60,40 @@ structure ObjSection where
 open VerifiedAsm (Item Section SectionName Symbol) in
 section
 
+/-- A branch whose size the assembler chooses: a `jcc`, or a `jmp` to a
+displacement, which GNU `as` encodes short when the displacement fits
+(relaxation). The model has fixed sizes, so it refuses them. -/
+def relaxable : _root_.Instr → Bool
+  | .regular _ _ (.jcc ..) _ | .regular _ _ (.jmp (.rel _) _) _ => true
+  | _ => false
+
+/-- A data word whose value is the link's as the model computes it
+(`Link.Linked.wordBytes`): a constant, or `label + addend`, which the
+assembler leaves to the linker for a symbol that can be preempted. A
+difference of labels, or a word relative to its own address, the
+assembler may fold before the link, so the model refuses it. A word of
+no bytes is inert. -/
+def wordOk (n : Nat) (e : ConstExpr) : Bool :=
+  n == 0 || match X86Asm.X86.wordShape n e with
+    | some (.constant _) | some (.abs _ _) => true
+    | _ => false
+
 /-- The size of a directive in the object: an instruction's is the asm
-library's encoding's (near branches), `none` for an instruction it does
-not encode. -/
+library's encoding's (near form); `none` for an instruction it does not
+encode, a relaxable branch and a word the model refuses. -/
 def dirSize? : Directive → Option Nat
-  | .instr i => (X86Asm.Encode.encode i .near).toOption.map (·.size)
+  | .instr i => if relaxable i then none else (X86Asm.Encode.encode i .near).toOption.map (·.size)
   | .label _ => some 0
   | .byteArray b => some b.size
-  | .word n _ => some n
+  | .word n e => if wordOk n e then some n else none
 
 /-- The model's directive of an item at section offset `pos`: a Kraken
 directive is itself, with its size; zero fill and alignment padding are
-bytes the model does not describe (`Link.blank`). Other items (`.loc`,
-`.cfi`, comments, assembler-filled alignment) have none. -/
+`Link.blank` of their size, which in `.text` the model does not describe
+(execution never enters it) and in `.rodata`, `.data` and `.bss` stands
+for zero bytes (`Link.Linked.dirBytes`, the zero-initialised `.bss`).
+Other items (`.loc`, `.cfi`, comments, assembler-filled alignment) have
+none. -/
 def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
   | .kraken d => (dirSize? d).map (⟨d, ·⟩)
   | .zero n => some (Link.blank n)
@@ -127,7 +148,8 @@ program's, in order, each named once (the assembler concatenates
 sections of one name, which the model does not), and the symbol
 definitions are exactly its defined symbols of non-local binding, each
 named once. The program has no common symbols (`.comm`), whose storage
-the assembler allocates outside its sections. -/
+the assembler allocates outside its sections, and each section's start
+label is a symbol it keeps. -/
 structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
     (defs : List Link.SymDef) : Prop where
   length : sections.length = asm.sections.length
@@ -138,6 +160,11 @@ structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : Li
   globals : ∀ sym ∈ asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
     ∃ d ∈ defs, d.name = sym.name
   noCommon : ∀ sym ∈ asm.symbols, sym.isCommon = false
+  /-- Each section's start label is a defined local symbol, so the
+  assembler keeps it and the driver finds the section's placement
+  through it. -/
+  anchors : ∀ s ∈ sections, ∃ sym ∈ asm.symbols, sym.name = s.start ∧ sym.binding = .local ∧
+    sym.definition.isSome
 
 end
 

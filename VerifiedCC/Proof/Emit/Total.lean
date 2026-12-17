@@ -35,8 +35,8 @@ theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     by_cases hc : unitChecks u (emitUnit o u alloc).sections = true
     · rw [dite_eq_left hc]
       by_cases hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup
-      · rw [dite_eq_left hd]; simp [h, hc, hd]
-      · rw [dite_eq_right hd]; simp [hd]
+      · rw [dite_eq_left (nodupB_iff.mpr hd)]; simp [h, hc, hd]
+      · rw [dite_eq_right (fun h' => hd (nodupB_iff.mp h'))]; simp [hd]
     · rw [dite_eq_right hc]; simp [hc]
   · rw [dite_eq_right h]
     exact ⟨fun ⟨_, h'⟩ => (by cases h'), fun h' => absurd h'.1 h⟩

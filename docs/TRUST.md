@@ -200,12 +200,16 @@ follow-up issue). Both predate the specification library:
   sections); each model section is the program section of the same
   index, of the same kind, opened by its start label, with the model
   directive of each item (a Kraken directive is itself, in its encoded
-  size; zero fill and alignment padding are `Link.blank`; any other item
-  refuses the object) and the largest alignment of its items; each
+  size; zero fill and alignment padding are `Link.blank`; a branch the
+  assembler may relax (`relaxable`: `jcc`, `jmp` to a displacement), a
+  data word other than a constant or `label + addend` (`wordOk`: the
+  assembler may fold a difference of labels before the link) and any
+  other item refuse the object) and the largest alignment of its items; each
   symbol definition is a symbol of the program of the same name,
   binding, type and size (a function's size the size between its label
   and its end label), the definitions are named once each, and every
-  defined symbol of non-local binding is one. What remains is not in the statements: that the printer and the
+  defined symbol of non-local binding is one; each section's start
+  label is a defined local symbol (so the assembler keeps it). What remains is not in the statements: that the printer and the
   assembler turn each directive into bytes that decode to it, in the
   encoder's size, and give each symbol its table entry (no `.size` or
   binding error). The linked-image check checks this on the links it
