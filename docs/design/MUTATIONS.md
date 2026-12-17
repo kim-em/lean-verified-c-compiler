@@ -2899,8 +2899,6 @@ not look at other declarations).
 | `la-env-bounds` | C/LinkAttrs | ResolveOK.envBounds: the environment may refer to the bounds of the units' sections | C/SemTestsLinkAttrs `env_bounds_refused` | not measured |
 | `la-weak-proto` | C/LinkAttrs | ResolveOK.weakProto: a dropped weak definition may be old-style | C/SemTestsLinkAttrs `weak_knr_dropped_refused` | not measured |
 | `la-null-items` | C/LinkAttrs | ResolveOK.nullItems: a null symbol may be in a static initialiser with a nonzero offset | C/SemTestsLinkAttrs `weak_null_offset_refused` | not measured |
-| `la-null-items-dead` | C/LinkAttrs | ResolveOK.nullItems: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `pack_static_null_resolves` | not measured |
-| `la-null-typed-dead` | C/LinkAttrs | ResolveOK.nullTyped: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `pack_static_null_resolves` | not measured |
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
 | `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
@@ -2966,6 +2964,13 @@ not look at other declarations).
 | `la-dead-static-drop` | C/LinkAttrs | resolveUnit: a block-scope static of an unused inline-only body is kept | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
 | `la-dead-sym` | C/LinkAttrs | Linked.deadSym: resolution may not drop a block-scope static of an unused inline-only body | C/SemTestsLinkAttrs `pack_static_resolves` | not measured |
 | `la-main-body` | C/LinkAttrs | Linked.mainDefined: a function alias named main counts as a definition | C/SemTestsLinkAttrs `main_alias_not_defined` | not measured |
+| `la-emitted-obj` | C/LinkAttrs | emittedObj: a block-scope static GCC does not emit counts as emitted | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-obj-section-emitted` | C/LinkAttrs | ResolveOK.objSection: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-section-syms-emitted` | C/LinkAttrs | ResolveOK.sectionSyms: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-sym-spell-emitted` | C/LinkAttrs | ResolveOK.symSpell: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-ld-assign-emitted` | C/LinkAttrs | ResolveOK.ldAssign: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-alias-target-emitted` | C/LinkAttrs | aliasDefIn: a block-scope static GCC does not emit is an alias target | C/SemTestsLinkAttrs `dead_matrix_triggers` | not measured |
+| `la-dead-init` | C/LinkAttrs | ResolveOK.deadInit: the initialiser of a block-scope static GCC does not emit is not checked | C/SemTestsLinkAttrs `dead_init_refused` | not measured |
 | `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: a pack-using inline-only definition gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |

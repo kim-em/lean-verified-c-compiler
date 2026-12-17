@@ -5184,11 +5184,16 @@ meets.
   not always reach that undefinedness, so such an initialiser is refused instead
   (`ResolveOK.nullItems`: an external reference to a null symbol only
   with offset 0, a unit's own `static` of that name being another
-  entity; `weak_null_offset_refused`). Neither check looks at a
-  block-scope `static` that GCC does not emit (`deadStatic`), which
-  resolution drops: `static int *const p = w + 1;` in an unused
-  inline-only body using the pack links with `w` undefined
-  (`pack_static_null_resolves`). For the same reason a typed
+  entity; `weak_null_offset_refused`). A block-scope `static` that GCC
+  does not emit (`deadStatic`), which resolution drops, is refused
+  instead by `ResolveOK.deadInit` whenever these would refuse it: its
+  typed initialiser may have only operations that cannot be undefined
+  (`litInit`), as a dropped weak definition's (`droppedInit`), since in
+  C17 it is an object of static storage duration, initialised before
+  startup (6.2.4p3, 5.1.2), whose `(a + 3) - 2` for `int a[2]` is
+  undefined (6.5.6p8) though GCC 11 links it (**model restriction**;
+  `pack_static_null_refused` with `w + 1` for the null `w`,
+  `dead_init_refused`). For the same reason a typed
   initialiser's scalar may refer to a null symbol only as `&w` itself,
   as the decay of the weak array or function (`int (*p)(void) = f;`),
   as a pointer conversion of one of those (`int *p = (int *)&w;`,
@@ -5278,7 +5283,10 @@ that its unit defines (not inline-only), of the alias's own kind,
 function or object: GCC refuses the unit otherwise, before any link
 ("aliased to undefined symbol", "alias between function and variable";
 `ResolveOK.aliasLocal`, `aliasDefIn`; `alias_cross_kind_refused`,
-`alias_undefined_dropped_refused`). Only this case is modelled (`Linked.AliasOK`):
+`alias_undefined_dropped_refused`). Only this case is modelled
+(`Linked.AliasOK`): an alias with external linkage and no section of its
+own, and, for an alias resolution keeps (not a weak one dropped for
+another definition, which is then an ordinary declaration):
 
 * an alias with external linkage;
 * a target with external linkage, other than the alias;
@@ -5289,7 +5297,9 @@ function or object: GCC refuses the unit otherwise, before any link
   placement, and refuses a different one);
 * no other strong definition of the alias's symbol (two would not link,
   and resolution, which makes the alias a declaration, would hide it);
-* an alias other than `main` (the startup code calls `main` by name);
+* an alias other than `main` (the startup code calls `main` by name; a
+  weak alias named `main` that another unit's ordinary `main` overrides
+  is dropped, and is not refused);
 * in every unit that declares the alias with external linkage, a target
   that is external there too or not declared there. Otherwise the
   renamed reference would bind to that unit's own `static t`.
@@ -5850,7 +5860,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
 | an alias with a section of its own | `AliasOK` | `alias_section_refused` |
-| an alias named `main` | `AliasOK` | `alias_main_refused` |
+| an alias named `main` that resolution keeps (a dropped weak one is not refused) | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`, `boundsFree`) | `section_bounds_refused`, `typed_bounds_refused`, `pack_bounds_not_live` |
@@ -5868,6 +5878,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
 | units none of which defines `main` (closed semantics: a shared library's `main` would be the entry) | `closedInitA` (`mainDefined`) | `foreign_main_no_closed_start` |
 | a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
+| a block-scope `static` of an inline-only body using the pack (not emitted) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |

@@ -95,7 +95,17 @@ symbol resolution sees it:
   executable has a strong definition of `s`, which prevails over a weak
   definition in the units (a shared library's never does).
 * `bounds n`: a component of the environment refers to `__start_n` or
-  `__stop_n`, the linker's bounds of section `n`. -/
+  `__stop_n`, the linker's bounds of section `n`.
+
+**Premise** (docs/TRUST.md, *Distinct foreign definitions*): the
+environment's definitions of distinct symbols are distinct objects and
+functions. A foreign strong alias `w` of a foreign `v` overriding a
+weak `w` of the units would put both names at one address, so `&w == &v`
+would hold in the executable but not in the semantics, which gives each
+symbol the environment defines its own block. The linked-image check
+enforces this for objects of a nonzero declared size (`Open.declsFit`:
+the declared objects are disjoint), not yet for functions (a queued
+follow-up adds it to `declsFit`). -/
 structure LinkEnv where
   undefined : String → Bool
   overrides : String → Bool
@@ -319,6 +329,7 @@ def mapInit (r : RefMap) (i : GlobalInit) : GlobalInit :=
 /-- Unit `P` defines the external symbol `s`, weakly (`w`) or not. An
 alias is a definition. -/
 def defsExt (P : Program) (s : String) (w : Bool) : Bool :=
+  -- Every object: external ones only, which a dead static is not.
   P.globals.toList.any (fun g => g.linkage == .external && g.symbol == s && g.status != .declaration && g.attrs.weak == w) ||
   P.functions.toList.any (fun f => f.linkage == .external && f.symbol == s && f.definition == .external && f.attrs.weak == w)
 
@@ -344,6 +355,7 @@ def Linked.dropped (LE : LinkEnv) (L : Linked) (u : Nat) (s : String) (l : Linka
 resolution keeps, if any. -/
 def Linked.aliasOf? (LE : LinkEnv) (L : Linked) (s : String) : Option String :=
   L.units.zipIdx.findSome? fun (P, u) =>
+    -- Every object: external ones only.
     (P.globals.toList.findSome? fun g =>
       if g.linkage == .external && g.symbol == s && !L.dropped LE u s g.linkage g.attrs then g.attrs.aliasOf
       else none) <|>
@@ -542,12 +554,29 @@ GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
 def deadStatic (P : Program) (g : GlobalVar) : Bool :=
   P.functions.toList.any fun f => packDead f && ownedBy P f.symbol g
 
+/-- **The objects of unit `P` that GCC emits**: all but the block-scope
+statics of inline-only bodies using the pack (`deadStatic`), which
+resolution drops (`resolveUnit`). Every check of `ResolveOK` about what
+an object file holds goes through it: what the unit refers to
+(`liveProg`, `liveUsedSyms`, `liveTypedRefs`), its sections
+(`sectionUses`, `objSection`, `sectionSyms`), its symbols' spelling and
+the linker's names (`symSpell`, `ldAssign`), its null-weak initialisers
+(`nullItems`, `nullTyped`: unobservable, since `deadInit` already
+refuses every dead initialiser they would refuse) and the symbols
+resolution keeps (`localKept`, `Linked.deadSym`). A dead static's own
+initialiser is still checked for undefined behaviour (`deadInit`). The checks left on every object are
+marked where they are stated; each concerns an entity a dead static
+cannot be (one with linkage, a dropped weak definition, an alias) or a
+constraint GCC applies when it compiles the declaration, emitted or not
+(C17 6.7.4p3, `weak` on an object without linkage). -/
+def emittedObj (P : Program) (g : GlobalVar) : Bool := !deadStatic P g
+
 /-- `P` without what GCC emits nothing for: the inline-only definitions
 that use the pack (`packDead`) and their block-scope statics
 (`deadStatic`). -/
 def liveProg (P : Program) : Program :=
   { P with functions := ⟨P.functions.toList.filter fun f => !packDead f⟩,
-           globals := ⟨P.globals.toList.filter fun g => !deadStatic P g⟩ }
+           globals := ⟨P.globals.toList.filter fun g => emittedObj P g⟩ }
 
 /-- The symbols `P` uses (`usedSyms`) but in what GCC emits nothing for
 (`liveProg`): GCC 11 at `-O0` emits no relocation for a `missing` that an
@@ -595,8 +624,9 @@ block-scope statics are dropped (`deadStatic`: GCC emits none). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   { P with
-    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol && !deadStatic P g)).map
+    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol && emittedObj P g)).map
         (L.resolveGlobal LE u r) ++
+      -- Every renamed object: an alias, which a dead static is not.
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
@@ -607,6 +637,7 @@ refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
 may also refer to a symbol whose address its value does not need, as
 `_Bool b = f;` does. -/
 def typedRefs (P : Program) : List String :=
+  -- Every object; `liveTypedRefs` is the emitted ones'.
   P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
     | some i => (staticScalars i.typed).flatMap exprRefs
     | none => []
@@ -621,6 +652,9 @@ link (`Linked.syms`: nothing defines it, and nothing in `P` uses it) and
 that no typed initialiser of `P` refers to. Its attributes have no
 effect, and the intake does not look at them (`Slice.check` looks at the
 declarations its definitions refer to). -/
+-- Every object's references (`typedRefs`, `Linked.syms`): a unit with a dead static has an
+-- inline-only definition, so it is never `Linked.plain`; counting a dead static's use only
+-- keeps a declaration's attributes, which GCC checks when it compiles the declaration.
 def Linked.inertObj (L : Linked) (u : Nat) (P : Program) (g : GlobalVar) : Bool :=
   decide (g.status = .declaration) && (!(typedRefs P).contains g.symbol &&
     !L.syms.contains (symOf u g.symbol g.linkage))
@@ -635,6 +669,7 @@ alias), a common symbol or an inline-only definition: there is nothing
 to resolve. -/
 def Linked.plain (L : Linked) : Bool :=
   L.units.zipIdx.all fun (P, u) =>
+    -- Every object: a dead static comes with an inline-only definition, so its unit is not plain anyway.
     P.globals.toList.all (fun g =>
       (decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) && !g.common) &&
     P.functions.toList.all (fun f =>
@@ -697,7 +732,7 @@ in a section, nor does a block-scope `static` GCC does not emit,
 `deadStatic`), with what each holds: code (0), modifiable data (1) or
 read-only data (2). -/
 def sectionUses (P : Program) : List (String × Nat) :=
-  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ deadStatic P g = true then none else
+  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ emittedObj P g = false then none else
     g.attrs.sectionName.map fun n => (n, if roObj g.type then 2 else 1)) ++
   P.functions.toList.filterMap (fun f => if f.definition = .none then none else
     f.attrs.sectionName.map fun n => (n, 0))
@@ -821,7 +856,7 @@ def Linked.typedRefExt (L : Linked) (s : String) : Bool :=
 it does not define or is of the other kind. -/
 def aliasDefIn (P : Program) (t : String) (fn : Bool) : Bool :=
   if fn then P.functions.toList.any fun h => h.symbol == t && (h.definition == .external || h.definition == .internal)
-  else P.globals.toList.any fun h => h.symbol == t && h.status != .declaration
+  else P.globals.toList.any fun h => emittedObj P h && h.symbol == t && h.status != .declaration
 
 /-- A visibility other than the default. -/
 def nonDefaultVis (a : SymbolAttrs) : Bool :=
@@ -832,6 +867,7 @@ def nonDefaultVis (a : SymbolAttrs) : Bool :=
 /-- The attributes of the entity of symbol `s` in `P` (the one
 `declLinkage` finds). -/
 def declAttrs (P : Program) (s : String) : Option SymbolAttrs :=
+  -- Every object: a name lookup, as `declLinkage`; the callers ask about external symbols.
   match P.globals.toList.find? (·.symbol == s) with
   | some g => some g.attrs
   | none => (P.functions.toList.find? (·.symbol == s)).map (·.attrs)
@@ -839,6 +875,7 @@ def declAttrs (P : Program) (s : String) : Option SymbolAttrs :=
 /-- Unit `P` (index `u`) defines the external symbol `t`, other than by
 an alias and not as a dropped weak definition: an alias may target it. -/
 def Linked.aliasable (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (t : String) : Prop :=
+  -- Every object: external ones only.
   (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.symbol = t ∧ g.status ≠ .declaration ∧
     g.attrs.aliasOf = none ∧ L.dropped LE u t g.linkage g.attrs = false) ∨
   (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.symbol = t ∧ f.definition = .external ∧
@@ -847,6 +884,7 @@ def Linked.aliasable (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (t : St
 /-- The number of strong definitions of the external symbol `s`. -/
 def Linked.strongCount (L : Linked) (s : String) : Nat :=
   (L.units.map fun P =>
+    -- Every object: external ones only.
     (P.globals.toList.filter fun g => g.linkage == .external && g.symbol == s && g.status != .declaration &&
       !g.attrs.weak).length +
     (P.functions.toList.filter fun f => f.linkage == .external && f.symbol == s && f.definition == .external &&
@@ -877,6 +915,7 @@ initialiser's addresses name no identifier with internal linkage. A
 reference that the frontend erases (an operand of `sizeof`) is not seen
 (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*). -/
 def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
+  -- Every object: a C constraint, which GCC checks whether or not it emits the body.
   (∀ s ∈ stmtRefs b.body, declLinkage P s ≠ some .internal ∧
     (declLinkage P s = some .none → ∃ g ∈ P.globals.toList, g.symbol = s ∧ constObj g.type = true)) ∧
   ∀ g ∈ P.globals.toList, ownedBy P f g = true → constObj g.type = true ∧
@@ -988,10 +1027,12 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The environment does not both define and leave undefined a symbol. -/
   env : ∀ s, ¬ (LE.undefined s = true ∧ LE.overrides s = true)
   /-- No common symbols (GCC's `common` attribute; the semantics is that
-  of `-fno-common`). -/
+  of `-fno-common`). Every object: a block-scope `static` is never
+  common. -/
   noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = false
   /-- Sections only of the allowed names (`sectionOK`). -/
-  objSection : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.status ≠ .declaration → ∀ n, g.attrs.sectionName = some n →
+  objSection : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, emittedObj P g = true → g.status ≠ .declaration →
+    ∀ n, g.attrs.sectionName = some n →
     sectionOK false (constObj g.type) n = true
   funSection : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → ∀ n, f.attrs.sectionName = some n →
     sectionOK true false n = true
@@ -1004,6 +1045,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   section; an inert declaration, `inertObj`, `inertFun`, takes no
   part). -/
   blockAttrs : ∀ (u : Nat) P, L.units[u]? = some P →
+    -- Every object of linkage: a dead static has none.
     (∀ g ∈ P.globals.toList, L.inertObj u P g = false → g.linkage ≠ .none → blockDecl g.declLocs = true →
       g.attrs.aliasOf = none ∧ g.attrs.sectionName = none) ∧
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → blockDecl f.declLocs = true →
@@ -1014,17 +1056,20 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   definition of `s` there does not assemble). Every entity of that
   symbol in the unit is refused, used or not (**model restriction**). -/
   sectionSyms : ∀ P ∈ L.units, ∀ n ∈ sectionNames P,
-    (∀ g ∈ P.globals.toList, g.symbol ≠ n) ∧ ∀ f ∈ P.functions.toList, f.symbol ≠ n
+    (∀ g ∈ P.globals.toList, emittedObj P g = true → g.symbol ≠ n) ∧ ∀ f ∈ P.functions.toList, f.symbol ≠ n
   /-- One section of a unit holds one kind of entity (`sectionUses`):
   GCC refuses a section type conflict. -/
   sectionKinds : ∀ P ∈ L.units, ∀ x ∈ sectionUses P, ∀ y ∈ sectionUses P, x.1 = y.1 → x.2 = y.2
   /-- Aliases only as modelled (`AliasOK`). -/
-  objAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, L.AliasOK LE u P g.symbol g.linkage g.attrs
+  objAlias : ∀ (u : Nat) P, L.units[u]? = some P →
+    -- Every object: `AliasOK` refuses an alias without external linkage, which GCC rejects, emitted or not.
+    ∀ g ∈ P.globals.toList, L.AliasOK LE u P g.symbol g.linkage g.attrs
   funAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.AliasOK LE u P f.symbol f.linkage f.attrs
   /-- Every alias, kept or dropped, has a target its unit defines, of
   its own kind (`aliasDefIn`): GCC refuses the unit otherwise, before
   any link. -/
   aliasLocal : ∀ P ∈ L.units,
+    -- Every object: an alias is external (`objAlias`), which a dead static is not.
     (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → aliasDefIn P t false = true) ∧
     (∀ f ∈ P.functions.toList, ∀ t, f.attrs.aliasOf = some t → aliasDefIn P t true = true)
   /-- A kept function alias that some unit declares `_Noreturn` has a
@@ -1075,13 +1120,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   declarations, used or not, are removed with it) is
   not null (`Linked.nullSym`): the semantics has no thread-local storage
   (`Linked.WF.noTls`), and an undefined weak one is not null with GCC. -/
-  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
+  nullTls : ∀ P ∈ L.units,
+    -- Every object: only external ones, which a dead static is not.
+    ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
     (⟨none, g.symbol⟩ ∈ L.syms ∨ L.typedRefExt g.symbol = true) → L.nullSym LE g.symbol = false
   /-- An alias's target is not the symbol of a string literal of any
   unit (`.str.0` as an assembler name): resolution renames the alias's
   declarations in every unit to the target, and a unit's relocation to
   its own literal would then resolve to the target. -/
   aliasStrings : ∀ P ∈ L.units,
+    -- Every object: aliases only, which a dead static is not (`objAlias`).
     (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → ∀ Q ∈ L.units, ∀ d ∈ Q.strings.toList, d.symbol ≠ t) ∧
     (∀ f ∈ P.functions.toList, ∀ t, f.attrs.aliasOf = some t → ∀ Q ∈ L.units, ∀ d ∈ Q.strings.toList,
       d.symbol ≠ t)
@@ -1091,7 +1139,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   the typed initialiser does not always reach. A block-scope `static`
   that GCC does not emit (`deadStatic`), which resolution drops, is not
   checked. -/
-  nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, deadStatic P g = false → ∀ i, g.init = some i → ∀ s off,
+  nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, emittedObj P g = true → ∀ i, g.init = some i → ∀ s off,
     DataItem.addr s off ∈ i.flat.toList → declLinkage P s = some .external → L.nullSym LE s = true → off = 0
   /-- A scalar of a typed static initialiser that refers to a null
   symbol is `&w` itself, the decay of the weak function or array, or a
@@ -1100,7 +1148,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   operation on it, whose undefinedness the typed initialiser does not
   always reach, while the flat form would boot with a null pointer. Not
   for a `deadStatic`, which resolution drops. -/
-  nullTyped : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, deadStatic P g = false →
+  nullTyped : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, emittedObj P g = true →
     ∀ i, g.init = some i →
     ∀ e ∈ staticScalars i.typed, (exprRefs e).any (L.refMap LE ch u P).null = true →
       nullInitOK (L.refMap LE ch u P) e = true
@@ -1131,6 +1179,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- A weak symbol has external linkage (GCC: "weak declaration must be
   public"; the frontend records `weak` on a block-scope `static`). -/
   weakExt : ∀ (u : Nat) P, L.units[u]? = some P →
+    -- Every object: GCC rejects `weak` without linkage when it compiles the declaration.
     (∀ g ∈ P.globals.toList, L.inertObj u P g = false → g.attrs.weak = true → g.linkage = .external) ∧
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → f.attrs.weak = true → f.linkage = .external)
   /-- A symbol of the units with internal linkage is still a symbol
@@ -1209,6 +1258,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The copies' names are fresh (no symbol of any unit), and two
   inline-only definitions of one unit have two copies. -/
   fresh : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    -- Every object: a fresh name avoids every entity, dropped or not.
     ∀ Q ∈ L.units, (∀ g ∈ Q.globals.toList, g.symbol ≠ ch.copy u f.symbol) ∧
       (∀ g ∈ Q.functions.toList, g.symbol ≠ ch.copy u f.symbol) ∧
       (∀ d ∈ Q.strings.toList, d.symbol ≠ ch.copy u f.symbol)
@@ -1219,14 +1269,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   not empty, beginning with a `symStart`, and of `symChar`s only
   (**model restriction**; units with nothing to resolve are as without
   attributes). -/
-  symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symLinkOK g.linkage g.symbol = true) ∧
+  symSpell : L.plain = false → ∀ P ∈ L.units,
+    (∀ g ∈ P.globals.toList, emittedObj P g = true → symLinkOK g.linkage g.symbol = true) ∧
     ∀ f ∈ P.functions.toList, symLinkOK f.linkage f.symbol = true
   /-- No entity has a symbol GNU ld's script assigns over any definition
   (`ldAssigned`): ld would give `_end` its own value, so the unit's
   references to it would not bind to the unit's entity, nor an alias's to
   its target (**model restriction**; units with nothing to resolve are
   as without attributes). -/
-  ldAssign : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, ldAssigned.contains g.symbol = false) ∧
+  ldAssign : L.plain = false → ∀ P ∈ L.units,
+    (∀ g ∈ P.globals.toList, emittedObj P g = true → ldAssigned.contains g.symbol = false) ∧
     ∀ f ∈ P.functions.toList, ldAssigned.contains f.symbol = false
   /-- The environment does not leave undefined a symbol GNU ld defines
   (`ldAssigned`, `ldProvided`) that a unit refers to (`usedExt`): a
@@ -1240,6 +1292,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   restriction**; units with nothing to resolve are as without
   attributes). -/
   ldRefs : L.plain = false → ∀ P ∈ L.units,
+    -- Every object: external ones only, which a dead static is not.
     (∀ g ∈ P.globals.toList, g.linkage = .external → L.ldRefOK LE g.symbol = true) ∧
     ∀ f ∈ P.functions.toList, f.linkage = .external → L.ldRefOK LE f.symbol = true
   /-- The typed initialiser of a dropped weak definition has only
@@ -1247,9 +1300,20 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   definition, so `InitExprsOK` no longer checks it, where C17 6.6p9 makes
   `int *w __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]`
   undefined whichever definition prevails (**model restriction**). -/
-  droppedInit : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, g.status ≠ .declaration →
+  droppedInit : ∀ (u : Nat) P, L.units[u]? = some P →
+    -- Every object: a dropped weak definition is external, which a dead static is not.
+    ∀ g ∈ P.globals.toList, g.status ≠ .declaration →
     L.dropped LE u g.symbol g.linkage g.attrs = true → ∀ i, g.init = some i →
       ∀ e ∈ staticScalars i.typed, litInit e = true
+  /-- The typed initialiser of a block-scope `static` that GCC does not
+  emit (`deadStatic`) has only operations that cannot be undefined
+  (`litInit`), as `droppedInit` asks of a dropped weak definition: the
+  object has static storage duration in C (6.2.4p3, initialised before
+  startup, 5.1.2), so `(a + 3) - 2` for `int a[2]` (6.5.6p8), or `w + 1`
+  for a null weak `w`, is undefined, while resolution removes the object
+  before `InitExprsOK` sees it (**model restriction**: GCC links both). -/
+  deadInit : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, deadStatic P g = true → ∀ i, g.init = some i →
+    ∀ e ∈ staticScalars i.typed, litInit e = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1315,7 +1379,7 @@ def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
 
 theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
   have h0 := h
-  have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, if_true]
+  have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, ite_true]
   simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     decide_eq_true_eq] at h
   have h' : ∀ (u : Nat) P, L.units[u]? = some P →
@@ -1395,8 +1459,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       · simp [hd, hfd P hP f hf' hd]
   constructor
   · intro s hs; exact Bool.false_ne_true hs.1
-  · intro P hP g hg'; exact (hg P hP g hg').2
-  · intro P hP g hg' hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
+  · intro P hP g hg'; first | exact (hg P hP g hg').2 | trivial
+  · intro P hP g hg' _ hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
   · intro P hP f hf' hd n hn; rw [hfd P hP f hf' hd] at hn; cases hn
   · intro u P hP
     refine ⟨fun g hg' hi _ _ => ?_, fun f hf' hi _ => ?_⟩
@@ -1474,6 +1538,11 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro hn; rw [h0] at hn; cases hn
   · intro u P hP g hg' hd hdr
     simp [Linked.dropped, hgd P (hu u P hP) g hg' hd] at hdr
+  · intro P hP g _ hd
+    exfalso
+    simp only [deadStatic, packDead, List.any_eq_true, Bool.and_eq_true] at hd
+    obtain ⟨f, hf', ⟨hi, _⟩, _⟩ := hd
+    exact (hf P hP f hf').2 (by revert hi; cases f.definition <;> decide)
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined
