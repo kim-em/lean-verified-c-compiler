@@ -1190,7 +1190,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       with `toImage`. Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
       today's contracts, and the specifications that read environment
-      memory follow when the memory-aware slice lands. The first exit
+      memory follow when the memory-aware slice lands. A scalar entry
+      gate admits a `callIn` only when its operations leave a legal
+      placement for each parameter (otherwise `BindParams` fails and
+      `callInUB` fires before the body); that admission restriction is
+      part of the scalar proofs' premise, separate from the machine-stack
+      headroom premise. The first exit
       includes the invariant-relative forms its consumers need, since
       arguments and shared entry memory cannot express a precondition on
       a private `static` (a divisor an earlier call initialises):
@@ -1214,7 +1219,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       `EnvOp.alloc` or free the semantics records) and every allocation
       the units make; a temporary a foreign call allocates and frees
       internally is not counted, so `reuses` draws evidence from absence
-      in the trace only for those actions. Also part of it is
+      in the trace only for those actions; a binding that claims `reuses`
+      (no allocation) also needs every reachable foreign contract to
+      report its transient allocations or to rule them out, a premise of
+      that claim and not of the scalar first exit. Also part of it is
       occurrence-aware slice intake: `Slice.intake` taking the
       occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
       current slice classifies by file path and a header included as both
@@ -1230,7 +1238,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       could drop a user definition as though it were a system one), and
       a test checks that rejection. A set of system occurrences cannot
       show that a header also had a user occurrence (one that leaves no
-      AST node), so the intake API takes every occurrence with its role;
+      AST node), so the intake API takes every occurrence with its role
+      and canonical file identity (two logical paths can alias one
+      physical header; a test covers the alias case);
       the first exit's tests supply that list directly, and obtaining it
       from preprocessed source needs the frontend's occurrence list with
       roles (a `[from lean-verified-c-compiler]` request on
@@ -1314,7 +1324,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       losing provenance: a pointer is presented as its address together
       with the base address, extent and writability (the block's
       permission, so that `memset`'s precondition can tell a writable
-      buffer from a read-only object with the same bytes) of each live
+      buffer from a read-only object with the same bytes), allocation kind
+      and allocator identity (so `free`'s precondition and downstream
+      `AllocView` can tell a `malloc` block from a writable static object
+      of the same layout, without block identifiers) of each live
       shared block its provenance may designate: none, one, or, for an unresolved pointer
       reconstructed at the boundary between two adjacent objects, both
       candidates, which the boundary shares without choosing
@@ -1435,7 +1448,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       IR. Exit: contracts whose responses
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
-      each tested in C, `Lc` and `Cfg`.
+      each tested in C, `Lc` and `Cfg`. A top-level contract can inspect
+      only announced blocks, and the semantics today rejects read-only
+      environment allocations and allocations inside the image footprint
+      (`docs/C-SEMANTICS.md`), so announcing a compacted read-only
+      `ByteArray` and an image-resident `static const` literal, with
+      checked coverage of the literals' local backing objects, are two
+      semantics changes scheduled as prerequisites of the downstream
+      borrowed-object bindings (`lean-ffi-proofs` milestone 2), not of
+      this exit.
     - **Contract libraries.** A contract library is a set of contracts
       for the functions a header declares, each checked against the
       header's elaborated declaration (`Contract.type`, by
@@ -1665,8 +1686,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       their facts kept for every definition, and the others, such as the
       volatile-designator check, on the pruned unit. A test checks
       rejection parity on an unused header definition. Pruning is keyed by the per-definition pruning
-      origin the frozen AST carries (an occurrence of a file, with its
-      role), not by the presumed `loc.file`. The byte-identity exit
+      origins the frozen AST carries (every contributing occurrence of a
+      file, with its role: a tentative `static int x;` in a system
+      header and in the primary source merge into one definition), not
+      by the presumed `loc.file`, and a definition is pruned only when
+      all its origins are system occurrences. The byte-identity exit
       below runs on programs that both paths accept. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
@@ -2073,6 +2097,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         under the dated exception in *Hardening options* (decision 62).
     - **Open for the implementing PRs** (implementation decisions, not
       design; each is settled in the PR of the issue named):
+      - Testing item 1 (round 27): interpreter verdicts count only for
+        calls with a stated correspondence to `EnvSpec` (the `dt_*`
+        adapter's first); corpus cases calling libc directly are
+        reported as lacking interpreter coverage;
       - AbiMatch (round 24): the registration slice keeps a registered
         callee distinct from the innermost callback's return address (or
         distinguishes the two transfers otherwise), since `callOut` is
