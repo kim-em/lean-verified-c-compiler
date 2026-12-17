@@ -1717,7 +1717,7 @@ dispatch: PR C4c):
   ordinary accesses after), with origin `prog` like the call's other
   accesses; a race with a compiled peer's unordered access of a published `errno`
   is the program's, and one with a foreign peer's access on its own account takes 3.3's attribution, as with any library call that may set `errno`.
-  Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2). *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
+  Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2); likewise, a failed `mremap` or arena attempt in `malloc`, `calloc`, `realloc` or `aligned_alloc` can write `errno` before a successful retry's acquire, so the edge from the storage's earlier deallocation does not order that write. *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
   Tests: deferred to PR C4c.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
@@ -4950,7 +4950,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)` that the allocator edge would order, #428),
+  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with a retried allocation's early `errno` write, that the allocator edge would order, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
@@ -5666,7 +5666,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation (#428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and a retried allocation's early `errno` write after its acquire (#428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
