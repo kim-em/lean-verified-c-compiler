@@ -16,8 +16,10 @@
    and unsigned integers act as intmax_t and uintmax_t (C17 6.10.1p4). */
 /* Evaluated once, into an int constant, so the check and the loop see the
    same value (an override using __LINE__ expands differently at each use). */
-enum { fib_max = (FIB_MAX) };
-_Static_assert(fib_max >= 0 && fib_max <= 46, "FIB_MAX must be between 0 and 46");
+/* The enumerator must equal the value it was given, so a wide override that
+   would narrow to int (GNU C may truncate it, C17 6.7.2.2p2) is refused;
+   on one line, so __LINE__ is the same throughout. */
+enum { fib_max = (FIB_MAX) }; _Static_assert((FIB_MAX) == fib_max && fib_max >= 0 && fib_max <= 46, "FIB_MAX must be between 0 and 46");
 
 static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 

@@ -296,9 +296,10 @@ try:
     for src_, knob, const in (("fib.c", "FIB_MAX", "fib_max"), ("hanoi.c", "DISCS", "discs")):
         with open(os.path.join(ROOT, "scripts", "tracker", "classics", src_), encoding="utf-8") as f:
             code_ = f.read()
-        check(f"classics: {src_} expands {knob} once, into the constant its check and its use share",
-              len(re.findall(rf"\b{knob}\b(?!\s+must)", code_.split("#endif", 1)[1])) == 1
-              and f"enum {{ {const} = ({knob}) }};" in code_)
+        uses_ = [ln for ln in code_.split("#endif", 1)[1].splitlines()
+                 if re.search(rf"\b{knob}\b(?!\s+must)", ln) and not ln.lstrip().startswith(("/*", "*"))]
+        check(f"classics: {src_} expands {knob} on one line only, into the constant its check and its use share",
+              len(uses_) == 1 and uses_[0].startswith(f"enum {{ {const} = ({knob}) }}; _Static_assert(({knob}) == {const}"))
     if shutil.which("gcc"):
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
@@ -318,7 +319,10 @@ try:
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1")
               # Zero in C's unsigned int, nonzero in #if's uintmax_t (C17 6.10.1p4).
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(0xffffffffU + 1U ? 36 : 47)")
-              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(0xffffffffU + 1U ? 26 : -1)"))
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(0xffffffffU + 1U ? 26 : -1)")
+              # Wider than int: GNU C may narrow the enumerator (to 0 here) rather than reject it.
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=((__int128)1 << 64)")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=((__int128)1 << 64)"))
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -465,14 +469,16 @@ try:
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--include-directory", "-Og"]))
           == ("gcc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-F", "-Og"])) == ("clang", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
-                                 cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])) == ("clang", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_x86_64", "-O3"]))
-          == ("clang", "-O1")
+          and gen.split_flags(["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
+          == ("-O1", ["-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
+          and gen.split_flags(["-O1", "-Xarch_x86_64", "-O3"]) == ("-O1", ["-Xarch_x86_64", "-O3"])
           and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xclang", "-O3"])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_host", "-O3"])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
+                                 cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-O3"])) is None
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
           == ("-O0", ["--sysroot", "-O2", "-iwithprefix", "-O3"]))
     check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
@@ -524,6 +530,16 @@ try:
           .split("</li>", 1)[0])
     with open(fpath, "w") as f:
         json.dump(part, f)
+    failed_ = json.loads(json.dumps(fake))
+    failed_["workloads"].pop("coremark")
+    failed_["failures"] = {"coremark": "run failed"}
+    fpath2 = os.path.join(work, "lean-O1-failed.json")
+    with open(fpath2, "w") as f:
+        json.dump(failed_, f)
+    bfail = gen.load_bench(benchfiles + [fpath2])
+    check("pair_problem: a failed lean-cc attempt against an absent baseline is a failure, not a measurement",
+          gen.pair_problem(bfail, ("lean-cc", "-O1"), ("clang", "-O1"), "coremark", True)
+          == "the latest run of the workload failed")
     check("pair_problem: a workload only the baseline measured names the missing side",
           gen.pair_problem(bp, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
           == "no lean-cc -O1 runtime measurement of the workload"
@@ -759,6 +775,15 @@ try:
           and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
     dcol = collect.driver_refusal("lean-cc: part:example.c:3:9: a '%' (or '%=') that the program does not "
                                   "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded")
+    src_abs = "/home/u/w/src/a.c"
+    nested = collect.driver_refusal(
+        f"lean-cc: {src_abs}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
+        "the program depends on the leniency the frontend gives system headers, and elaborated without it, it is "
+        "rejected (/usr/include/x.h:3:4: error: bad [type.x]); outside the verified subset", src_abs)
+    check("driver_refusal: the unit's own file-only line keeps a nested diagnostic in its message",
+          nested.get("file") == src_abs and "line" not in nested
+          and nested["message"].startswith("the check for overflowing")
+          and "(/usr/include/x.h:3:4: error: bad [type.x])" in nested["message"])
     dsp = collect.driver_refusal("lean-cc: part: example.c:7:2: a constant expression overflows (C11 6.6p4); x")
     check("driver_refusal: a file name with ': ' (#line) keeps its coordinates",
           (dsp.get("file"), dsp.get("line"), dsp.get("col")) == ("part: example.c", 7, 2)

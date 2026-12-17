@@ -145,11 +145,13 @@ def response_file(flags):
 
 
 def forwarded_level(flags):
-    """Whether FLAGS forward an -O option to Clang's frontend (`-Xclang
+    """Whether FLAGS forward an -O option to Clang's frontend or to one of
+    its compilations (`-Xclang -O3`, `-Xarch_host -O3`, `-Xopenmp-target
     -O3`), which may override the driver's level; such a run's level is
     not known from the driver's options alone."""
     fl = flags if isinstance(flags, list) else []
-    return any(a == "-Xclang" and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:]))
+    return any(isinstance(a, str) and (a == "-Xclang" or a.startswith(("-Xarch_", "-Xopenmp-target")))
+               and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:]))
 
 
 def split_flags(flags):
@@ -181,7 +183,7 @@ def bench_key(b):
     as in GCC; the last -O flag wins."""
     argv = b.get("cc_argv")
     if not isinstance(argv, list) or len(argv) != 1:
-        return None  # flags given in --cc are not in cflags, so unchecked (compare.py refuses these too)
+        return None  # flags given in --cc are not in cflags, so unchecked (compare.py: no verdict)
     if response_file(b.get("cflags", [])) or response_file(b.get("ldflags", [])):
         return None  # an @file's flags are not recorded, so neither its level nor its flags are known
     if forwarded_level(b.get("cflags", [])):
@@ -275,10 +277,11 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
     if not a and not b:
         return "no results"
+    # A recorded failure first: a failed attempt is not a measurement.
+    if (a and measured(a, workload) is None) or (b and measured(b, workload) is None):
+        return "the latest run of the workload failed"
     if not a or not b:
         return f"no {' '.join(new_key if not a else base_key)} {kind} measurement of the workload"
-    if measured(a, workload) is None or measured(b, workload) is None:
-        return "the latest run of the workload failed"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"

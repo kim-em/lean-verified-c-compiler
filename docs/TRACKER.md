@@ -138,8 +138,9 @@ file's runtime). So partial runs (`bench/run.py --workloads`) combine;
 when the chosen file records the workload as failed, that metric has no
 measurement (an older success does not stand in for it). A file whose
 compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
-ignored, since those flags are not in `cflags`, as `compare.py` refuses
-it; so is a file whose `cflags` or `ldflags` name a response file
+ignored entirely, since those flags are not in `cflags` (stricter than
+`compare.py`, which still compares such a file informally and only
+withholds the protocol verdict of `--targets`); so is a file whose `cflags` or `ldflags` name a response file
 (`@FILE`, in any position, since compilers expand response files before
 they parse options), whose contents are not recorded. Both files must
 record `cflags` and `ldflags` (a missing list is not an empty one).

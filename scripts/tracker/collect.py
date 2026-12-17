@@ -130,9 +130,14 @@ DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$")
 
 
-def driver_refusal(line):
+def driver_refusal(line, src=None):
     """A diagnostic for one of the driver's rejection lines (REJECTED),
-    "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE."""
+    "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE. A line
+    naming the unit SRC as given, then `: `, is file-only whatever its
+    message holds (the driver's overflow-check refusal embeds another
+    diagnostic, coordinates and all: Driver/Frontend.lean)."""
+    if src is not None and line.startswith(f"lean-cc: {src}: "):
+        return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
     m = DRIVER_LINE.match(line)
     if m:
         return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
@@ -301,7 +306,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         if lean:
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
-                    d.append(driver_refusal(x))
+                    d.append(driver_refusal(x, src))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
