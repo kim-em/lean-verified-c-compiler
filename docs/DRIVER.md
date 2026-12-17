@@ -365,7 +365,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` (the verified backend: `Opts.optLevel`; at `O0` instruction selection uses no optional rule, `X64.rulesFor`) |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | nothing: the level (`some 0`, `1` or `2`, from `-fno-pie`, `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects only the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, as the backend's code is position-independent at every level (milestone 6) |
+| `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -478,6 +478,16 @@ otherwise `lean-cc` fails listing every problem:
   is refused in a PIE, where the loader would bind it at run time, and
   passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
   PIE-default host such a program links checked with `-no-pie`.
+* in either link, another object's thread-local storage is accepted
+  (issue #290, item 2), under the reader's rules: see `Elf.File.tlsErrors`
+  (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`;
+  docs/TRUST.md). Each refusal names its program or section header, or
+  its symbol. What lean-cc refuses in its own units: see
+  `slice.global` (milestone 9). A known limit: the driver's
+  freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
+  unset, so a foreign object's access to its thread-local storage
+  before anything sets it up can fault, and the image check, which does
+  not model TLS set-up, can pass such a link.
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
@@ -880,7 +890,13 @@ and fifth reviews). The link's kind is not read: gcc's link default,
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
-checked under the PIE rules: the level selects only the macros. What
+checked under the PIE rules: the level selects only the macros (it
+seeds them, before the preprocessing options apply), the
+code model, whose code is the same at levels 0, 1 and 2, the level the
+unit record holds and, with `-fvcc-ast-record=`, the record's
+`config.codegen.pie` and `source.pie` (the level itself) and its proof
+identity (for a fixed unit document, the level contributes only its code
+model, in the identity's `opts`; docs/LVCC-COMPILE.md). What
 can prevent a PIE link is a foreign object's relocation a PIE cannot
 hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check
@@ -980,8 +996,11 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * `-std=`, `-w`;
 * the PIE level the compile predefined (`Options.pieLevel`: 0, 1 or 2,
   from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
-  then), which the replay predefines again, whatever the host's default
-  at the check (#187's first review);
+  then), which seeds the predefined macros of the replay again, before
+  the replay applies the recorded preprocessing options (a recorded
+  `-U__PIE__` still undefines it), and whose code model it
+  compiles under, whatever the host's default at the check (#187's first
+  review);
 * the optimisation level the unit was compiled at (`Codegen.optLevel`,
   spelled `O0` … `Og` by `Driver.optLevelName`), at which the replay
   recompiles it: a
@@ -1156,7 +1175,7 @@ replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
 (`CUnit.compileRecorded`): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
-`uniqueTag`. A unit compiled in the
+`uniqueTag`, and with the code model of the recorded PIE level. A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
 `postLink` runs as for C compiled in the invocation: `CLinkCheck`
 across all the C units, `ifaceProblems`, the image check, and for

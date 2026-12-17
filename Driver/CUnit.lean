@@ -72,12 +72,18 @@ and the summary line, or the internal error, which is a bug of lean-cc. -/
 def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
+/-- The code model of a compile at the effective PIE level `pie`
+(`Options.pieLevel`, or a unit record's): `nonPic` at 0, `pie` otherwise. -/
+def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
+  if pie == 0 then .nonPic else .pie
+
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-its flags select (`Codegen.profile`), at the optimisation level `lvl`
+its flags select (`Codegen.profile`), the code model of the effective
+PIE level `pie` (`codeModelOf`) and the optimisation level `lvl`
 (`Codegen.optLevel`), or the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p with
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (lvl : OptLevel)
+    (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, optLevel := lvl } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -88,11 +94,13 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof lvl p =
-      Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p) := by
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (lvl : OptLevel)
+    (p : LeanCFrontend.Ast.Program) :
+    compileProgram path tag prof pie lvl p =
+      Except.mapError (errorMessage path)
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, optLevel := lvl } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, optLevel := lvl } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -101,14 +109,15 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof lvl p).map fun o => (o, o.asm.print)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (lvl : OptLevel)
+    (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof pie lvl p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof lvl p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof lvl p) :=
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (lvl : OptLevel)
+    (p : LeanCFrontend.Ast.Program) :
+    emitText path tag prof pie lvl p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof pie lvl p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -129,8 +138,10 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- The one profile there is (`C.Profile.base`): every accepted flag
   -- selects it (`Codegen.profile`), so the profile needs no separate
   -- discriminator; the unit record carries it once it has a second
-  -- value. The level is the one given (`o.codegen.optLevel`).
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base o.codegen.optLevel p).map (p, ·)
+  -- value. The PIE level and the level are the ones given
+  -- (`o.pieLevel`, `o.codegen.optLevel`).
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base
+      o.pieLevel o.codegen.optLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`compileCSrc`), or say why it
@@ -343,7 +354,8 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 /-- Recompile the unit of the record `r` as it was compiled: elaborated
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
-(not a fresh `uniqueTag`: the anchors in the image carry that one). The
+(not a fresh `uniqueTag`: the anchors in the image carry that one) and
+the code model of its recorded PIE level (`codeModelOf`). The
 elaborated source, the compiled unit, and whether its printed assembly
 has the recorded hash (when not, the source, a header or an option
 changed since the compile: a diagnostic only, the image decides). -/
@@ -354,7 +366,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.level p).map fun ob =>
+      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie r.level p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The dependency listing (a make rule, `-M`) of the replay of the record

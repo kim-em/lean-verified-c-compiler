@@ -117,6 +117,34 @@ if [ "$rc" -eq 1 ] && [ "$(grep -c 'not a plain int literal' "$out/constnum.log"
    && [ "$(grep -c ': cast$' "$out/constnum.log")" -eq 3 ] && ! grep -q Traceback "$out/constnum.log"
 then pass "feature const: the lexical check reports malformed numbers after a const int * cast"
 else fail "feature const: the lexical check on malformed numbers after a cast (exit $rc): $(head -3 "$out/constnum.log")"; fi
+py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"; grc=$?
+py "$here/check_slice.py" "$out/voidptr.c" > "$out/voidptr-noallow.log" 2>&1; rc=$?
+# Each line with an explicit (void *) cast must be among those the check
+# reports as a cast without --allow voidptr.
+vlines=$(grep -n '(void \*)' "$out/voidptr.c" | cut -d: -f1)
+vmiss=0; for l in $vlines; do grep -qxF "$out/voidptr.c:$l: cast" "$out/voidptr-noallow.log" || vmiss=1; done
+if [ "$grc" -eq 0 ] && [ -n "$vlines" ] && [ "$vmiss" -eq 0 ] && [ "$rc" -eq 1 ] \
+   && ! grep -q Traceback "$out/voidptr-noallow.log" \
+   && py "$here/check_slice.py" --allow voidptr "$out/voidptr.c" >/dev/null
+then pass "feature voidptr: the generated explicit void * casts are admitted lexically only with --allow voidptr"
+else fail "feature voidptr: generator or lexical check (exit $rc without --allow voidptr)"; fi
+# Casts to void * and to int * on lines of their own: each is reported
+# without --allow voidptr, and neither with it.
+# A chained cast, (int *)(void *)&x, is reported twice, once per cast.
+printf 'int x;\nvoid *f(void) { return (void *)&x; }\nint *g(void *v) { return (int *)v; }\nint h(void) { return *(int *)(void *)&x; }\n' > "$out/vpiso.c"
+py "$here/check_slice.py" "$out/vpiso.c" > "$out/vpiso.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && grep -q ':2: cast$' "$out/vpiso.log" && grep -q ':3: cast$' "$out/vpiso.log" \
+   && [ "$(grep -c ':4: cast$' "$out/vpiso.log")" -eq 2 ] \
+   && py "$here/check_slice.py" --allow voidptr "$out/vpiso.c" >/dev/null
+then pass "feature voidptr: the lexical check reports an isolated cast to void * and to int * only without --allow voidptr"
+else fail "feature voidptr: the lexical check on isolated void * and int * casts (exit $rc)"; fi
+printf 'void *f(void) { return (void *)1; }\nint *g(void) { return (int *)(-2); }\n' > "$out/vpint.c"
+printf 'void *h(int *p) { return (void *)p; }\nvoid *z(void) { return (void *)0; }\nint a[2];\nvoid *w(void) { return (void *)(1 + &a[0]); }\n' > "$out/vpptr.c"
+py "$here/check_slice.py" --allow voidptr "$out/vpint.c" > "$out/vpint.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(wc -l < "$out/vpint.log")" -eq 2 ] && [ "$(grep -c 'nonzero integer constant' "$out/vpint.log")" -eq 2 ] \
+   && py "$here/check_slice.py" --allow voidptr "$out/vpptr.c" >/dev/null
+then pass "feature voidptr: the lexical check refuses a nonzero integer constant cast to a pointer, admits a pointer, 0 and pointer arithmetic led by an integer"
+else fail "feature voidptr: the lexical check on integer constants cast to pointers"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
@@ -169,8 +197,9 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +goto,+switch,+loops > "$out/real-slice-goto.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +bits,+loops,+switch > "$out/real-slice-bits.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +memcpy,+loops,+switch > "$out/real-slice-memcpy.log" 2>&1 || ok=0
+  dt slice --seeds 0:120 --size large --features +voidptr,+loops,+switch > "$out/real-slice-voidptr.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +const,+loops,+switch > "$out/real-slice-const.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "1080 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch and with +const,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
+  if [ "$ok" -eq 1 ]; then pass "1200 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch, with +const,+loops,+switch and with +voidptr,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -519,6 +548,10 @@ else
   if dtc run --seeds "$SEEDS" --features +const,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, const and restrict (+const,+loops,+switch): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+const,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-voidptr"
+  if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, void * round trips (+voidptr,+loops,+switch): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+voidptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi
