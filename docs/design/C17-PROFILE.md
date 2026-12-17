@@ -447,8 +447,9 @@ other than the one last stored) waits for a further rule (section 8):
   and both permission branches of `AsmAccess`). A compare-exchange asks
   it of the whole atomic operand on failure too, as today; an aggregate
   compare-exchange (section 7) also asks it of `*expected` on failure
-  (an ISO-form success with a read-only `*expected` stays defined, more
-  defined than C17, 7.1.4p1, named), the scalar rule as on main. For
+  (an ISO-form success with a read-only `*expected` stays defined, lvcc's
+  more-defined extension, c17-65, under #267's `atomic.weakCas`), the
+  scalar rule as on main. For
   `WritableAt`, initialisation is not modification (6.7.9; its stores
   still count for rules that track modifications, such as `restrict`):
   the initialisation writes (`Initialise`/`InitAgg`, `Red.litZero*`,
@@ -809,10 +810,9 @@ it.
   bit, as today's `none` byte lets the environment see any byte (C17
   does not make copies of an indeterminate byte agree, DR 260, DR 451),
   except *boundary-stable* identities, those the baseline in force
-  correlates across the boundary, path by path: `.fill` ones, #267's
-  unspecified union tails, and, if #267 lands first with its rule for
-  a foreign helper's first observation of shared never-written storage,
-  those bytes on that path. A boundary-stable identity is concretised
+  correlates across the boundary, path by path: `.fill` ones and #267's
+  unspecified union tails (#267 has no first-observation rule for a
+  foreign helper). A boundary-stable identity is concretised
   with the run's value, drawn there on first observation.
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
   values after a member store or a structure assignment, which a
@@ -853,7 +853,7 @@ first draws it.
 `BFRead`/`BFWrite` (`BitField.lean`) read and write through `bits`;
 `bfVal` takes the bytes' determinate masks. The read rule:
 - bits the baseline makes readable are read by its rule first (with
-  #267's typed-read fix in main, bytes a member store left unspecified,
+  #267's indeterminate-read fix in main, bytes a member store left unspecified,
   drawn as the oracle draws them);
 - a field whose covering bytes have no `.indet` bit (their unknown
   bits all `.fill`) reads as a determinate value, taking the run's
@@ -919,7 +919,7 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   order), into ordinary helper calls, so no atomic node reaches the
   rules: PR 5b needs a lean-c-frontend change keeping a typed atomic
   node for every size and recording a compare-exchange's ISO or GNU
-  form; retiring section 4.4's ISO-form entry is a later PR.
+  form, which the strict ISO check (S_std's, #267 section 11) needs.
 - **Volatile atomic aggregates** have no step: the exclusion is a
   shared, state-dependent coverage check that gates every success and
   failure path, judged by the operand lvalue's qualifier (main's
@@ -1042,7 +1042,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3 | `Layout.lean`; `ObjType`, `Block.ty`, `Block.eff`, `BlockKind`; `Leaf` and the attributes; writability and volatility per bit (replacing #162's ranges); inherited qualifiers in initialisation; IR slots and parameters carry `ty` | approval | medium: the users of `isWritable`, `BlockKind`, `objKind`, `localKind` in the bridge and the lowering proofs, mostly a Boolean replaced by the per-byte predicate; the store simulation matches `WritableAt` of equal blocks |
-| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
+| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice record `C.Choice` (#267's PR 3), threaded through the semantics by #267's PR 4, through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in docs/design/CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
 
@@ -1122,15 +1122,14 @@ each:
   draw allowing the baseline's fills), the read classification of `≈`
   (oracle-readable `.indet` bits), the lift's committed valuation and a
   contract `pre` committing `.fill` bits;
-- scalar CAS operands read through #267's typed-read rule first;
+- scalar CAS operands read through #267's indeterminate-read fix first;
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
   bytes, `ReprSame` and the write-back's copy relation
-  tested directly, #267's foreign-first read if the merged #267
-  baseline has that rule);
+  tested directly);
 - when a dead, never-placed block's address used by `ReprSame` becomes
   fixed, consistent with `Mem.Consistent`;
 - mask-preserving `Decode` and `encode`, and fresh identities at every
