@@ -317,9 +317,9 @@ Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
 lazily*, *Pointer equality never reveals*): an address is chosen only when
 observed (pointer-to-integer conversion, reading a pointer's bytes as
 integers, passing it to the environment), nondeterministically, aligned,
-nonzero, in the target's address space (`Mem.addrBound`: the block lies
-below `2 ^ 47`, its base plus its size at most `2 ^ 47`, so one past its
-end may be `2 ^ 47` itself; the lower canonical half, which is the only
+nonzero, in the target's address space (`Mem.addrBound`: its base plus
+its size at most `2 ^ 47`, so one past its end may be `2 ^ 47` itself,
+and a zero-size block's base too; the lower canonical half, which is the only
 memory a loaded x86-64 image maps, `Target.X64.Canonical`), disjoint from every revealed block with an
 overlapping lifetime, and consistent with every comparison observed so
 far. A successful reveal gives an address of at most `2 ^ 47`,
@@ -327,8 +327,9 @@ which a `long` represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange`
 cannot make `(long)&x` undefined (`long_ptrToInt_defined`; it still
 applies to narrower types, as `(int)&x` at `2 ^ 32`). The conversion can
 still fail for want of an address (*Restrictions*, 1 (b)). An address
-is recorded only when a step needs it (a reveal, a comparison, or the
-complete placement of an `asm` block), which is what lets the
+is recorded only when a step needs it (a reveal, or the complete
+placement of an `asm` block; a comparison records its outcome, `observe`),
+which is what lets the
 compiler keep objects in registers, merge slots, or remove allocations
 (an unrecorded block still takes room other placements need, and can
 constrain `Aligned`). So the bound applies to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
@@ -345,8 +346,9 @@ that no execution is undefined is #350), and a placement exists for
 any number of four-byte blocks (`SemTestsDeep.deep_places`, `deep_recursion_places`: `2 ^ 50` four-byte
 blocks, a synthetic placement witness, not an execution of a
 terminating recursion, which is #350 too). The target's stack exhaustion
-is the target's permitted fault (`Open.Step.guard`), after a prefix of
-the source's trace. Only two cases are undefined, as explicit
+is the target's permitted fault (`Open.Step.guard`, a witnessed
+stack-guard fault, PLAN.md *Finite stack*), after a prefix of the
+source's trace. Two address-space cases are undefined, as explicit
 restrictions (*Restrictions*, 1): an object that does not fit the
 address space on its own, and a step that needs a reveal, or a
 completed placement, for which no address is left.
@@ -5417,8 +5419,9 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
   `vol_init_not_silent`). Zero initialisation of an element of a
   volatile array is a volatile write of zero (`vol_zero_event`,
-  `vol_zero_not_silent`), when the object can be revealed (otherwise
-  `initZeroVolUB`, with no event). A zero step over an array with volatile parts
+  `vol_zero_not_silent`), when the object can be revealed (otherwise,
+  for the subobjects `initZeroVol` covers, `initZeroVolUB`, with no
+  event). A zero step over an array with volatile parts
   (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
   extension in C17 (C23's, 6.7.10) that strict C17 rejects
   (`frontend_strict_partial`), is one zero step over the whole array,
@@ -10278,12 +10281,13 @@ justified*):
    completed placement, for which no choice of addresses exists. Free
    bytes need not be missing: alignment, fragmentation, a recorded
    comparison (in a memory whose history rules out a bounded placement,
-   `PtrEq` can record an unrevealed `char` at `2 ^ 47 + 1`), or the need
+   `observe` can record an equality that puts an unrevealed `char` at
+   `2 ^ 47 + 1` in every consistent placement), or the need
    to place several live blocks at once (`asm`) can rule out every
    address (`reveal_full_none`). Whether an address exists depends on the
    current memory and its recorded history: the same `y` can be revealed
-   after one earlier reveal and have no address after another. The step
-   is undefined:
+   after one earlier reveal and have no address after another. These
+   rules apply, each under its own guards:
    * `Step.exprUBSome` through `RedUB.placed` (even where another `Red`
      step exists, as for every per-placement rule), and `Step.exprUB`
      when no `Red` step exists;

@@ -1373,9 +1373,8 @@ def memOob : Mem :=
   { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- The kept byte's fragment is beyond its block's end (`FragsInBlock`
-fails): its write fails at `PtrToInt`'s offset check, not for want of an
-address. -/
+/-- The kept byte's fragment is beyond its block's end: `FragsInBlock`
+fails. -/
 theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by
   intro h
   have hk : bfKept bfA 0 (Mem.bfBytes blkOob bfA 0) = [.frag (.blk 2 2) 0] := by rfl

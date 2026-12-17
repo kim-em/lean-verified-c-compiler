@@ -1136,10 +1136,8 @@ any satisfying `Block.Fits`, beside any arguments),
   objects (5.2.4.1 gives minimum capabilities, and 6.5.2.2p11 requires
   recursive calls), and specifies no exhaustion transition; the target's
   exhaustion is its witnessed stack-guard fault after a source prefix.
-  What stays undefined is a step that needs a reveal, or a completed
-  placement, for which no choice of addresses exists, in a memory with no
-  bounded placement (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue
-  #313), with the rules `Step.retOutShareUB`, `Step.asmPlaceUB`,
+  The new R1b rules (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue
+  #313) are `Step.retOutShareUB`, `Step.asmPlaceUB`,
   `Step.asmS0PlaceUB`, `Step.initZeroVolUB`, `Step.initZeroBFUB`,
   `RedUB.litZeroBFUB` and `Step.envPlaceUB` (an environment response
   with a read whose exposure fails, or whose sharing closure fails after

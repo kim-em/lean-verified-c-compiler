@@ -27,18 +27,18 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
   (`params_place_beyond`; not a full boot, which is issue #350);
 * a revealed block ends at or below the bound: `reveal_below_bound`, and
   so the value of `(long)&x` is at most the bound (`ptrToInt_below_bound`);
-* what is left undefined (restriction 1 (b), issue #313): a reveal with no
-  address left below the bound (`reveal_full_none`), and so the zero
+* what is left undefined (restriction 1 (b), issue #313): a reveal can
+  have no address left below the bound (`reveal_full_none`); the zero
   initialisation of a volatile object (`init_zero_vol_full_ub`), an `asm`
   block (`asm_s0_place_ub`, `asm_place_ub`), a return to the environment
-  (`ret_out_share_ub`) and an environment response (`env_read_place_ub`)
-  that need it;
+  (`ret_out_share_ub`) and environment responses (`env_read_place_ub`,
+  `env_ret_place_ub`) that need such a reveal are undefined;
 * only when no choice of addresses succeeds: a response that needs no
   address is not undefined (`env_read_no_place_ub`), and a return that
   one conversion completes though another does not is not
   `retOutShareUB` (`ret_choice_not_ub`).
 
-The mutants these tests kill are listed in docs/design/MUTATIONS.md.
+The mutants are listed in docs/design/MUTATIONS.md.
 -/
 
 namespace VerifiedCC.C.SemTestsDeep
@@ -179,8 +179,7 @@ def mFullR : Mem :=
 /-- **A reveal with no address left is not a step** (restriction 1 (b),
 issue #313): the memory has a placement, `oneBlk` above the bound, but
 its address cannot be revealed, as every address below the bound but 0
-is `fullBlk`'s. The step that needs it is undefined (`exprUB`,
-`callUB`, `retOutShareUB`, `asmPlaceUB`). -/
+is `fullBlk`'s. -/
 theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, mFullR.Reveal 1 m' a := by
   refine ⟨⟨fun b => if b = 0 then 1 else Mem.addrBound, ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_,
     fun c hc => by simp [mFullR] at hc⟩⟩, ?_⟩
@@ -280,8 +279,8 @@ def ptrSh : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 2 0) i, alive := true, addr := some (Mem.addrBound - 8),
     exposed := true, born := 0, died := none, volatile := [], shared := true }
 
-/-- `bigSh`, `ptrSh`, and the one-byte object they point to (block 2), not
-revealed and not shared. -/
+/-- `bigSh`, `ptrSh`, and the one-byte object `ptrSh` points to (block 2),
+not revealed and not shared. -/
 def mSh : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some ptrSh else if b = 2 then some oneBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -320,8 +319,8 @@ theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots
 
 /-- **Returning to the environment when what it can reach cannot be
 shared is undefined** (`Step.retOutShareUB`, restriction 1 (b), issue
-#309): `main` returns 0, which converts, but the object `ptrSh` points
-to has no address left. -/
+#309): a synthetic return of the `int` 0 to the environment, which
+converts, but the object `ptrSh` points to has no address left. -/
 theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
     Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
   .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
@@ -451,6 +450,20 @@ theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a 
     cases hd with
     | val h => exact ofAbi_not_bool2 h rfl rfl
   | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, hops⟩
+
+/-- **A return whose operations make the failing read is undefined**
+(`Step.envPlaceUB` through `EnvRespOK`'s return case, issue #309): the
+pending call of `g` returns the `_Bool` 1, which decodes, with the read
+of `env_read_place_ub`. -/
+theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
+    Step SemTests.L2 {} log (.wait [gBoolFrame c k a] mFr)
+      (some (.extRet (some (.mk 8 1)) [.read (Mem.addrBound - 8) v])) .wrong :=
+  .envPlaceUB rfl trivial ⟨rfl, _, _, _, _, _, _, _, _, _, rfl, _, _, .val (.bool (by decide))⟩
+    (.readExpose mFr_shared_at
+      (fun p i hm _ => by
+        simp only [fragSh, ↓reduceIte, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
+      fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
+    (mFr_no_envOps v)
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
 

@@ -850,10 +850,8 @@ theorem vol_zero_all_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
     (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 /-- **And not `a[1]` first:** every step from the split steps takes the
-zero step of `a[0]` (`Step.initZeroSplit`: every step is the first
-remaining one), or is undefined at
-it, when `a` cannot be revealed (`Step.initZeroVolUB`, restriction 1 (b),
-issue #309; not in a memory where `a` is revealed). -/
+zero step of `a[0]`, or is undefined (`Step.initZeroVolUB`, restriction
+1 (b), issue #309). -/
 theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (m : Mem) (l : Option Event)
     (s : State) (h : Step L E log (.stmt .null (.initRest 0 arrTy [z0, z1] k) a [] m) l s) :
     (∃ m', s = .stmt .null (.initRest 0 arrTy [z1] k) a [] m') ∨ s = .wrong := by

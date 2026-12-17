@@ -5538,9 +5538,9 @@ module, so that no proof rejects the mutant first. The zero initialisation of a
 volatile object with no address left is undefined
 (`Step.initZeroVolUB`; SemTestsDeep.lean). An environment allocation and
 the program's arguments keep a bounded placement if there was one
-(`Mem.KeepsBound`, in `EnvOps.alloc` and `ArgsMem`); the fallbacks of
-`asm`, of a return to the environment and of an environment response are
-undefined only when no choice of addresses succeeds, and
+(`Mem.KeepsBound`, in `EnvOps.alloc` and `ArgsMem`); `asmPlaceUB`,
+`asmS0PlaceUB`, `retOutShareUB` and `envPlaceUB` are undefined only when
+no choice of addresses succeeds, and
 `Step.retOutShareUB` is existential over the conversions
 (SemTestsDeep.lean); a block fits at the least nonzero multiple of its
 alignment, one past its end at the bound included (`Block.Fits`;

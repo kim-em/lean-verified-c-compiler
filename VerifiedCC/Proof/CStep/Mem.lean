@@ -150,8 +150,7 @@ theorem fit_of_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl
     (hb : m.blocks b = some blk) {a : Nat} (ha : blk.addr = some a) : a + blk.size ≤ addrBound :=
   (hc.1 b blk hb).2.2.1.2.2 a ha
 
-/-- An upper bound on the end of the first `n` blocks in a placement
-(`pl b + size` over the identifiers `b < n`, and 0 for `n = 0`). An identifier with
+/-- An upper bound on the end of the first `n` blocks in a placement. An identifier with
 no block counts as one of size 0 (`getD 0`), at its position in `pl`, so
 the bound may exceed the end of every block. -/
 def placedEnd (m : Mem) (pl : BlockId → Nat) : Nat → Nat
@@ -170,9 +169,7 @@ theorem le_placedEnd {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block
 /-- **An allocation of a block that fits the address space on its own
 keeps a placement** (issue #309): given a consistent placement and every
 existing block's identifier below `next`, put the new block above every
-existing one. Unrevealed blocks have no bound on their position, so the live
-objects' cumulative size never stops the allocation from having a
-consistent placement. Later reveals and completed placements still need
+existing one. Later reveals and completed placements still need
 addresses below the bound, and they can fail (restriction 1 (b)). Each
 recorded comparison's operand locations must not depend on the new
 block's position `pl m.next`. That holds when the comparisons refer only
@@ -676,8 +673,7 @@ theorem readOK_pres {m m' : Mem} {a : Nat} {v : BitVec 8} (h : ReadOK m a v m') 
   exact (exposeFrags_pres he).trans (exposeClosure_pres hc)
 
 /-- **Revealing a block at its place in a bounded placement keeps the
-bound** (`Mem.KeepsBound`): the placement stays consistent and bounded
-for the memory with the block's address fixed there. -/
+bound** (`Mem.KeepsBound`), from any predecessor. -/
 theorem keepsBound_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
     (hb : m₀.blocks b = some blk) (hc : Consistent m₀ pl) (hbd : Bounded m₀ pl) (hpl : pl b = a) :
     KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
