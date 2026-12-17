@@ -2125,8 +2125,7 @@ thread is started". So:
   above). **The initial thread's slot starts at zero** (7.5p3): the
   source seeds it with zero bytes, and `Tso.MainTls` checks that the
   target's slot holds zero at startup. Another thread's slot starts
-  indeterminate (7.5p3), and the source takes the bytes the target's
-  area holds at `spawn`. A test reads `errno` first thing in `main`
+  indeterminate (7.5p3), and the source seeds it with undefined bytes. A test reads `errno` first thing in `main`
   and checks zero. `tlsShare` creates the block with the slot's bytes and with
   those records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
