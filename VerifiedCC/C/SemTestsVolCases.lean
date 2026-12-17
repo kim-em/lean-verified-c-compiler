@@ -47,6 +47,13 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   is judged, not the byte);
 * `agg_vol_ub`: a whole read or assignment of a structure through a
   non-volatile lvalue of volatile bytes (`RedUB.volAgg`);
+  `agg_vol_unlaid_not_ub`: an assignment of a structure without a known
+  layout stays a refusal; `agg_vol_flex_not_ub`: a whole read ignores a
+  volatile flexible array member (`aggVolSize`);
+* `volRanges_unnamed_bitfield`: an unnamed volatile bit-field, padding,
+  has no volatile bytes;
+* `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
+  (`arrUnqual`);
 * `va_vol_ub`: `va_start`, `va_copy` from and into, `va_arg` and
   `va_end` on a `va_list` whose bytes are volatile (`RedUB.volVa`);
   `va_vol_double_not_ub`: `va_arg` of a `double`, outside the slice,
@@ -203,6 +210,22 @@ theorem array_compat_designation : samePointee (.mk (.pointer int2Ty) {} none) (
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
+
+def cint2Ty : QualType := .mk (.array cintTy (.fixed 2)) {} none
+
+/-- `(const int (*)[2])&uw.a`. -/
+def uwaCCast : Ast.Expr :=
+  conv (.mk (.addrOf uwa) (.mk (.pointer int2Ty) {} none) .rvalue default) (.mk (.pointer cint2Ty) {} none)
+
+/-- **So does one that qualifies the elements**: an array type's
+qualification is its elements' (C17 6.7.3p9), so `(const int (*)[2])&uw.a`
+points to `uw.a` too (`sameObjTy`, `arrUnqual`), while a pointer element
+keeps its pointee's qualifiers. -/
+theorem array_qual_designation :
+    samePointee (.mk (.pointer int2Ty) {} none) (.mk (.pointer cint2Ty) {} none) = true ∧
+    addrObj uwaCCast = some uwa ∧
+    sameObjTy (.array (.mk (.pointer intTy) {} none) (.fixed 2)) (.array (.mk (.pointer cintTy) {} none) (.fixed 2)) = false :=
+  ⟨rfl, rfl, rfl⟩
 
 /-! ### A member of an enumerated type -/
 
@@ -538,6 +561,21 @@ theorem bf_shared_byte : ¬ BFTouch XB2 varS 0 0 { blk 4 with volatile := [(0, 1
   refine ⟨fun h => ?_, Or.inr rfl⟩
   rcases h with h | h <;> cases h
 
+/-- `struct { volatile unsigned : 3; unsigned m : 5; }`: an unnamed
+volatile bit-field of width 3 beside `m` in one four-byte unit. -/
+def ubfComp : Composite :=
+  { tag := none, isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[
+      { name := none, type := .mk (.int .uint) { volatile := true } none, offset := 0, align := 4,
+        bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 3, signed := false } },
+      { name := some "m", type := uintTy, offset := 0, align := 4,
+        bitField := some { unitOffset := 0, unitSize := 4, bitPos := 3, width := 5, signed := false } }] }
+
+/-- **An unnamed bit-field is padding, not a volatile object** (C17
+6.7.2.1p12): it gives no volatile bytes, though its type is volatile, so
+neither `m` nor a copy of the structure touches one. -/
+theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] 4 (.mk (.composite 0) {} none) = [] := by decide
+
 /-! ### `va_list` -/
 
 /-- `ap` (block 0) with its 24 bytes volatile. -/
@@ -597,7 +635,93 @@ theorem agg_vol_ub :
       (SemTestsStructAbi.rd SemTestsStructs.ptTy)) SemTestsStructs.ptTy
       [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]) vAggMem := by
   have hv : VolHit [(0, 16)] 0 16 := ⟨by decide, (0, 16), List.mem_singleton_self _, by decide, by decide, by decide⟩
-  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve rfl hv,
-    .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve rfl hv⟩
+  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve (fun _ _ _ _ h => by cases h) rfl hv,
+    .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl vAgg_resolve
+      (fun _ _ _ _ _ => SemTestsStructAbi.laidOut_flat rfl rfl) rfl hv⟩
+
+def eTyS : QualType := .mk (.composite 11) {} none
+def fvTy : QualType := .mk (.composite 0) {} none
+
+/-- **An assignment of a structure whose layout is unknown stays a
+refusal**: `*(struct e *)&ve = t` for a `volatile struct e ve` with an
+enumerated member (`LaidOut` fails, so `Red.assignAgg` cannot store it,
+and `RedUB.volAgg` asks it of an assignment, as `AggNodeIn` does). -/
+theorem agg_vol_unlaid_not_ub :
+    ¬ RedUB SemTestsStructAbi.X (.op (.assign (SemTestsStructAbi.lv eTyS) (SemTestsStructAbi.rd eTyS)) eTyS
+      [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones8) []]) vAggMem := by
+  intro h
+  cases h with
+  | volAgg ha _ _ _ _ _ _ hl =>
+    simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
+    have hl := hl _ _ _ _ rfl
+    cases hl with
+    | comp hd hs _ =>
+      rw [show (SemTestsStructAbi.X.L.comps SemTestsStructAbi.X.act.unit)[11]? = some SemTestsStructAbi.eComp from rfl] at hd
+      cases hd
+      have := hs { name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 }
+        (by simp [SemTestsStructAbi.eComp]) rfl (fun _ h => by cases h)
+      exact absurd this (by decide)
+    | leaf h _ => exact h 11 rfl
+  | placed _ hr _ => exact absurd hr.2.2 (by decide)
+  | nullptrAccess hn => cases hn.2
+  | volObj ha _ _ hc =>
+    simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
+    rw [show volAccessOf SemTestsStructAbi.X.L.target (SemTestsStructAbi.lv eTyS).ty = none from rfl] at hc; cases hc
+  | bitField _ hb => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | _ => skip
+
+/-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:
+16 bytes, `tail` at 9. -/
+def fvComp : Composite :=
+  { tag := some "fv", isUnion := false,
+    members := #[{ name := some "d", type := .mk (.float .double) {} none, offset := 0, align := 8 },
+      { name := some "c", type := .mk (.int .char) {} none, offset := 8, align := 1 },
+      { name := some "tail", type := .mk (.array (.mk (.int .uchar) { volatile := true } none) .incomplete) {} none,
+        offset := 9, align := 1 }],
+    size := 16, align := 8, complete := true, hasFlexibleArray := true, packed := false }
+
+def fvP : Program where
+  target := "x86_64-linux"
+  composites := #[fvComp]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def Xfv : Ctx :=
+  ⟨{ target := T, units := [fvP] }, { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }⟩
+
+/-- A `struct fv` whose flexible array's bytes (9 to 16) are volatile. -/
+def fvMem : Mem :=
+  SemTests.mem1 { SemTestsStructAbi.objWith 16 (.object true) (.int 7) with volatile := [(9, 16)] }
+
+/-- **A whole read of a structure ignores its flexible array member**
+(C17 6.7.2.1p18; `aggVolSize`): `s = *p` for a `struct fv` whose
+`tail` is volatile is not undefined, though the structure's 16 bytes
+meet `tail`'s. -/
+theorem agg_vol_flex_not_ub :
+    aggVolSize #[fvComp] 0 16 = 9 ∧
+    ¬ RedUB Xfv (.op (.conv .lvalue (SemTestsStructAbi.lv fvTy) false false) fvTy [.loc (.blk 0 0) []]) fvMem := by
+  refine ⟨rfl, fun h => ?_⟩
+  cases h with
+  | volAgg ha _ _ hc hn _ hr _ hb hv =>
+    simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨rfl, rfl, rfl⟩ := ha
+    cases hc
+    rw [show objSize Xfv.L.target (Xfv.L.comps Xfv.act.unit) (SemTestsStructAbi.lv fvTy).ty.ty = some 16 from rfl] at hn
+    cases hn
+    simp only [fvMem, SemTests.mem1] at hb; split at hb <;> cases hb
+    cases hr with
+    | blk _ _ _ _ _ => exact absurd (show VolHit [(9, 16)] 0 9 from hv) (by decide)
+  | placed _ hr _ => exact absurd hr.2.2 (by decide)
+  | nullptrAccess hn => cases hn.2
+  | volObj ha _ _ hc =>
+    simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha
+    rw [show volAccessOf Xfv.L.target (SemTestsStructAbi.lv fvTy).ty = none from rfl] at hc; cases hc
+  | bitField _ hb => cases hb
+  | volBitField ha => cases ha
+  | volVa ha => cases ha
+  | _ => skip
 
 end VerifiedCC.C.SemTestsVolCases

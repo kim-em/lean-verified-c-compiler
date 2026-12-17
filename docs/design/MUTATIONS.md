@@ -3930,6 +3930,11 @@ was run once and killed by its named test.
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
 | `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_double_not_ub` | not measured |
+| `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
+| `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at the flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggvolsize-flex` | C/Volatile | aggVolSize: the bytes of a structure with a flexible array member are all its size | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-volagg-laidout` | C/Expr | RedUB.volAgg: an assignment of a structure without a known layout is undefined, not a refusal | C/SemTestsVolCases `agg_vol_unlaid_not_ub` | not measured |
+| `m4vc1-sameobj-qual` | C/Expr | sameObjTy: the qualifiers of an array's elements count, so `(const int (*)[2])&u.a` loses `u.a` | C/SemTestsVolCases `array_qual_designation` | not measured |
 | `m4vc1-namesize-array` | C/Expr | nameSize: an array of an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
 | `m4vc1-ptrobj-char-add0` | C/Expr | ptrObj: a pending conversion stops at `+ 0` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-ptrobj-char-addr` | C/Expr | ptrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |

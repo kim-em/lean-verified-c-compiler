@@ -648,8 +648,11 @@ overflow builtins' store is (see above), so it is not in the value's
 footprint. A copy of `n > 0` bytes from or to an object defined
 `volatile` (`VolTouch`: by designation when the operand is `&e` or an
 array `e`, through conversions to a pointer to the same type,
-qualifiers aside, to `void *` or to a character pointer, and round trips
-through `void *`, only, `addrObj`, `addrObj_conversions`,
+qualifiers aside (those of an array's elements too, `array_qual_designation`;
+a compatible array of unknown length, `array_compat_designation`), to
+`void *` or to a character pointer, and round trips through `void *` or
+a character pointer, only, `addrObj`, `addrObj_conversions`,
+`char_trip_designation`,
 with `p + k`, `&p[k]` and `&*p` taken as what `p` points to, so `a + 0`,
 `&a[0]` and `&(&a[0])[0]` as the array `a`, `memcpy_ptr_add_array`,
 `memcpy_nested_element_array`; so a copy from `&u.i` beside a volatile `u.v` is defined,
@@ -3541,8 +3544,11 @@ object or the member declared `volatile`, so `s.f` sharing a byte with
 a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 `bf_member_not_touch`, `bf_shared_byte`; a whole read or assignment
 of a structure or union through an lvalue of a type without a volatile
-part (`Red.loadAgg`, `Red.assignAgg`), at the object's bytes,
-`RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
+part (`Red.loadAgg`, `Red.assignAgg`), at the object's bytes before a
+flexible array member, which the assignment ignores (6.7.2.1p18,
+`aggVolSize`, `agg_vol_flex_not_ub`), and for an assignment only of a
+type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
+refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
 non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
 and an `asm` statement's register output, which the semantics reads
@@ -3662,7 +3668,9 @@ slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
 from the frontend's layout of its storage unit, so a character access to
 one of them is undefined, also where the byte holds another bit-field's
-bits (`volRanges_bitfield`). The intake refuses volatile members (`Slice.memberOk`), so no
+bits (`volRanges_bitfield`); an unnamed bit-field is padding, not a
+member (6.7.2.1p12), and has no volatile bytes, whatever its type
+(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`), so no
 compiled program reaches these cases. The ranges are set at each allocation from the declared
 type, with no default: `AllocLocals` and `BindParams` (`volRanges` of
 the object's or parameter's type); the startup blocks
@@ -3674,7 +3682,11 @@ own static storage (`EnvStatic`) and its allocations (`EnvOp.alloc`),
 which have no declared type in the units, have none. Of the objects
 of static storage, the bytes are recorded for those with a startup
 block of ours: a linked symbol (`Linked.syms`: those our units define,
-or declare and use by name), or a string literal of our units
+or declare and use by name; the bytes are those the declarations' types
+give, so a declaration `extern struct S s;` with `S` incomplete in every
+unit of ours, defined by foreign code with a volatile member, gives none,
+and a character access through `(unsigned char *)&s` to that member is
+not undefined here, as 6.7.3p6 makes it), or a string literal of our units
 (`Linked.strs`, `StrBlock`, with an empty mask: a string literal is
 not `volatile`); every other static object is the
 environment's storage, whatever type it is defined or declared with

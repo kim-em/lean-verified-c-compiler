@@ -1655,11 +1655,22 @@ def isPtrTy : QualType → Bool
   | .mk (.pointer _) _ _ => true
   | _ => false
 
-/-- `s` and `t` are the same type (`CType.same`), or array types of the
+/-- An array type with the qualifiers of its elements removed, at every
+level of an array of arrays: the qualification of an array type is its
+elements' (C17 6.7.3p9), so this is its unqualified version. The
+qualifiers inside an element type (a pointer's pointee) are kept. -/
+def arrUnqual : CType → CType
+  | .array (.mk e _ w) n => .array (.mk (arrUnqual e) {} w) n
+  | t => t
+
+/-- `s` and `t` are the same type (`CType.same`), qualifiers of array
+elements aside (`arrUnqual`: `int [2]` and `const int [2]`, as
+qualifiers aside for the pointee in `samePointee`), or array types of the
 same element type one of which has unknown length (`int [2]` and `int
 []`: compatible, C17 6.7.6.2p6), as an object of the one is of the
 other. -/
-def sameObjTy : CType → CType → Bool
+def sameObjTy (s t : CType) : Bool :=
+  match arrUnqual s, arrUnqual t with
   | .array e .incomplete, .array f _ | .array e _, .array f .incomplete =>
     CType.same (.array e .incomplete) (.array f .incomplete)
   | s, t => CType.same s t
@@ -2203,11 +2214,15 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   touches an object defined `volatile` (`VolTouch`, as `volObj` for a
   scalar: by designation for a named lvalue, otherwise by the bytes):
   `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
-  access through a non-volatile lvalue (C17 6.7.3p6). -/
+  access through a non-volatile lvalue (C17 6.7.3p6). The bytes are
+  those before a flexible array member (`aggVolSize`): the assignment
+  ignores it (6.7.2.1p18). Only an assignment the semantics can store
+  (`LaidOut`, as `AggNodeIn` asks); another stays a refusal. -/
   | volAgg {r m p t e c n al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
-      m.blocks b = some blk → VolTouch X e blk off n → RedUB X r m
+      (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
+      m.blocks b = some blk → VolTouch X e blk off (aggVolSize (X.L.comps X.act.unit) c n) → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

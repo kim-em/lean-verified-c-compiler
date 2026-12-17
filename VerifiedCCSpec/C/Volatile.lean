@@ -92,7 +92,8 @@ not size (an enumerated type) takes every byte up to the next member,
 its padding included, and a flexible array member of such elements
 every byte to the end of the structure. A volatile bit-field has the
 bytes its bits are in (its storage unit's layout, from the frontend),
-shared with any other bit-field in them. -/
+shared with any other bit-field in them; an unnamed one is padding, not
+a member (C17 6.7.2.1p12), and has none. -/
 def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Nat))) (d : Composite) :
     List (Nat × Nat) :=
   let each := d.members.toList.map fun m =>
@@ -105,12 +106,20 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Na
         | _ => if hasVolatile m.type then [(m.offset, memberEnd d m.offset)] else []
     else match m.bitField with
       | some bf =>
-        if hasVolatile m.type ∧ 0 < bf.width then
+        if hasVolatile m.type ∧ 0 < bf.width ∧ m.name.isSome then
           [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
         else []
       | none => []
   if d.isUnion then each.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else each.flatten.foldr pushRange []
+
+/-- The bytes of a structure or union `c` of size `n` that an assignment
+or a whole read of it accesses: those before its flexible array member,
+which the assignment ignores (C17 6.7.2.1p18), or all `n`. -/
+def aggVolSize (cs : Array Composite) (c n : Nat) : Nat :=
+  match cs[c]? with
+  | some d => if d.hasFlexibleArray then (d.members.back?.map (·.offset)).getD n else n
+  | none => n
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/

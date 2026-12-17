@@ -31,6 +31,11 @@ touches a volatile byte (`VolHit`) and the second, the control, none.
 (`elab_calls`): the first goes wrong (`RedUB.volCopy`, by the
 designation alone), the second copies (`Red.memcpy`) and is not
 undefined (`copy_d_not_ub`).
+`frontend_memcpy_ptr_local`, `copy_ptr_wrong` and
+`copy_ptr_plain_no_touch` do the same through pointer locals (`p = (int
+*)&v; __builtin_memcpy(p, &s, 4);`, and `q = &d` as the control): the
+operand designates nothing, so the mask the allocation recorded judges
+the copy, which goes wrong to `v` and touches nothing of `d`.
 The intake refuses the first call (`tests/intake/reject/memcpy-volatile-dst.c`:
 the slice keeps volatile objects out). The checks run in the
 interpreter when the file is elaborated (`run_tac`).
@@ -238,5 +243,99 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
       · cases h
       · have h' : VolHit (volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) 4 intT) 0 4 := h
         exact absurd h' (by decide)
+
+/-! ### Through a pointer local -/
+
+def srcP : String :=
+  "void g(void) { volatile int v; int d; int s = 0; int *p; int *q; p = (int *)&v; q = &d; " ++
+  "__builtin_memcpy(p, &s, 4); __builtin_memcpy(q, &s, 4); }"
+
+/-- The pointer local an operand reads, through conversions. -/
+def readsLocal : Ast.Expr → Option String
+  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _) _ _ _ => some x
+  | .mk (.conv _ e _ _) _ _ _ => readsLocal e
+  | _ => none
+
+/-- For each copy of `srcP`: whether its destination designates no
+object (`addrObj`), the pointer local it reads, the local that pointer
+was assigned the address of, and whether a 4-byte copy at offset 0 meets
+a volatile byte of the mask that local's declaration gives its block
+(`AllocLocals`, `volRanges`). -/
+def judgePtr : Except String (List (Bool × String × String × Bool)) := do
+  let p ← match parse srcP with
+    | .ok p => pure p
+    | .error ids => throw s!"rejected: {ids}"
+  let (d, body) ← match p.functions.toList.find? (·.name == "g") with
+    | some d => match d.body with
+      | some b => pure (d, b)
+      | none => throw "no body"
+    | none => throw "no function g"
+  let ss ← match body.body with
+    | .block _ ss => pure ss
+    | _ => throw "no block"
+  let X : Ctx := ⟨{ target := T, units := [p] }, Act.start 0 d body⟩
+  let assigned := ss.toList.filterMap fun
+    | .expr (.mk (.assign (.mk (.var (.local x)) _ _ _) r) _ _ _) => some (x, r)
+    | _ => none
+  (memcpyDsts ss).mapM fun e => do
+    let some x := readsLocal e | throw "the destination reads no local"
+    let some (_, r) := assigned.find? (·.1 == x) | throw s!"'{x}' is not assigned"
+    match addrObj r with
+    | some (.mk (.var (.local y)) _ _ _) =>
+      match X.act.localVar y with
+      | some lv => pure ((addrObj e).isNone, x, y, decide (VolHit (volRanges T p.composites 4 lv.type) 0 4))
+      | none => throw s!"'{y}' is not a local"
+    | _ => throw s!"'{x}' is assigned no local's address"
+
+/-- **Through a pointer local, only the bytes judge the copy**:
+`p = (int *)&v; __builtin_memcpy(p, &s, 4);` copies to `v`, but the
+operand `p` designates nothing (`addrObj`), so the copy is judged by the
+mask `v`'s declaration gives its block, which it meets; the control
+through `q = &d` meets none of `d`'s. -/
+theorem frontend_memcpy_ptr_local : True := by
+  run_tac do
+    match judgePtr with
+    | .ok r => unless r == [(true, "p", "v", true), (true, "q", "d", false)] do throwError m!"got {r}"
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-- `s` (block 0), `v` (block 1) and `d` (block 2), with the masks their
+declarations give their blocks (`AllocLocals`: `volRanges` of the
+declared type; `allocLocals_volatile`). -/
+def memP : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
+      else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
+      else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
+      else none,
+    next := 3, clock := 3, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- A copy of 4 bytes from block 0 to block `b`, its destination operand
+`dst`, its operands evaluated. -/
+def copyP (dst : Ast.Expr) (b : Nat) : RExpr :=
+  .op (.builtin .memcpy #[dst, addrArg "s" intT cvoidPT 0 false, countArg 0] "__builtin_memcpy" false) voidPT
+    [.val (.ptr (.blk b 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
+
+/-- **The copy through `p` goes wrong**: whatever its operand, when it
+designates nothing (as `frontend_memcpy_ptr_local` finds of `p`), the
+copy to `v`'s block meets the volatile bytes its allocation recorded
+(`RedUB.volCopy`, by the bytes). -/
+theorem copy_ptr_wrong (dst : Ast.Expr) (h : addrObj dst = none) (E : EnvSpec) (log : List Event) (c : ExprCont)
+    (k : Cont) (stk : List Frame) : Step ctxF.L E log (.expr (copyP dst 1) c k actF stk memP) none .wrong :=
+  .exprUBSome (r' := .hole []) (e' := .hole []) .here
+    (.volCopy (q := .blk 1 0) (by decide) (.inl ⟨rfl, rfl⟩)
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl
+      (by
+        show VolTouch _ ((some dst).bind addrObj) _ _ _
+        rw [Option.bind_some, h]
+        exact (show VolHit (volRanges T #[] 4 vintT) 0 4 by decide)))
+
+/-- **The control through `q` touches nothing**: `d`'s block has no
+volatile byte. -/
+theorem copy_ptr_plain_no_touch (dst : Ast.Expr) (h : addrObj dst = none) (blk : Block) (hb : memP.blocks 2 = some blk) :
+    ¬ VolTouch ctxF ((some dst).bind addrObj) blk 0 4 := by
+  rw [Option.bind_some, h]
+  simp only [memP] at hb; cases hb
+  exact (show ¬ VolHit (volRanges T #[] 4 intT) 0 4 by decide)
 
 end VerifiedCC.C.SemTestsVolCopyFrontend
