@@ -493,8 +493,7 @@ Each reveal site was checked for an undefined fallback:
     flag : 1; }`, an initialiser of `seed` that `__builtin_memcpy`s a
     pointer byte into `flag`'s storage (C17 6.2.4p6, 7.24.2.1). The new
     rule has `bfSubobject` and `BFInit`, and fires when no `BFWrite`
-    exists. Given `BFInit`, only a failed reveal of a kept fragment's
-    block stops `BFWrite`. A unit beyond the object (no `BFInit`) stays
+    exists. A unit beyond the object (no `BFInit`) stays
     stuck, as before.
   * `RedUB.litZeroBFUB`, the same for a compound literal's pending zero
     step of a bit-field (`Red.litZeroBF`), which a re-evaluated literal
