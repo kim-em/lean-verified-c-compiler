@@ -17,64 +17,34 @@ Declarations are cited by name. Section 1 describes the semantics before
 Before #309, an automatic object that no placement can hold is undefined
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). The
 units' allocations ask for a placement of the memory with its new
-blocks, `∃ pl, Mem.Consistent m' pl`. An environment allocation asks
-more: a placement that puts the new block at the requested address
-(`ValidAddr`). The relations are:
+blocks, `∃ pl, Mem.Consistent m' pl`; an environment allocation asks
+`ValidAddr`. The relations are:
 
-* `C.AllocLocals.cons`, one block per local. `Step.block`, `Enter`
-  (`goto`, `switch`) and `Step.stmtExprS` use it. A block-scope compound
-  literal is such a local too.
-* `C.BindParams.cons`, `consFlt` and `consAgg`, one block per
-  parameter. Internal calls (`CallStep.internal`, `internalVol`,
-  `internalVa`), callbacks (`Step.callIn`, `callInVol`) and `main`'s
-  parameters (`CStep.boot`) use them. Binding allocates the parameters;
-  the volatile entry rules then write the volatile ones (`volEntry`),
-  and those writes may need a reveal (`initVolUB`).
-* `CallStep.internalVa`: the register-save area and the overflow area of
-  a variadic call, checked together.
-* `Step.vlaAllocV` and `Step.alloca`.
-* `ArgsMem` (`VerifiedCCSpec/C/Args.lean`): the argument strings and
-  `argv`, checked together. These blocks are revealed at the addresses
-  the environment chose.
-* `ThreadStart` (`VerifiedCCSpec/C/Tls.lean`): a thread's instances of
-  the thread-local objects the units define (a foreign definition's
-  instances are the environment's).
-* `EnvOps.alloc` (`VerifiedCCSpec/C/Env.lean`): an environment
-  allocation, through `ValidAddr` of the memory with the new block.
-  When the `asm` block's memory permission allows allocation,
-  `AsmOps.alloc` delegates to it and `AsmBadOps.allocBad` to
-  `EnvBadOps.allocBad`.
-* `InitMem.placed` (`VerifiedCCSpec/C/Program.lean`): the startup
-  memory's symbols, strings and environment statics.
+* `C.AllocLocals.cons` (used by `Step.block`, `Enter`, `Step.stmtExprS`);
+* `C.BindParams.cons`, `consFlt` and `consAgg` (used by
+  `CallStep.internal`, `internalVol`, `internalVa`, `Step.callIn`,
+  `callInVol` and `CStep.boot`; for the volatile parameters, see
+  `volEntry` and `initVolUB`);
+* `CallStep.internalVa`'s register-save and overflow areas;
+* `Step.vlaAllocV` and `Step.alloca`;
+* `ArgsMem` (`VerifiedCCSpec/C/Args.lean`);
+* `ThreadStart` (`VerifiedCCSpec/C/Tls.lean`);
+* `EnvOps.alloc` (`VerifiedCCSpec/C/Env.lean`; for `asm` blocks, see
+  `AsmOps.alloc` and `AsmBadOps.allocBad`);
+* `InitMem.placed` (`VerifiedCCSpec/C/Program.lean`).
 
-`Mem.Consistent` puts every block, revealed or not, inside
-`(0, addrBound]`, with `addrBound = 2 ^ 47`, and disjoint from every
-block whose lifetime overlaps.
+For where a placement may put a block, see `Mem.Consistent`
+(`addrBound = 2 ^ 47`).
 
 When the placement fails, the outcome depends on the site:
 
 * **An undefined-behaviour transition** for an otherwise-valid
-  allocation. The rules are `Step.blockUB`, `gotoUB`, `switchEnterUB`,
-  `stmtExprUB`, `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB` (through
-  `¬ ∃ CallStep`), `callInUB` and `CStep.bootParamsUB`. Some of them
-  also fire for failures that have nothing to do with placement:
-  * `vlaAllocUB` (see it, and `vlaBoundUB`);
-  * `allocaUB`, for an indeterminate size. A wrapped argument is just a
-    smaller size: `__builtin_alloca(ULONG_MAX + 1UL)` receives 0 by
-    unsigned arithmetic (C17 6.2.5p9), and the model requests a one-byte
-    block, which still needs a placement;
-  * `callUB`, for a call with no `CallStep` once its guards hold (see
-    `Step.callUB`), among them a call whose type is incompatible with its definition (C17
-    6.5.2.2p9) and a false precondition in an external call's contract.
-
-  `callInUB` needs `ContractOK`, a covered target (`CallInTarget`,
-  `DefCovered`), permitted operations (`EnvOps`) and the decoding of the
-  arguments (`OfAbiList`) first. A callback its contract refuses is never
-  `callInUB`. It is the environment's violation (`EnvViolation`) when its
-  arguments have an admissible shape (`CallInShape`) and its operations
-  are `EnvBadOps` or `EnvOps`; otherwise it is impossible (a response
-  whose read disagrees with memory before any violation has neither). Those cases stay as
-  they are. Only the placement component is at issue here.
+  allocation: `Step.blockUB`, `gotoUB`, `switchEnterUB`, `stmtExprUB`,
+  `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB` (through
+  `¬ ∃ CallStep`), `callInUB` and `CStep.bootParamsUB`. Some also fire
+  for causes unrelated to placement (see each rule; for a callback its
+  contract refuses, see `EnvViolation`). Only the placement component is
+  at issue here.
 * **No startup memory.** A candidate startup memory whose statics
   cannot be placed together fails `InitMem.placed`, so it is no initial
   state (see `openInit`, `closedInit`); other layouts may still be.
@@ -118,22 +88,16 @@ has two consequences:
 
 * `Beh.Improves` releases every target continuation of `tr₀`, and also
   permits a target fault at any prefix of it.
-* `SafeAt`'s premise fails. That premise asks for `Safe` at **every**
-  `ImageStart` of the image, for the same `E`, so a single execution
-  from one of those `ImageStart`s that `E` admits and that reaches the
-  undefined behaviour defeats it.
-  An `E` that refuses every call of `main` makes an attempted call with
-  `main`'s argument shape and permitted (or `EnvBadOps`) operations its
-  own violation (`envBad`), which `Safe` permits; other attempts are
-  impossible.
+* In the open semantics, `SafeAt`'s premise fails: it asks for `Safe`
+  of `C.openLTS` at every `ImageStart`, for the same `E` (see `SafeAt`).
+  A closed execution is no witness against it (for an `E` that refuses
+  every call of `main`, see `Step.envBad`).
 
 ### 1.1 What the target does, and what the theorems already allow
 
 * **The target's stack.** It is fixed (`Link.Linked.Stack`), with an
   unmapped guard below it. The only permitted fault is
-  `Open.Step.guard`, a stack access into the guard. That rule also asks
-  for `FaultOk`, `GuardFault` and `StackFaultAt`, and the fetch and
-  interception premises. The code generator grows each frame in steps of
+  `Open.Step.guard` (see it). The code generator grows each frame in steps of
   at most 4096 bytes, each followed by a probe (`Frame.grow`), and the
   guard is at least that large. So, under the loader's conditions,
   exhaustion is seen in the guard by a stack access of the generated
@@ -261,64 +225,30 @@ the only aligned hole that another object's reveal or an alignment check
 needs, and a pointer to it can take part in a recorded comparison. That
 is why option (iii) needs the conservative extension below.
 
-**Definitions** (`VerifiedCCSpec/C/Mem.lean`):
-
-```lean
-/-- `blk` fits the address space on its own, and below the bound where
-it is revealed. -/
-def Block.Fits (blk : Block) : Prop :=
-  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
-
-def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
-  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
-    ∀ a, blk.addr = some a → pl b = a) ∧
-  (disjointness, unchanged) ∧ (recorded comparisons, unchanged)
-
-/-- Every block below the bound: the placements before #309. -/
-def Bounded (m : Mem) (pl : BlockId → Nat) : Prop :=
-  ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ addrBound
-
-/-- While any bounded placement exists, only bounded placements count. -/
-def Placement (m : Mem) (pl : BlockId → Nat) : Prop :=
-  Consistent m pl ∧ ((∃ pl', Consistent m pl' ∧ Bounded m pl') → Bounded m pl)
-```
+**Definitions**: see `Block.Fits`, `Mem.Consistent`, `Mem.Bounded` and
+`Mem.Placement` (`VerifiedCCSpec/C/Mem.lean`).
 
 Notes on the definitions:
 
-* **Deciding `Block.Fits`.** It has a `Decidable` instance, built by
-  `unfold` and `infer_instance`.
-  `Block.fits_of_le` and `Block.placed_of_le` turn the old numeric bound
-  into the new conjuncts. The first two conjuncts say exactly that some
-  nonzero multiple of the alignment has the whole block below the bound,
-  and the least such multiple is the alignment.
-* **`Consistent` with `Bounded` is the old `Consistent`.** The old
-  definition is `Consistent ∧ Bounded`. Given `Bounded`, `Block.fits_of_le`
-  derives `Fits` from the old nonzero, modulus and revealed-address
-  conjuncts together with the bound.
-* **The observations range over `Placement`.** A fresh reveal
-  (`ValidAddr`'s `∃ pl, Placement m pl ∧ pl b = a`), a comparison whose
-  outcome depends on the placement (for its premises see `PtrEq`,
-  `MayAlias` and `PlaceWith`) and an alignment check
-  (`Aligned`'s `∀ pl, Placement m pl → …`) all do; for which rules read
-  them, see `ValidAddr`, `PlaceWith` and `Aligned`'s uses.
+* **`Consistent` with `Bounded` is the old `Consistent`.** Given
+  `Bounded`, `Block.fits_of_le` derives `Fits` from the old nonzero,
+  modulus and revealed-address conjuncts together with the bound.
+* **The observations range over `Placement`**: see `ValidAddr`,
+  `PlaceWith`, `Aligned` and their uses.
 * **The allocation premises still ask `∃ pl, Consistent m' pl`.** A
   placement that counts exists exactly when a consistent one does
   (`placement_of_consistent`). So no memory that `Consistent` admits is
   stranded.
-* **Two allocations that are not the units' own keep the bound.** An
-  environment allocation (`EnvOps.alloc` asks `ValidAddr` and `KeepsBound`
-  of its address; `allocBad` fires for a zero size, an overlap with the
-  image, or when that conjunction fails) and the
-  placement of the program's arguments (`ArgsMem`) also ask
-  `Mem.KeepsBound m m'`: if the memory before them has a bounded
-  consistent placement, so does the memory after. This is the same
-  principle as `Placement`, applied to the memory before the step.
-  Without it, an environment allocation could take the only bounded hole
-  that an unrevealed local needs, and `argv` could take the only bounded
-  slot of a private static. Either would push the unit's object above
-  the bound out of a bounded memory. A later reveal could then fail, or
-  a cast through `Aligned` could become undefined, where the old
-  semantics had an `allocBad` or no such `ArgsMem`.
+* **Two allocations that are not the units' own keep the bound**
+  (`Mem.KeepsBound`; see `EnvOps.alloc`, `EnvBadOps.allocBad` and
+  `ArgsMem`). This is the same principle as `Placement`, applied to the
+  memory before the step. Without it, an environment allocation could
+  take the only bounded hole that an unrevealed local needs, and `argv`
+  could take the only bounded slot of a private static. Either would
+  push the unit's object above the bound out of a bounded memory. A
+  later reveal could then fail, or a cast through `Aligned` could become
+  undefined, where the old semantics had an `allocBad` or no such
+  `ArgsMem`.
 
 What this means:
 
@@ -337,34 +267,17 @@ What this means:
   `ArgsMem` instead keep a bounded memory bounded (`KeepsBound`).
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocation of the units' own objects that used to be
-  undefined, or at abstract startup, where `InitMem.placed` (see that
-  definition: a consistent placement of the whole memory) can now hold
-  where before there was no initial state at all. The test is a bounded consistent placement of all the
+  undefined, or at startup (see `InitMem.placed`, `openInit` and
+  `closedInit`). The test is a bounded consistent placement of all the
   recorded blocks and comparisons, not of the live bytes alone: blocks
   that have died keep their records and their lifetime intervals, and a
-  recorded equality can force an unrevealed block high. (`asm`'s
-  `AllPlaced` is different: it asks an address only of the live blocks.)
-  Only in such a memory may a placement put unrevealed blocks above the
-  bound. So the change never makes an execution less defined. It
-  defines executions that used to be undefined, or that had no initial
-  state.
-* **An unrevealed block** may be placed at any nonzero multiple of its
-  alignment, provided that:
-  * it fits on its own (`Block.Fits`);
-  * it is disjoint from the blocks whose lifetimes overlap it;
-  * the recorded comparisons still hold;
-  * while a bounded placement exists, it is below the bound.
-* **A revealed block stays below the bound**, the whole block, so
-  `base + size ≤ 2 ^ 47`. A pointer one past its end may equal `2 ^ 47`,
-  and so may the base of a zero-sized block (a GNU zero-length object).
-  A raw `.addr` pointer carries any 64-bit address, as before.
-* **`(long)&x` keeps the bound.** For a live object `x` of positive
-  size, a successful conversion of `&x` gives its base, below `2 ^ 47`.
-  For a pointer into or one past the block it gives at most `2 ^ 47`
-  (`ptrToInt_below_bound`: `base + size ≤ 2 ^ 47`). Either is
-  representable as a `long` on LP64 (C17 6.3.2.3p6). For a live object it
-  can fail for want of an address (R1b below); a pointer to a dead block
-  fails as before.
+  recorded equality can force an unrevealed block high. (For `asm`, see
+  `AllPlaced`.) Only in such a memory may a placement put unrevealed
+  blocks above the bound. So the change never makes an execution less
+  defined.
+* **`(long)&x` keeps the bound** (`ptrToInt_below_bound`): representable
+  as a `long` on LP64 (C17 6.3.2.3p6). For a live object it can fail for
+  want of an address (R1b below).
 
 **Placement survives growth.**
 `Proof.CStep.alloc_consistent` (`VerifiedCC/Proof/CStep/Mem.lean`)
@@ -471,92 +384,39 @@ Each reveal site was checked for an undefined fallback:
   completes the placement (`RevealMore m m₀ ∧ m₀.AllPlaced`), and the
   block's operand marshalling and memory operations then use revealed
   blocks only, so `Reveal.known` always applies.
-* **Seven sites without a fallback**, each with a new rule:
-  * `Step.retOutShareUB`. `retOut` converts (`ToAbiRet`), frees
-    `k.scopes`, and then shares the value's closure (`ExposeClosure`).
-    The new rule fires when some conversion exists and no conversion is
-    followed by a closure of `(m₁.freeAll k.scopes)`. It keeps `retOut`'s
-    non-internal-stack premise, and has `noAbiTy … = false` as a premise
-    (`retOutUB` has it only as one disjunct).
-    The closure starts from the value, from exposed blocks and from
-    pointers stored whole in shared memory, so it can fail with
-    `return 0`. In a reachable memory with a bounded placement every
-    closure exists, so this matters only where the old semantics was undefined
-    or had no initial state.
+* **Seven sites without a fallback**, each with a new rule (for its
+  premises, see the constructor):
+  * `Step.retOutShareUB`. The sharing closure starts from the value,
+    from exposed blocks and from pointers stored whole in shared memory,
+    so it can fail with `return 0`. In a reachable memory with a bounded
+    placement every closure exists, so this matters only where the old
+    semantics was undefined or had no initial state.
   * `Step.asmPlaceUB` (every operand evaluated) and
-    `Step.asmS0PlaceUB` (no operands); for their premises, and for which
-    operand refusals they keep, see those constructors. `asmEnter`,
-    `asmUB`, `asmVolUB`, `asmS0` and `asmS0UB` all ask for a completed
-    placement first, whatever the block's memory permission.
+    `Step.asmS0PlaceUB` (no operands).
   * `Step.initZeroVolUB`. The zero initialisation of a volatile scalar
     at a subobject path reveals the containing block, which need not be
-    an array (`init_zero_vol_full_ub` uses a scalar block and
-    `.zero #[]`). In C17, `volatile int a[2] = { [1] = 1 };` gives its
-    first element an implicit zero (6.7.9p19, p21); the GNU and C23 `{}`
-    is another example. The new rule has `initZeroVol`'s premises, keeps
-    the exclusions of complex and `nullptr_t` subobjects, and fires when
-    no reveal exists.
-  * `Step.initZeroBFUB`. The zero step of a bit-field member
-    (`initZeroBF`) writes through `BFWrite`, which exposes the pointer
-    fragments of the bytes whose bits it keeps. An initialiser of an
-    earlier member can put one there: in `struct S { int seed; unsigned
-    flag : 1; }`, an initialiser of `seed` that `__builtin_memcpy`s a
-    pointer byte into `flag`'s storage (C17 6.2.4p6, 7.24.2.1). The new
-    rule has `bfSubobject`, `BFInit` and `Mem.FragsInBlock` of the kept
-    bytes (see that definition; #401 is the fragment it excludes), and
-    fires when no `BFWrite` exists. A unit beyond the object (no `BFInit`) stays
-    stuck, as before.
-  * `RedUB.litZeroBFUB`, the same for a compound literal's pending zero
-    step of a bit-field (`Red.litZeroBF`), which a re-evaluated literal
-    can reach with a fragment copied into the field's storage through a
-    saved pointer (6.5.2.5p15, 6.7.9p21). It has `litZeroBF`'s premises
-    but the write, `FragsInBlock` as above, and `¬ ∃ BFWrite`; it reaches `.wrong` through
-    `exprUBSome`.
+    an array (`init_zero_vol_full_ub`). In C17,
+    `volatile int a[2] = { [1] = 1 };` gives its first element an
+    implicit zero (6.7.9p19, p21); the GNU and C23 `{}` is another
+    example.
+  * `Step.initZeroBFUB`. An initialiser of an earlier member can put a
+    pointer fragment in a bit-field's kept bytes: in `struct S { int
+    seed; unsigned flag : 1; }`, an initialiser of `seed` that
+    `__builtin_memcpy`s a pointer byte into `flag`'s storage (C17
+    6.2.4p6, 7.24.2.1; #401 is the fragment `Mem.FragsInBlock`
+    excludes).
+  * `RedUB.litZeroBFUB`, the same for a compound literal, which a
+    re-evaluated literal can reach with a fragment copied into the
+    field's storage through a saved pointer (6.5.2.5p15, 6.7.9p21).
   * `Step.envPlaceUB`. An environment read of a shared byte that holds
     one fragment of a pointer to a live block (copied there by `memcpy`,
     C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
-    share the closure
-    (`ReadOK`). For what the call's sharing closure reaches, see
-    `Mem.Reachable` (`WordReach`); the block may be unrevealed. For when such a response is
-    undefined, see `EnvPlaceFail.readExpose` and `Step.envPlaceUB`. `Mem.EnvPlaceFail` describes
-    operations permitted up to such a read, which fails in one of two
-    ways:
-    * `readExpose`: see `Mem.FragsInBlock`, `Mem.ByteMayRead` and that
-      constructor;
-    * `readClosure`: an `ExposeFrags` of the byte, which need not be a
-      fragment, to `m₁` exists, the byte read
-      agrees with it as `ReadOK` asks (`intByte m₁ c = some v` or
-      `none`), and no `ExposeClosure` from `m₁`, the whole sharing
-      closure, exists. The byte is checked against that exposure
-      witness; another exposure may disagree.
-
-    The rule fires for a response with an operation list (see
-    `envRespOps` and `Step.envPlaceUB`), that
-    its contract allows (`ContractOK`), that is possible where it happens
-    (`EnvRespOK`), whose operations reach the failure, and for which no
-    `EnvOps` succeeds. `EnvRespOK` asks:
-    * of `extRet` and `envStep`, a pending external call, as
-      `Step.extRet` and `Step.envStep` do, and of `extRet` the pending
-      call's shape (`RetShape`) and a value that decodes (`OfAbiRet`);
-    * of `callIn`, a covered definition with matching parameter shapes,
-      and arguments that decode (`OfAbiList`);
-    * both decodings in the memory before the operations, so a response
-      with an unread argument, or a `_Bool` of 2, is not undefined (it is
-      a violation when `EnvViolation` holds, and impossible otherwise);
-    * no further frame or payload check of `exit` and `abort` (both
-      still start from `.wait` and ask `ContractOK`).
-
-    `callInUncovered` is not in `envRespOps`, so it is never undefined.
-    It is the environment's violation when its target is an uncovered
-    definition (`CallInTarget`, `DefCovered = false`) and its operations
-    are `EnvOps` or `EnvBadOps`, and impossible otherwise, even if a read in it needs a
-    reveal that is not left. A
-    response the contract forbids never takes `envPlaceUB`, and `envBad` keeps its
-    own premises: such a response is the environment's violation when
-    `EnvViolation` holds, and is otherwise impossible. The rule's label is
-    the whole response `ev`, with the operations after the failing read
-    too (#313 must do better, section 5). An `asm` block's reads need
-    no such fallback: they come after `AllPlaced`.
+    share the closure (`ReadOK`); the block may be unrevealed. See
+    `Mem.EnvPlaceFail`, `EnvRespOK` and `envRespOps`. A response the
+    contract forbids never takes it (see `EnvViolation`). The rule's
+    label is the whole response `ev`, with the operations after the
+    failing read too (#313 must do better, section 5). An `asm` block's
+    reads need no such fallback: they come after `AllPlaced`.
 
 **The theorems for A and B**, in the open semantics, for the accepted
 call of `main`:
@@ -657,14 +517,11 @@ not refute it). Its conclusion keeps the `envBad` release.
   shape and coverage premises (`EnvRespOK`).
 * **The startup's `InitMem.placed`** (`Main/StartMem.lean`).
 
-  Startup keeps `∃ pl, Consistent` (see `InitMem.placed`). An abstract
-  startup memory with a consistent placement but no bounded one is now
-  admitted. Before, that memory was no initial state (other layouts of
-  the program could be; see `openInit`, `closedInit`). Now it is an open
-  initial state (`openInit`,
-  at `.wrong` when `StartupOK` fails); a closed start also needs
-  `ArgsMem` (`closedInit`), and steps to `.wrong` by `CStep.bootUB`
-  when `StartupOK` fails.
+  Startup keeps `∃ pl, Consistent` (see `InitMem.placed`), which an
+  abstract startup memory with a consistent placement but no bounded one
+  now satisfies; for the initial states, see `openInit` and
+  `closedInit`, and for `.wrong` at startup, `StartupOK` and
+  `CStep.bootUB`.
   `ImageMem` checks the link addresses of the revealed symbols only
   (`blk.addr = some a`); the proof builds a bounded witness
   for the linked image's memory from the target layout (`StartMem`).
@@ -685,10 +542,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   * `threadStart_no_room` becomes `threadStart_room_beyond`.
 * **Mutant witnesses.** `m4t-start-placed` is retargeted to
   `threadStart_huge_none`, a thread-local object that does not fit
-  alone. `ma-boot-params-ub-fires` is retargeted to `params_unfit_ub`:
-  `main`'s `argc` declared with alignment 0, which `ArgvParams` does not
-  check and no block fits (`Block.Fits` asks `0 < align`), so binding
-  fails and `bootParamsUB` fires. This is R1a, its stated domain.
+  alone. `ma-boot-params-ub-fires` is retargeted to `params_unfit_ub`
+  (R1a, its stated domain; see that test).
 
 The bridge's escape branches stay, and they still type-check. Whether
 their placement-only cases are reachable is not proved (section 1.1).
@@ -704,11 +559,7 @@ a docs/TRUST.md entry.
 **Decision 72.** By the conservative extension, every observation in a
 memory with a bounded placement is exactly as defined as before, and the
 two allocations that are not the units' own keep a bounded memory
-bounded. `FragsInBlock` keeps `envPlaceUB` (through `readExpose`),
-`initZeroBFUB` and `litZeroBFUB` from a live fragment beyond its block's
-end, whose exposure fails at `PtrToInt`'s offset check on main as here:
-at that exposure or zero write, none of the three rules applies. These
-cases are:
+bounded. Tests pin these cases (section 6):
 
 * the two-hole reveal;
 * a comparison with a raw pointer above the bound;
@@ -717,7 +568,10 @@ cases are:
 * the placement of `argv` beside a private static, likewise;
 * an over-aligned access whose alignment the bound forced.
 
-Tests pin these cases (section 6). An allocation of the units' own
+`FragsInBlock` keeps `envPlaceUB` (through `readExpose`),
+`initZeroBFUB` and `litZeroBFUB` from a live fragment beyond its block's
+end, whose exposure fails at `PtrToInt`'s offset check on main as here
+(see `Mem.FragsInBlock`). An allocation of the units' own
 fitting objects that a bounded memory cannot hold failed its placement
 premise, and now satisfies it. Executions that go on through a memory with no bounded
 placement were undefined before, or had no initial state (abstract
@@ -788,6 +642,10 @@ tail calls) keep these obligations:
   oldest block high enough) but the whole run has none. So it needs a
   bounded-run premise or a change to the oracle's design.
 * **R1a still applies to an oversized dead object.**
+* **Memory a contract can see.** See docs/design/OPT.md: a relation
+  that lets memory differ must make it equal wherever the environment, a
+  callee or a contract can run (section 2.3), and removing or splitting
+  slots above the bridge is left out (section 10).
 
 Letting the bridge's `MemInv` admit source blocks without a target
 address is part of that work, not all of it.
@@ -802,7 +660,7 @@ address is part of that work, not all of it.
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
 | decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
-| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | comparison, reveal and lifetime obligations (section 2.3, *Milestone 8*) |
+| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | the obligations of section 2.3, *Milestone 8*, with OPT.md's memory-equality rule and section 10 |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a and R1b (`SemTestsRestriction1.table`) |
 
 ## 4. Decision
@@ -870,9 +728,7 @@ with proof work between them. The steps are:
    * `Block.Fits`, the new `Consistent`, `Bounded`, `Placement`,
      `placement_of_bounded`, `placement_of_consistent` and `KeepsBound`;
    * `Placement` in `ValidAddr`, `PlaceWith` and `Aligned`;
-   * `PtrInBlock` and `FragsInBlock`, asked by `EnvPlaceFail.readExpose`,
-     `initZeroBFUB` and `litZeroBFUB`, and `ByteMayRead`, asked by
-     `readExpose`;
+   * `PtrInBlock`, `FragsInBlock` and `ByteMayRead`;
    * the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
 
    `VerifiedCCSpec/C/Env.lean`: `KeepsBound` in `EnvOps.alloc`,
@@ -882,9 +738,8 @@ with proof work between them. The steps are:
 2. `VerifiedCCSpec/C/Step.lean`:
    * the rules `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`,
      `initZeroVolUB`, `initZeroBFUB` and `envPlaceUB` (with `envRespOps`
-     and `EnvRespOK`), and `RedUB.litZeroBFUB` in `Expr.lean`, each
-     firing only when no choice of addresses succeeds (`envPlaceUB` as in
-     section 2.3);
+     and `EnvRespOK`), and `RedUB.litZeroBFUB` in `Expr.lean` (see
+     section 2.3, *One quantifier*);
    * the docstrings of `AllocLocals`, `vlaAllocUB` and `allocaUB`: only
      the placement component changes;
    * `Closed.lean` (`bootParamsUB`) and `Tls.lean` likewise.
@@ -940,7 +795,7 @@ with proof work between them. The steps are:
      * `ValidAddr` rejects the hole that an unrevealed local needs, in
        the memory with the environment's block (`env_alloc_hole_invalid`;
        `rf-validaddr-placement-env`, a second witness for the
-       `ValidAddr` mutation; the operation is `env_alloc_keeps_bound`);
+       `ValidAddr` mutation);
      * an access every bounded placement aligns is aligned
        (`forced_aligned`; `rf-aligned-placement`).
    * **The bound kept before a step that is not the units' allocation**
@@ -955,38 +810,11 @@ with proof work between them. The steps are:
      succeeds (`unbounded_reveal`), a comparison true only above the
      bound (`unbounded_cmp_true`), and an alignment check an unbounded
      placement refutes (`unbounded_misaligned`).
-   * **The new UB rules, one positive and one negative each**
-     (`SemTestsDeep`):
-     * `init_zero_vol_full_ub` (`initZeroVolUB` beside a revealed block
-       filling the space; `rf-initzerovol-ub`), with the negative
-       `vol_zero_not_silent` (`SemTestsVolatile`);
-     * `bf_zero_place_ub`, `bf_zero_not_ub` (`SemTestsBitfields`,
-       `rf-initzerobf-ub`); `lit_bf_zero_place_ub`, `lit_bf_zero_not_ub`
-       (`SemTestsCompLitBF`, `rf-litzerobf-ub`);
-     * for a fragment beyond its block's end, which is no exhaustion:
-       `bf_zero_oob_not_ub` (`rf-initzerobf-inblock`),
-       `lit_bf_zero_oob_not_ub` (`rf-litzerobf-inblock`) and
-       `env_read_oob_not_ub` (`rf-envplace-inblock`);
-     * for a reported byte no consistent placement gives:
-       `env_read_expose_wrong_byte` (`rf-envplace-expose-byte`);
-     * `asm_s0_place_ub`, `asm_place_ub` (`rf-asms0place-ub`,
-       `rf-asmplace-ub`), whose negatives are the existing
-       `asm_unplaced_not_ub` and `asm_unplaced_operand_not_ub`
-       (`SemTestsAsm`);
-     * `ret_out_share_ub` (an `int` return of 0 whose closure must share
-       a block a shared pointer reaches; `rf-retoutshare-ub`), and
-       `ret_choice_not_ub`, a return where one conversion choice leaves
-       the closure no address and another completes, which steps normally
-       (`rf-retoutshare-demonic` restores the per-choice form);
-     * the environment witnesses, see the `envPlaceUB` declarations of
-       `SemTestsDeep` (`env_read_*`, `env_ret_*`) and
-       `SemTestsAbiShape.callIn_unread_not_respOK`; their mutants are in
-       MUTATIONS.md.
-       The negative `env_read_no_place_ub` is a plain successful read of an integer byte,
-       which needs no reveal; it does not exercise a fragment whose
-       reveal succeeds. A fixture with two choices was not tractable, so
-       the per-choice mutant of `envPlaceUB` has no killer yet; the
-       choice test is on #350.
+   * **The new UB rules, one positive and one negative each**: see
+     docs/design/MUTATIONS.md, *Objects that cannot be placed below the
+     bound (issue #309)*, for each mutant and the test that kills it. The per-choice mutant of `envPlaceUB` has no
+     killer yet: a fixture with two choices was not tractable, and the
+     choice test is on #350.
    * **The size boundary.** At alignment 16, `2 ^ 47 - 16` bytes fit and
      `2 ^ 47 - 15` do not (`fits_exact` in `SemTestsPlacement`,
      `rf-fits-align`); an `alloca` of `2 ^ 47 - 16` steps normally and
