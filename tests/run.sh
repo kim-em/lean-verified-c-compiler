@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/main-theorems.sh, tests/mutation_check_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "emit: tests/emit/smoke.sh"
@@ -98,6 +98,11 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # sources do not build) would test another compiler: refuse it.
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
+# The dependency checkouts are the pinned ones (scripts/dep_pins.py):
+# a lean-cc built against another revision of a dependency would be
+# tested in place of the pinned one.
+if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
+  echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py); run lake build"; exit 1; fi
 
 # --- The foreign components of the freestanding links: putchar by a
 #     system call, and the startup code of tests/link-image (for links by
@@ -2072,6 +2077,10 @@ if area scripts; then
 (cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+# --- The dependency-pin check fails on each kind of drift (its self-test).
+python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on a checkout at another revision, a lakefile pin not in the manifest, local changes and absent checkouts"
+else fail "dep-pins selftest: exit $r: $(grep -m3 -E 'FAIL|dep-pins' "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 
 if area intake; then

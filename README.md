@@ -66,6 +66,7 @@ python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all fo
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
+python3 -I scripts/dep_pins.py  # after lake build: each .lake/packages checkout is at its lake-manifest.json rev
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
 scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean
