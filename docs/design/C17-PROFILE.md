@@ -91,7 +91,7 @@ J.2 is checked). Representative rows:
 | bounds are the whole object | 6.5.6p8, J.2 | field-sensitive alias analysis; `__builtin_object_size(p, 1)` (decision 52) |
 | string literals distinct | 6.4.5p7 | merging literals (decision 49:d) |
 | fixed order inside `Red.compound`, `incDec`, `assign` | 6.5.16p3 | scheduling the implicit read and the postfix store (eval-order-nondet) |
-| a bit-field's indeterminate bits made determinate | 6.2.6.1p1 | treating a later use of the field as a use of an indeterminate value (section 6 removes it) |
+| a bit-field's indeterminate bits made determinate | 6.2.4p6, 6.7.9p10 | treating a later use of the field as a use of an indeterminate value (section 6 removes it) |
 
 PR 1 is documentation only: it applies the convention to every entry and
 adds the table. Later PRs of this task update the rows they change.
@@ -744,8 +744,11 @@ unreachable, and decision 52 makes it exact.
   effective type is the subobject of `T` at offset `i` (through `Sub`;
   the lvalue's subobject is the access type, the tag's the effective
   type, not the reverse). A range tagged as one object is checked by the
-  first case alone, so a full `struct S { int x; }` tag read through an
-  unrelated `struct T { int x; }` is rejected, as specified above. So for a `malloc`-backed `struct S { int a, b; } *p`,
+  first case alone, with the object selection above: a full `struct S {
+  int x; }` tag read through an unrelated `struct T { int x; }` is
+  rejected when the `S` designation is known, and accepted through the
+  `S.x` witness when the pointer has lost its designation (the interim
+  above), so both cases agree. So for a `malloc`-backed `struct S { int a, b; } *p`,
   `p->a = 1; p->b = 2;` leaves two `int` runs, and `struct S copy =
   *p;` is defined, as each run is an `int` member of `S`; no prior
   whole-structure store is needed. A character-wise copy loop
@@ -1039,8 +1042,10 @@ After PR 4, with typed blocks and `ByteSame`:
   `RedUB` rule on `Red.member` and on the bit-field designator path
   (`BFAt` and the bit-field redex rules, which `((struct S *)&a)->x`
   takes when `x` is a bit-field). It fires when the lvalue's type is
-  atomic, or when every subobject at the base's offset is an atomic
-  aggregate, so `((struct S *)&a)->x` for `_Atomic(struct S) a` is
+  atomic, or when there is at least one subobject at the base's offset
+  and every one is an atomic aggregate (an untyped `malloc` block has
+  none, so `p->x = 1` through a non-atomic `struct S *p` into it stays
+  defined), so `((struct S *)&a)->x` for `_Atomic(struct S) a` is
   undefined whatever the profile's `aliasing`. The base's member path
   does not survive to the access (`Red.member`, `Red.addrOf` and
   `Red.deref` pass a location and a footprint only), so in `union U {
