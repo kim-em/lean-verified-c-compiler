@@ -1011,9 +1011,9 @@ names another, and that PR may refine, merge or replace them.
   which the page-permission premise does not exclude. If it were
   announced, an export that casts away `const` and stores through the
   pointer would make a store that C17 6.7.3p6 leaves undefined, and the
-  model would allow it. Announcing a `const`-defined object is
-  therefore the environment's contract violation. So is announcing a
-  `volatile`-defined one in the first slice. If a caller passes
+  model would allow it. So a caller that announces a `const`-defined
+  object is outside the guarantee's premise, and so is one that
+  announces a `volatile`-defined object in the first slice. If a caller passes
   `(int *)&x` for a `volatile int x`, the export gets an unqualified
   writable block, and the access that C17 6.7.3p6 leaves undefined (a
   volatile object through a non-volatile lvalue) would pass unseen,
