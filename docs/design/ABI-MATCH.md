@@ -56,7 +56,7 @@ inductive Access where
   | write (addr : Nat) (bytes : List (BitVec 8))   -- the bytes this access wrote
 
 inductive X64Event where
-  | callOut (pc : Nat) (a : ArgState)              -- our code reaches pc outside our .text
+  | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
   | callIn  (pc : Nat) (a : ArgState) (top : Nat) (ops : List EnvOp)  -- top: the free stack's end
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
@@ -94,7 +94,8 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   PR #142.
 - `callOut`: in a `run` state, `pc ∉ ourText`, and `pc` is not the innermost
   call in's `ra`. `load64 rsp = some ra` and the stack bounds hold (needed for
-  the pending frame). The label is `.callOut pc (argState s)`. The pending
+  the pending frame). The label is `.callOut pc (argState s) stackHi`,
+  where `stackHi` is the end of the stack region. The pending
   `Ctl.ext sv ra dest` has no signature slot. It keeps the call's
   destination `dest` (`.at pc`, a machine fact; `.noReturn` for the closed
   model's frame after `main`, below), so the closed model's `CStep` can
@@ -157,7 +158,9 @@ because `AbiMatch` uses the classifier directly.
 - `Boundary` reduced to `foreignInCode`, `guard`, `extInj`, and a new
   `extOutside`: every foreign function symbol lies outside `ourText`.
   `extInj` (distinct foreign functions at distinct addresses) stays,
-  independent of arity. `C.InitMem` gives each symbol its own block, and
+  independent of arity. It covers the link's foreign function symbols
+  *and* every name in `Iface.extNames`, whatever the kind of its link
+  symbol (Codex's fourteenth review of PR #230). `C.InitMem` gives each symbol its own block, and
   `ImageMem` pins each to its link address, so two labels at one byte
   would leave no `ImageStart` witness. `LayoutGaps.disjoint` relies on it
   (Codex's eighth review of PR #230).
@@ -222,12 +225,17 @@ from `a.gpr`/`a.xmm` (`Piece`: register, offset, size), or `size` bytes of
 `a.mem` at `rsp + 8 + offset` for a stack slot. -/
 def argBytes (a : ArgState) (i : Call.ArgInfo) : Option (List (BitVec 8))
 
-/-- The arguments `vs` are where the psABI puts them. -/
-def ArgsAt (vs : List AbiVal) (a : ArgState) : Prop :=
+/-- The arguments `vs` are where the psABI puts them. A stack argument
+lies wholly in the stack window `[rsp + 8, top)`. The full snapshot is
+kept for a `va_list`'s pointee (§8), but outbound stack arguments are read
+only from the window, so a seventh `long` cannot match bytes of a region
+mapped above the stack (Codex's fourteenth review of PR #230). -/
+def ArgsAt (vs : List AbiVal) (a : ArgState) (top : Nat) : Prop :=
   ∃ tys, vs.mapM abiTy = some tys ∧
     let l := Call.classify ⟨none, tys, false⟩
     l.args.length = vs.length ∧
     ∀ i v info, vs[i]? = some v → l.args[i]? = some info →
+      InWindow a top info ∧
       (argBytes a info).map (fun bs => valOfBytes v.width bs) = some v.bits
 
 /-- `%al` for a call that may reach a variadic function (psABI §3.5.7):
@@ -246,7 +254,7 @@ def RetAt : Option AbiVal → RetState → Prop
       | _ => False
 
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
-  | .extCall f vs,     .callOut pc a     => X.addr f = some pc ∧ ArgsAt vs a ∧ AlOk vs a ∧
+  | .extCall f vs,     .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
                                             a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0
   | .callIn fa vs ops, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
