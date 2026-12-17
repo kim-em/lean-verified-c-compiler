@@ -3850,7 +3850,9 @@ The definitions of `Sem/Match.lean` (`Chop`, `Beh.HasPrefixBy`,
 tested directly by `VerifiedCC/Sem/MatchTests.lean`, which imports only
 them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
 reaches the tests). Each mutant was run once (`scripts/mutation_check.py
--j 4`, without the artifact cache) and killed by the named test.
+-j 4`, without the artifact cache) and killed by the named test; the three
+`m50-sameby-react-*` mutants were rerun after Codex's first review of PR
+#230 replaced the infinite clauses by one block assignment.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -3858,6 +3860,7 @@ reaches the tests). Each mutant was run once (`scripts/mutation_check.py
 | `m50-prefixby-exact` | Sem/Match | HasPrefixBy: the prefix must chop to exactly the source's trace | Sem/MatchTests `improvesBy_ub_block` | not measured |
 | `m50-sameby-finite` | Sem/Match | SameBy: finite behaviours of one kind are the same whatever their traces | Sem/MatchTests `not_sameBy_term` | not measured |
 | `m50-sameby-react-source` | Sem/Match | SameBy: an infinite source trace need not be matched beyond its start | Sem/MatchTests `not_sameBy_zeros_react` | not measured |
-| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence after its empty prefix | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence whatever its later blocks | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-sameby-react-prefix` | Sem/Match | SameBy: the blocks of an infinite target trace need not make the source's trace | Sem/MatchTests `not_sameBy_incoherent` | not measured |
 | `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
 | `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |

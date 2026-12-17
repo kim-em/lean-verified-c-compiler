@@ -120,87 +120,160 @@ theorem BSimBy.star (sim : BSimBy EM T S) {i : Nat} {t t' : τ} {s : σ} {tr : L
         (Chop.ofLbl hb).append hc, hbad.prepend hst⟩
     · exact Or.inr ⟨i', s', b ++ ts, h', hst.trans hs', (Chop.ofLbl hb).append hc⟩
 
-/-- From any related pair along an infinite target execution, the source
-eventually makes a `Plus` step over the blocks of the target's events
-(or silently goes wrong). -/
-theorem BSimBy.eventually_plus (sim : BSimBy EM T S) {t : τ} (x : InfExec T t) :
-    ∀ j n v, sim.R j (x.st n) v →
-      (∃ m tseg seg v'', x.traceUpTo m = x.traceUpTo n ++ tseg ∧ Chop EM tseg seg ∧ Star S v seg v'' ∧
-        SilentBad S v'') ∨
-      ∃ m tseg seg j' v', n < m ∧ x.traceUpTo m = x.traceUpTo n ++ tseg ∧ Chop EM tseg seg ∧
-        sim.R j' (x.st m) v' ∧ Plus S v seg v' := by
-  intro j
-  induction j using Nat.strongRecOn with
-  | ind j ih =>
-  intro n v h
-  rcases sim.step h (x.steps n) with hu | ⟨i', s', b, hb, h', hp | ⟨hst, hlt⟩⟩
-  · exact Or.inl ⟨n, [], [], v, by simp, .nil, .refl v, hu⟩
-  · exact Or.inr ⟨n + 1, _, b, i', s', by omega, x.traceUpTo_succ n, Chop.ofLbl hb, h', hp⟩
-  · rcases ih i' hlt (n + 1) s' h' with ⟨m, tseg, seg, v'', ht, hc, hs, hu⟩ |
-        ⟨m, tseg, seg, j', v', hnm, ht, hc, hR, hp⟩
-    · exact Or.inl ⟨m, _, _, v'', by rw [ht, x.traceUpTo_succ, List.append_assoc],
-        (Chop.ofLbl hb).append hc, hst.trans hs, hu⟩
-    · exact Or.inr ⟨m, _, _, j', v', by omega, by rw [ht, x.traceUpTo_succ, List.append_assoc],
-        (Chop.ofLbl hb).append hc, hR, hst.trans_plus hp⟩
+/-- The blocks `w` of the steps of an execution whose infinite trace is
+`tt` (a silent step's block is empty) give one block to each event of
+`tt`, whose concatenations are those of `w` at every step. -/
+theorem blocks_of_steps {L : LTS σ α} {s : σ} {x : InfExec L s} {tt : Nat → α}
+    (hx : ∀ n, ∃ k, x.traceUpTo k = streamTake tt n) {w : Nat → List ε} (hw : ∀ n, LblBy EM (x.lbl n) (w n)) :
+    ∃ b : Nat → List ε, (∀ i, EM (tt i) (b i)) ∧ ∀ K, concatUpTo w K = concatUpTo b (x.traceUpTo K).length := by
+  have hxs := InfExec.traceUpTo_eq_streamTake hx
+  have hmono : ∀ {K K'}, K ≤ K' → (x.traceUpTo K).length ≤ (x.traceUpTo K').length :=
+    fun h => (x.traceUpTo_mono h).length_le
+  -- The step making the `i`-th event: the trace has `i` events before it, `i + 1` after.
+  have hex : ∀ i, ∃ K, (x.traceUpTo K).length = i ∧ (x.traceUpTo (K + 1)).length = i + 1 := by
+    intro i
+    obtain ⟨K₁, hK₁⟩ := hx (i + 1)
+    have hl : i + 1 ≤ (x.traceUpTo K₁).length := by rw [hK₁, streamTake_length]; exact Nat.le_refl _
+    clear hK₁
+    induction K₁ with
+    | zero => simp [x.traceUpTo_zero] at hl
+    | succ K ih =>
+      by_cases h : i + 1 ≤ (x.traceUpTo K).length
+      · exact ih h
+      · have := x.length_traceUpTo_succ_le K
+        exact ⟨K, by omega, by omega⟩
+  have huniq : ∀ i K K', (x.traceUpTo K).length = i → (x.traceUpTo (K + 1)).length = i + 1 →
+      (x.traceUpTo K').length = i → (x.traceUpTo (K' + 1)).length = i + 1 → K = K' := by
+    intro i K K' h₁ h₂ h₃ h₄
+    rcases Nat.lt_trichotomy K K' with h | h | h
+    · have := hmono (show K + 1 ≤ K' by omega); omega
+    · exact h
+    · have := hmono (show K' + 1 ≤ K by omega); omega
+  let st : Nat → Nat := fun i => Classical.choose (hex i)
+  have hst : ∀ i, (x.traceUpTo (st i)).length = i ∧ (x.traceUpTo (st i + 1)).length = i + 1 :=
+    fun i => Classical.choose_spec (hex i)
+  -- The label of the step making the `i`-th event is `tt i`.
+  have hlbl : ∀ i, x.lbl (st i) = some (tt i) := by
+    intro i
+    obtain ⟨h₁, h₂⟩ := hst i
+    have h3 := hxs (st i + 1)
+    rw [h₂, x.traceUpTo_succ, hxs (st i), h₁] at h3
+    cases hl : x.lbl (st i) with
+    | none => rw [x.traceUpTo_succ, hl] at h₂; simp at h₂; omega
+    | some e =>
+      rw [hl] at h3
+      have : streamTake tt (i + 1) = streamTake tt i ++ [tt i] := by simp [streamTake, List.range_succ]
+      rw [this] at h3
+      simpa using h3
+  refine ⟨fun i => w (st i), fun i => by have := hw (st i); rw [hlbl i] at this; exact this, fun K => ?_⟩
+  induction K with
+  | zero => simp [concatUpTo, x.traceUpTo_zero]
+  | succ K ih =>
+    show concatUpTo w K ++ w K = _
+    rw [ih]
+    cases hl : x.lbl K with
+    | none =>
+      have hwK := hw K; rw [hl] at hwK
+      simp only [LblBy] at hwK
+      rw [hwK, x.traceUpTo_succ, hl]; simp
+    | some e =>
+      have hlen : (x.traceUpTo (K + 1)).length = (x.traceUpTo K).length + 1 := by
+        rw [x.traceUpTo_succ, hl]; simp
+      rw [hlen]
+      have := huniq _ K (st (x.traceUpTo K).length) rfl hlen (hst _).1 (hst _).2
+      show _ = concatUpTo (fun i => w (st i)) (x.traceUpTo K).length ++ w (st (x.traceUpTo K).length)
+      rw [← this]
 
 /-- Infinite target executions are matched by infinite source executions
 through `EM`, unless the source goes wrong after the events of a prefix:
-at checkpoints `c M` (at least `M`) of the target, its trace is chopped
-to the concatenation of the first `M` source segments `w`, which are the
-traces of the source execution `y`. -/
+each step `n` of the target has a block `w n` of its label, and the
+concatenations of the blocks are, at infinitely many steps, the traces of
+the source execution `y`, every trace of which they extend. -/
 theorem BSimBy.inf (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) (x : InfExec T t) :
     (∃ m q, Chop EM (x.traceUpTo m) q ∧ BadAfter S s q) ∨
-    ∃ (y : InfExec S s) (c : Nat → Nat) (w : Nat → List ε), (∀ M, M ≤ c M) ∧
-      (∀ M, Chop EM (x.traceUpTo (c M)) (concatUpTo w M)) ∧
-      (∀ M, ∃ k, y.traceUpTo k = concatUpTo w M) ∧ (∀ k, ∃ M, y.traceUpTo k <+: concatUpTo w M) := by
+    ∃ (y : InfExec S s) (w : Nat → List ε), (∀ n, LblBy EM (x.lbl n) (w n)) ∧
+      (∀ M, ∃ M' k, M ≤ M' ∧ y.traceUpTo k = concatUpTo w M') ∧ (∀ k, ∃ M, y.traceUpTo k <+: concatUpTo w M) := by
   by_cases hA : ∃ m q v'', Chop EM (x.traceUpTo m) q ∧ Star S s q v'' ∧ SilentBad S v''
   · obtain ⟨m, q, v'', hc, hs, hu⟩ := hA
     exact Or.inl ⟨m, q, hc, BadAfter.of_silentBad hs hu⟩
   refine Or.inr ?_
-  -- Checkpoints `(n, j, v, q)`: target position, index, source state, source trace.
-  let Good : Nat × Nat × σ × List ε → Prop := fun c =>
-    sim.R c.2.1 (x.st c.1) c.2.2.1 ∧ Star S s c.2.2.2 c.2.2.1 ∧ Chop EM (x.traceUpTo c.1) c.2.2.2
-  let Next : Nat × Nat × σ × List ε → (Nat × Nat × σ × List ε) × List ε → Prop := fun c q =>
-    c.1 < q.1.1 ∧ q.1.2.2.2 = c.2.2.2 ++ q.2 ∧ Chop EM (x.traceUpTo q.1.1) q.1.2.2.2 ∧
-      sim.R q.1.2.1 (x.st q.1.1) q.1.2.2.1 ∧ Plus S c.2.2.1 q.2 q.1.2.2.1
-  have hnext : ∀ c, ∃ q, Good c → Next c q := by
-    rintro ⟨n, j, v, tr⟩
-    by_cases hg : Good (n, j, v, tr)
-    · obtain ⟨hR, hst, hc⟩ := hg
-      rcases sim.eventually_plus x j n v hR with ⟨m, tseg, seg, v'', ht, hc', hs, hu⟩ |
-          ⟨m, tseg, seg, j', v', hnm, ht, hc', hR', hp⟩
-      · exact absurd ⟨m, tr ++ seg, v'', by rw [ht]; exact hc.append hc', hst.trans hs, hu⟩ hA
-      · exact ⟨((m, j', v', tr ++ seg), seg), fun _ => ⟨hnm, rfl, by rw [ht]; exact hc.append hc', hR', hp⟩⟩
-    · exact ⟨((n, j, v, tr), []), fun h => absurd h hg⟩
+  -- One target step at a time: `(n, j, v)`, the target at step `n`, the index, the source state.
+  let Good : Nat × Nat × σ → Prop := fun c =>
+    sim.R c.2.1 (x.st c.1) c.2.2 ∧ ∃ q, Chop EM (x.traceUpTo c.1) q ∧ Star S s q c.2.2
+  have hnext : ∀ c : Nat × Nat × σ, ∃ r : (Nat × σ) × List ε, Good c →
+      LblBy EM (x.lbl c.1) r.2 ∧ sim.R r.1.1 (x.st (c.1 + 1)) r.1.2 ∧
+        (Plus S c.2.2 r.2 r.1.2 ∨ (Star S c.2.2 r.2 r.1.2 ∧ r.1.1 < c.2.1)) := by
+    rintro ⟨n, j, v⟩
+    by_cases hg : Good (n, j, v)
+    · obtain ⟨hR, q, hc, hst⟩ := hg
+      rcases sim.step hR (x.steps n) with hu | ⟨j', v', b, hb, hR', hp⟩
+      · exact absurd ⟨n, q, v, hc, hst, hu⟩ hA
+      · exact ⟨((j', v'), b), fun _ => ⟨hb, hR', hp⟩⟩
+    · exact ⟨((0, v), []), fun h => absurd h hg⟩
   obtain ⟨f, hf⟩ := Classical.axiomOfChoice hnext
-  obtain ⟨seq, h0, hsucc⟩ : ∃ seq : Nat → Nat × Nat × σ × List ε,
-      seq 0 = (0, i, s, []) ∧ ∀ k, seq (k + 1) = (f (seq k)).1 :=
-    ⟨fun k => Nat.rec (0, i, s, []) (fun _ c => (f c).1) k, rfl, fun _ => rfl⟩
-  have hgood : ∀ k, Good (seq k) := by
+  obtain ⟨seq, h0, hsucc⟩ : ∃ seq : Nat → Nat × Nat × σ,
+      seq 0 = (0, i, s) ∧ ∀ k, seq (k + 1) = (k + 1, (f (seq k)).1.1, (f (seq k)).1.2) :=
+    ⟨fun k => Nat.rec (0, i, s) (fun k c => (k + 1, (f c).1.1, (f c).1.2)) k, rfl, fun _ => rfl⟩
+  have hfst : ∀ k, (seq k).1 = k := by
+    intro k; cases k with
+    | zero => rw [h0]
+    | succ k => rw [hsucc]
+  let w : Nat → List ε := fun k => (f (seq k)).2
+  have hgood : ∀ k, sim.R (seq k).2.1 (x.st k) (seq k).2.2 ∧ Chop EM (x.traceUpTo k) (concatUpTo w k) ∧
+      Star S s (concatUpTo w k) (seq k).2.2 := by
     intro k
     induction k with
     | zero =>
-      rw [h0]
-      show sim.R i (x.st 0) s ∧ Star S s [] s ∧ Chop EM (x.traceUpTo 0) []
-      rw [x.start, x.traceUpTo_zero]; exact ⟨h, .refl s, .nil⟩
+      rw [h0]; refine ⟨?_, ?_, ?_⟩
+      · rw [x.start]; exact h
+      · rw [x.traceUpTo_zero]; exact .nil
+      · exact .refl s
     | succ k ih =>
-      obtain ⟨-, htr, hc, hR, hp⟩ := hf _ ih
-      rw [hsucc]
-      exact ⟨hR, by rw [htr]; exact ih.2.1.trans hp.star, hc⟩
-  have hplus : ∀ k, Plus S (seq k).2.2.1 (f (seq k)).2 (seq (k + 1)).2.2.1 := by
-    intro k; rw [hsucc]; exact (hf _ (hgood k)).2.2.2.2
-  have hcat : ∀ k, (seq k).2.2.2 = concatUpTo (fun k => (f (seq k)).2) k ∧ k ≤ (seq k).1 := by
+      have hg : Good (seq k) := ⟨by rw [hfst]; exact ih.1, _, by rw [hfst]; exact ih.2.1, ih.2.2⟩
+      obtain ⟨hb, hR, hp⟩ := hf _ hg
+      rw [hfst] at hb hR
+      refine ⟨by rw [hsucc]; exact hR, ?_, ?_⟩
+      · rw [x.traceUpTo_succ]; exact ih.2.1.append (Chop.ofLbl hb)
+      · rw [hsucc]; exact ih.2.2.trans (hp.elim Plus.star And.left)
+  have hstep : ∀ k, LblBy EM (x.lbl k) (w k) ∧ (Plus S (seq k).2.2 (w k) (seq (k + 1)).2.2 ∨
+      (Star S (seq k).2.2 (w k) (seq (k + 1)).2.2 ∧ (seq (k + 1)).2.1 < (seq k).2.1)) := by
     intro k
-    induction k with
-    | zero => rw [h0]; exact ⟨rfl, Nat.le_refl 0⟩
-    | succ k ih =>
-      obtain ⟨hlt, htr, -⟩ := hf _ (hgood k)
-      rw [hsucc]
-      exact ⟨by rw [htr, ih.1]; rfl, by omega⟩
-  obtain ⟨y, hy1, hy2⟩ := InfExec.flatten (fun k => (seq k).2.2.1) (fun k => (f (seq k)).2)
-    (by rw [h0]) hplus
-  refine ⟨y, fun M => (seq M).1, fun k => (f (seq k)).2, fun M => (hcat M).2, fun M => ?_, hy1, hy2⟩
-  rw [← (hcat M).1]; exact (hgood M).2.2
+    have hg : Good (seq k) := ⟨by rw [hfst]; exact (hgood k).1, _, by rw [hfst]; exact (hgood k).2.1,
+      (hgood k).2.2⟩
+    obtain ⟨hb, -, hp⟩ := hf _ hg
+    rw [hfst] at hb
+    exact ⟨hb, by rw [hsucc]; exact hp⟩
+  -- The index cannot fall for ever: a `Plus` step comes after every step.
+  have hplus : ∀ a, ∃ b X, a < b ∧ Plus S (seq a).2.2 X (seq b).2.2 ∧ concatUpTo w b = concatUpTo w a ++ X := by
+    intro a
+    induction hj : (seq a).2.1 using Nat.strongRecOn generalizing a with
+    | ind j ih =>
+    rcases (hstep a).2 with hp | ⟨hst, hlt⟩
+    · exact ⟨a + 1, w a, by omega, hp, rfl⟩
+    · obtain ⟨b, X, hab, hp, hc⟩ := ih _ (hj ▸ hlt) (a + 1) rfl
+      exact ⟨b, w a ++ X, by omega, by simpa using hst.trans_plus hp,
+        by rw [hc]; show concatUpTo w a ++ w a ++ X = _; rw [List.append_assoc]⟩
+  obtain ⟨nx, hnx⟩ := Classical.axiomOfChoice hplus
+  obtain ⟨g, hg0, hgs⟩ : ∃ g : Nat → Nat, g 0 = 0 ∧ ∀ j, g (j + 1) = nx (g j) :=
+    ⟨fun j => Nat.rec 0 (fun _ c => nx c) j, rfl, fun _ => rfl⟩
+  let W : Nat → List ε := fun j => Classical.choose (hnx (g j))
+  have hW : ∀ j, g j < g (j + 1) ∧ Plus S (seq (g j)).2.2 (W j) (seq (g (j + 1))).2.2 ∧
+      concatUpTo w (g (j + 1)) = concatUpTo w (g j) ++ W j := by
+    intro j; rw [hgs]; exact Classical.choose_spec (hnx (g j))
+  have hgW : ∀ j, concatUpTo W j = concatUpTo w (g j) ∧ j ≤ g j := by
+    intro j
+    induction j with
+    | zero => rw [hg0]; exact ⟨rfl, Nat.le_refl 0⟩
+    | succ j ih =>
+      refine ⟨?_, by have := (hW j).1; omega⟩
+      show concatUpTo W j ++ W j = _
+      rw [ih.1, (hW j).2.2]
+  obtain ⟨y, hy1, hy2⟩ := InfExec.flatten (fun j => (seq (g j)).2.2) W (by rw [hg0, h0]) fun j => (hW j).2.1
+  refine ⟨y, w, fun n => (hstep n).1, fun M => ?_, fun k => ?_⟩
+  · obtain ⟨k, hk⟩ := hy1 M
+    exact ⟨g M, k, (hgW M).2, by rw [hk, (hgW M).1]⟩
+  · obtain ⟨M, hM⟩ := hy2 k
+    exact ⟨g M, by rw [← (hgW M).1]; exact hM⟩
 
 /-- **The simulation theorem through `EM`.** A backward simulation through
 `EM` implies behaviour refinement through `EM` from every related pair. -/
@@ -246,54 +319,72 @@ theorem BSimBy.refines (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : si
   | @diverge tr t' hst x hx =>
     rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
     · exact hub.improvesBy hp hc
-    rcases sim.inf h' x with ⟨m, q, hcq, hub⟩ | ⟨y, c, w, -, hcw, -, hy2⟩
+    rcases sim.inf h' x with ⟨m, q, hcq, hub⟩ | ⟨y, w, hw, -, hy2⟩
     · rw [x.traceUpTo_silent hx] at hcq
       rw [Chop.nil_left hcq] at hub
       have := hub.prepend hs'
       rw [List.append_nil] at this
       exact this.improvesBy (List.prefix_refl _) hc
-    · have hy : ∀ n, y.lbl n = none := by
+    · have hw0 : ∀ M, concatUpTo w M = [] := by
+        intro M
+        induction M with
+        | zero => rfl
+        | succ M ih =>
+          have := hw M; rw [hx M] at this
+          show concatUpTo w M ++ w M = []
+          simp only [LblBy] at this; rw [ih, this]; rfl
+      have hy : ∀ n, y.lbl n = none := by
         intro n
         obtain ⟨M, hM⟩ := hy2 (n + 1)
-        have hcM := hcw M
-        rw [x.traceUpTo_silent hx] at hcM
-        rw [Chop.nil_left hcM, List.prefix_nil, y.traceUpTo_succ, List.append_eq_nil_iff] at hM
+        rw [hw0, List.prefix_nil, y.traceUpTo_succ, List.append_eq_nil_iff] at hM
         cases hl : y.lbl n with
         | none => rfl
         | some e => rw [hl] at hM; simp at hM
       exact ⟨.diverge ts, Behaves.diverge hs' y hy, Or.inl hc⟩
   | @react tr x hx =>
     have hxs := InfExec.traceUpTo_eq_streamTake hx
-    rcases sim.inf h x with ⟨m, q, hcq, hub⟩ | ⟨y, c, w, hcM, hcw, hy1, hy2⟩
+    rcases sim.inf h x with ⟨m, q, hcq, hub⟩ | ⟨y, w, hw, hy1, hy2⟩
     · exact hub.improvesBy (show x.traceUpTo m = streamTake tr (x.traceUpTo m).length from hxs m) hcq
-    -- The target's checkpoint traces are prefixes of `tr`, as long as wanted.
-    have hlong : ∀ n M₁, ∃ M, M₁ ≤ M ∧ n ≤ (x.traceUpTo (c M)).length := by
+    obtain ⟨b, hb, hbw⟩ := blocks_of_steps hx hw
+    -- The target's traces are as long as wanted.
+    have hlong : ∀ n M₁, ∃ M, M₁ ≤ M ∧ n ≤ (x.traceUpTo M).length := by
       intro n M₁
       obtain ⟨K, hK⟩ := hx n
       refine ⟨max M₁ K, Nat.le_max_left _ _, ?_⟩
-      have := (x.traceUpTo_mono (Nat.le_trans (Nat.le_max_right M₁ K) (hcM (max M₁ K)))).length_le
+      have := (x.traceUpTo_mono (Nat.le_max_right M₁ K)).length_le
       rw [hK, streamTake_length] at this; exact this
+    -- Every concatenation of the blocks is a prefix of a trace of `y`.
+    have hpre : ∀ k, ∃ k', concatUpTo b k <+: y.traceUpTo k' := by
+      intro k
+      obtain ⟨M, -, hM⟩ := hlong k 0
+      obtain ⟨M', k', hMM', hk'⟩ := hy1 M
+      refine ⟨k', ?_⟩
+      rw [hk', hbw M']
+      exact concatUpTo_prefix b (Nat.le_trans hM ((x.traceUpTo_mono hMM').length_le))
     by_cases hev : ∃ n₀, ∀ m, n₀ ≤ m → y.lbl m = none
     · -- The source falls silent: a divergence after `y`'s whole trace.
       obtain ⟨n₀, hn₀⟩ := hev
       have hY := y.traceUpTo_of_silent_from hn₀
+      have hyY : ∀ k', y.traceUpTo k' <+: y.traceUpTo n₀ := by
+        intro k'
+        rcases Nat.le_total k' n₀ with hk' | hk'
+        · exact y.traceUpTo_mono hk'
+        · rw [hY k' hk']; exact List.prefix_refl _
       obtain ⟨M₀, hM₀⟩ := hy2 n₀
-      have hcw_eq : ∀ M, M₀ ≤ M → concatUpTo w M = y.traceUpTo n₀ := by
-        intro M hM
-        obtain ⟨k, hk⟩ := hy1 M
-        have h₁ : concatUpTo w M <+: y.traceUpTo n₀ := by
-          rw [← hk]
-          rcases Nat.le_total k n₀ with hk' | hk'
-          · exact y.traceUpTo_mono hk'
-          · rw [hY k hk']; exact List.prefix_refl _
-        have h₂ : y.traceUpTo n₀ <+: concatUpTo w M := hM₀.trans (concatUpTo_prefix w hM)
+      let k₀ := (x.traceUpTo M₀).length
+      have hbY : ∀ k, k₀ ≤ k → concatUpTo b k = y.traceUpTo n₀ := by
+        intro k hk
+        obtain ⟨k', hk'⟩ := hpre k
+        have h₁ : concatUpTo b k <+: y.traceUpTo n₀ := hk'.trans (hyY k')
+        have h₂ : y.traceUpTo n₀ <+: concatUpTo b k := by
+          rw [hbw M₀] at hM₀; exact hM₀.trans (concatUpTo_prefix b hk)
         exact h₁.eq_of_length (Nat.le_antisymm h₁.length_le h₂.length_le)
       refine ⟨.diverge (y.traceUpTo n₀),
-        Behaves.diverge (y.star_traceUpTo n₀) (y.shift n₀) (fun j => hn₀ _ (by omega)), Or.inl ?_⟩
-      intro n
-      obtain ⟨M, hM, hn⟩ := hlong n M₀
-      refine ⟨_, hn, ?_⟩
-      rw [← hxs (c M), ← hcw_eq M hM]; exact hcw M
+        Behaves.diverge (y.star_traceUpTo n₀) (y.shift n₀) (fun j => hn₀ _ (by omega)),
+        Or.inl ⟨b, hb, k₀, hbY k₀ (Nat.le_refl _), fun j hj => ?_⟩⟩
+      have := (hbY (j + 1) (by omega)).trans (hbY j hj).symm
+      have h' : concatUpTo b j ++ b j = concatUpTo b j ++ [] := by rw [List.append_nil]; exact this
+      exact List.append_cancel_left h'
     · -- The source makes events for ever: a reaction.
       have hinf : ∀ n, ∃ m, n ≤ m ∧ y.lbl m ≠ none :=
         fun n => Classical.byContradiction fun hc =>
@@ -312,16 +403,14 @@ theorem BSimBy.refines (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : si
           | none => exact absurd h hl
           | some e => simp; omega
       obtain ⟨ts, hbs, hys⟩ := y.react_of_unbounded hlen
-      refine ⟨.react ts, hbs, Or.inl ?_⟩
-      intro n
-      obtain ⟨k₁, hk₁⟩ := hlen n
-      obtain ⟨M₁, hM₁⟩ := hy2 k₁
-      obtain ⟨M, hM, hn⟩ := hlong n M₁
-      obtain ⟨k, hk⟩ := hy1 M
-      refine ⟨_, (y.traceUpTo k).length, hn, ?_, ?_⟩
-      · rw [hk]
-        exact Nat.le_trans hk₁ ((hM₁.trans (concatUpTo_prefix w hM)).trans (hk ▸ List.prefix_refl _)).length_le
-      · rw [← hxs (c M), ← hys k, hk]; exact hcw M
+      refine ⟨.react ts, hbs, Or.inl ⟨b, hb, fun k => ?_, fun n => ?_⟩⟩
+      · obtain ⟨k', hk'⟩ := hpre k
+        rw [hys k'] at hk'
+        exact eq_streamTake_of_prefix hk'
+      · obtain ⟨k₁, hk₁⟩ := hlen n
+        obtain ⟨M₁, hM₁⟩ := hy2 k₁
+        refine ⟨(x.traceUpTo M₁).length, ?_⟩
+        rw [← hbw M₁]; exact Nat.le_trans hk₁ hM₁.length_le
 
 end Sim
 
@@ -333,6 +422,15 @@ variable {EM : α → List ε → Prop}
 
 /-- A behaviour the same as `bm` through `EM` has, through `EM`, every
 prefix of `bm`'s trace. -/
+theorem chop_concatUpTo {tt : Nat → α} {b : Nat → List ε} (hb : ∀ i, EM (tt i) (b i)) (k : Nat) :
+    Chop EM (streamTake tt k) (concatUpTo b k) := by
+  induction k with
+  | zero => exact .nil
+  | succ k ih =>
+    have : streamTake tt (k + 1) = streamTake tt k ++ [tt k] := by simp [streamTake, List.range_succ]
+    rw [this]
+    exact ih.append (by simpa using Chop.cons (EM := EM) (hb k) .nil)
+
 theorem Beh.SameBy.hasPrefixBy {bt : Beh α} {bm : Beh ε} {q : List ε} (h : bt.SameBy EM bm)
     (hq : bm.HasPrefix q) : bt.HasPrefixBy EM q := by
   cases bt <;> cases bm <;> simp only [Beh.SameBy] at h <;>
@@ -342,16 +440,19 @@ theorem Beh.SameBy.hasPrefixBy {bt : Beh α} {bm : Beh ε} {q : List ε} (h : bt
     | skip
   · -- react, diverge
     rename_i tt ts
-    obtain ⟨k, -, hc⟩ := h 0
-    refine ⟨streamTake tt k, ts, ?_, hc, hq⟩
+    obtain ⟨b, hb, k, hk, -⟩ := h
+    refine ⟨streamTake tt k, ts, ?_, hk ▸ chop_concatUpTo hb k, hq⟩
     show streamTake tt k = streamTake tt (streamTake tt k).length
     rw [streamTake_length]
   · -- react, react
     rename_i tt ts
-    obtain ⟨k, m, -, hm, hc⟩ := h q.length
+    obtain ⟨b, hb, hpre, hlen⟩ := h
+    obtain ⟨k, hk⟩ := hlen q.length
     simp only [Beh.HasPrefix] at hq
-    refine ⟨_, _, (by rw [streamTake_length] : streamTake tt k = streamTake tt (streamTake tt k).length), hc, ?_⟩
-    rw [hq]; exact streamTake_prefix ts hm
+    refine ⟨streamTake tt k, concatUpTo b k,
+      (by rw [streamTake_length] : streamTake tt k = streamTake tt (streamTake tt k).length),
+      chop_concatUpTo hb k, ?_⟩
+    rw [hq, hpre k]; exact streamTake_prefix ts hk
 
 theorem Beh.HasPrefixBy.of_prefix {bt : Beh α} {p q : List ε} (h : bt.HasPrefixBy EM p) (hq : q <+: p) :
     bt.HasPrefixBy EM q :=

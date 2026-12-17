@@ -22,10 +22,12 @@ several source events (one instruction making two volatile accesses).
   its event.
 * `Beh.SameBy EM bt bs`: the target behaviour is the source behaviour,
   through `EM`: of the same kind, with chopped traces. An infinite target
-  trace matches an infinite source trace when arbitrarily long prefixes
-  of both are chopped, and a silent source divergence after `ts` when
-  arbitrarily long target prefixes are chopped to all of `ts` (a target
-  loop whose events all match empty blocks).
+  trace is matched by one assignment of blocks to all its events (not a
+  chopping of each prefix on its own, which could disagree from prefix to
+  prefix: Codex's first review of PR #230), whose concatenation is an
+  infinite source trace, or, when the blocks are empty from some event
+  on, a silent source divergence after the finite concatenation (a
+  target loop whose events all match empty blocks).
 * `Beh.ImprovesBy`, `RefinesBy`: `Beh.Improves` and `Refines` through
   `EM`. With `EM a b := b = [a]` they are the originals
   (`VerifiedCC/Sem/MatchTests.lean`, `improvesBy_single_iff`).
@@ -53,16 +55,20 @@ def Beh.HasPrefixBy (EM : α → List ε → Prop) (bt : Beh α) (ts : List ε) 
   ∃ tt ts', bt.HasPrefix tt ∧ Chop EM tt ts' ∧ ts <+: ts'
 
 /-- **The target behaviour `bt` is the source behaviour `bs` through
-`EM`**: of the same kind, with the finite traces chopped (`Chop`); an
-infinite trace matched by an infinite one when arbitrarily long prefixes
-of both are chopped; and an infinite target trace matched by a silent
-source divergence after `ts` when arbitrarily long prefixes of it are
-chopped to `ts`. -/
+`EM`**: of the same kind, with the finite traces chopped (`Chop`). An
+infinite target trace `tt` is matched by one assignment of blocks `b` to
+its events (`EM (tt i) (b i)`), whose concatenation is the source's
+trace: an infinite source trace when the concatenations grow without
+bound, each a prefix of it; a silent divergence after `ts` when the
+blocks from some event on are all empty, and those before it make
+`ts`. -/
 def Beh.SameBy (EM : α → List ε → Prop) : Beh α → Beh ε → Prop
   | .term tt, .term ts | .fault tt, .fault ts | .ub tt, .ub ts | .trap tt, .trap ts
   | .envBad tt, .envBad ts | .stuck tt, .stuck ts | .diverge tt, .diverge ts => Chop EM tt ts
-  | .react tt, .react ts => ∀ n, ∃ k m, n ≤ k ∧ n ≤ m ∧ Chop EM (streamTake tt k) (streamTake ts m)
-  | .react tt, .diverge ts => ∀ n, ∃ k, n ≤ k ∧ Chop EM (streamTake tt k) ts
+  | .react tt, .react ts => ∃ b : Nat → List ε, (∀ i, EM (tt i) (b i)) ∧
+      (∀ k, concatUpTo b k = streamTake ts (concatUpTo b k).length) ∧ ∀ n, ∃ k, n ≤ (concatUpTo b k).length
+  | .react tt, .diverge ts => ∃ b : Nat → List ε, (∀ i, EM (tt i) (b i)) ∧
+      ∃ k, concatUpTo b k = ts ∧ ∀ i, k ≤ i → b i = []
   | _, _ => False
 
 /-- **A target behaviour `bt` is permitted by a source behaviour `bs`

@@ -17,8 +17,10 @@ proofs of `Sem/MatchSim.lean`.
   (`chop_single_iff`, `sameBy_single_iff`, `improvesBy_single_iff`).
 * With `EMz` (target event `0` matches no source event, `100` the two
   events `5, 6`, `n + 1` the event `n`): erased events, blocks, the
-  infinite cases, and the undefined-behaviour and fault cases of
-  `ImprovesBy`.
+  infinite cases (events at different rates included), and the
+  undefined-behaviour and fault cases of `ImprovesBy`.
+* With `EMc`: an infinite trace needs one assignment of blocks, not a
+  chopping of each prefix on its own (`not_sameBy_incoherent`).
 -/
 
 namespace VerifiedCC.Sem.MatchTests
@@ -42,6 +44,14 @@ theorem chop_single_iff {tt ts : List ε} : Chop (fun a b => b = [a]) tt ts ↔ 
     | nil => exact .nil
     | cons e tt ih => exact .cons (b := [e]) rfl ih
 
+theorem concatUpTo_single {tt : Nat → ε} {b : Nat → List ε} (hb : ∀ i, b i = [tt i]) (k : Nat) :
+    concatUpTo b k = streamTake tt k := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    show concatUpTo b k ++ b k = _
+    rw [ih, hb k]; simp [streamTake, List.range_succ]
+
 theorem sameBy_single_iff {bt bs : Beh ε} : bt.SameBy (fun a b => b = [a]) bs ↔ bt = bs := by
   constructor
   · intro h
@@ -50,25 +60,24 @@ theorem sameBy_single_iff {bt bs : Beh ε} : bt.SameBy (fun a b => b = [a]) bs �
       | exact False.elim h
       | rw [h]
       | skip
-    · -- react, diverge: the source's finite trace cannot match arbitrarily long prefixes.
+    · -- react, diverge: every event's block is the event itself, never empty.
+      obtain ⟨b, hb, k, -, hk⟩ := h
+      exact absurd ((hb k).symm.trans (hk k (Nat.le_refl _))) (by simp)
+    · -- react, react: the blocks' concatenations are the target's prefixes.
       rename_i tt ts
-      obtain ⟨k, hk, hc⟩ := h (ts.length + 1)
-      have := congrArg List.length hc
-      rw [streamTake_length] at this; omega
-    · -- react, react
-      rename_i tt ts
+      obtain ⟨b, hb, hpre, -⟩ := h
       congr 1
       funext n
-      obtain ⟨k, m, hk, hm, hc⟩ := h (n + 1)
-      have hl := congrArg List.length hc
-      rw [streamTake_length, streamTake_length] at hl
-      subst hl
-      have := congrArg (fun l => l[n]?) hc
-      simpa [streamTake, List.getElem?_map, List.getElem?_range, show n < k by omega] using this
+      have h1 := hpre (n + 1)
+      rw [concatUpTo_single hb, streamTake_length] at h1
+      have := congrArg (fun l => l[n]?) h1
+      simpa [streamTake, List.getElem?_map, List.getElem?_range] using this
   · rintro rfl
     cases bt <;> simp only [Beh.SameBy, chop_single_iff]
-    intro n
-    exact ⟨n, n, Nat.le_refl _, Nat.le_refl _, rfl⟩
+    rename_i tt
+    refine ⟨fun i => [tt i], fun _ => rfl, fun k => ?_, fun n => ⟨n, ?_⟩⟩
+    · rw [concatUpTo_single (fun _ => rfl), streamTake_length]
+    · rw [concatUpTo_single (fun _ => rfl), streamTake_length]; exact Nat.le_refl _
 
 /-- With the single-event relation, `ImprovesBy` is `Improves`. -/
 theorem Beh.improvesBy_single_iff {bt bs : Beh ε} : bt.ImprovesBy (fun a b => b = [a]) bs ↔ bt.Improves bs := by
@@ -85,6 +94,21 @@ theorem Beh.improvesBy_single_iff {bt bs : Beh ε} : bt.ImprovesBy (fun a b => b
     · exact Or.inr (Or.inr ⟨tr, tr, rfl, chop_single_iff.mpr rfl, hp⟩)
 
 end Single
+
+section Helpers
+
+variable {ε : Type}
+
+theorem concatUpTo_prefix' (w : Nat → List ε) {M M' : Nat} (h : M ≤ M') :
+    concatUpTo w M <+: concatUpTo w M' := by
+  induction M' with
+  | zero => cases Nat.le_zero.mp h; exact List.prefix_refl _
+  | succ M' ih =>
+    rcases Nat.lt_or_eq_of_le h with h | rfl
+    · exact (ih (by omega)).trans (List.prefix_append _ _)
+    · exact List.prefix_refl _
+
+end Helpers
 
 /-! ## A relation with erased events and blocks -/
 
@@ -167,21 +191,124 @@ theorem not_sameBy_term : ¬ Beh.SameBy EMz (.term [2]) (.term [5]) := by
 /-- A target that only makes erased events for ever is a silent
 divergence of the source. -/
 theorem sameBy_zeros_diverge : Beh.SameBy EMz (.react fun _ => 0) (.diverge []) :=
-  fun n => ⟨n, Nat.le_refl _, chop_zeros n⟩
+  ⟨fun _ => [], fun _ => by simp [EMz], 0, rfl, fun _ _ => rfl⟩
 
 /-- A target that makes a matched event for ever is no silent divergence. -/
 theorem not_sameBy_ones_diverge : ¬ Beh.SameBy EMz (.react fun _ => 1) (.diverge []) := by
-  intro h
-  obtain ⟨k, hk, hc⟩ := h 1
-  exact absurd (chop_nil_zero hc rfl 1 (mem_streamTake hk)) (by decide)
+  rintro ⟨b, hb, k, -, hk⟩
+  have := hb k
+  rw [hk k (Nat.le_refl _)] at this
+  simp [EMz] at this
 
 /-- An infinite source trace needs as many source events as wanted. -/
 theorem not_sameBy_zeros_react : ¬ Beh.SameBy EMz (.react fun _ => 0) (.react fun _ => 7) := by
-  intro h
-  obtain ⟨k, m, -, hm, hc⟩ := h 1
-  have := chop_zero_nil hc (by simp [streamTake])
-  have hl := congrArg List.length this
-  rw [streamTake_length] at hl; simp at hl; omega
+  rintro ⟨b, hb, -, hlen⟩
+  have h0 : ∀ k, concatUpTo b k = [] := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ k ih =>
+      have := hb k; simp [EMz] at this
+      show concatUpTo b k ++ b k = []
+      rw [ih, this]; rfl
+  obtain ⟨k, hk⟩ := hlen 1
+  rw [h0] at hk; simp at hk
+
+/-- Events at different rates: every three target events `0, 0, 100`
+make the two source events `5, 6`. -/
+theorem sameBy_rates :
+    Beh.SameBy EMz (.react fun i => if i % 3 = 2 then 100 else 0) (.react fun j => if j % 2 = 0 then 5 else 6) := by
+  let b : Nat → List Nat := fun i => if i % 3 = 2 then [5, 6] else []
+  have hcat : ∀ k, concatUpTo b k = streamTake (fun j => if j % 2 = 0 then 5 else 6) (2 * (k / 3)) := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ k ih =>
+      show concatUpTo b k ++ b k = _
+      rw [ih]
+      by_cases h : k % 3 = 2
+      · have hk : 2 * ((k + 1) / 3) = 2 * (k / 3) + 1 + 1 := by omega
+        rw [hk]
+        simp only [b, h, ↓reduceIte, streamTake, List.range_succ, List.map_append, List.append_assoc]
+        simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append]
+        congr 2 <;> simp <;> omega
+      · have hk : 2 * ((k + 1) / 3) = 2 * (k / 3) := by omega
+        rw [hk]; simp [b, h]
+  refine ⟨b, fun i => ?_, fun k => ?_, fun n => ⟨3 * n, ?_⟩⟩
+  · by_cases h : i % 3 = 2 <;> simp [b, h, EMz]
+  · rw [hcat k, streamTake_length]
+  · rw [hcat, streamTake_length]; omega
+
+/-- **One block assignment for an infinite trace** (Codex's first review
+of PR #230): event `i` may match nothing or `0, 1, …, i`, and the source's
+trace is `0, 1, 2, …`. Each finite prefix of the target can be chopped
+to a prefix of the source on its own (all but its last event matching
+nothing), but no one assignment of blocks makes the whole source trace:
+two nonempty blocks would both start with `0`. -/
+def EMc (i : Nat) (b : List Nat) : Prop := b = [] ∨ b = List.range (i + 1)
+
+theorem not_sameBy_incoherent : ¬ Beh.SameBy EMc (.react fun i => i) (.react fun j => j) := by
+  rintro ⟨b, hb, hpre, hlen⟩
+  -- A nonempty block starts at the source's position 0.
+  have hstart : ∀ i, b i ≠ [] → (concatUpTo b i).length = 0 := by
+    intro i hi
+    have hbi : b i = List.range (i + 1) := (hb i).resolve_left hi
+    have h1 := hpre (i + 1)
+    have h2 : (concatUpTo b (i + 1))[(concatUpTo b i).length]? =
+        (streamTake (fun j => j) (concatUpTo b (i + 1)).length)[(concatUpTo b i).length]? := by rw [← h1]
+    have hl : (concatUpTo b (i + 1)).length = (concatUpTo b i).length + (i + 1) := by
+      show (concatUpTo b i ++ b i).length = _; rw [hbi]; simp
+    rw [hl] at h2
+    have hL : (concatUpTo b (i + 1))[(concatUpTo b i).length]? = some 0 := by
+      show (concatUpTo b i ++ b i)[(concatUpTo b i).length]? = some 0
+      rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, hbi]; simp
+    rw [hL] at h2
+    simp [streamTake] at h2
+    omega
+  -- So at most one block is nonempty.
+  have hone : ∀ i j, b i ≠ [] → b j ≠ [] → i = j := by
+    intro i j hi hj
+    rcases Nat.lt_trichotomy i j with h | h | h
+    · have := (concatUpTo_prefix' b (show i + 1 ≤ j by omega)).length_le
+      have h3 : (concatUpTo b (i + 1)).length = (concatUpTo b i).length + (b i).length := by
+        show (concatUpTo b i ++ b i).length = _; simp
+      have := hstart j hj
+      have : 0 < (b i).length := List.length_pos_iff.mpr hi
+      omega
+    · exact h
+    · have := (concatUpTo_prefix' b (show j + 1 ≤ i by omega)).length_le
+      have h3 : (concatUpTo b (j + 1)).length = (concatUpTo b j).length + (b j).length := by
+        show (concatUpTo b j ++ b j).length = _; simp
+      have := hstart i hi
+      have : 0 < (b j).length := List.length_pos_iff.mpr hj
+      omega
+  obtain ⟨k₁, hk₁⟩ := hlen 1
+  obtain ⟨j, -, hj⟩ : ∃ j, j < k₁ ∧ b j ≠ [] := by
+    clear hlen
+    induction k₁ with
+    | zero => simp [concatUpTo] at hk₁
+    | succ k ih =>
+      by_cases h : b k = []
+      · have : (concatUpTo b (k + 1)).length = (concatUpTo b k).length := by
+          show (concatUpTo b k ++ b k).length = _; simp [h]
+        obtain ⟨j, hj, hj'⟩ := ih (by omega)
+        exact ⟨j, by omega, hj'⟩
+      · exact ⟨k, by omega, h⟩
+  have hbound : ∀ k, (concatUpTo b k).length ≤ j + 1 := by
+    intro k
+    induction k with
+    | zero => simp [concatUpTo]
+    | succ k ih =>
+      show (concatUpTo b k ++ b k).length ≤ _
+      by_cases h : b k = []
+      · simpa [h] using ih
+      · have hkj := hone k j h hj
+        subst hkj
+        have := hstart k h
+        rw [List.length_append, this, (hb k).resolve_left h]; simp
+  obtain ⟨k₂, hk₂⟩ := hlen (j + 2)
+  have := hbound k₂
+  omega
 
 /-- The source's undefined behaviour after `5`, which the target's event
 `100` makes together with `6`: the target made at least `5`. -/

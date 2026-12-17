@@ -76,8 +76,13 @@ The audit's "bounded stack window" is the restriction of this snapshot to
 **Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they are):
 
 - `exec`: an instruction of ours (`pc` in our `.text`, `ourText I`, from the
-  link's pieces). The label is `none` if `OutA` lists no access, and
-  `some (.mem accs)` otherwise. `Ordinary`, `NoVolTouch`, `FaultOk`,
+  link's pieces). The label is `none` if the step makes no data access, and
+  `some (.mem accs)` otherwise. Each access's bytes are taken when the
+  access is made, not from the memory before or after the whole
+  instruction. A `rep movsb` from `a` to `a + 1` reads at `a + 1` the byte
+  its first iteration wrote. So the lifting (`Lift.lean`) records, with
+  each granted access, the bytes it read or wrote, including the accesses
+  made before a later fault (Codex's first review of PR #230). `Ordinary`, `NoVolTouch`, `FaultOk`,
   `VolMatch`, `Image.vol` and `Step.vol` are deleted.
 - The fault rules (`guard`, `trap`, `hwFault`, `unimpl`) carry the accesses
   made before the fault in the same way. This removes the special cases of
@@ -193,6 +198,19 @@ Notes:
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
   exclusion and become a compiler limit (`Bounds`) only.
+- **The source must not be able to choose an ill-shaped response**
+  (Codex's first review of PR #230). `ArgsAt` and `RetAt` read the values'
+  shapes (count, class, width) from the C event. A source `callIn fa []`
+  for a one-parameter function, or an `extRet none` for a non-`void` one,
+  would match any machine state. Today `EnvViolation` makes such a
+  response an environment violation, which would excuse everything after
+  it. So PR C makes a response whose values do not have the shapes of the
+  callee's parameters or the pending call's result *impossible* rather
+  than a violation, with the same `AbiShape` the ABI conversions use. This
+  follows the precedent of a read that disagrees with memory
+  (`EnvBadOps`). A value of the right shape that is no value of the type
+  (a `_Bool` of 2) stays a violation. Then, given the machine event, the
+  matching C event is unique.
 - A call in through a signature `AbiMatch` does not cover (an aggregate
   parameter) must not make the theorem false. So the C semantics gets one
   predicate, `Abi.SigCovered : Target → composites → FunType → Bool`, in a
@@ -213,15 +231,17 @@ inductive Chop (EM) : List τ → List σ → Prop
   | nil : Chop EM [] []
   | cons {t b tt ts} : EM t b → Chop EM tt ts → Chop EM (t :: tt) (b ++ ts)
 
+/-- A prefix of bt is chopped to an extension of ts: a bad prefix may end inside the last block. -/
 def Beh.HasPrefixBy (EM) (bt : Beh τ) (ts : List σ) : Prop :=
-  ∃ tt, bt.HasPrefix tt ∧ Chop EM tt ts
+  ∃ tt ts', bt.HasPrefix tt ∧ Chop EM tt ts' ∧ ts <+: ts'
 
 def Beh.SameBy (EM) : Beh τ → Beh σ → Prop
   | .term tt, .term ts | .trap tt, .trap ts | .diverge tt, .diverge ts
   | .stuck tt, .stuck ts | .ub tt, .ub ts | .envBad tt, .envBad ts | .fault tt, .fault ts => Chop EM tt ts
-  | .react tt, .react ts => ∃ b : Nat → List σ, (∀ i, EM (tt i) (b i)) ∧ ∀ n, ∃ k, streamTake ts n <+: concatUpTo b k
-                              ∧ ∀ k, ∃ n, concatUpTo b k <+: streamTake ts n
-  | .react tt, .diverge ts => ∃ k b, Chop EM (streamTake tt k) ts ∧ ∀ i ≥ k, EM (tt i) []
+  -- one block assignment b for the whole infinite trace (not a chopping per prefix)
+  | .react tt, .react ts => ∃ b, (∀ i, EM (tt i) (b i)) ∧
+      (∀ k, concatUpTo b k = streamTake ts (concatUpTo b k).length) ∧ ∀ n, ∃ k, n ≤ (concatUpTo b k).length
+  | .react tt, .diverge ts => ∃ b, (∀ i, EM (tt i) (b i)) ∧ ∃ k, concatUpTo b k = ts ∧ ∀ i, k ≤ i → b i = []
   | _, _ => False
 
 def Beh.ImprovesBy (EM) (bt : Beh τ) (bs : Beh σ) : Prop :=
@@ -231,6 +251,15 @@ def Beh.ImprovesBy (EM) (bt : Beh τ) (bs : Beh σ) : Prop :=
 def RefinesBy (EM) (T : LTS τ ε₁) t (S : LTS σ ε₂) s : Prop :=
   ∀ bt, Behaves T t bt → ∃ bs, Behaves S s bs ∧ bt.ImprovesBy EM bs
 ```
+
+A source that goes wrong after `ts` permits a target whose event made `ts`
+and more in one block: one instruction making two volatile accesses, the
+first of which is the source's last event before undefined behaviour
+(`HasPrefixBy` asks only for an extension of `ts`). An infinite trace is
+matched by one assignment of blocks to all its events. Matching each prefix
+on its own is not enough: different prefixes could be chopped
+incompatibly, matching a source trace that no single assignment makes
+(Codex's first review of PR #230).
 
 The `react`/`diverge` case is for a target loop whose events are all erasable
 accesses (a loop that spills), against a silent source divergence. With
