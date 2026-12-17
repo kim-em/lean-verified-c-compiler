@@ -256,8 +256,10 @@ memory operand (a memory output, or an input that is an lvalue) is of a
 type with a size and alignment. A block with another operand is outside
 the semantics (it is stuck, a documented refusal): a register output of
 a volatile object would be a volatile store made by the block's end; a
-register operand of another type has no ABI value in the semantics
-yet; a memory operand of an incomplete type
+register operand of another type is refused by `asmOutType` and
+`asmAbiType`: most such types have no ABI value in the semantics yet,
+and an enumerated one, which has (`ToAbi.enum`), is not yet admitted as
+an operand; a memory operand of an incomplete type
 has no extent the block may access; and one of size 0 (a GNU
 zero-length array) would be one past an object as readily as an object
 (`Mem.Resolve` accepts an offset at the end of a block for no bytes),

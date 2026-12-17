@@ -4924,7 +4924,11 @@ compared with it, and `((void (*)())cbka)(1)` for `void cbka(x) _Atomic enum c x
 {}` (`enum c` packed, of compatible type `unsigned char`) is outside the
 domain too (`cbka_knr_atomic_not_ub`); the number of arguments, and
 those for the other parameters, are still checked
-(`cbka_knr_atomic_arity_ub`: `((void (*)())cbka)()` is undefined). The alignment reaches array
+(`cbka_knr_atomic_arity_ub`: `((void (*)())cbka)()` is undefined;
+`cbkm_knr_mixed_ub`: `((void (*)())cbkm)(1, 1.0)` for `void cbkm(x, y)
+_Atomic enum c x; int y; {}` is too). The exceptions of 6.5.2.2p6 apply
+as `CallReady` applies them: `((void (*)())cbk)(1)` is outside the
+domain, `((void (*)())cbk)(-1)` undefined (`cbk_noproto_signed`). The alignment reaches array
 elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
 `_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
 compatible integer type are not compatible (`enum u *` and `enum x *`,

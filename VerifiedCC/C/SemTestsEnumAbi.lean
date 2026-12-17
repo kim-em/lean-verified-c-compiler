@@ -730,9 +730,20 @@ def cbkaBody : FunctionBody :=
 def cbkaDecl : FunctionDecl :=
   { fd "cbka" .external .external (some cbkaBody) with type := .mk (.mk .void {} none) [] false false }
 
+/-- `void cbkm(x, y) _Atomic enum c x; int y; {}`, old-style, of unit 1
+of `L2b` too. -/
+def cbkmBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
+      .mk (.atomic (.enum 2) 1 1) {} none, false⟩,
+      ⟨{ name := "y", type := .mk (.int .int) {} none, align := 4, loc := default }, .mk (.int .int) {} none, false⟩],
+    locals := #[], knr := true, body := .ret none }
+
+def cbkmDecl : FunctionDecl :=
+  { fd "cbkm" .external .external (some cbkmBody) with type := .mk (.mk .void {} none) [] false false }
+
 def L2b : Linked :=
   { target := T,
-    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbkaDecl] }] }
+    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbkaDecl, cbkmDecl] }] }
 
 /-- **`((void (*)())cbka)(1)` is not undefined** (C17 6.5.2.2p6: the
 promoted `int` argument against the promoted type of `x`'s `unsigned
@@ -834,6 +845,108 @@ theorem cbka_knr_atomic_arity_ub (E : EnvSpec) {m args kids p fps b blk}
     (hk : blk.kind = .function (some 1) "cbka") :
     CallUBGuard L2b E log 1 m args npTy kids :=
   int_enum_arity_ub log L2b E hv hn hb hk rfl (by simp [cbkaBody])
+
+/-- **`((void (*)())cbkm)(1, 1.0)` is undefined** (C17 6.5.2.2p6): the
+argument for the atomic parameter `x` is not compared, but the one for
+`int y`, a promoted `double`, is, and is incompatible with it: the guard
+holds. -/
+theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
+    (hargs : args.toList.map (·.ty.ty) = [.int .int, .float .double])
+    (hv : valsOf kids = some (.ptr p :: [.int 1, .f64 z], fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (hk : blk.kind = .function (some 1) "cbkm") :
+    CallUBGuard L2b E log 1 m args npTy kids := by
+  have hc : ¬ L2b.CompatTy 1 1 (.float .double) (.int .int) := by
+    rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+  have hx : ∀ v, ¬ ArgExc T (.float .double) (.int .int) v := by
+    rintro v (⟨_, _, _, (⟨h, -⟩ | ⟨h, -⟩), -⟩ | ⟨h, -⟩) <;> cases h
+  refine ⟨.inr ?_, ?_⟩
+  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rcases h with ⟨_, _, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', -, ha⟩
+    · rw [hk] at hk'; cases hk'
+    · rw [hk] at hk'; cases hk'
+      cases hd'
+      rw [hargs, show cbkmBody.params.toList.map (·.incoming.ty.nonAtomic) = [.enum 2, .int .int] from rfl] at ha
+      cases ha with
+      | cons _ ha => cases ha with
+        | cons h _ => rcases h with h | ⟨-, h⟩
+                      · exact hc h
+                      · exact hx _ h
+  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hk] at hk'; cases hk'
+    cases hd'
+    rw [hargs, show cbkmBody.params.toList.map (·.incoming.ty) =
+      [.atomic (.enum 2) 1 1, .int .int] from rfl] at ha
+    cases ha with
+    | cons _ ha => cases ha with
+      | cons h _ => rcases h with ((h | h) | ⟨-, h⟩) | ⟨-, h⟩
+                    · exact hc h
+                    · exact hc h
+                    · cases h
+                    · exact hx _ h
+
+/-- **`((void (*)())cbk)(1)` is not undefined, `((void (*)())cbk)(-1)` is**
+(C17 6.5.2.2p6: `cbk`'s parameter, declared `enum u`, has the promoted
+type `unsigned int`; an `int` argument is allowed when its value is
+representable in both types): with `1` the call could be valid
+(`IntEnumCall`, by `ArgExc`), so the guard fails; with `-1` it holds. -/
+theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
+    (hargs : args.toList.map (·.ty.ty) = [.int .int]) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hk : blk.kind = .function (some 1) "cbk") :
+    (valsOf kids = some (.ptr p :: [.int 1], fps) → ¬ CallUBGuard L2e E log 1 m args npTy kids) ∧
+      (valsOf kids = some (.ptr p :: [.int (-1)], fps) → CallUBGuard L2e E log 1 m args npTy kids) := by
+  have hp : cbkBody.params.toList.map (·.incoming.ty) = [.int .uint] := rfl
+  have hc : ¬ L2e.CompatTy 1 1 (.int .int) (.int .uint) := by
+    rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h; exact absurd h (by decide)
+  have he : ¬ EnumCompatTy L2e 1 1 (.int .int) (.int .uint) := by
+    rintro (h | h)
+    · exact hc h
+    · exact hc h
+  have hx : ¬ ArgExc T (.int .int) (.int .uint) (.int (-1)) := by
+    rintro (⟨k, k', x, (⟨h₁, h₂⟩ | ⟨h₁, h₂⟩), hcu, hv, hr, hr'⟩ | ⟨h, -⟩)
+    · cases h₁; cases h₂; cases hv; exact absurd hr' (by decide)
+    · cases h₁; cases h₂; cases hcu
+    · cases h
+  refine ⟨fun hv => ?_, fun hv => ⟨.inr ?_, ?_⟩⟩
+  · refine int_enum_param_not_ub log L2e E ⟨p, [.int 1], fps, b, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb,
+      hal, ?_, hk, rfl, ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, .inl (Linked.compatTy_none (by decide)), ?_⟩
+    · intro v hv'
+      simp only [List.mem_singleton] at hv'
+      subst hv'
+      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
+    · rw [hargs, hp]
+      exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inl ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
+  · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rcases h with ⟨_, _, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', -, ha⟩
+    · rw [hk] at hk'; cases hk'
+    · rw [hk] at hk'; cases hk'
+      cases hd'
+      rw [hargs, show cbkBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .uint] from rfl] at ha
+      cases ha with
+      | cons h _ => rcases h with h | ⟨-, h⟩
+                    · exact hc h
+                    · exact hx h
+  · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hk] at hk'; cases hk'
+    cases hd'
+    rw [hargs, hp] at ha
+    cases ha with
+    | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
+                  · exact he h
+                  · cases h
+                  · exact hx h
 
 /-- **`((void (*)())cb)(1.0)` is undefined** (C17 6.5.2.2p6): the
 function type is compatible with `cb`'s and the number of arguments

@@ -4316,6 +4316,12 @@ not compared, and the number of arguments and the others still are:
 `ea-intenumcall-argtype` (arguments of any type accepted;
 `cb_noproto_double_ub`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 all four killed.
+After round 14, two mutations for tests of rules already there:
+`ea-intenumcall-knr-all` (no argument of an old-style definition's
+unprototyped call compared; `cbkm_knr_mixed_ub`) and
+`ea-intenumcall-argexc` (the 6.5.2.2p6 exceptions refused;
+`cbk_noproto_signed`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+both killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4343,6 +4349,8 @@ all four killed.
 | `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
+| `ea-intenumcall-knr-all` | C/Step | IntEnumCall: no argument of an old-style unprototyped call compared | C/SemTestsEnumAbi `cbkm_knr_mixed_ub` | not measured |
+| `ea-intenumcall-argexc` | C/Step | IntEnumCall: the 6.5.2.2p6 exceptions refused | C/SemTestsEnumAbi `cbk_noproto_signed` | not measured |
 | `ea-intenumcall-argtype` | C/Step | IntEnumCall: arguments of any type accepted, only their number checked | C/SemTestsEnumAbi `cb_noproto_double_ub` | not measured |
 | `ea-align-array` | C/Step | alignEnums: an array's element type not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
 | `ea-align-atomic` | C/Step | alignEnums: an atomic type's base not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
