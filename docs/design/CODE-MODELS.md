@@ -769,23 +769,25 @@ names another, and that PR may refine, merge or replace them.
   `Open.Boundary.foreignInCode` requires inside the hull. So the library
   profile keeps the return label apart from the loaded pieces. Its
   `envRet` is an address of the environment's code, a parameter of the
-  library's loading premise, not a piece of the link. `Link.link`'s
-  requirement that `envRet` label a foreign `.text` piece, and the
-  boundary's requirement that it lie in the code range, are replaced
-  for that profile by "outside every piece and `PT_LOAD` of the image,
-  in the environment's code". `foreignCode`, the hull and the
-  loaded-piece checks see only the real pieces. That changes the
-  loading premises, so it is part of the D4 statement, through Kim's
-  review. It changes the link premises too, not only the start
-  predicate: `LinkedFrom` goes through `Link.link`, and Theorem 1's
-  `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) asks for
-  the return label in a linked foreign `.text` piece. For the library
-  profile that conjunct is replaced by the out-of-image premise above,
-  and the rest of `ForeignFor` and of `Link.link`'s premises apply
-  unchanged. PR 4's check relies on this shape of the link premises,
-  so PR 4's report (each PR is reported before it starts) puts it to
-  Kim with the D4 shape, under PLAN.md's review gate for the main
-  theorems' statements. A plain
+  library's loading and call-in premises, not a piece of the link.
+  The static link premise drops the return label: `LinkedFrom` goes
+  through `Link.link`, and Theorem 1's `ForeignFor.envRetLabel`
+  (`VerifiedCCSpec/Correctness.lean`) asks for it in a linked foreign
+  `.text` piece, which a library link does not have. For the library
+  profile neither `Link.link` nor `ForeignFor` asks for a return label,
+  and the rest of their premises apply unchanged. Theorem 1's
+  totality, which is decided at static link time with no loaded image
+  and no caller, therefore needs no address facts. The return
+  address's validity ("outside every piece and `PT_LOAD` of the image,
+  in the environment's code") is a premise of the loading contract and
+  the call-in boundary, which have the load bias and the segment
+  mappings. It replaces the boundary's requirement that `envRet` lie in
+  the code range. `foreignCode`, the hull and the loaded-piece checks
+  see only the real pieces. This changes both the link and the loading
+  premises, so it is part of the D4 statement. PR 4's check relies on
+  that shape, so PR 4's report (each PR is reported before it starts)
+  puts it to Kim with the D4 shape, under PLAN.md's review gate for
+  the main theorems' statements. A plain
   `gcc -shared -Wl,-z,now` link, with no custom entry or
   return label, is among the fixtures (plain `gcc -shared` sets neither
   `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). It is loaded and run: an executable
@@ -958,6 +960,26 @@ names another, and that PR may refine, merge or replace them.
   one's top and lowest frame) and the live announcements, and `alloc`
   and `Scribble` test that state, not a fixed set. This is a trace
   invariant over the transitions, proposed for Kim with the D4 text.
+
+  PLAN.md asks for the environment to be specified at the source
+  level, and a C state has neither the caller's `%rsp` nor the lowest
+  address our frames reach. So the draft separates two checks. The
+  source contract checks object lifetimes: an announcement must not
+  overlap a live source object, and it must lie outside the stack ranges
+  of the active calls. Those ranges are event data, not machine state.
+  A call in carries its stack top (the caller's `%rsp`, chosen by the
+  environment). A call out to a host function carries the stack
+  pointer at that call, which bounds the calling frames from below. The
+  source event admits any such value in the stack, and the simulation
+  fixes it to the machine's, as it fixes other compiler-chosen
+  addresses. The source environment specification is then a function
+  of the source trace, so two runs with the same trace give the
+  environment the same freedom. The machine checks frame ranges: the
+  open LTS's `alloc` and `Scribble` guards test the same ranges, read
+  off the machine's events. The simulation relates the two through the
+  shared event data, and it shows that the machine's frames stay
+  within the ranges the events announce. This is part of the proposed
+  shape for Kim, not settled text.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
@@ -1254,8 +1276,17 @@ Each PR is reported before it starts.
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
-   an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and makes our
-   exported functions our entries. `dynExport` no longer refuses our
+   an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
+   ELF exports. Three lists stay distinct. The model's symbols
+   (`definedFuns`, which `TotalStatement`'s `L.exported` must contain)
+   are every external definition, as today. The call-in entries are
+   what the boundary's call-in rule admits, which the open statement
+   uses. The ELF exports are `.dynsym`'s names, which the image check
+   validates and the D4 statement uses only to say that the loader's
+   lookup of each name finds its entry. A version script can hide an
+   external `helper` from `.dynsym`. It stays a model symbol and, with
+   an escaped address, a call-in target, so the ELF list neither narrows
+   the call-in boundary nor `TotalStatement`'s. `dynExport` no longer refuses our
    own function symbols in `.dynsym`, but still refuses our exported
    objects (D2). Each `.dynsym` symbol defined in our pieces must be an
    entry: a definition of our units with external linkage (a
@@ -1325,13 +1356,19 @@ Each PR is reported before it starts.
    the run. A host can change or unmap foreign memory outside
    `Image.visible`, which the open boundary's `Open.Private` and
    `Open.Scribble` steps allow today, or change a mapping's protection
-   later. The guarantee therefore carries an ongoing premise: from the
-   end of loading until the library is unloaded (or the trace ends),
-   the loader state the check relies on keeps its bytes and stays
-   mapped. That is the checked `JUMP_SLOT` slots, the lookup metadata,
-   and what glibc rereads when `dlclose` unloads the library: `.dynamic`
-   (with its `DT_FINI`, `DT_FINI_ARRAY` and `DT_FINI_ARRAYSZ` tags) and
-   the `DT_FINI_ARRAY` table, whose targets the check validates. The
+   later, and a dependency's constructor can run after this library is
+   relocated and protected but before its own initialisers are read.
+   The guarantee therefore carries an ongoing premise. From the modelled
+   post-relocation state, each range the check relies on keeps its bytes
+   and stays mapped through the loader's last use of it. The initialiser
+   tags (`DT_INIT`, `DT_INIT_ARRAY`, `DT_INIT_ARRAYSZ` in `.dynamic`) and
+   the `DT_INIT_ARRAY` table are kept until `ld.so` has run this
+   library's initialisers. The checked `JUMP_SLOT` slots and the lookup
+   metadata are kept until the library is unloaded, or the trace ends.
+   So is what glibc rereads when `dlclose` unloads it: `.dynamic`, with
+   its `DT_FINI`, `DT_FINI_ARRAY` and `DT_FINI_ARRAYSZ` tags, and the
+   `DT_FINI_ARRAY` table. The check validates the targets of both
+   tables. The
    open boundary states it: those ranges join the ones that
    `Open.Private` and `Open.Scribble` must preserve, like
    `Image.visible`, and no listed write (an update to an announced
