@@ -804,8 +804,8 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 sections with their flags and bytes, global and weak symbols) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
 the code range, every section inside the model's hull of its kind (so the
-image's executable sections lie in the model's code range and its `.rodata`
-bytes in the `.rodata` hull; `check` sees no program header, and a page
+image's executable sections lie in the model's code range and its
+read-only sections in the `.rodata` hull; `check` sees no program header, and a page
 that the loader makes read-only after relocation, usually in a writable
 segment, is the full check's separate `PT_GNU_RELRO` path,
 `ImageCheck.modelWith` and `ImageCheck.dynamicProblems`); every byte of every piece in a section of its kind; at
@@ -1350,7 +1350,7 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable: a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
-  executables*), and `PT_GNU_RELRO` is checked to meet none of our
+  executables*), and the pages `PT_GNU_RELRO` protects are checked to meet none of our
   pieces, no code and no object symbol's extent under the dynamic
   check's rules (docs/TRUST.md, *The dynamic loader*; it may cover
   mapped padding no piece holds), and modeled as read-only ranges
@@ -1402,7 +1402,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   either range is not, `ImageTests.relro_gap_alloc`,
   `relro_page_alloc`). An execution with any positive span meeting a
   read-only range is not covered from that allocation on
-  (docs/C-SEMANTICS.md, *Restrictions*, 12; FOLLOWUP-3).
+  (docs/C-SEMANTICS.md, *Restrictions*, 12; for the `.rodata` hull's
+  gaps, FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects. A PIE given

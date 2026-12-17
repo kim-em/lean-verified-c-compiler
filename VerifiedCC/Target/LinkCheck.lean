@@ -16,7 +16,7 @@ with the model `L`, and lists every disagreement:
 * **sections** (`sectionErrors`): the allocated sections do not overlap;
   none is both writable and executable; no byte of the model's code range
   is mapped as data; each lies in the range of the
-  model's output section of its kind (`Linked.hull`: executable sections
+  model's output section of its kind, when nonempty (`Linked.hull`: executable sections
   in `.text`, read-only ones in `.rodata`, writable ones in `.data`, and
   `@nobits` writable ones in `.bss`), so the image's executable sections
   lie in the model's code range and its read-only sections in the

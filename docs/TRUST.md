@@ -1136,10 +1136,8 @@ accepts, every nonempty candidate is in `Linked.relro`,
   sizes; `--loader-only` builds no model, so has no kept ranges to
   compare. Two other checks refuse most such images
   already, but neither covers every dropped range alone:
-  `ImageCheck.dynamicProblems` (the `relro` problem) refuses a range
-  that meets our pieces or the recorded extent of an object symbol (but
-  a PIE's unmentioned 8-byte `__dso_handle`, *The dynamic loader*
-  below), and
+  `ImageCheck.dynamicProblems` (the `relro` problem; its predicate is
+  in *The dynamic loader* below), and
   `Open.objsFit` checks that each object symbol named by an object the
   interface declares (`F.objs`) records at least our declaration's size,
   and `Open.declsFit` that a matching object symbol exists and that the

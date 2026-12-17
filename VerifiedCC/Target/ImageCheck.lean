@@ -941,7 +941,8 @@ in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
 startup the loader aborts before `e_entry`. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
-`dynamicProblems` (PR 21's eighth review); so does `relroCountProblems`. -/
+`dynamicProblems` (PR 21's eighth review). The count check
+(`relroCountProblems`) runs here too. -/
 def relroMapProblems (f : Elf.File) : List Problem :=
   relroCountProblems f ++ (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
 
@@ -972,9 +973,8 @@ modelled); the dynamic section, whose `DT_DEBUG` value the loader
 writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
 review); and each nonempty candidate `PT_GNU_RELRO` range
 (`relroRanges`) meets none of our pieces, no code and no object extent
-the predicate below refuses, so a store there is to no object of the
-source and every fetch the check allows is executable (PR 21's fourth
-and eighth reviews), with `relroMapProblems`. -/
+the predicate below refuses (PR 21's fourth and eighth reviews), with
+`relroMapProblems`. -/
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
