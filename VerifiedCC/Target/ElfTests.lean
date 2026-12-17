@@ -785,8 +785,10 @@ theorem dyn_relro_code : True := by
 /-- `PT_GNU_RELRO` is applied by the dynamic loader: in a static `ET_EXEC`
 file, without a program interpreter (a static `-nostdlib` link with `-z
 relro` and an unrelated `.data.rel.ro` object), nothing applies it, by
-the trusted premise on static startup (an `ET_DYN` file without one is a
-shared object, `relro_shared_object`), and the range may
+the trusted premise on static startup (an `ET_DYN` file without one, a
+shared object or a static PIE, is dynamically loaded for the RELRO
+helpers, `relro_shared_object`, and refused by the reader,
+`Elf.File.toRawImage`), and the range may
 meet our pieces' objects; in a file with one it may not (PR 21's fourth
 review). -/
 theorem dyn_relro_static : True := by
@@ -1121,6 +1123,8 @@ theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF true)) [.relroMultiple 2]
   run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF false)) [.relroMultiple 2]
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (ImageCheck.loaderFileProblems relroTwoStaticF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroTwoDynF true) LinkTests.fixtureL).contains (.relroMultiple 2)) true
   run_tac expectEq (ImageCheck.relroCountProblems relroNoneF) []
   run_tac expectEq (ImageCheck.loaderFileProblems relroNoneF { sections := [], symbols := [] } none) []
   run_tac expectEq ((ImageCheck.dynamicProblems relroNoneF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
@@ -1924,9 +1928,12 @@ theorem dso_handle_size : True := by
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
 `.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
-`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
-foreign function could return as writable storage (#169's eighteenth
-review), or one of size 8, it is refused, a PIE's too. -/
+`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any
+other object of size 0, or one of size 8, it is refused, a PIE's too: a
+conservative rule now that `Open.Ops.alloc` refuses any announcement
+touching a kept range whatever the symbol's size (D5; #169's eighteenth
+review gave the writable-announcement reason); for a size-0 object our
+units mention, its unknown extent is a reason of its own. -/
 theorem relro_empty_object : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]

@@ -743,8 +743,11 @@ hull, when there are `.rodata` pieces, and the nonempty intervals the
 link keeps of the components' `Component.relro` (`Linked.relro`: kept
 only where they meet no other component's piece and no object our
 units may modify, `Linked.relroKept`; none for our units). For the
-check's foreign component they are the file's `PT_GNU_RELRO` ranges,
-rounded to pages as glibc rounds them (`ImageCheck.relroRanges`); that
+check's foreign component they are the nonempty ranges of the file's
+`PT_GNU_RELRO` headers that a dynamic loader applies, rounded to pages
+as glibc rounds them (`ImageCheck.relroRanges`; none for a static file,
+and the check refuses a dynamically loaded file with more than one
+header), and the full check requires each to survive the link; that
 correspondence is the image check's, not the link's, which takes any
 intervals. The guard and stack are the loader's `Stack`.
 
@@ -1383,8 +1386,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   grows is not covered (docs/C-SEMANTICS.md, *Restrictions*, 11;
   FOLLOWUP-2).
 - **The read-only `.rodata` is one range** (PR 21's eighth review): the
-  hull of the `.rodata` pieces (`Link.Linked.toImage`; the checked file's
-  `PT_GNU_RELRO` ranges are read-only besides it, as separate ranges,
+  hull of the `.rodata` pieces (`Link.Linked.toImage`; the nonempty
+  `PT_GNU_RELRO` range a dynamic loader applies to the checked file is
+  read-only besides it, as separate ranges,
   `Linked.relro`), so an environment
   allocation in an unmapped gap inside that hull, between two `.rodata`
   pieces in different segments (a far read-only section), is no

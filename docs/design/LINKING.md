@@ -379,9 +379,10 @@ units** and **the declared foreign components**:
   (`entryProblems`); no
   writable segment, and none that is not executable, meets the code
   range; no writable or executable segment meets the `.rodata` hull
-  (`Linked.hull .rodata`, the part of the image's `readOnly` that is not
-  a kept `PT_GNU_RELRO` range, which a writable segment usually holds) at page
-  granularity (`roSegmentProblems`: a writable segment with no section
+  (`Linked.hull .rodata`, the first of the image's `readOnly` ranges,
+  all of it, bytes a kept `PT_GNU_RELRO` range also covers included; the
+  kept ranges, which a writable segment usually holds, are checked
+  separately) at page granularity (`roSegmentProblems`: a writable segment with no section
   between two read-only sections is refused; PR 18's third review);
   every exported function's address is one the model can fetch an
   instruction at (`exportProblems`, `fetchOk`, which implies `X64.Fetch`:

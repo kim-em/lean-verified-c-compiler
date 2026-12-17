@@ -96,8 +96,8 @@ of `X64.Loaded.code`), no writable or executable segment meets `L`'s
 are `.rodata` pieces; its `PT_GNU_RELRO` ranges, `Linked.relro`, may lie
 in a writable segment, of which the loader makes only the rounded range
 read-only after relocation, the segment's other pages staying writable:
-`relroMapProblems` asks that the file have at most one header and that
-the pages be mapped, and
+`relroMapProblems` asks that a dynamically loaded file have at most one
+header and that the pages be mapped, and
 `dynamicProblems` what they may meet), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 
@@ -486,9 +486,12 @@ statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
 def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
   (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
 
-/-- **The ranges the dynamic loader makes read-only after relocation**:
-each `PT_GNU_RELRO`'s, when a dynamic loader maps the file, from the page
-holding `p_vaddr` to the page holding its end, exclusive. The loader maps
+/-- **The candidate ranges the dynamic loader makes read-only after
+relocation**: each `PT_GNU_RELRO` header's, when a dynamic loader maps
+the file, from the page holding `p_vaddr` to the page holding its end,
+exclusive, empty ones included. The loader applies only the last
+header's, so callers require at most one (`relroCountProblems`) and
+skip the empty ones. The loader maps
 a file with a `PT_INTERP`, and a shared object (an `ET_DYN` file, which
 `ld.so` protects too, without a `PT_INTERP`; docs/design/CODE-MODELS.md,
 D5). A file with neither is static, and the trusted premise on static
@@ -668,7 +671,8 @@ read-only as `.rodata` (`Linked.hull .rodata`, the first of the image's
 `readOnly` ranges when there are `.rodata` pieces), at page
 granularity. It says nothing of the `PT_GNU_RELRO` ranges
 (`Linked.relro`, the rest of `readOnly`): `relroMapProblems` asks that
-the file have at most one header (`relroCountProblems`) and that a
+a dynamically loaded file have at most one header (`relroCountProblems`)
+and that a
 loadable segment map each of their pages (`relroCovered`, in one
 segment or across several, writable or not), and `relroExecProblems`
 that none be executable. A segment holding no section, between two read-only
@@ -960,8 +964,8 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
 maps (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
 size, overwriting them as it walks the program headers (`dl-load.c` for a
 shared object, `rtld.c` for the main executable), so only the last header
-takes effect. The model would otherwise mark read-only pages the loader
-leaves writable. -/
+takes effect. With several, the model could mark read-only pages the
+loader leaves writable. -/
 def relroCountProblems (f : Elf.File) : List Problem :=
   let n := (relroRanges f).length
   if n ≤ 1 then [] else [.relroMultiple n]

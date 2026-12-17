@@ -1050,9 +1050,11 @@ its boundary assumes of the other code in the process:
   (`C.Mem.EnvBadOps.allocBad`), a rule of this project's contracts, as
   C17 7.22.3p1 leaves the result of a zero-size request
   implementation-defined. The check gives the
-  foreign component the file's `PT_GNU_RELRO` range (`Component.relro`,
-  the range `ImageCheck.relroRanges` reads, its ends rounded down to
-  pages as glibc rounds them). `Link.link` keeps it in `Linked.relro`,
+  foreign component the nonempty range of the `PT_GNU_RELRO` header a
+  dynamic loader applies (`Component.relro`, the range
+  `ImageCheck.relroRanges` reads, its ends rounded down to pages as
+  glibc rounds them; none for a static file, whose headers are inert,
+  nor for a header that rounds to an empty range). `Link.link` keeps it in `Linked.relro`,
   and `Linked.toImage` makes it read-only besides the `.rodata` hull,
   so `Open.Ops.alloc` refuses an announcement touching it, as it
   refuses one in `.rodata`. That covers the foreign storage there
@@ -1083,8 +1085,9 @@ its boundary assumes of the other code in the process:
   below), and
   `Open.objsFit` checks that each object symbol named by an object the
   interface declares (`F.objs`) records at least our declaration's size,
-  and `Open.declsFit` that such an object symbol exists and lies in a
-  foreign data piece. What `modelWith` alone catches is an object our
+  and `Open.declsFit` that a matching object symbol exists and that the
+  declared span, aligned as declared, lies in one foreign data piece
+  (the declared bytes, not the symbol's recorded ones). What `modelWith` alone catches is an object our
   units may modify, outside `F.objs` (or with no interface), whose
   symbol records fewer bytes than we declare, with the range meeting
   only the declared tail beyond the recorded extent, and no other
@@ -1394,7 +1397,7 @@ recurs after each run with the cycle's events).
 A linked program is again one `Image` (`Linked.toImage`): the code range
 is the hull of `.text`, the read-only data the hull of `.rodata` and the
 `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`; for a checked
-image, the file's, *What the open target semantics assumes of the
+image, all the nonempty ranges of the header a dynamic loader applies, *What the open target semantics assumes of the
 environment* above), the stack the loader's
 (`Linked.Stack`). Its loader assumption `LinkLoaded`
 adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)

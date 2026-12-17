@@ -1462,8 +1462,9 @@ exception or keeps the old interception rule alive.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
-  it; GNU ld's default script for a lazy link ends the range inside
-  `.got.plt`, after its reserved 24 bytes, so the lazily bound slots,
+  it, with GNU ld's default script; for a lazy link that script ends
+  the range inside `.got.plt`, when there is one, after its reserved 24
+  bytes, so the lazily bound slots,
   which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
   our pieces, no code and no object symbol's extent but a PIE's
@@ -1476,8 +1477,9 @@ exception or keeps the old interception rule alive.
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
   ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
   and refused by the image check. The
-  ranges are link-time virtual-address intervals (`p_vaddr`, page
-  rounded), which a PIE's rebase moves by `β` at both ends, as it moves
+  ranges are the nonempty page-rounded ranges of the headers a dynamic
+  loader applies (none for a static file, `ImageCheck.relroRanges`), as
+  link-time virtual-address intervals (`p_vaddr`), which a PIE's rebase moves by `β` at both ends, as it moves
   the pieces (`Linked.rebase`). `ld.so` protects a shared object's `PT_GNU_RELRO` pages
   too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
   which read them only with `PT_INTERP` before PR 2) also reads them

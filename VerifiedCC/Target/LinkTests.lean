@@ -900,6 +900,17 @@ theorem relro_foreign_writable_kept :
     relroOf (link [unitA, { libcD with writable := [("table", 4)] }] envRetL) = [(0x403800, 0x403c00)] := by
   decide +kernel
 
+/-- A writable entry after a disjoint one, at a preempting definition's
+address: our weak `counter` loses to a foreign one at `0x403100`, so the
+range over that one is dropped, while a disjoint range of the same
+component is kept. -/
+theorem relro_preempted_writable_dropped :
+    errors (link [{ weakA with writable := [("buf", 16), ("counter", 8)] }, libc,
+      { strongCounter with relro := [(0x403100, 0x403108), (0x403800, 0x403c00)] }] envRetL) = [] ∧
+    relroOf (link [{ weakA with writable := [("buf", 16), ("counter", 8)] }, libc,
+      { strongCounter with relro := [(0x403100, 0x403108), (0x403800, 0x403c00)] }] envRetL) = [(0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
 /-- An empty range is dropped. -/
 theorem relro_empty_dropped :
     relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403800)] }] envRetL) = [] := by

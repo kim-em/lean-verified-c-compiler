@@ -5265,9 +5265,10 @@ meet no other component's piece and no object our units may modify
 the image check refuses a dynamically loaded file (`PT_INTERP`, or
 `ET_DYN`) with more than one `PT_GNU_RELRO` header, counting a header
 whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
-`ET_EXEC` with two passes, `relro_multiple`), and `ImageCheck.relroRanges` applies
-a shared object's RELRO without a `PT_INTERP` (on a constructed
-`Elf.File` only, `d5-relro-shared`: the checker's reader,
+`ET_EXEC` with two has no count problem, ElfTests `relro_multiple`, and
+passes the full check, tests/link-image.sh's `get-relro2`), and
+`ImageCheck.relroRanges` computes a shared object's RELRO ranges without
+a `PT_INTERP` (on a constructed `Elf.File` only, `d5-relro-shared`: the checker's reader,
 `Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
 `link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
 `m4vb-link-foreign` moved with these definitions. The killing test of
@@ -5287,7 +5288,7 @@ ImageTests, which ElfTests imports, is built first and fails first.
 | `d5-relro-label` | Target/X64/Link | relroCandidates: a label-only piece of another component drops a range around it | LinkTests `relro_label_piece_kept` | not measured |
 | `d5-relro-reversed` | Target/X64/Link | relroCandidates: a reversed range is kept | LinkTests `relro_reversed_dropped` | not measured |
 | `d5-relro-closed` | Target/X64/Link | relroCandidates: a piece meets a range at its endpoints | LinkTests `relro_piece_endpoints_kept` | not measured |
-| `d5-relro-empty-writable` | Target/X64/Link | relroKept: an object of size 0 drops a range around it | LinkTests `relro_empty_writable_kept` | not measured |
+| `d5-relro-empty-writable` | Target/X64/Link | relroKept: a zero-length writable extent drops a range containing its address | LinkTests `relro_empty_writable_kept` | not measured |
 | `d5-relro-foreign` | Target/X64/Link | relroCandidates: only our components' pieces drop a range | LinkTests `relro_other_foreign_dropped` | not measured |
 | `d5-relro-foreign-writable` | Target/X64/Link | writableExtents: a foreign component's writable entries drop ranges too | LinkTests `relro_foreign_writable_kept` | not measured |
 | `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |

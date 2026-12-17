@@ -457,18 +457,23 @@ corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
     "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
 # PIC PR 2 (D5): a header is optional; with -z norelro there is none,
 # and the full check passes.
-if readelf -lW "$out/dyndemo-norelro" | has GNU_RELRO; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
+if ! readelf -lW "$out/dyndemo-norelro" > "$out/norelro.ph" 2>"$out/err"; then fail "dyndemo-norelro: readelf -l failed: $(head -3 "$out/err")"
+elif grep -q GNU_RELRO "$out/norelro.ph"; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
 elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" && runs "$out/dyndemo-norelro"; then
   pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run)"
 else fail "the -z norelro dyndemo must pass the full check: $(head -3 "$out/err")"; fi
 corrupt_from dyndemo dyndemo-relro2 relrodup \
   && reject "two PT_GNU_RELRO headers" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
     "$cc" --check-image="$out/dyndemo-relro2" --unit=demo --unit=aux --foreign=helper:1
+#     One run, both diagnostics: dynamicProblems' (.relro) and the
+#     model's (relroDropped).
 corrupt_from dyndemo dyndemo-relro relro 0x1100 \
-  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces, code or an object" \
-    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1 \
-  && reject "PT_GNU_RELRO over our .data, in the model" "so the link left it out of the model's read-only ranges" \
-    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
+  && { if "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" >/dev/null; then
+         fail "PT_GNU_RELRO over our .data: accepted"
+       elif grep -qF -- "(PT_GNU_RELRO) meets our pieces, code or an object" "$out/err" \
+           && grep -qF -- "so the link left it out of the model's read-only ranges" "$out/err"; then
+         pass "PT_GNU_RELRO over our .data: rejected, by dynamicProblems and by the model"
+       else fail "PT_GNU_RELRO over our .data: wrong reason: $(head -3 "$out/err")"; fi; }
 #     glibc rounds PT_GNU_RELRO's end down to a page (PR 21's fifth
 #     review): a range ending inside the page of our .data leaves it
 #     writable, so the image passes.
