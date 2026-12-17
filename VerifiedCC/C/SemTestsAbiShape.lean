@@ -157,6 +157,8 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops s
   | callInUB _ ht hc => rw [hnc _ _ _ ht] at hc; cases hc
   | envBad => rfl
   | asmBad => rfl
+  | envPlaceUB _ _ hcov =>
+    obtain ⟨u, d, body, ht, hc, -⟩ := hcov; rw [hnc _ _ _ ht] at hc; cases hc
 
 /-! ### The shape rule for a return -/
 

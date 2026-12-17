@@ -664,6 +664,28 @@ theorem readOK_pres {m m' : Mem} {a : Nat} {v : BitVec 8} (h : ReadOK m a v m') 
   obtain ⟨_, _, _, _, -, he, -, hc⟩ := h
   exact (exposeFrags_pres he).trans (exposeClosure_pres hc)
 
+/-- **Revealing a block at its place in a bounded placement keeps the
+bound** (`Mem.KeepsBound`): the placement stays consistent and bounded
+for the memory with the block's address fixed there (exposed and shared
+as the environment's allocations are). -/
+theorem keepsBound_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
+    (hb : m₀.blocks b = some blk) (hc : Consistent m₀ pl) (hbd : Bounded m₀ pl) (hpl : pl b = a) :
+    KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
+  refine keepsBound_of_bounded ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+    (fun b' x hx a' ha' => ?_) hc.2.2, fun b' x hx => ?_⟩
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+    · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
+    · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; rw [← hpl]; exact hbd _ blk hb
+    · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; exact hbd _ blk hb
+    · rw [update_ne _ _ hbb] at hx; exact hbd _ _ hx
+
 /-- The environment's operations keep the invariant; they free only
 blocks the environment allocated. -/
 theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvOps A m ops m') : Pres m m' := by
@@ -672,7 +694,7 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
   | read hr _ ih => exact (readOK_pres hr).trans ih
   | write hs _ _ ih =>
     exact (pres_update (blk' := setBytes _ _ _) hs.1 ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
-  | @alloc m _ a n _ blk _ _ hb hv _ ih =>
+  | @alloc m _ a n _ blk _ _ hb hv _ _ ih =>
     refine Pres.trans ?_ ih
     intro hw
     obtain ⟨-, -, hlt, -, pl, ⟨hc, -⟩, hpl⟩ := hv

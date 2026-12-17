@@ -826,6 +826,7 @@ theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
   | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
   | envBad h => exact hns h.1
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
 
 /-- A `double` argument is read from an SSE value only: for parameters
 `(int, double)`, `[i, .sse 64 x]` is read. `[i, .mk 64 x]`, an INTEGER
@@ -863,14 +864,18 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
 behaviour**: `Step.callInUB` needs them read (a callback into a function
 with a `long double` parameter is outside the domain; one whose other
 arguments are not readable is the environment's violation,
-`EnvViolation.callIn`). -/
+`EnvViolation.callIn`). The environment's operations are permitted
+(`hok`): otherwise they may need an address the units have no room for
+(`Step.envPlaceUB`). -/
 theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
+    (hok : ∃ m₁, m.EnvOps E.imageArea ops m₁)
     (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
   | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
 
 /-- **An old-style `float` parameter holds its promoted `double`
 argument rounded to `float`** (C17 6.9.1p10, 6.5.16.1p2, 6.3.1.5): any
@@ -944,6 +949,13 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
+  | envPlaceUB _ _ hr =>
+    obtain ⟨u, d, body, ht, hc, -⟩ := hr
+    obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
+    have hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false := by
+      simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+      exact .inr ⟨q, by simp [hq], by rw [hi, hT]; simp [show abiScalar T (L.enums u) (.float .longDouble) = false from rfl]⟩
+    rw [hnc] at hc; cases hc
   | callInUB _ ht _ _ hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
     rw [hq] at hv

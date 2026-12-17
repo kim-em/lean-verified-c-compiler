@@ -2031,6 +2031,7 @@ theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (lo
   | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
   | envBad h => exact hns h.1
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless

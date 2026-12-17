@@ -350,6 +350,14 @@ theorem placement (hI : MemInv ta m f) : Mem.Placement m (taTot ta) :=
     obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
     simp only [taTot, ha, Option.getD_some]; exact hlt
 
+/-- A memory related to a target memory is reached by a step that keeps
+the bound (`Mem.KeepsBound`): the target addresses are a bounded
+placement of it. -/
+theorem keepsBound (hI : MemInv ta m f) {m₀ : Mem} : Mem.KeepsBound m₀ m :=
+  Mem.keepsBound_of_bounded ⟨taTot ta, hI.consistent, fun b blk hb => by
+    obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
+    simp only [taTot, ha, Option.getD_some]; exact hlt⟩
+
 /-- The source can reveal a live block at its target address. -/
 theorem validAddr (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a : Nat}
     (hb : m.blocks b = some blk) (hal : blk.alive = true) (ha : ta b = some a) : Mem.ValidAddr m b blk a := by

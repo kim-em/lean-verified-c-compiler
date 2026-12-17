@@ -1462,6 +1462,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     | callInUB _ h hc => rw [hn _ _ _ h] at hc; cases hc
     | envBad h => exact (callIn_agg_uncovered E log stk .nil callIn_agg_target huniq rfl _).2 h
     | asmBad h => cases h
+    | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hn _ _ _ h] at hc; cases hc
 
 
 /-- A structure function reaching its `}` returns, to the environment,
@@ -2132,12 +2133,16 @@ theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops}
     (hv : ∀ u d body, CallInTarget L m f u d body → VolAggParams (L.comps u) body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
-  cases h with
-  | callInUB _ ht hc _ _ _ =>
+  have key : ∀ u d body, CallInTarget L m f u d body →
+      DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
+    intro u d body ht hc
     obtain ⟨q, hq, -, ⟨c, hc'⟩, -⟩ := hv _ _ _ ht
     simp only [DefCovered, Bool.and_eq_true, List.all_eq_true] at hc
     have := hc.2 q hq
     simp [hc', abiScalar, CType.nonAtomic] at this
+  cases h with
+  | callInUB _ ht hc _ _ _ => exact key _ _ _ ht hc
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact key _ _ _ ht hc
 
 /-! ### The missing value into a structure of unknown layout -/
 

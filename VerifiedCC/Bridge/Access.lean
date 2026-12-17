@@ -626,8 +626,8 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
           simp [extTa, hbb] at hta
           exact hc b blk a h hal hadd hta i hi
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
-      · exact Or.inl (.alloc hn hnA hblk₀ hva h)
-      · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva haw, hI', ?_, hc'⟩
+      · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
+      · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', ?_, hc'⟩
         exact (hext₀.trans (memExt_update (x := (newBlock m n 1 [] (.object true) .envHeap).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
@@ -635,7 +635,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inl hn
       · by_cases hnA : ∀ i, i < n → ¬ A (x + i)
         · refine Or.inr (Or.inr fun blk h hva => hok ⟨by omega, hnA, ?_⟩)
-          rw [hblk₀] at h; cases h; exact hva
+          rw [hblk₀] at h; cases h; exact hva.1
         · refine Or.inr (Or.inl (Classical.byContradiction fun hno => hnA fun i hi hAi => hno ⟨i, hi, hAi⟩))
   | @free f₀ f₁ x ops _ ih =>
     by_cases hex : ∃ b blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some x

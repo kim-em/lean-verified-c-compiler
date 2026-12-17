@@ -304,6 +304,7 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
       | bool hv => cases hav; exact absurd hv (by decide)
   refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩⟩, fun s' h => ?_⟩
   cases h with
+  | envPlaceUB h => cases h
   | asmRet _ _ hv => exact (hno _ _ _ _ _ hv).elim
   | asmStoreUB _ _ hv => exact (hno _ _ _ _ _ hv).elim
   | asmRetVolUB _ _ hv => exact (hno _ _ _ _ _ hv).elim
@@ -319,6 +320,7 @@ theorem asm_label_bad (log : List Event) (k : Cont) (a : Act) :
       (some (.asmRet [.mk 32 1] [] (some 0))) s' → s' = .envWrong := by
   refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inl (by simp))⟩⟩, fun s' h => ?_⟩
   cases h with
+  | envPlaceUB h => cases h
   | asmBad => rfl
   | envBad h => exact h.elim
 
@@ -729,6 +731,7 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
   have hc : ¬ ContractOK noExitSpec log [.asm addInfo [] [] [] [] k a] (.exit 0 []) := fun h => h.1 0 [] rfl
   refine ⟨.envBad (.inr ⟨mem, .nil, hc⟩), fun s' h => ?_⟩
   cases h with
+  | envPlaceUB _ h => exact absurd h hc
   | exit h => exact absurd h hc
   | envBad => rfl
   | asmBad => rfl
@@ -745,6 +748,7 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
   refine ⟨.envBad ⟨hs, .inr ⟨mem, .nil, .inl hc⟩⟩, fun s' h => ?_⟩
   cases h with
+  | envPlaceUB _ h => exact absurd h hc
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc
   | callInUB h => exact absurd h hc
@@ -818,27 +822,31 @@ the environment may (`Mem.AsmOps.alloc`, `Mem.EnvOps.alloc`), and then
 access the new object, which is the environment's and shared. -/
 theorem asm_memory_alloc_ok :
     ∃ m', Mem.AsmOps (fun _ => False) true [] Mem.empty [.alloc 0x1000 4, .write 0x1000 1] m' := by
-  refine ⟨_, .alloc rfl (.alloc (by decide) (fun _ _ h => h) rfl
-    ⟨by decide, by decide, by simp [Mem.alloc, Mem.update, Mem.empty, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_,
-      fun _ => 0x1000, ?_, rfl⟩ .nil)
-    (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩)
-      .nil)⟩
-  · simp only [Mem.alloc, Mem.update, Mem.empty] at hne hb'
-    by_cases h : b' = 0
-    · exact absurd h hne
-    · simp [h] at hb'
-  · refine Mem.placement_of_bounded ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_,
-      fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩ (fun b blk hb => ?_)
+  have hc : Mem.Consistent (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 (fun _ => 0x1000) := by
+    refine ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_,
+      fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb
       by_cases h : b = 0
       · simp [h] at hb; subst hb; simp [Mem.addrBound, Block.Fits]
       · simp [h] at hb
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb hb'
       by_cases h : b = 0 <;> by_cases h' : b' = 0 <;> simp_all
-    · simp only [Mem.alloc, Mem.update, Mem.empty] at hb
-      by_cases h : b = 0
-      · simp [h] at hb; subst hb; simp [Mem.addrBound]
-      · simp [h] at hb
+  have hbd : Mem.Bounded (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 (fun _ => 0x1000) := by
+    intro b blk hb
+    simp only [Mem.alloc, Mem.update, Mem.empty] at hb
+    by_cases h : b = 0
+    · simp [h] at hb; subst hb; simp [Mem.addrBound]
+    · simp [h] at hb
+  refine ⟨_, .alloc rfl (.alloc (by decide) (fun _ _ h => h) rfl
+    ⟨by decide, by decide, by simp [Mem.alloc, Mem.update, Mem.empty, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_,
+      fun _ => 0x1000, Mem.placement_of_bounded hc hbd, rfl⟩
+    (Proof.CStep.keepsBound_reveal (Proof.CStep.alloc_new _ _ _ _ _) hc hbd rfl) .nil)
+    (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩)
+      .nil)⟩
+  simp only [Mem.alloc, Mem.update, Mem.empty] at hne hb'
+  by_cases h : b' = 0
+  · exact absurd h hne
+  · simp [h] at hb'
 
 /-- After `ExposeClosure`, everything reachable is shared. -/
 theorem exposeClosure_shared {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') :
@@ -1084,6 +1092,7 @@ theorem asm_read_mismatch_no_step (log : List Event) (k : Cont) (a : Act) (s' : 
   have hmem : asmMemory addInfo = false := by simp [asmMemory, addInfo, mkInfo]
   intro h
   cases h with
+  | envPlaceUB h => cases h
   | asmStep _ hops =>
     rw [hmem] at hops
     cases hops with
@@ -1518,6 +1527,7 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
     (∃ body k' a' m', s' = .stmt body k' a' (.asm addMemInfo ins [.callIn f args ops] rs ds k a :: stk) m') ∨
       s' = .wrong ∨ s' = .envWrong := by
   cases h with
+  | envPlaceUB => exact .inr (.inl rfl)
   | callIn => exact .inl ⟨_, _, _, _, rfl⟩
   | callInVol => exact .inl ⟨_, _, _, _, rfl⟩
   | callInUB => exact .inr (.inl rfl)
@@ -1865,9 +1875,11 @@ theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : 
     | asmStoreUB h => exact h.elim
     | asmRetVolUB h => exact h.elim
     | asmBad | envBad => rfl
+    | envPlaceUB h => cases h
   · cases h with
     | asmStep h => exact h.elim
     | asmBad | envBad => rfl
+    | envPlaceUB h => cases h
 
 /-- `g` (shared, at 48) holds 0, so the environment cannot read 5 there. -/
 theorem no_read5 (m₁ : Mem) : ¬ Mem.ReadOK mem 48 5 m₁ := by

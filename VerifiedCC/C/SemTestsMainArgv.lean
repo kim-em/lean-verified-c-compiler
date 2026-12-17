@@ -184,6 +184,14 @@ def Grid (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → b < 1000 ∧ blk.size ≤ 4096 ∧ 4096 % blk.align = 0 ∧
     ∀ a, blk.addr = some a → a = 4096 * (b + 1)
 
+/-- The grid placement of a memory that fits the grid is bounded, so the
+step that reached it keeps the bound (`Mem.KeepsBound`). -/
+theorem keeps_grid (m₀ m : Mem) (h : Grid m) (hc : m.constraints = []) : m₀.KeepsBound m :=
+  Mem.keepsBound_of_bounded ⟨_, consistent_grid m h hc, fun b blk hb => by
+    obtain ⟨h1, h2, -⟩ := h b blk hb
+    show 4096 * (b + 1) + blk.size ≤ Mem.addrBound
+    exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 4096 (Nat.succ_le_of_lt h1)) h2) (by decide)⟩
+
 theorem grid_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (h : Grid m) (hn : m.next < 1000)
     (hs : n ≤ 4096) (ha : 4096 % al = 0) : Grid (m.alloc n al v k).1 := by
   intro b blk hb
@@ -209,7 +217,7 @@ theorem mA_grid' : Grid mA := by
 theorem mA_grid : Mem.Consistent mA (fun b => 4096 * (b + 1)) := consistent_grid _ mA_grid' rfl
 
 -- The arguments in memory: blocks 1 and 2 the strings, block 3 `argv`.
-theorem args2_mem : ArgsMem m₀ args2 mA 3 := .mk (.cons (.cons .nil)) ⟨_, mA_grid⟩
+theorem args2_mem : ArgsMem m₀ args2 mA 3 := .mk (.cons (.cons .nil)) ⟨_, mA_grid⟩ (keeps_grid _ _ mA_grid' rfl)
 
 /-- **Startup with arguments**: the boot step allocates the arguments
 (`ArgsMem`) and binds `argc` (block 4) to 2 and `argv` (block 5) to a
@@ -330,7 +338,7 @@ theorem boot_no_args (E : EnvSpec) :
     ∃ a m₂, CStep (LAV) E (.start m₀ []) none (.run (.stmt (avBody).body (.endBlock [2, 3] .stop) a [] m₂) []) ∧
       m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
       m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
-  have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩
+  have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩ (keeps_grid _ _ mZ_grid rfl)
   have g1 : Grid (mZ.alloc 4 4 [] (localKind intTy)).1 := grid_alloc _ _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
     .boot hm (startupOK_LAV _ _) argv_main_booted
@@ -390,7 +398,7 @@ theorem mPZ_grid : Grid mPZ := by
 start is undefined (`CStep.bootUB`), checked in the memory with the
 arguments, `mPZ`. -/
 theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mPA []) none (.run .wrong []) :=
-  .bootUB (.mk .nil ⟨_, consistent_grid _ mPZ_grid rfl⟩) (fun h => SemTestsR2.static_init_ops_ub mPZ rfl h.2)
+  .bootUB (.mk .nil ⟨_, consistent_grid _ mPZ_grid rfl⟩ (keeps_grid _ _ mPZ_grid rfl)) (fun h => SemTestsR2.static_init_ops_ub mPZ rfl h.2)
 
 /-- `int argc` with the alignment 0, which no object has
 (`Block.Fits`): a parameter no placement holds. -/

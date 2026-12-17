@@ -1183,6 +1183,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
     ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [])) .wrong := by
   intro h
   cases h with
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
   | callInUB _ ht _ hops hv hno =>
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
@@ -2466,7 +2467,7 @@ theorem envStatic_not_volatile {blk : Block} (h : EnvStatic blk) : blk.volatile 
 theorem envOps_alloc_not_volatile {A : Nat → Prop} {m m' : Mem} {a n : Nat} (h : Mem.EnvOps A m [.alloc a n] m') :
     ∃ blk, m'.blocks m.next = some blk ∧ blk.volatile = [] := by
   cases h with
-  | alloc _ _ hb _ h =>
+  | alloc _ _ hb _ _ h =>
     cases h with
     | nil =>
       simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb

@@ -907,5 +907,6 @@ theorem noreturn_ext_bad_ret (m : Mem) :
   intro h
   cases h with
   | extRetNoreturnUB _ _ ho => cases ho
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 end VerifiedCC.C.SemTestsSmallGaps

@@ -126,18 +126,20 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 
 /-- The only steps from the environment's control to undefined behaviour
 are a callback that was made, a return from an external `_Noreturn`
-function (`extRetNoreturnUB`), and the end of an `asm` block whose output
-cannot be stored (`asmStoreUB`): each has its event (PLAN.md, *The
-correctness theorems*: undefined behaviour after the trace prefix that
-includes it). -/
+function (`extRetNoreturnUB`), the end of an `asm` block whose output
+cannot be stored (`asmStoreUB`), and a response whose operations need an
+address the units have no room for (`envPlaceUB`): each has its event
+(PLAN.md, *The correctness theorems*: undefined behaviour after the trace
+prefix that includes it). -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) :
     (∃ f args ops, l = some (.callIn f args ops)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨
-      ∃ outs ops, l = some (.asmRet outs ops none) := by
+      (∃ outs ops, l = some (.asmRet outs ops none)) ∨ ∃ ev ops, l = some ev ∧ envRespOps ev = some ops := by
   cases h with
   | callInUB => exact .inl ⟨_, _, _, rfl⟩
   | extRetNoreturnUB => exact .inr (.inl ⟨_, _, rfl⟩)
-  | asmStoreUB | asmRetVolUB => exact .inr (.inr ⟨_, _, rfl⟩)
+  | asmStoreUB | asmRetVolUB => exact .inr (.inr (.inl ⟨_, _, rfl⟩))
+  | envPlaceUB h => exact .inr (.inr (.inr ⟨_, _, rfl, h⟩))
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
 
@@ -503,6 +505,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
   | extRet hal | extRetNoreturnUB hal => simp [putcharSpec] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB _ hc => simp [ContractOK, putcharFrame, putcharSpec] at hc
 
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/

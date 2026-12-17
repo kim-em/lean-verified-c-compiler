@@ -1910,6 +1910,7 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.Asm
   cases h with
   | asmStep _ h => exact (hok _ h).elim
   | asmBad | envBad => rfl
+  | envPlaceUB h => cases h
 
 /-! ### At the frontend boundary -/
 
