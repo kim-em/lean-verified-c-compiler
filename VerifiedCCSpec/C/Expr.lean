@@ -1250,6 +1250,15 @@ format has no rule). -/
   type (C11 6.3.2.3p6). -/
   | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
+  /-- An implicit (`cst = false`) pointer-to-pointer conversion that
+  changes only the pointed-to type's qualifiers (`qualsOnly`) keeps the
+  value, aligned or not. The frontend makes one only for an operand of a
+  comparison (C17 6.5.8p2, 6.5.9p2: `p == q` for `int *p` and
+  `const int *q`), which C17 defines on the unconverted pointers
+  (6.3.2.3p2). A cast that removes qualifiers is checked (`Conv.ptrToPtr`,
+  6.3.2.3p7). -/
+  | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →
+      Red X (.op (.conv .pointerToPointer e false fe) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
