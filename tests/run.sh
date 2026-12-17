@@ -1550,7 +1550,9 @@ done
 #     written at the later name (#378's fifteenth and sixteenth reviews).
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 rm -f "$r6/app" "$r6/last.map"
-"$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+rm -f "$r6/ov.json"
+"$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+  && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
   && pass "delivery: an overridden map name whose lookup fails counts as no directory, as on main; the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
 chmod 0700 "$r6/hid"; rm -f "$r6/app"
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \

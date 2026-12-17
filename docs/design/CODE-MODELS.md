@@ -556,7 +556,8 @@ Then:
   alone includes changes the value or the definedness of one of the
   macros, the restriction below). The default is read with the target
   baseline alone, in one probe that reads no header (`-nostdinc`), the
-  four macros compared by value. A `specs` file that selects the code
+  four macros' replacements compared exactly (`1` in all four, `2` in
+  all four, or none). A `specs` file that selects the code
   model by another option of the invocation, or a header gcc's
   preprocessor alone includes (its implicit `stdc-predef.h`) that
   defines, redefines or `#undef`s one of the macros, is an unsupported toolchain

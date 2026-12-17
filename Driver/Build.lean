@@ -67,8 +67,9 @@ def jsonEscape (s : String) : String :=
 /-- One JSON line per invocation. Passes named `host:…` are stages
 delegated to the host toolchain (wall time of the child process); the peak
 memory is this process's own and excludes children. The line is appended
-to `file` by one `dd` block (given the line on its standard input):
-for a local regular file, one write, so
+to `file` by one `dd` output block (given the line on its standard
+input): for a local regular file, one write when it transfers the whole
+block, so
 that it is not split among those of other invocations appending to the
 same report (`make -j` with a shared report; Codex round 2 on PR #143).
 The shell's standard error is read while the line is written (so that
@@ -1047,7 +1048,8 @@ nothing to check (a link that took no recorded unit, with a note) is
 published as it is. Under `-###` the plan shows the
 link to the output itself. The linker may not derive an auxiliary
 output from the staging name (`checkStagedLink`; PR 21's sixth review);
-a link to `/dev/null` is staged privately, checked and discarded, and
+a link to `/dev/null` is staged privately, put through `postLink` and
+discarded, and
 one to another non-regular file is refused (`publishMode`; PR 21's fifth
 review). `beforePublish` runs after the checks, before the output is
 published. -/

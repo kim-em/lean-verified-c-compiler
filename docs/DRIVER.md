@@ -97,8 +97,9 @@ an earlier `=cwd` or `=obj`, as in GCC).
 any number, in link order. An input that does not exist is an error
 before the build's plan runs (the PIE probe and a link's record pre-scan
 may come first; `-###` reads no input), and an output named by `-o`
-that is also an input is refused (`input file 'X' is the same as output
-file`), as GCC refuses it (the comparison is of `-o` alone: an output
+that is also an input by real path is refused (`input file 'X' is the
+same as output file`; `Driver.checkOutputNotInput`, which follows no hard
+link) (the comparison is of `-o` alone: an output
 the driver derives, as `-c -x c generated.o` does, and
 `--emit-c-unit`'s file are not compared). Beyond that a
 build does what its command line says, as GCC does (but for the AST
@@ -498,8 +499,8 @@ was, unless the user named another output of the build, a time report
 say, at the same path), so no rejected image is ever at the output.
 
 *Staging* (PR #43's third review). For a link that publishes a file (a
-link to `/dev/null` is checked as `discarded.out` in the build's scratch
-directory instead, below), the staging is a directory
+link to `/dev/null` is staged as `discarded.out` in the build's scratch
+directory instead and discarded after the gate after the link, below), the staging is a directory
 `.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
 `TMPDIR` is unset, empty, missing or no directory, itself or a
 component of it (the driver's own
@@ -596,7 +597,8 @@ once the options are validated (an AST record's refused combination,
 `-fvcc-ast-record=` with `--time-report`, writes none),
 whatever its outcome, for an invocation whose options are read (one
 refused as its options are read, and a `-###`, write none), by one `dd`
-block, which to a local regular file is one write, so that invocations
+block, which to a local regular file is one write when it transfers
+the whole block, so that invocations
 sharing a report do not split one another's lines (a pipe takes more
 than `PIPE_BUF` bytes in pieces, which may interleave) (`Driver.writeTiming`). A record that
 cannot be appended whole (the file cannot be opened, or the write fails
@@ -709,8 +711,9 @@ preprocessor, not the driver whose specs may select by them; #187's
 eighteenth review), so that no header, not `stdc-predef.h` either, is
 read with it, given only the target baseline, `-march=x86-64
 -mtune=generic` (`Driver.pieDump?`, `Driver.hostPieLevel`). The four
-macros are compared by value (`Driver.pieLevelIn`): all 1, all 2, or
-none; any other dump (a default of `-fpic` without PIE: `__PIC__`
+macros must have the exact replacement `1` in all four, `2` in all
+four, or no definition (`Driver.pieLevelIn`; a spelling such as `02` is
+refused, as stringification would see it); any other dump (a default of `-fpic` without PIE: `__PIC__`
 without `__PIE__`) is refused, and so is a failure of the probe.
 **Known restriction: a `specs` file that selects the code model by any
 other option of the invocation, or a header gcc's preprocessor alone
@@ -1135,7 +1138,7 @@ removed from a source since its compile (the link and `--check-image`
 refuse it), a member of `lib.a(debug).a` beside an `lib.a`, a
 dependency file written over a recorded unit's header (the dependency
 file is published over it, byte for byte, the check fails, and the
-seeded executable is left as it was), a foreign `main` beside a declaration-only unit under `-nostdlib`, `CPATH` and
+seeded output is left as it was), a foreign `main` beside a declaration-only unit under `-nostdlib`, `CPATH` and
 `C_INCLUDE_PATH` set at the compile only, and `-B` against `-Wl,-L`
 libraries; from its fifth, a lean-cc object with a
 `gcc -flto` one, an explicit archive with an unused
