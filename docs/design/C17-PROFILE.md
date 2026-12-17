@@ -295,7 +295,13 @@ no based-on information, so such a pointer has an unknown relation to
 every association active when it is formed. Accesses through such a pointer are taken as based
 on whichever restrict pointer they could be, so they are no violation
 either. The uncertainty is per association: it covers only associations
-active when the pointer arrived, whose relation the boundary hides. An
+active when the pointer arrived, whose relation the boundary hides.
+It never covers the restricted pointer object itself: an access through
+an lvalue formed from a load of `P` (`*P`, `P[i]`, `P->m`) is based on
+`P` whatever bytes `P` holds (6.7.3.1p3), so when a foreign helper
+writes `&g` into a restricted parameter `p` through `&p`, the compiled
+`*p = 1; return g;` sets up `p`'s obligation and is a violation, though
+the value's origin is unknown. An
 association compiled code makes afterwards from such a pointer keeps
 its known dependencies, so in a callback `cb(int *restrict q)` called
 with `&g`, `*q = 1; g = 2;` accesses `g` through `q` and independently
@@ -308,13 +314,20 @@ obligation a known access set up; it never sets one up. An obligation
 for `P` (an object accessed through an lvalue based on `P` and modified)
 needs a known access based on `P`; an unknown write still counts as the
 modification. The object `X` is the one the access through `P`
-designates, and an obligation is recorded over its bytes: a later
-access by the semantics whose bytes overlap them accesses `X` too,
-whatever its lvalue type, character lvalues and the builtin `memcpy`'s
-reads and writes included (6.5p7 lets them access `X`), so with `p ==
-&g`, `*p = 1; return *(unsigned char *)&g;` is a violation; an access
-to a sibling member whose bytes are disjoint from `X`'s accesses
-another object and is no alias of it. So when `f(int *restrict p)` is called with `&g`, never
+designates, and an obligation is recorded over its bits (a bit-field's
+own bits, as `bfTouch` has them, a byte's eight bits for any other
+access): an access by the semantics in the same block execution,
+earlier or later, whose bits overlap them accesses `X` too, whatever
+its lvalue type, character lvalues and the builtin `memcpy`'s reads and
+writes included (6.5p7 lets them access `X`). The check runs over the
+execution's recorded accesses when the obligation becomes known, so
+`int old = g; *p = 1; return old;` called with `&g` is a violation
+through the earlier read, and with `p == &g`, `*p = 1; return
+*(unsigned char *)&g;` is one through the later read. An access to a
+sibling member whose bits are disjoint from `X`'s accesses another
+object and is no alias of it: `p->a = 1; g.b = 1;` for adjacent
+one-bit fields of one byte, with `p == &g`, touches two objects, not
+one. So when `f(int *restrict p)` is called with `&g`, never
 uses `p`, and foreign code independently obtains `&g` and passes it to
 a callback that writes through it before `f` writes `g` by name, there
 is no obligation for `p` and no violation, as in C17. The association
@@ -629,7 +642,12 @@ structure, as `PadAt.fam` reads them (6.7.2.1p18 ignores the member in
 the whole-structure view), so they keep an unqualified padding leaf
 beside the element leaves: `VolatileAt` is false there and a plain
 `memcpy` of a declared `struct S` stays defined, while an access that
-designates `data` is decided by the element leaves. -/
+designates `data` is decided by the element leaves: a store through a
+known designation of an element (`s.data[0]` for `const unsigned char
+data[]`, by `Red.member`'s path) checks that element's qualifiers, so
+it is undefined (6.7.3p6), and `WritableAt`'s every-leaf reading, with
+the padding leaf making it writable, is the fallback for an access whose
+designation is lost or that is of the whole structure. -/
 inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → QualType → Quals → Prop
 ```
 
@@ -1844,11 +1862,15 @@ After PR 4, with typed blocks and `ByteSame`:
 - A size and `AggsLaidOut` do not bind a parameter: `BindParams.consAgg`
   asks the declared type itself to be `.composite`, and `BindParams.cons`
   cannot store a `Val.agg`, so a valid call of `int f(_Atomic(struct S)
-  x)` would still be `Step.callUB`/`Step.callInUB` (C-SEMANTICS,
-  *Spurious undefined behaviour for atomic structure or union
-  parameters*). PR 5 binds such a parameter through the base layout
-  (`consAgg` on `t.nonAtomic`, the argument's bytes as for the
-  structure), and the same for a return; PR 5b admits by-value atomic
+  x)` would still be `Step.callUB` (C-SEMANTICS, *Spurious undefined
+  behaviour for atomic structure or union parameters*). PR 5 binds such
+  a parameter through the base layout (`consAgg` on `t.nonAtomic`, the
+  argument's bytes as for the structure), and the same for a return,
+  which fixes internal calls only: since #284 a callback into such a
+  definition is `callInUncovered` (`DefCovered` excludes the
+  aggregate's non-atomic base type), and binding does not make it
+  executable, so callbacks stay uncovered until the aggregate ABI
+  dependency below lands; PR 5b admits by-value atomic
   aggregate parameters and returns only with that binding, otherwise the
   intake keeps refusing them (`slice.type`). In a foreign signature
   binding is not enough: a foreign call taking a 24-byte
