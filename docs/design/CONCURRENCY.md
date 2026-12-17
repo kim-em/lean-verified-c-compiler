@@ -225,11 +225,10 @@ anyway; section 5.3 and 7.2 give the argument.
    but no single sequence justifies `2`: each dependent second load
    would have to come before the other writer's store. The machine
    allows that execution; x86-TSO does not (its stores become visible to
-   all other threads at once), so the target never shows it. It is **a
-   restriction** where the literal reading would define less (the
-   machine has an execution, and possibly a race, that the literal
-   reading rules out), and the C17 corollary's claim about p13 is
-   narrowed to the acyclicity reading.
+   all other threads at once), so the target never shows it. The
+   acyclicity reading is the settled interpretation, and the C17
+   corollary excludes the literal one: its claim about p13 is narrowed
+   to the acyclicity reading.
 3. **A store is placed in the modification order after every entry
    another thread has already read.** The machine inserts each store
    into the location's modification order when the store executes. The
@@ -908,11 +907,11 @@ blocking* the follow-up that lifts the refusal.
 - **N5. Helpers beyond 8 bytes**: every atomic operation on an object
   that is not lock-free, and every named call of a `libatomic` entry point
   for an object that is not both naturally aligned and of 1, 2, 4 or 8
-  bytes
+  bytes, at the width the helper accesses (5.2)
   (the generic helpers at other sizes, the 16-byte sized entry points).
   Intake refuses what the types show; an address found misaligned only
-  at run time gets the settled misalignment verdict at the access
-  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4), not this refusal. A call
+  at run time gets the settled misalignment verdict at the call's
+  entry, before the helper's buffer accesses (5.2) (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4), not this refusal. A call
   through an environment-supplied pointer has the generic foreign-call
   contract, and the shape is an execution premise of it (5.2,
   `docs/TRUST.md`). This subsumes 1.2.13's partial-word and mixed-path refusal.
@@ -2511,7 +2510,7 @@ process by `_Exit`, between them, so no prefix containing both is
 claimed; the verdict, when reached, is the program's `wrong`, which the
 sequential rules already justify. The regression (PR C4e) cuts the
 execution after the read and before the verdict. It also proves that the machine detects every race of
-that prefix extended by the **attempted access** when it occurs (PR C4e;
+that prefix extended by the **attempted access**, where it occurs as an access (PR C4e;
 a prevented one, such as a store to a `const` object, is the step's own
 failure, 6.7.3p7, and no C17 action): the replay
 records every access the rejected step attempts, and every earlier
@@ -2555,7 +2554,10 @@ write before one read are each redundant alone, but removing both
 exposes the race. A witnessed edge is one where the release and the
 acquire are performed by contracts of C4c for C17 library functions, and
 the pair is one of the edges C17 gives (7.26.5.1p2, 7.26.5.6p2,
-7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2). **The witness is over the
+7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2, and a locking stream
+call's exit before the next one's entry on that stream, 7.21.2p7–8,
+which orders the accesses before and after the calls, not the calls'
+own caller-object accesses, Part B 2.6). **The witness is over the
 releases the acquire selects**: `syncAcq k R` takes only the releases in
 `R` (2.2), and the rule is stated over that set. **It may be
 transitive**: only the latest selected release need be a direct C17
@@ -2583,7 +2585,7 @@ the trusted definition to the standard's own formulation. Decision D1.
 The machine allows a subset of C17's executions (section 1.2). **Under
 the hypotheses below and in 6.2**, every execution it allows is one
 C17's **memory model** allows, and it detects every race in every
-execution it allows, extended by the attempted access as above; an execution outside them (one with a narrowing verdict of 1.4, say) is covered by the refinement theorems only. The
+execution it allows, extended by the attempted access where it occurs as an access, as above; an execution outside them (one with a narrowing verdict of 1.4, say) is covered by the refinement theorems only. The
 internal transcription `C17Exec.Consistent` uses byte-level locations
 (below); the C17 corollary adds the hypotheses that tie it to C17's own
 conflict relation. These are claims of memory-model consistency, not of
@@ -2949,7 +2951,10 @@ not permitted by the block's recorded extent and permissions, live or
 dead; it follows an end that happens before it, 6.2.4p2; it reaches a
 narrowing verdict, 1.4; its operation is undefined). An access to a
 block whose end is unordered with it, and that the block would have
-permitted while live, is not an own failure: it is journalled against
+permitted while live, is not an own failure (the block is the one the
+access would have resolved to before that end, so an ambiguous pointer
+at the boundary of two blocks keeps its candidate when one of them
+ends): it is journalled against
 that end, and the pair below decides; one outside the object,
 misaligned or not permitted even then is its own failure as well. Then:
 - a **pair** is an access of the step and another thread's record that
@@ -2961,8 +2966,8 @@ misaligned or not permitted even then is its own failure as well. Then:
   comes second;
 - an **own failure** is charged to its access's or operation's origin,
   except that one that **depends on what** a raced read obtained (it
-  would not occur had that read obtained other bytes, the step's other
-  inputs and checks held fixed) is not
+  would not occur had the raced bytes been other bytes, the read's other
+  bytes and the step's other inputs and checks held fixed) is not
   independent of that race, whose charge decides (`g += 1` after an
   unordered foreign write of `INT_MAX` is `envWrong`, and so is a decode
   failure of a `_Bool` read after an unordered foreign write of byte
@@ -3337,8 +3342,9 @@ compare-exchange**; a compare-exchange is phased (above), its phases
 reusing `AtomicStep`'s subrules, including where no whole `AtomicStep`
 exists (a readable `expected` and a null atomic operand). (Until R14 lands the sequential rule reads atomic first; the phases
 use R14's expected-first order.) This replaces requirements R1
-and R4 of the first draft, and makes milestone 10 simpler: no atomic
-access has to be found in a journal. The history stores the entry's
+and R4 of the first draft, and makes milestone 10 simpler: the label
+identifies the atomic entries, and the journal supplies only the access
+identities used to subtract them (below). The history stores the entry's
 bytes (`List AByte`, with pointer fragments). A label's value is the
 `Val` that `AtomicStep` encoded or decoded at the access's chunk, so the
 two agree by `Mem.encode`/`Mem.Decode`. PR C4a proves that agreement
@@ -3674,7 +3680,9 @@ One requirement is new:
   Test (named by the ruling), deferred to the R-item follow-ups of the
   atomics PR: a single-threaded `atomic_compare_exchange_strong` with an
   invalid `*expected` and a valid object is `wrong` under both the old
-  and the new order.
+  and the new order. That checks definedness only; the order itself is
+  checked by the phase-composition check (PR C4a), a journal assertion
+  that distinguishes the two accesses.
 
 Tests for this section: deferred to the R-item follow-ups of the atomics PR.
 
@@ -3893,8 +3901,10 @@ Steps:
   trace on both sides.
 - **the boundary's own memory accesses go through the buffer.**
   `Open.Step.extCall` reads the return address from the stack, and
-  `callIn` writes a return slot and requires it to hold the foreign
-  return address. Neither is a Kraken instruction or an `EnvOp`. In the
+  `callIn`, which on `origin/main` runs `EnvMem` and then checks that
+  the return slot holds the foreign return address, becomes in the
+  concurrent version an explicit buffered write of that slot, checked
+  through the calling thread's overlay. Neither is a Kraken instruction or an `EnvOp`. In the
   TSO model they are accesses of the acting thread like any other.
   `extCall` reads through the thread's view memory, so it sees the
   return address that the `call` just pushed, still in the buffer.
@@ -3958,11 +3968,14 @@ SDM 11.2.2).
     compiler, by package and hash in `docs/TRUST.md`, checked by the
     hardware tests. For a named call, intake refuses a statically
     misaligned or wrongly sized operand and a runtime misalignment goes
-    `wrong` at the access check before any helper effect (1.4, N5), so
+    `wrong` at a check at the call's entry, before any helper effect and
+    before 1.2.9's buffer reads (1.4, N5), so
     every object access a helper makes is on a naturally aligned object
     of 1, 2, 4 or 8 bytes; for a call through an
     environment-supplied pointer that is an execution premise (`docs/TRUST.md`).
-    The width and alignment are the **atomic object's** only: the
+    The width and alignment are the **atomic object's** only, at the
+    width the helper accesses (one byte for `__atomic_test_and_set_N`,
+    below, whatever `N`): the
     caller's buffers (`*val`, `*ret`, `*out`, `*expected`) are copied by
     ordinary accesses under their own requirements. Lock-free queries and
     fences access no object and take neither condition, only the one-step
@@ -4236,19 +4249,14 @@ the target mapping are kept apart**:
   mapped. A reuse on the same thread is later in the same FIFO; a reuse
   on another thread acquires the free's release markers, which drain
   after those stores. An unmapping drains the unmapping thread's buffer
-  first (5.2), and **an unmapping by another thread is ordered after the
-  free**: the allocator contract lets `Open.Scribble` unmap a page, on a
-  thread other than the one that freed a range on it, only after that
-  thread has acquired the release markers of **every** free of a range
-  on the page (each range's last-free generation, 2.2), and only when no
-  live allocation or reservation remains on the page, so by
-  `Tso.hb_drained` every freeing thread's stores before its free have
-  drained. It also requires, as target bookkeeping like Part B 2.4's
-  reuse check, that no other thread's buffer holds a store to the page
-  (the allocator's silent writes after a `free`, Part B 2.4, among
-  them): a target premise on the pinned allocator (`docs/TRUST.md`),
-  since the source has no evidence of a silent write and so no
-  `envWrong` to give. No pending store
+  first (5.2), and **an unmapping by another thread finds the page
+  quiet**: `Open.Scribble` unmaps a page only when no live allocation
+  or reservation remains on it and no other thread's buffer holds a
+  store to it (the allocator's silent writes after a `free`, Part B
+  2.4, among them), a target premise on the pinned allocator
+  (`docs/TRUST.md`), since the source has no evidence of a silent write
+  and so no `envWrong` to give; C17 gives an unmapping no edge
+  (7.22.3p2 orders only a later allocation). No pending store
   of a race-free program is discarded;
 - **another thread's pending stores** to the region do not happen
   before the deallocation: on x86-TSO a store that happens before an
