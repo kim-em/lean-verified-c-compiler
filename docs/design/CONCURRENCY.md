@@ -2449,7 +2449,7 @@ gives:
   is 2.1's. `assert`'s failure path is not refused: `__assert_fail`
   writes its message to `stderr` and aborts (7.2.1.1p2), and nothing of
   the unit follows it. The planned next increment,
-  docs/design/CONCURRENCY-STDIO.md, lifts the refusal with a model of
+  docs/design/CONCURRENCY-STDIO.md (draft PR #430), lifts the refusal with a model of
   the stream locks. Tests: deferred to PR C6.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
