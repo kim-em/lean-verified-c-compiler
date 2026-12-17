@@ -20,8 +20,9 @@ and boundary. The steps `Lc.Step.seq` and `Lc.Step.skipSeq` do not change
 it, and decrease the measure `stSize S + kSize K` (`seq_cfg`,
 `skipSeq_cfg`): they are the target's stuttering steps.
 
-`LowK X k L B` says that the C continuation `k` of a statement lowered
-in the context `X` is run by the lowered code as the statements `L` then
+`LowK X k L B` (`LowKAt fl`, at the flag `fl` of the lowering, of its
+statement relations at that flag) says that the C continuation `k` of a
+statement lowered in the context `X` is run by the lowered code as the statements `L` then
 the boundary `B`: the rest of a compound statement (`seq`), the end of a
 block (`scope`), the end of one iteration of a loop (`block` inside the
 loop's `loop`), the end of a `switch` body (the `block` the lowered
@@ -136,53 +137,61 @@ theorem stutter_cfg {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {S 
 /-- `LowK X k L B`: the C continuation `k`, of a statement lowered in the
 context `X`, is run by the lowered code as the statements `L` then the
 boundary `B`. -/
-inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
+inductive LowKAt (fl : Bool) : SCtx → C.Cont → List St → Lc.Cont → Prop
   /-- The end of the function body: outside any loop. -/
-  | stop {X} : X.brk = none → X.cont = none → LowK X .stop [] .stop
+  | stop {X} : X.brk = none → X.cont = none → LowKAt fl X .stop [] .stop
   /-- The rest of a compound statement. -/
-  | seq {X rest k n sts n₁ L B} : LowSL X rest n sts n₁ → LowK X k L B →
-      LowK X (.seq rest k) (sts.flatMap flatS ++ L) B
+  | seq {X rest k n sts n₁ L B} : LowSLAt fl X rest n sts n₁ → LowKAt fl X k L B →
+      LowKAt fl X (.seq rest k) (sts.flatMap flatS ++ L) B
   /-- The end of a block: the `scope` of its objects. -/
-  | endBlock {X bs k K} : LowK X k (kflat K).1 (kflat K).2 → LowK X (.endBlock bs k) [] (.scope bs K)
+  | endBlock {X bs k K} : LowKAt fl X k (kflat K).1 (kflat K).2 → LowKAt fl X (.endBlock bs k) [] (.scope bs K)
   /-- The end of the body of `while (c) body`: the `block` around it in
   the loop. -/
-  | loopWhile {X c body k n test n₁ b n₂ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
-      TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → kflat K₀ = ([], .loop (.seq test (.block b)) K) →
-      LowK X.loopBody (.loopWhile c body k) [] (.block K₀)
+  | loopWhile {X c body k n test n₁ b n₂ K K₀} : LowKAt fl X k (kflat K).1 (kflat K).2 →
+      TestSAt fl X c n test n₁ → LowSAt fl X.loopBody body n₁ b n₂ → kflat K₀ = ([], .loop (.seq test (.block b)) K) →
+      LowKAt fl X.loopBody (.loopWhile c body k) [] (.block K₀)
   /-- The end of the body of `do body while (c)`: the `block` around it,
   then the test, in the loop. -/
-  | loopDo {X body c k n b n₁ test n₂ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
-      LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
+  | loopDo {X body c k n b n₁ test n₂ K K₀} : LowKAt fl X k (kflat K).1 (kflat K).2 →
+      LowSAt fl X.loopBody body n b n₁ → TestSAt fl X c n₁ test n₂ →
       kflat K₀ = (flatS test, .loop (.seq (.block b) test) K) →
-      LowK X.loopBody (.loopDo body c k) [] (.block K₀)
+      LowKAt fl X.loopBody (.loopDo body c k) [] (.block K₀)
   /-- The end of the body of `for (; c; step) body`: the `block` around
   it, then the step, in the loop. -/
-  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K K₀ fi} : LowK X k (kflat K).1 (kflat K).2 →
-      TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
+  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K K₀ fi} : LowKAt fl X k (kflat K).1 (kflat K).2 →
+      TestSAt fl X c n test n₁ → LowSAt fl X.loopBody body n₁ b n₂ → LowStepAt fl X step n₂ st n₃ →
       kflat K₀ = (flatS st, .loop (.seq test (.seq (.block b) st)) K) →
-      LowK X.loopBody (.loopFor (some c) step body fi k) [] (.block K₀)
+      LowKAt fl X.loopBody (.loopFor (some c) step body fi k) [] (.block K₀)
   /-- The end of the body of `for (; ; step) body`. -/
-  | loopForNone {X step body k n b n₂ st n₃ K K₀ fi} : LowK X k (kflat K).1 (kflat K).2 →
-      LowS X.loopBody body n b n₂ → LowStep X step n₂ st n₃ →
+  | loopForNone {X step body k n b n₂ st n₃ K K₀ fi} : LowKAt fl X k (kflat K).1 (kflat K).2 →
+      LowSAt fl X.loopBody body n b n₂ → LowStepAt fl X step n₂ st n₃ →
       kflat K₀ = (flatS st, .loop (.seq .skip (.seq (.block b) st)) K) →
-      LowK X.loopBody (.loopFor none step body fi k) [] (.block K₀)
+      LowKAt fl X.loopBody (.loopFor none step body fi k) [] (.block K₀)
   /-- The end of a `switch` body: the `block` the lowered `switch` runs
   its body in (`Lc.Step.switchV`), which `exit 0` leaves. -/
-  | endSwitch {X k K} : LowK X k (kflat K).1 (kflat K).2 → LowK X.switchBody (.endSwitch k) [] (.block K)
+  | endSwitch {X k K} : LowKAt fl X k (kflat K).1 (kflat K).2 → LowKAt fl X.switchBody (.endSwitch k) [] (.block K)
+
+/-- `LowKAt` without the floats slice. -/
+abbrev LowK := LowKAt false
+theorem LowK.seq {X rest k n sts n₁ L B} (h₁ : LowSL X rest n sts n₁) (h₂ : LowK X k L B) :
+    LowK X (.seq rest k) (sts.flatMap flatS ++ L) B :=
+  LowKAt.seq h₁ h₂
+abbrev LowK.endBlock := @LowKAt.endBlock false
+abbrev LowK.endSwitch := @LowKAt.endSwitch false
 
 /-- A loop's continuation in the C semantics: the end of its body. -/
 def LoopK : C.Cont → Prop
   | .loopWhile .. | .loopDo .. | .loopFor .. => True
   | _ => False
 
-theorem LowK.boundary {X k L B} (h : LowK X k L B) : Boundary B := by
+theorem LowKAt.boundary {fl X k L B} (h : LowKAt fl X k L B) : Boundary B := by
   induction h <;> first | trivial | assumption
 
 /-- `break`, lowered to `exit d`, leaves the same blocks as the C
 semantics' `break`, to the continuation after the loop. -/
-theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) :
+theorem lowK_break {fl X k L B} (h : LowKAt fl X k L B) {d : Nat} (hd : X.brk = some d) :
     ∃ bs k' K' X', k.breakOut = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧
-      LowK X' k' (kflat K').1 (kflat K').2 ∧ X'.E = X.E ∧ X'.vars = X.vars := by
+      LowKAt fl X' k' (kflat K').1 (kflat K').2 ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   induction h generalizing d with
   | stop hb _ => simp [hb] at hd
   | seq _ _ ih => exact ih hd
@@ -210,8 +219,8 @@ theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) 
 semantics' `continue`, to where the end of the loop's body continues: the
 C continuation of the loop, which the lowered code runs from the end of
 the `block` around the body (one `Lc.Step.skipBlock` before `K'`). -/
-theorem lowK_continue {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.cont = some d) :
-    ∃ bs k' K' X', k.continueAt = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧ LowK X' k' [] (.block K') ∧
+theorem lowK_continue {fl X k L B} (h : LowKAt fl X k L B) {d : Nat} (hd : X.cont = some d) :
+    ∃ bs k' K' X', k.continueAt = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧ LowKAt fl X' k' [] (.block K') ∧
       LoopK k' ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   induction h generalizing d with
   | stop _ hc => simp [hc] at hd
@@ -243,7 +252,7 @@ theorem lowK_continue {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.cont = some
 
 /-- The blocks the activation frees when it returns: those of the
 enclosing blocks, the same in both. -/
-theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
+theorem lowK_scopes {fl X k L B} (h : LowKAt fl X k L B) : k.scopes = B.scopes := by
   induction h with
   | stop => rfl
   | seq _ _ ih => exact ih
@@ -261,8 +270,8 @@ theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
 
 /-- A continuation that only the end of the block around a loop's body
 reaches, up to `kflat`. -/
-theorem LowK.block_congr {X k K₀ K} (h : LowK X k [] (.block K₀)) (he : kflat K = kflat K₀) :
-    LowK X k [] (.block K) := by
+theorem LowKAt.block_congr {fl X k K₀ K} (h : LowKAt fl X k [] (.block K₀)) (he : kflat K = kflat K₀) :
+    LowKAt fl X k [] (.block K) := by
   generalize hL : ([] : List St) = L at h
   generalize hB : Lc.Cont.block K₀ = B at h
   induction h generalizing K₀ with
@@ -270,7 +279,7 @@ theorem LowK.block_congr {X k K₀ K} (h : LowK X k [] (.block K₀)) (he : kfla
   | endBlock => cases hB
   | @seq _ _ _ _ sts _ L' _ hsl _ ih =>
     obtain ⟨h₁, rfl⟩ := List.append_eq_nil_iff.1 hL.symm
-    have := LowK.seq hsl (ih he rfl hB)
+    have := LowKAt.seq hsl (ih he rfl hB)
     simpa [h₁] using this
   | loopWhile hk ht hb hK₀ => cases hB; exact .loopWhile hk ht hb (he.trans hK₀)
   | loopDo hk hb ht hK₀ => cases hB; exact .loopDo hk hb ht (he.trans hK₀)

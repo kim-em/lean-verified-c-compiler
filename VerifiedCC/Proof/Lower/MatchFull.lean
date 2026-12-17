@@ -30,6 +30,10 @@ followed in the lowered code by the statements
   initialising store (`Instr.init`);
 * `switchCond body`: the lowered `switch` on the integer result.
 
+`FullRAt fl` is the relation at the flag `fl` of the lowering, of the
+statement relations at that flag (`LowSAt`, `LowKAt`, `CondRAt`);
+`FullR` is its `false` instance.
+
 The step lemmas once the expression's own code has run: the C
 expression catches up on what has no lowered code (`CU`), then takes its
 full-expression step (`full_discard`, `full_cond`, `full_forStep`,
@@ -69,46 +73,50 @@ def RetR (r : Option AExpr) (rt : Option Sty) : Prop := r.map (·.1) = rt
 
 /-- **The full-expression relation**, in a function of lowered result
 type `rt`. -/
-inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont → Option AExpr → Nat → List St → Lc.Cont → Prop
-  | discard {X k r n L B} : LowK X k L B → FullR G rt X .discard k r n L B
-  | ite {X t e k v n cc cv n₁ st n₂ se n₃ L B} : CondR v n cc cv n₁ → LowS X t n₁ st n₂ → LowS X e n₂ se n₃ →
-      LowK X k L B → FullR G rt X (.ite t e) k (some v) n (cc ++ [.ite cv.2.2 st se] ++ L) B
+inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont → Option AExpr → Nat → List St → Lc.Cont → Prop
+  | discard {X k r n L B} : LowKAt fl X k L B → FullRAt fl G rt X .discard k r n L B
+  | ite {X t e k v n cc cv n₁ st n₂ se n₃ L B} : CondRAt fl v n cc cv n₁ → LowSAt fl X t n₁ st n₂ → LowSAt fl X e n₂ se n₃ →
+      LowKAt fl X k L B → FullRAt fl G rt X (.ite t e) k (some v) n (cc ++ [.ite cv.2.2 st se] ++ L) B
   /-- `while (c) body`, lowered to `loop (seq test (block b))`, `test` the
   code of `c`, its truth value and `testIte`. -/
-  | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K} : LowR X.E c n₀ code (some v) n → CondR v n cc cv n₁ →
-      LowS X.loopBody body n₁ b n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      FullR G rt X.loopBody (.whileCond c body) k (some v) n (cc ++ [testIte cv, .block b])
+  | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K} : LowRAt X.E fl c n₀ code (some v) n → CondRAt fl v n cc cv n₁ →
+      LowSAt fl X.loopBody body n₁ b n₂ → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      FullRAt fl G rt X.loopBody (.whileCond c body) k (some v) n (cc ++ [testIte cv, .block b])
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.block b)) K)
   /-- `do body while (c)`, lowered to `loop (seq (block b) test)`. -/
-  | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K} : LowS X.loopBody body n₀ b n → LowR X.E c n code (some v) n₁ →
-      CondR v n₁ cc cv n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      FullR G rt X.loopBody (.doCond body c) k (some v) n₁ (cc ++ [testIte cv])
+  | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K} : LowSAt fl X.loopBody body n₀ b n → LowRAt X.E fl c n code (some v) n₁ →
+      CondRAt fl v n₁ cc cv n₂ → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      FullRAt fl G rt X.loopBody (.doCond body c) k (some v) n₁ (cc ++ [testIte cv])
         (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
   /-- `for (; c; step) body`, lowered to `loop (seq test (seq (block b) st))`. -/
-  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K fi} : LowR X.E c n₀ code (some v) n →
-      CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
-      LowK X k (kflat K).1 (kflat K).2 →
-      FullR G rt X.loopBody (.forCond (some c) step body fi) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
+  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K fi} : LowRAt X.E fl c n₀ code (some v) n →
+      CondRAt fl v n cc cv n₁ → LowSAt fl X.loopBody body n₁ b n₂ → LowStepAt fl X step n₂ st n₃ →
+      LowKAt fl X k (kflat K).1 (kflat K).2 →
+      FullRAt fl G rt X.loopBody (.forCond (some c) step body fi) k (some v) n (cc ++ [testIte cv, .block b] ++ flatS st)
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
   /-- The step of `for (; c; e) body`: the next iteration of the loop
   the `for` is lowered to follows. -/
-  | forStep {X cond e body k r n n₀ body' n' K fi} : LowS X (.for cond (some e) body fi) n₀ (.loop body') n' →
-      LowK X k (kflat K).1 (kflat K).2 → FullR G rt X (.forStep cond (some e) body fi) k r n [] (.loop body' K)
+  | forStep {X cond e body k r n n₀ body' n' K fi} : LowSAt fl X (.for cond (some e) body fi) n₀ (.loop body') n' →
+      LowKAt fl X k (kflat K).1 (kflat K).2 → FullRAt fl G rt X (.forStep cond (some e) body fi) k r n [] (.loop body' K)
   /-- `return e`, whose result has the function's result type. -/
-  | ret {X k r n L B} : RetR r rt → LowK X k L B → FullR G rt X .ret k r n (.ret r :: L) B
+  | ret {X k r n L B} : RetR r rt → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
-  (whose block is `b`): its address, then the initialising store
-  (`Instr.init`), then the object's remaining initialisation steps, in
-  the same slot (`LowIs`), and the continuation. -/
+  (whose block is `b`), of a type the slice stores to (`initTy`): its
+  address, then the initialising store (`Instr.init`), then the object's
+  remaining initialisation steps, in the same slot (`LowIs`), and the
+  continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
-      styOf? X.E.T ty.ty = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
-      LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice.QualType.slice? ty).isSome = true →
-      FullR G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
+      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl ty = true →
+      FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
   /-- The controlling expression of `switch (e) body`, of integer result
   `x`: the lowered `switch` on `x` (`SwV`), then the continuation. -/
-  | switchCond {X body k w sg x n b n₁ L B} : LowS X.switchBody body n b n₁ → LowK X k L B →
-      FullR G rt X (.switchCond body) k (some ⟨.int w sg, x⟩) n (.switch x b :: L) B
+  | switchCond {X body k w sg x n b n₁ L B} : LowSAt fl X.switchBody body n b n₁ → LowKAt fl X k L B →
+      FullRAt fl G rt X (.switchCond body) k (some ⟨.int w sg, x⟩) n (.switch x b :: L) B
+
+/-- `FullRAt` without the floats slice. -/
+abbrev FullR := FullRAt false
 
 /-! ### Truth values -/
 
