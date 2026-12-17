@@ -618,7 +618,7 @@ try:
 
         def demo_run(src, cc, lv):
             """(stdout bytes, exit status, what failed) of SRC built by CC at LV."""
-            bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir="/var/tmp")
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir=work)
             try:
                 exe = os.path.join(bd, "a.out")
                 try:
@@ -781,26 +781,29 @@ try:
         demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
         demo_("d-err", "strings", "slice.string", status="error"),
         demo_("d-wrong", "strings", "slice.vla"),
+        demo_("d-nocode", "strings"),
         demo_("d-link", "strings", status="link-failed"),
         demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
         refused_("plain", "slice.function", "slice.vla")])
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
     check("off_target: a demo refused for its witness alone, or compiled (capped diagnostics or not), is on "
-          "target; one refused for more "
+          "target; one refused for more, without a code "
           "or for another alone, with capped diagnostics, failing, failing to link or missing is off target, "
           "with what is observed",
           gen.off_target(dres_, dpp_, wubs_)
           == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
               ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
+              ("d-nocode", "strings", ["unclassified"]),
               ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["missing"])])
     bad_wits_ = []
-    for bw_ in (["strings"], None, 3):
+    for bw_ in (["strings"], None, 3, "unclassified"):
         try:
             gen.off_target(dict(results, programs=[demo_("d-bad", bw_, "slice.string")]), {}, wubs_)
         except gen.DataError:
             bad_wits_.append(bw_)
-    check("off_target: a witness that is not a string naming an unblocker (a list, null, a number) is a data error",
-          bad_wits_ == [["strings"], None, 3])
+    check("off_target: a witness that is not a string naming an unblocker (a list, null, a number), or is "
+          "unclassified, is a data error",
+          bad_wits_ == [["strings"], None, 3, "unclassified"])
     try:
         gen.off_target(dict(results, programs=[demo_("d-bad", "no-such", "slice.string")]), {}, wubs_)
         bad_wit_ = False
@@ -3205,6 +3208,30 @@ check("tracker.yml: the witness check warns, and never fails the build (only ano
       == ['echo "::warning::some unblockers are the only blocker of no program, or some only-blocker demos '
           'are off target (flagged on the page)"']
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
+# The step itself, with the generator replaced by a stub that exits 0, 1
+# or 3: 3 (a flagged unblocker or an off-target demo) warns and still
+# copies results.json for publishing; 1 fails the step.
+wf_run_ = re.search(r"(?ms)^        run: \|\n(.*)", gen_step_).group(1)
+wf_run_ = "\n".join(ln_[10:] for ln_ in wf_run_.splitlines())
+wf_stubbed_ = re.sub(r"python3 -I scripts/tracker/generate\.py [^|]*\|\| rc=\$\?", "(exit $STUB_RC) || rc=$?", wf_run_)
+wf_res_ = {}
+for rc_ in ("0", "1", "3"):
+    rt_ = tempfile.mkdtemp(prefix="vcc-tracker-wf-")
+    try:
+        os.makedirs(os.path.join(rt_, "tracker"))
+        os.makedirs(os.path.join(rt_, "site"))
+        with open(os.path.join(rt_, "tracker", "results.json"), "w") as f:
+            f.write("{}")
+        r_ = subprocess.run(["bash", "-c", wf_stubbed_], capture_output=True, text=True,
+                            env=dict(os.environ, RUNNER_TEMP=rt_, STUB_RC=rc_))
+        wf_res_[rc_] = (r_.returncode, "::warning::" in r_.stdout,
+                        os.path.isfile(os.path.join(rt_, "site", "results.json")))
+    finally:
+        shutil.rmtree(rt_, ignore_errors=True)
+check("tracker.yml: the generation step, run with a stub generator: 0 and 3 publish results.json "
+      "(3 with a warning), 1 fails",
+      wf_stubbed_ != wf_run_
+      and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)})
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))

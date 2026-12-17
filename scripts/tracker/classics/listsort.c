@@ -5,8 +5,9 @@
  * sorted by merge sort and freed (software tracker, docs/TRACKER.md).
  *
  * The void-ptr demo: its only constructs outside lean-cc's intake are the
- * conversions to and from void * at malloc and free. No string literal
- * is used and no variadic function is called.
+ * void * types at malloc and free (malloc's result, free's parameter) and
+ * the conversions to and from void * there. No string literal is used
+ * and no variadic function is called.
  *
  * It prints the ten smallest keys, then the count, a checksum of the
  * sorted keys and whether they are in order (y or n).

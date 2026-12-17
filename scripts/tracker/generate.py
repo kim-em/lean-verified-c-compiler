@@ -535,8 +535,10 @@ def off_target(results, per_prog, ubs):
         if "witness" not in p:
             continue
         w = p["witness"]
-        if not isinstance(w, str) or w not in ubs:
-            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id")
+        # `unclassified` names no blocker: a refusal without a code
+        # cannot witness anything.
+        if not isinstance(w, str) or w not in ubs or w == "unclassified":
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
