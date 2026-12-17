@@ -1389,7 +1389,7 @@ concurrency PRs land.
   (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
   a page a foreign component maps later and exposes to compiled code
   (a `PROT_READ` buffer passed to a callback) is writable exactly where
-  the image's permissions say.
+  the image's permissions say; and no two virtual bytes the model sees alias the same writable storage (a page mapped twice with `MAP_SHARED` is outside the model: TSO drains a store to one virtual address; CONCURRENCY.md 5.2, 5.5).
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,

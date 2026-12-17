@@ -2557,7 +2557,7 @@ SDM 11.2.2).
     comes from the fixed image, so a reprotection of bytes that stay
     mapped (`mprotect`) is outside the model. So the target model keeps
     an invariant that mappings are **page-granular** (the environment
-    maps whole pages, as `mmap` does); both are recorded in
+    maps whole pages, as `mmap` does), and the premise that no two virtual bytes the model sees alias the same writable storage (a page mapped twice with `MAP_SHARED` is outside the model, since a store drains to one virtual address; 7.17.5p2's multiple mappings are not modelled); all are recorded in
     `docs/TRUST.md` with the kernel premises. The invariant holds initially by the
     statements' premise `Tso.PageMapped s₀` (6.2), and the preservation
     obligation falls on `Open.Scribble` steps, the only environment
@@ -2788,7 +2788,7 @@ The theorem says:
 For the view memory of 5.2, the overlay is defined on `mem`'s domain
 only (a buffered byte overrides `mem` where `mem` is mapped and is
 ignored elsewhere), so the two have the same domain by definition.
-Mappings change only through `Open.Scribble` (5.2); allocation and
+Mappings change only through `Open.Scribble` and never alias writable storage (5.2); allocation and
 deallocation leave the mapped domain unchanged. **The C lifetime and
 the target mapping are kept apart**:
 - **a thread's own pending stores** to a region it frees stay in its
@@ -3214,7 +3214,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
   reconciled with 2.2's channel rule when the types are written;
 - round 144 #1: items 7 and 23 state the block-level writability rule alike;
 - round 144 #2: the census mirrors N2's execution predicate for foreign unions;
-- round 144 #3: the RMW mapping notes name the formats the sequential rules support; round 148: the flag-clear summaries describe the pinned lowering (`consume` is permitted, 7.17.8.2p2); 1.2.9 labels the dropped `weak` evaluation historical; item 23 cites item 7's block-level writability; the 4.1 label inventory lists CAS under `casOk`/`casFail` only; the R14 fixture uses a value-form CAS; C5's check validates the model, and the binary observation and grouping premise are named where they enter; 7.1's table is the proposed mapping, with GCC's sequences as examples; the census references 1.4's full gate list; SOURCES states the one-byte test-and-set footprint; the TRUST premise puts its boundary qualifier first;
+- round 144 #3: the RMW mapping notes name the formats the sequential rules support; round 148: the flag-clear summaries describe the pinned lowering (`consume` is permitted, 7.17.8.2p2); 1.2.9 labels the dropped `weak` evaluation historical; item 23 cites item 7's block-level writability; the 4.1 label inventory lists CAS under `casOk`/`casFail` only; the R14 fixture uses a value-form CAS; C5's check validates the model, and the binary observation and grouping premise are named where they enter; 7.1's table is the proposed mapping, with GCC's sequences as examples; the census references 1.4's full gate list; SOURCES states the one-byte test-and-set footprint; the TRUST premise puts its boundary qualifier first; round 149: the introduction assigns §12's first list to Part A; 1.2.5 states the per-location rule for SC accesses and the whole-view rule for SC fences; 3.7's fence patterns name the store each read observes (7.17.4p2-p4); 4.1's comma example cites 6.5.17p2; D14 points to 2.2 for a representation read's value; C-SEMANTICS's future-concurrency paragraph points to 3.3's phased rule;
 - round 147: 4.1's label summary lists compare-exchange under `casFail`; the census adds the `_Atomic(enum)` layout and runtime-`weak` gates; TRUST's boundary qualifier leads the helper premise;
 - round 146: 1.2.7 cites N2176 6.7.3p7; the bit-field lowering regression belongs to the lowering PR (7.3);
 - round 145: the seven P3s of the round-145 review (introduction's §12 pointer, census `_Atomic` aggregate refusal, flag-clear staleness, comma citation, R14 regression spelling, Kraken pin, sized test-and-set registry);
