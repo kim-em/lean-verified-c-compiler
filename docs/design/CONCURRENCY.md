@@ -652,6 +652,14 @@ anyway; section 5.3 and 7.2 give the argument.
    reaches `thrd_join` of the original thread, the handler then returns
    and the process exits with status 0, and the join never returns).
    The design follows it (2.2). It binds only the runtime.
+26. **Reopening an unheld caller-managed stream leaves its lock count
+   off by one (follows the pinned runtime).** POSIX's `flockfile` lock
+   is a counted lock, and a `freopen` that does not take it should not
+   release it. The pinned `freopen` releases it once on return for a
+   stream that was caller-managed on entry, even when nobody holds it,
+   so the count goes to −1; after that the first thread to take the
+   lock never releases it (observed, 2.6). The design follows it (2.6).
+   It binds only the runtime.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -899,7 +907,10 @@ call into the units at `start` with argument `arg`. So:
      unbuffered output, after which a write by a thread still running is
      written at once. A stream unoriented when the pass visits it stays
      buffered, so a first write to it after the visit stays in its
-     buffer, and is lost at `Event.exit` unless the writer flushes it. Every step of both passes may block on a stream lock, or
+     buffer, and is lost at `Event.exit` unless the writer flushes it;
+     the pass still **makes it byte-oriented** (`_mode = -1`, the store at
+     `0x85f06`) before releasing its lock, so after the visit
+     `fwide(stream, 0)` is negative and wide output to it fails. Every step of both passes may block on a stream lock, or
      on the list lock, that another thread holds, while the other
      threads keep their steps. Regressions: a worker holds the
      default-mode `stdout` through `flockfile`, with output pending,
@@ -911,7 +922,9 @@ call into the units at `start` with argument `arg`. So:
      the process ends; and a fixed schedule in which the second pass
      visits a stream `C` that no thread has used, then blocks on a
      stream a worker holds, the worker makes `C`'s first write and
-     releases its stream, and the process ends without `C`'s bytes. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
+     releases its stream, and the process ends without `C`'s bytes; the
+     same schedule has the worker call `fwide(C, 0)` after the visit and
+     checks that it is negative. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -927,13 +940,20 @@ call into the units at `start` with argument `arg`. So:
      `__run_exit_handlers` sets `__exit_funcs_done` (the store at `0x41db0`) when
      it finds no pending handler, before the stream cleanup, and
      `__new_exitfn` (its test at `0x415c4`) refuses every registration from
-     then on. So once the last handler has returned, the contract makes
-     an `atexit` call on any thread return nonzero and schedule
-     nothing, while a registration made while a handler runs still goes
-     to the front of the list. A regression has a worker call `atexit`
-     while the exiting thread is blocked in the stream cleanup on a lock
-     the worker held, and checks the nonzero result and that the
-     handler never runs. A test registers a handler that
+     then on. The check is its own step, taken under the handler list's
+     lock after the previous handler returns: a registration that comes
+     between that return and the check is accepted and its handler runs
+     next. So the contract's **cutoff step**, an environment step of the
+     exiting thread that finds the pending list empty, closes
+     registration; from it on, an `atexit` call on any thread returns
+     nonzero and schedules nothing, while a registration before it
+     (from a running handler, or from another thread after the last
+     handler returned) goes to the front of the list. Regressions: a
+     worker calls `atexit` while the exiting thread is blocked in the
+     stream cleanup on a lock the worker held, and the call returns
+     nonzero and the handler never runs; and a fixed schedule in which a
+     worker registers a handler after the last handler returns and
+     before the cutoff step, and that handler runs. A test registers a handler that
      calls `_Exit(7)` and checks that the process ends with status 7
      and that earlier-registered handlers do not run. A
      handler that uses a pointer into the ended thread's TLS uses a
@@ -2345,7 +2365,10 @@ gives:
   the step that takes it is enabled only when there is no owner, or
   the caller owns it (depth + 1, with no `syncAcq`); the release
   lowers the depth and performs `syncRel` and clears the owner only at
-  zero. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
+  zero. **The depth is the pinned lock's count, an integer that a free
+  lock keeps**: taking a free lock sets the owner and adds one to the
+  count, which it does not reset, so a count left below zero (by the
+  reopen below) stays off by one. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
   XSH `flockfile`) take and release the same lock on their own: a
   thread that holds it through `flockfile` can still call the stream's
   functions, which only nest, while another thread's call on that
@@ -2450,7 +2473,11 @@ gives:
   only, but the pinned `_IO_flush_all` calls the stream's sync
   operation (at `0x85c2f`) on input streams too, **only when unread
   input remains** in the stream's buffer, pushed-back characters
-  included (the read pointer is below the read end); a stream whose
+  included (the read pointer is below the read end), **and the stream
+  has a file descriptor** (a negative `_fileno`, as for an `fmemopen`
+  stream a foreign component supplies, skips the sync: after reading
+  `a` and pushing back `X`, `fflush(NULL)` leaves `X` as the next
+  character); a stream whose
   buffered input is exhausted is still locked and released by the
   traversal, but not synced (observed with a pipe: after reading its
   only byte, `fflush(NULL)` leaves a cleared `errno` at 0; with one byte
@@ -2497,14 +2524,20 @@ gives:
   **Reopening a caller-managed stream releases the lock once**: the
   pinned `freopen` skips taking the lock on entry, since the stream is
   caller-managed, and releases it on return, since it no longer is. So
-  when the caller holds the lock (through `flockfile`), the contract
-  lowers the depth by one at the return, with the `syncRel` and the
-  owner's clearing at zero; when the caller does not hold it, nothing
-  observable changes (observed: held at depth one, a peer's
-  `ftrylockfile` fails before the reopen and succeeds after it, with no
-  `funlockfile`; held at depth two, it still fails after the reopen and
-  succeeds after one `funlockfile`; not held, a peer's `ftrylockfile`
-  and a later lock and unlock behave as on a fresh stream).
+  the contract lowers the depth by one at the return, **whether or not
+  the caller holds the lock**, with the `syncRel` and the owner's
+  clearing when it reaches zero. When the caller holds it (through
+  `flockfile`), that ends one level of the caller's hold. When nobody
+  holds it, the count goes to −1 with the lock free (1.2.26), so the
+  next thread to take it (count 0) keeps it through its matching
+  release, and every other thread's acquisition then blocks for good
+  (observed: held at depth one, a peer's `ftrylockfile` fails before the
+  reopen and succeeds after it, with no `funlockfile`; held at depth
+  two, it still fails after the reopen and succeeds after one
+  `funlockfile`; not held, after the reopen and one balanced
+  `flockfile`/`funlockfile` pair on the main thread a peer's
+  `ftrylockfile` returns `EBUSY`, and still does after two more pairs,
+  while the same sequence on a default-mode stream returns 0).
   **The relink takes the lock in either mode.** After closing the old
   file and resetting the locking mode, the pinned `freopen` links the
   stream into the list again (`_IO_link_in`), which takes the
@@ -2522,9 +2555,11 @@ gives:
   reopened, whose peer's `ftrylockfile` returns nonzero until the
   original owner's `funlockfile`; a caller-managed stream held at
   depth one and reopened, whose peer's `ftrylockfile` then succeeds;
-  the same at depth two, which needs one `funlockfile`; and an
+  the same at depth two, which needs one `funlockfile`; an
   unheld caller-managed stream reopened, whose next `fwrite` takes the
-  lock. The lock ends with the `FILE` object, at `fclose` or a
+  lock; and the same unheld reopen followed by a balanced
+  `flockfile`/`funlockfile` pair, after which a peer's `ftrylockfile`
+  returns nonzero, with a default-mode control that returns 0. The lock ends with the `FILE` object, at `fclose` or a
   failed `freopen`; a later stream at the same `FILE *`
   address starts a new generation, with a fresh key and the default
   locking mode, and inherits neither the old releases nor a
@@ -4856,9 +4891,14 @@ simulation proof, not of a particular pass:
 - **No movement of shared accesses across a sync event**: in the first
   version, every atomic operation, fence and external call is a full
   barrier to the compiler, which excludes "roach motel" motion into
-  critical sections. Moving non-atomic accesses across relaxed atomics
-  is allowed by the model (relaxed operations add no happens-before),
-  but it is left for a later relaxation of the obligation.
+  critical sections. A later relaxation may move non-atomic accesses
+  across some relaxed atomics, but not by looking at the operation's
+  order tag alone: a relaxed operation can still carry synchronisation
+  through a fence or a release sequence (in `payload = 1;
+  atomic_thread_fence(release); flag = 1` with a relaxed store, an
+  acquire load that reads `flag` must see `payload`, 7.17.4p3), so the
+  relaxation must preserve the orderings fences and release sequences
+  give, and is left for later.
 - **Speculative reads** of shared memory are allowed only where the
   memory bridge proves the address mapped and readable. x86-TSO tolerates
   races (5.1.2.4 NOTE 20, p38), but the footprint obligation counts the read,
@@ -5109,7 +5149,7 @@ sequential semantics go to the coordinator.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; items 24 and 25, which follow the pinned runtime, were added later under decision 43's rule for such departures).
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; items 24 to 26, which follow the pinned runtime, were added later under decision 43's rule for such departures).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
