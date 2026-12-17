@@ -318,7 +318,7 @@ lazily*, *Pointer equality never reveals*): an address is chosen
 lazily and nondeterministically; for when, see `Mem.Reveal` and its
 users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
 and for the conditions, `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
-canonical half, the only memory a loaded x86-64 image maps,
+canonical half,
 `Target.X64.Canonical`). A successful reveal gives an address a `long`
 represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange` cannot make
 `(long)&x` undefined (`long_ptrToInt_defined`; it still applies to
@@ -331,10 +331,10 @@ as deep as C17's abstract machine allows
 6.2.5p9) has an infinite silent execution with no undefined step from an
 activation of `f` satisfying `SemTestsRecursion.Inv`, at any depth
 (`SemTestsRecursion.recursion_diverges`, an existential suffix witness;
-that no execution is undefined is #350), and a placement exists for
-any number of four-byte blocks (`SemTestsDeep.deep_places`, `deep_recursion_places`: `2 ^ 50` four-byte
-blocks, a synthetic placement witness, not an execution of a
-terminating recursion, which is #350 too). For the target's stack
+that no execution is undefined is #350); for placements of many
+blocks, see `SemTestsDeep.deep_places` and `deep_recursion_places` (a
+synthetic placement witness, not an execution of a terminating
+recursion, which is #350 too). For the target's stack
 exhaustion, see `Open.Step.guard` (PLAN.md *Finite stack*); for when the
 theorems allow it, `Beh.Improves`. For what is undefined, see
 *Restrictions*, 1.
@@ -472,6 +472,14 @@ The check is also made at the access, which a
 pointer from an integer or from bytes can still fail; see `Mem.Aligned`
 (C17 6.3.2.3p7, 6.5.3.2p4; `misaligned_int_ub`,
 `byte_access_unaligned_ok`).
+In a memory with no bounded placement (issue #309), `Mem.Aligned`
+ranges over every consistent placement (see `Mem.Placement` and
+`Mem.Consistent`), so the bound itself forces no alignment there:
+compare `SemTestsPlacement.forced_aligned` (a bounded memory, where the
+bound forces it) with `unbounded_misaligned` (no bounded placement).
+C17 6.3.2.3p7 and 6.5.3.2p4 make a misaligned conversion or access
+undefined but leave where an object is placed unspecified, so neither
+asks for a particular quantification (decision 72).
 
 ### Accesses (`Mem.Load`, `Mem.Store`, `Mem.Resolve`)
 
@@ -5493,12 +5501,11 @@ refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` s
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
 non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
 and an `asm` statement's register output, which the semantics reads
-before the block (`"+r"`, `Step.asmVolUB`, `asm_vol_rw_ub`,
-`asm_vol_overlap_placed_not_ub`) and stores to
-after it (`Step.asmRetVolUB`, `asm_vol_out_ub`) as an ordinary lvalue; a memory
-operand is accessed by the block itself), and it is undefined, whether or not it is
-otherwise defined, when it touches an object defined `volatile`
-(`VolTouch`). Only an access the semantics covers is so judged, each
+before the block and stores to after it (see `Step.asmVolUB` and
+`Step.asmRetVolUB`; a memory operand is accessed by the block itself)),
+and it is undefined, whether or not it is otherwise defined, when it
+touches an object defined `volatile` (`VolTouch`, except for the
+`asm` rules). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
 (`volVa`) when its node is of `RedInSlice`; a bit-field access

@@ -1735,6 +1735,12 @@ theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
     (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
+/-- **A block whose objects cannot be placed is undefined**
+(`Step.blockUB`; restriction 1 (a)): `{ char big[1UL << 47]; }`. -/
+theorem block_alloc_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (m : Mem) :
+    Step LS E log (.stmt (.block #["big"] #[]) k actBig stk m) none .wrong :=
+  .blockUB (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m)
+
 /-- `({ { char big[1UL << 47]; L: s; } goto L; })` (see
 `Step.gotoInUB`). -/
 def bigBody : List Stmt := [.block #["big"] #[.label "L" sx], .goto "L"]

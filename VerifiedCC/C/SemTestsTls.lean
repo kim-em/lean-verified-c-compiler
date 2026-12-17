@@ -1577,7 +1577,7 @@ theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 
       have hal0 : 0 < blk.align := Nat.pos_of_dvd_of_pos hal (by decide)
       have hal16 : blk.align ≤ 16 := Nat.le_of_dvd (by decide) hal
       dsimp only
-      rw [if_neg hb0]
+      rw [ite_eq_right hb0]
       refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans hal (by decide))
         (Nat.dvd_trans hal ⟨b + 1, rfl⟩)), by omega,
         ⟨hal0, by unfold Mem.addrBound; omega, fun a h => by rw [ha] at h; cases h⟩,
@@ -1587,12 +1587,12 @@ theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 
       rcases mFull_start_blocks b' blk' hb' with ⟨rfl, rfl⟩ | ⟨hb45', hsz', -⟩
     · exact absurd rfl hne
     · have h' : b' ≠ 0 := by rcases hb45' with rfl | rfl <;> decide
-      dsimp only; rw [if_neg h', if_pos rfl]; simp only [fullBlk, Mem.addrBound]; omega
+      dsimp only; rw [ite_eq_right h', ite_eq_left rfl]; simp only [fullBlk, Mem.addrBound]; omega
     · have h' : b ≠ 0 := by rcases hb45 with rfl | rfl <;> decide
-      dsimp only; rw [if_neg h', if_pos rfl]; simp only [fullBlk, Mem.addrBound]; omega
+      dsimp only; rw [ite_eq_right h', ite_eq_left rfl]; simp only [fullBlk, Mem.addrBound]; omega
     · have h' : b ≠ 0 := by rcases hb45 with rfl | rfl <;> decide
       have h'' : b' ≠ 0 := by rcases hb45' with rfl | rfl <;> decide
-      dsimp only; rw [if_neg h', if_neg h'']
+      dsimp only; rw [ite_eq_right h', ite_eq_right h'']
       rcases hb45 with rfl | rfl <;> rcases hb45' with rfl | rfl <;> first | exact absurd rfl hne | omega
   · intro c hc
     have : (mFull.threadStart LV).1.constraints = [] := by decide

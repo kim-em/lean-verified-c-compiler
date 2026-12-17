@@ -106,11 +106,11 @@ theorem two_holes_reveal : (∃ m', mTwo.Reveal 2 m' 4) ∧
       plTwo, ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.update, mTwo, memOf] at hc⟩,
         fun _ => ?_⟩, rfl⟩⟩
     · rcases b' with _ | _ | _ | _ | b' <;> simp [Mem.update, mTwo, memOf] at hb' hne <;> subst hb' <;>
-        simp [rblk, ublk] at ha' <;> subst ha' <;> simp [rblk, ublk]
+        simp [rblk] at ha' <;> subst ha' <;> simp [rblk, ublk]
     · rcases b with _ | _ | _ | _ | b <;> simp [Mem.update, mTwo, memOf] at hb <;> subst hb <;>
         simp [plTwo, rblk, ublk, Block.Fits, Mem.addrBound]
     · rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
-        simp [Mem.update, mTwo, memOf] at hb hb' hne <;> subst hb hb' <;> simp [plTwo, rblk, ublk, Mem.addrBound]
+        simp [Mem.update, mTwo, memOf] at hb hb' hne <;> subst hb hb' <;> simp [plTwo, rblk, ublk]
     · intro b blk hb
       rcases b with _ | _ | _ | _ | b <;> simp [Mem.update, mTwo, memOf] at hb <;> subst hb <;>
         simp [plTwo, rblk, ublk, Mem.addrBound]
@@ -194,7 +194,7 @@ theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 
         simp [pl0, rblk, ublk, envBlk, Block.Fits, Mem.addrBound]
     · rw [hb] at hb' hb''
       rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
-        simp [memOf] at hb' hb'' hne <;> subst hb' hb'' <;> simp [pl0, rblk, ublk, envBlk, Mem.addrBound]
+        simp [memOf] at hb' hb'' hne <;> subst hb' hb'' <;> simp [pl0, rblk, ublk, envBlk]
   have hb0 : Mem.Bounded mEnvA pl0 := by
     intro b blk hb'
     rw [hb] at hb'
@@ -211,7 +211,7 @@ theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 
   have p1 := (hP.1.1 1 _ h1).2.2.2 24 rfl
   have d0 := hP.1.2.1 2 0 _ _ (by decide) h2 h0 trivial trivial
   have d1 := hP.1.2.1 2 1 _ _ (by decide) h2 h1 trivial trivial
-  have d3 := hP.1.2.1 2 3 _ _ (by decide) h2 h3 (by simp [Mem.lifetimesOverlap, envBlk, ublk]) trivial
+  have d3 := hP.1.2.1 2 3 _ _ (by decide) h2 h3 (by simp [Mem.lifetimesOverlap, envBlk]) trivial
   have bd := hbd 2 _ h2
   simp only [ublk, rblk, envBlk, Mem.addrBound] at a2 d0 d1 d3 bd
   omega
@@ -261,7 +261,7 @@ theorem mF_alloc_not_keeps (blk : Block)
   intro hk
   have hn : mF.next = 3 := rfl
   rw [hn] at hb hk
-  simp only [Mem.alloc, Mem.update, mF, memOf, ↓reduceIte] at hb
+  simp only [Mem.alloc, Mem.update, mF, memOf] at hb
   cases hb
   exact one_hole (i := 2) (j := 3) (by rfl) (by rfl) (by rfl) (by rfl) (by decide) (by decide) (by decide)
     (by decide) (by decide) rfl rfl rfl rfl (hk ⟨plF, mF_consistent, mF_bounded⟩)
@@ -304,7 +304,7 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
         simp [pl, rblk, ublk, envB8, Block.Fits, Mem.addrBound]
     · rw [hbl] at hb hb'
       rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
-        simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8, Mem.addrBound]
+        simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8]
   have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl ∧
       Mem.Bounded (mU.alloc 8 1 [] (.object true) .envHeap).1 pl := by
     exact one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)

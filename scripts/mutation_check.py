@@ -16328,7 +16328,7 @@ MUTATIONS += [
          hunks=[("      ByteMayRead m (blk.contents (a - base)) v →\n", "      True →\n")],
          test=(C_TESTS_DEEP, "env_read_expose_wrong_byte")),
     dict(id="rf-bytemayread-observed",
-         what="ByteMayRead without the recorded comparisons: a fragment's byte whose only base below the bound contradicts a recorded comparison may be read",
+         what="ByteMayRead without the recorded comparisons: a fragment's byte that a recorded comparison rules out may be read",
          file=C_MEM,
          hunks=[("      (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧\n"
                  "      (∀ b blk, m.blocks b = some blk → ((∃ off,",

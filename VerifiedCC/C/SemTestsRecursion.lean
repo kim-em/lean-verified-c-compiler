@@ -114,7 +114,7 @@ theorem aligned_blk {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = som
 
 /-! ### One call -/
 
-def silent {s s' : State} {log : List Event} {E : EnvSpec} (h : Step LF E log s none s') :
+theorem silent {s s' : State} {log : List Event} {E : EnvSpec} (h : Step LF E log s none s') :
     (openLTS LF E).step (s, log) none (s', log) := ⟨h, by simp⟩
 
 theorem noRet {r : RExpr} (h : r.isBuiltin = false) {e r' e'} (hp : Plug e r r' e') : PlugRed e r r' e' := by

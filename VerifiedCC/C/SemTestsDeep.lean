@@ -392,8 +392,7 @@ def mFrU : Mem :=
       else if b = 3 then some oneBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none,
     vaLive := fun _ _ => false, constraints := [⟨.blk 3 0, .addr (BitVec.ofNat 64 (2 ^ 48)), true⟩] }
 
-/-- **`Mem.ByteMayRead` ignores the bound for other blocks** (mutant
-`rf-bytemayread-own`). -/
+/-- See `Mem.ByteMayRead` (mutant `rf-bytemayread-own`). -/
 theorem mFrU_may_read (v : BitVec 8) : Mem.ByteMayRead mFrU (.frag (.blk 2 0) 0) v := by
   have := v.isLt
   refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else if b = 2 then 256 + v.toNat
@@ -466,16 +465,21 @@ theorem byteMayRead_of_bounded {m : Mem} {pl : BlockId → Nat} (hc : Mem.Consis
     Mem.ByteMayRead m (.frag p i) ((bytesOfInt 8 (locOf pl (m.norm p))).getD i 0) :=
   fun _ _ => ⟨pl, fun b blk h => hc.1 b blk h, hc.2.2, fun b blk h _ => hb b blk h, rfl⟩
 
-/-- **Coverage: no read of a fragment byte vanishes for want of a
-placement.** An environment read at `a` of a shared byte holding
-`.frag p i`, inside its block (`Mem.FragsInBlock`), has `Mem.EnvOps` or
-`Mem.EnvPlaceFail` when the byte `v` read is one an exposure of the
-fragment gives (any byte if that exposure cannot decode it), or, when
-no exposure exists, one some `pl` gives with: every block at a nonzero
-multiple of its alignment, fitting alone and at its revealed address;
-every recorded comparison kept; and the fragment's own block below the
-bound. Only the bound on the other blocks and their overlap are
-relaxed. -/
+/-- **Soundness of `Mem.ByteMayRead`**: a byte it allows comes from a
+placement with every block at a nonzero multiple of its alignment,
+fitting alone and at its revealed address, every recorded comparison
+kept, and the fragment's own block below the bound. -/
+theorem byteMayRead_sound {m : Mem} {p : Ptr} {i : Nat} {v : BitVec 8}
+    (h : m.ByteMayRead (.frag p i) v) : ∃ pl : BlockId → Nat,
+      (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
+        ∀ a, blk.addr = some a → pl b = a) ∧
+      (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
+      (∀ b blk, m.blocks b = some blk →
+        ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) → pl b + blk.size ≤ Mem.addrBound) ∧
+      (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v := h
+
+/-- **Coverage** (see `Mem.ByteMayRead`, `Mem.EnvOps` and
+`Mem.EnvPlaceFail`). -/
 theorem read_frag_covered {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
     {p : Ptr} {i : Nat} {v : BitVec 8}
     (hsa : m.SharedAt a b blk base) (hc : blk.contents (a - base) = .frag p i)
@@ -499,6 +503,47 @@ theorem read_frag_covered {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {
   · have hm : m.ByteMayRead (.frag p i) v := hmay
     rw [← hc] at hin hm hno
     exact .inr (.readExpose hsa hin hm hno)
+
+/-- **Every read of a fragment byte is classified**: for every `v`, an
+environment read at `a` of a shared byte holding `.frag p i`, inside its
+block, has `Mem.EnvOps` or `Mem.EnvPlaceFail`, or `v` is unrealisable:
+an exposure of the fragment exists and none gives `v`, or none exists and
+no placement of the kind `read_frag_covered` states gives `v` (for the
+bounded placements, see `byteMayRead_of_bounded`). An unrealisable byte
+is no response the environment can make (docs/C-SEMANTICS.md, *The
+environment*). -/
+theorem read_frag_classified {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
+    {p : Ptr} {i : Nat} (v : BitVec 8)
+    (hsa : m.SharedAt a b blk base) (hc : blk.contents (a - base) = .frag p i)
+    (hin : m.FragsInBlock [.frag p i]) :
+    (∃ m', m.EnvOps A [.read a v] m') ∨ m.EnvPlaceFail A [.read a v] ∨
+      ((¬ ∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧
+          (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)) ∧
+        ((∃ m₁, m.ExposeFrags [.frag p i] m₁) ∨ ¬ ∃ pl : BlockId → Nat,
+          (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
+            ∀ a, blk.addr = some a → pl b = a) ∧
+          (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
+          (∀ b blk, m.blocks b = some blk →
+            ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) → pl b + blk.size ≤ Mem.addrBound) ∧
+          (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v)) := by
+  by_cases h1 : ∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧
+      (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)
+  · rcases read_frag_covered (A := A) hsa hc hin (.inl h1) with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+  · by_cases h2 : ∃ m₁, m.ExposeFrags [.frag p i] m₁
+    · exact .inr (.inr ⟨h1, .inl h2⟩)
+    · by_cases h3 : ∃ pl : BlockId → Nat,
+          (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
+            ∀ a, blk.addr = some a → pl b = a) ∧
+          (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
+          (∀ b blk, m.blocks b = some blk →
+            ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) → pl b + blk.size ≤ Mem.addrBound) ∧
+          (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+      · rcases read_frag_covered (A := A) hsa hc hin (.inr ⟨h2, h3⟩) with h | h
+        · exact .inl h
+        · exact .inr (.inl h)
+      · exact .inr (.inr ⟨h1, .inr h3⟩)
 
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a

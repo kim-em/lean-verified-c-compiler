@@ -1979,22 +1979,22 @@ theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
   · simp only [Mem.alloc, Mem.update, hn] at hb
     by_cases h2 : b = 2
-    · rw [if_pos h2] at hb; cases hb; subst h2
+    · rw [ite_eq_left h2] at hb; cases hb; subst h2
       simp [plExact, Block.Fits, Mem.addrBound]
-    · rw [if_neg h2] at hb
+    · rw [ite_eq_right h2] at hb
       obtain ⟨h₁, h₂, h₃, h₄⟩ := hs b blk hb
       have ha : 0 < blk.align := Nat.pos_of_ne_zero fun h => by simp [h] at h₂
       have hle := Nat.le_of_dvd (by decide) h₂
-      simp only [plExact, if_neg h2]
+      simp only [plExact, ite_eq_right h2]
       refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₂ hd) (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _))),
         by omega, ⟨ha, by simp only [Mem.addrBound]; omega, by simp [h₄]⟩, by simp [h₄]⟩
   · simp only [Mem.alloc, Mem.update, hn] at hb hb'
     simp only [plExact]
     by_cases h2 : b = 2 <;> by_cases h2' : b' = 2
     · exact absurd (h2.trans h2'.symm) hne
-    · rw [if_pos h2] at hb ⊢; rw [if_neg h2'] at hb' ⊢; cases hb; left; simp only; omega
-    · rw [if_neg h2] at hb ⊢; rw [if_pos h2'] at hb' ⊢; cases hb'; right; simp only; omega
-    · rw [if_neg h2] at hb ⊢; rw [if_neg h2'] at hb' ⊢
+    · rw [ite_eq_left h2] at hb ⊢; rw [ite_eq_right h2'] at hb' ⊢; cases hb; left; simp only; omega
+    · rw [ite_eq_right h2] at hb ⊢; rw [ite_eq_left h2'] at hb' ⊢; cases hb'; right; simp only; omega
+    · rw [ite_eq_right h2] at hb ⊢; rw [ite_eq_right h2'] at hb' ⊢
       have := (hs b blk hb).1; have := (hs b' blk' hb').1
       have := Nat.lt_or_gt_of_ne hne
       omega

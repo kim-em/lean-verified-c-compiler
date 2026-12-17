@@ -69,7 +69,7 @@ def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
 /-- A revealed live block can still be revealed after its bytes are
 set (see `Step.initZeroVolUB`). -/
 theorem reveal_update_known {m : Mem} {b : BlockId} {bk : Block} {a off : Nat} {bs : List AByte}
-    (hb : m.blocks b = some bk) (hal : bk.alive) (ha : bk.addr = some a) :
+    (hal : bk.alive) (ha : bk.addr = some a) :
     ∃ m₁ base, (m.update b (Mem.setBytes bk off bs)).Reveal b m₁ base :=
   ⟨_, _, .known (blk := Mem.setBytes bk off bs) (by simp [Mem.update]) (by simpa [Mem.setBytes] using hal) (by simpa [Mem.setBytes] using ha)⟩
 
@@ -819,7 +819,7 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
     cases ht
   | initZeroVolUB _ _ _ _ hb hal _ _ _ hn =>
     simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
-    exact hn (reveal_update_known (m := mem 8 fun _ => .undef) rfl hal rfl)
+    exact hn (reveal_update_known (m := mem 8 fun _ => .undef) hal rfl)
 
 /-! `volatile int a[2] = {};`: the frontend emits one zero step for the
 whole array (`.zero #[]`, `SemTestsVolatileFrontend.frontend_zero_all`),

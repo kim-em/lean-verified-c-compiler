@@ -1185,7 +1185,7 @@ its boundary assumes of the other code in the process:
   `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
   `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
   `EnvBadOps.allocBad`, `ArgsMem.mk` and `Proof.CStep.alloc_consistent`. The
-  trust is that this is the model's fault policy, not a C17 rule: C17
+  trust is that these rules are the model's, not C17's: C17
   sets no limit on the number of objects (5.2.4.1 gives minimum
   capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
   `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For

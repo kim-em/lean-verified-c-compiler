@@ -455,7 +455,7 @@ theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .vo
     exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
   | _ => first
     | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
-    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed, bfAccessed]
+    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
 
 /-- **No `RedUB` of the literal in `SemTestsBitfields.memOob`** (see
 `RedUB.litZeroBFUB`; mutant `rf-litzerobf-inblock`). -/
@@ -471,7 +471,7 @@ theorem lit_bf_zero_oob_not_ub :
     exact SemTestsBitfields.memOob_frags (hfr _ rfl)
   | _ => first
     | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
-    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed, bfAccessed]
+    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
 
 /-! ### Outside the domain, and sequencing -/
 
