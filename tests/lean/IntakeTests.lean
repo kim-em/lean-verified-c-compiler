@@ -9,6 +9,7 @@ import LeanCFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
+import Lean.Elab.Tactic
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
 checked at build time on programs elaborated by `lean-c-frontend` from
@@ -145,6 +146,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some ["slice.init-order"]
 -- The first value is evaluated in place, before every store, in both orders.
 #guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
+-- A hoisted value that only takes an address in the object, out of
+-- layout order: accepted (`Expr.initPure`).
+#guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
   some ["slice.init-order"]
 #guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some ["slice.init-order"]
@@ -157,9 +161,10 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- a later initialiser with a side effect: list order writes it first, so
 -- the side effect's write of `p[1].x` survives (Codex round 3). The
 -- value names `p` after the first, so the frontend evaluates it before
--- the stores (`checkHoisted`): refused for that too.
+-- the stores, and `checkHoisted` refuses it (`checkInitOrder` takes the
+-- temporary's read for the value, `Expr.initPure`).
 #guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
-  some ["slice.init-order", "slice.init-order"]
+  some ["slice.init-order"]
 -- A range of a structure's members repeats their positions: refused, as
 -- a precaution, when a value has a side effect.
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p[3] = {[0 ... 1] = {7, 1}, [2].x = g()}; return p[0].x; }" ==
@@ -212,6 +217,46 @@ private def sysHdr : String :=
 
 -- Unused: removed, and the rest is in the slice.
 #guard intake? (sysHdr ++ "int f(void) { return 0; }\n") == some ([], ["f"])
+
+/-- The intake's rejection identifiers, and whether the frontend's
+`checkWellTyped` still holds of the unit it keeps (`prune`). -/
+private def intakeWT? (src : String) : Option (List String × Bool) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, rs) := intake sys.contains p
+  some (rs.toList.map (·.id), Check.checkWellTyped Target.x86_64_linux q matches .ok ())
+
+/-- An unused header object and another `__asm__` name of its symbol
+(`sharedGlobals`): removed together. -/
+private def sharedObjSrc : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic int x __asm__(\"s\") = 1; ext" ++ "ern int y __asm__(\"s\");\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return 0; }\n"
+
+/-- A kept function with an inline definition under another name of its
+symbol (`sharedFunctions`) in a header, whose body has a string literal
+(`sharedStrSrc`) or calls a header helper (`sharedCallSrc`): the literal
+and the helper are kept with it. -/
+private def sharedStrSrc : String :=
+  "int puts(const char *);\nint k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "inline int k2(void) { return puts(\"x\"); }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
+
+private def sharedCallSrc : String :=
+  "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic int hh(void) { return 1; }\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "inline int k2(void) { return hh(); }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
+
+/-- `prune` keeps the other `__asm__` names of a symbol with their entry,
+and removes them with it, so the unit it keeps stays well typed (the
+frontend's `checkWellTyped`, which the driver runs on it). -/
+theorem prune_shared_names : True := by
+  run_tac do
+    let r := [intakeWT? sharedObjSrc, intakeWT? sharedStrSrc, intakeWT? sharedCallSrc]
+    unless r == [some ([], true), some (["slice.string"], true), some ([], true)] do
+      throwError m!"got {repr r}"
+  trivial
 -- Used, directly or through another helper: kept and checked.
 #guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
   r.1.contains "slice.type" && r.2.contains "h_cls" && !r.2.contains "h_wrap") == some true
@@ -641,7 +686,9 @@ of their subobjects (`layoutStores`): `{[1] = …, [0] = …}`, written in
 that order, is out of layout order (refused); `{[0].y = …, [1].x = …}`
 and `{[0].x = …, [0].y = …}` are in it (an earlier element before a
 later one whatever their members, and members of one element in their
-order); `{[1].x = …, [0].y = …}` is not. -/
+order); `{[1].x = …, [0].y = …}` is not. The sort is stable: two stores
+of one element keep their list order, also when another store comes
+between them (positions 9, 20, 15: in layout order 9, 15, 20). -/
 theorem init_order_list_steps :
     (idsOf (checkInitOrder "a" #[.store #[.element 1] (readAt 5), .store #[.element 0] (readAt 9)]).rejections,
       idsOf (checkInitOrder "a" #[.store #[.element 0, .member 0 1] (readAt 5),
@@ -649,8 +696,10 @@ theorem init_order_list_steps :
       idsOf (checkInitOrder "a" #[.store #[.element 0, .member 0 0] (readAt 5),
         .store #[.element 0, .member 0 1] (readAt 9)]).rejections,
       idsOf (checkInitOrder "a" #[.store #[.element 1, .member 0 0] (readAt 5),
-        .store #[.element 0, .member 0 1] (readAt 9)]).rejections) =
-    (["slice.init-order"], [], [], ["slice.init-order"]) := by
+        .store #[.element 0, .member 0 1] (readAt 9)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0] (readAt 9), .store #[.element 1] (readAt 20),
+        .store #[.element 0] (readAt 15)]).rejections) =
+    (["slice.init-order"], [], [], ["slice.init-order"], []) := by
   decide +kernel
 
 /-- The floating constant 1.0 at byte offset `o`. -/
@@ -710,6 +759,27 @@ theorem init_hoisted_rejected :
         .init "s" #[.store #[.member 0 0] (readAt 9)]])).rejections).contains "slice.init-order") =
     (["slice.init-order"], [], [], ["slice.init-order"], true) := by
   decide +kernel
+
+/-- The read of a temporary the frontend hoisted a value into
+(`__initv.N`), and the same read of a user's local `y`
+and of a volatile temporary; at byte offset 9, after a value at 5. -/
+private def tmpRead (n : String) (q : QualType := intQ) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local n)) q .lvalue (at_ "t.c")) false false) intQ .rvalue
+    { file := "t.c", line := 1, col := 9, offset := 9 }
+
+/-- Out of layout order, a constant and the read of a hoisted temporary
+(`struct S s = {.y = 0, .x = &s.y};`, whose `&s.y` the frontend
+hoists): accepted, as the original value reads nothing and
+`checkHoisted` refuses any hoisted value that does (`Expr.initPure`).
+The read of a user's local, or of a volatile object, is a read. -/
+theorem init_order_hoisted_read : True := by
+  run_tac do
+    let r := (idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5), .store #[.member 0 0] (tmpRead "__initv.3")]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5), .store #[.member 0 0] (tmpRead "y")]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5),
+        .store #[.member 0 0] (tmpRead "__initv.3" (.mk (.int .int) { volatile := true } none))]).rejections)
+    unless r == ([], ["slice.init-order"], ["slice.init-order"]) do throwError m!"got {repr r}"
+  trivial
 
 theorem fun_align_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by

@@ -615,13 +615,12 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path
   if let some text := text? then
-    -- A GNU `case` range the frontend found empty before converting its
-    -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
-    -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
-    -- whose diagnostics for the range (a duplicate case, say) it would
-    -- otherwise meet first.
+    -- GNU `case` ranges are a restriction (`Driver.CaseRange`, issue #72;
+    -- added for kim-em/lean-c-frontend#92, fixed in the pinned frontend):
+    -- every one is refused, before elaboration, whose diagnostics for the
+    -- range (a duplicate case, say) it would otherwise meet first.
     if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
-      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
+      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
@@ -681,12 +680,13 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- A designator in the initialiser of an automatic object with a volatile
-  -- part: the frontend emits its steps in layout order, not the list's
-  -- (`Driver.VolInit`). Checked of the pruned unit, so that an unused
+  -- part: the semantics writes in the steps' order, the list's since
+  -- lean-c-frontend 63fa194, and GCC in layout order (decision 43;
+  -- `Driver.VolInit`). Checked of the pruned unit, so that an unused
   -- definition in a system header (a `static inline` helper) cannot refuse
   -- a unit that does not use it.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics makes its volatile writes in initialiser list order (C17 6.7.9p19), GCC in the object's layout order, so the two could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

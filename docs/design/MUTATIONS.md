@@ -4769,7 +4769,17 @@ temporary before the object's stores (`hoistSelfReads`), so
 object: `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
 were added, killed by `init_hoisted_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
 type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
-was added. A reference
+was added. Codex round 2: `layoutStores` is a natural merge sort
+(`storeRuns`, `mergeStores`), so `s1-init-order-no-sort` got a new hunk
+and `s1-store-runs` and `s1-merge-stable` were added; the read of a
+hoisted temporary counts as the value it stands for (`Expr.initPure`):
+`s1-init-pure-hoisted`, `s1-hoisted-read-volatile`, and a new hunk for
+`s1-init-order-pure`; `prune` keeps the other `__asm__` names of a
+symbol with their entry: `s1-prune-shared-globals`, `-strs` and
+`-refs`; the compare-exchange with write-back has rules
+(`AtomicStep.casOkWB`, `casFail` for either): `atom-casokwb-nowb` and
+`atom-casfail-nowb` were added, and `atom-kids-cas`,
+`atom-casok-expected` and `atom-casok-expected-val` got new hunks. A reference
 through another name of a symbol `__asm__` labels share
 (`VarRef.global _ (some n)`) is refused under `slice.asm-shared`
 (`s1-asm-shared-forbidden`, `s1-asm-shared-node`,
@@ -4789,6 +4799,15 @@ killed in their named tests.
 | `s1-init-order-no-sort` | Frontend/Slice | Slice.layoutStores: the stores are kept in list order, not sorted into layout order | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-path-layout-head` | Frontend/Slice | Slice.pathLayoutLE: an earlier first step does not put a path first | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-store-runs` | Frontend/Slice | Slice.storeRuns: a store out of layout order continues the run | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-merge-stable` | Frontend/Slice | Slice.mergeStores: of two stores of one place, the later run's comes first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-init-pure-hoisted` | Frontend/Slice | Slice.Expr.initPure: the read of a hoisted temporary counts as a read | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-hoisted-read-volatile` | Frontend/Slice | Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_success` | |
+| `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
 | `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
 | `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
 | `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that reads nothing is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |

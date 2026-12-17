@@ -383,6 +383,10 @@ theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : Atom
   | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
   | casOk _ _ _ _ _ hl' he h =>
     exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+  | casOkWB _ _ _ _ _ hl' he hw h =>
+    obtain ⟨_, _, _, hb, _, rfl⟩ := hw
+    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+      ((funBack_update_of hb (by rfl)).trans (funBack_store h.2))))
   | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hs
     exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans

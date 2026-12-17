@@ -1292,9 +1292,10 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
-/-! PR #69, Codex round 1: the frontend drops a GNU `case` range it finds
-empty before converting its endpoints (kim-em/lean-c-frontend#92), so
-every one is refused (`Driver.CaseRange`). -/
+/-! PR #69, Codex round 1: the frontend dropped a GNU `case` range it
+found empty before converting its endpoints (kim-em/lean-c-frontend#92,
+fixed in 9a423d8), so every one is refused (`Driver.CaseRange`), still,
+as a restriction (issue #72). -/
 
 /-- The lines of the `case` tokens of `src` whose label is a GNU range. -/
 def caseRangeLines (src : String) : List Nat :=

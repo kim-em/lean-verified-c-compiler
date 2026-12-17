@@ -5041,10 +5041,17 @@ defines C17's generic functions (`atomic_load` and the others) through
 these builtins, so they reach the buffer forms too. The *write-back
 form* (`writeBack = true` on `atomicCompareExchange`) is
 `__sync_val_compare_and_swap`, which yields the object's old value
-(part of kim-em/lean-c-frontend#163; `frontend_sync_cas_literal`). Neither
-has a rule yet: `kidsOf` gives no operands for them and every
-`AtomicStep` rule, `AtomicNodeIn` and `AtomicUBSome` ask `buffer =
-false` and `writeBack = false`, so a program that reaches one is stuck.
+(part of kim-em/lean-c-frontend#163; `frontend_sync_cas_literal`). It
+has rules: on success `AtomicStep.casOkWB` copies the object's bytes
+into `*expected` before storing `desired` (`Mem.CasWriteBack`, as on
+failure, undefined if `*expected` is not writable,
+`AtomicUBSome.casOkWBBack`), and on failure `casFail` applies with or
+without write-back, so `*expected` holds the object's old value with its
+own provenance either way (`cas_writeback_success`,
+`cas_writeback_failure`). The buffer forms have no rule yet: `kidsOf`
+gives no operands for them and every `AtomicStep` rule, `AtomicNodeIn`
+and `AtomicUBSome` ask `buffer = false`, so a program that reaches one
+is stuck.
 With the frontend before 1c6036c the same-typed generic builtins were
 value-form nodes with these rules, so the C semantics now covers fewer
 programs; the theorems cover the same ones, as the intake refuses every
@@ -5484,9 +5491,9 @@ old value back on success too, as GCC's builtin returns the old value
 (the frontend before it gave the value form, which on success yields the
 `expected` operand: a pointer of other provenance that compares equal,
 `cas_ptr_provenance`, would have been yielded in place of the object's).
-The write-back form has no rule yet (*Buffer and write-back forms*), so
-the semantics is stuck at it; `__sync_bool_compare_and_swap` is the
-value form and reaches the rules through its compound literal. No test
+The write-back form has rules (`AtomicStep.casOkWB`, *Buffer and
+write-back forms*); `__sync_bool_compare_and_swap` is the value form;
+both reach the rules through their compound literal. No test
 runs that whole sequence of steps; it is that of the two sets of rules,
 each tested on its own. The `__atomic_*_n`, `__c11_atomic_*` and the
 other `__sync_*` builtins reach the rules; the generic `__atomic_load`
@@ -8236,7 +8243,7 @@ not evaluated before resolution sees the unit:
 A parameter's outer array bound (`int f(int a[static n])`), which the
 adjustment of the parameter to a pointer type drops (6.7.6.3p7) although
 6.9.1p10 evaluates it on entry, is kept since lean-c-frontend 9e5af26 and
-205c176 (`Param.outerBound`, `Param.staticMin`), so its reference to `n`
+205c176 (`Param.outerBound`, its `static` flag), so its reference to `n`
 is seen (`frontend_inline_constraints_unchecked`).
 
 A reference to a `static` identifier there is not seen, and the
@@ -8693,20 +8700,21 @@ numbers here are C17's (unchanged from C11).
   C17 does not tie to `argc` (only `argv[argc]` must be null); the model
   supplies exactly `argc + 1` elements, so if the minimum were checked,
   `int main(int argc, char *argv[static 3])` started with one argument
-  would violate it. The semantics does not check it: the frontend drops
-  the `static` minimum when it adjusts the parameter's type, so the
-  semantics cannot see it and boots such a `main` as `char **argv`, more
-  defined than C for those starts. <a id="c17-78"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that `argv` points to the `[static n]` minimum. The same holds of every function with
+  would violate it. The semantics does not check it: the frontend records
+  the minimum since lean-c-frontend 205c176 (`Param.outerBound`, with
+  `static`), but no rule reads it, so the semantics boots such a `main`
+  as `char **argv`, more defined than C for those starts. <a id="c17-78"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that `argv` points to the `[static n]` minimum. The same holds of every function with
   a `[static n]` parameter (*Known imprecisions*).
 * **`char *argv[argc + 1]`** (a variable length array parameter, a known
   imprecision). On entry the bound is evaluated (6.9.1p10) and must be
-  positive (6.7.6.2p5). The frontend adjusts the parameter's type to
-  `char **` and keeps the bound's evaluation only for its side effects
-  (a bound `[f()]` becomes a statement `(void)f();` at the start of the
-  body), so the semantics boots such a `main` as `char **argv` and does
-  not check the bound: `char *argv[argc - 1]` started with no arguments
-  is defined in the semantics, more defined than C. <a id="c17-79"></a>*More defined than C17 (6.7.6.2p5, 6.9.1p10): forbids* using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost. The same holds of
-  the outermost bound of every array parameter (*Known imprecisions*).
+  positive (6.7.6.2p5). Since lean-c-frontend 9e5af26 the frontend keeps
+  the bound (`Param.outerBound`, a `variable` length) and evaluates it at
+  the body's entry into a hidden bound, by a `vlaBound` statement, which
+  the source steps have no rule for: such a `main` is stuck on entry,
+  outside the supported domain, where the frontend before it adjusted the
+  type to `char **`, kept the bound only for its side effects and left it
+  unchecked. <a id="c17-79"></a>*No longer more defined than C17 (6.7.6.2p5, 6.9.1p10):* the bound is evaluated (lean-c-frontend 9e5af26), and the semantics has no rule for that evaluation yet, so it gives such a body no meaning rather than one C does not. The same holds of
+  the outermost variable bound of every array parameter (*Known imprecisions*).
   An inner bound (`int a[1][n]`) stays in the adjusted, variably
   modified type, and the frontend emits a `vlaBound` entry statement for
   it, which the source steps do not handle: outside the supported
@@ -9069,7 +9077,7 @@ that will read the fields, with their further values, come later
 | [The startup state](#c17-76) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail) |
 | [The program's arguments](#c17-77) | 5.1.2.2.1p2 | treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing) |
 | [The program's arguments](#c17-78) | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
-| [The program's arguments](#c17-79) | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost |
+| [The program's arguments](#c17-79) | 6.7.6.2p5, 6.9.1p10 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which has no rule: outside the supported domain) |
 | [Small constructs](#c17-80) | 6.2.4p2 | treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed) |
 | [Small constructs](#c17-81) | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
 | [Small constructs](#c17-82) | 7.12.2p2 | treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract |
@@ -9093,7 +9101,7 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-100) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
 | [Known imprecisions (TODO)](#c17-101) | 6.5p2 | reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*) |
 | [Known imprecisions (TODO)](#c17-102) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
-| [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
+| [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which has no rule: outside the supported domain) |
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed |
@@ -9466,14 +9474,16 @@ objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a GNU `case`
-range (`case lo ... hi`): the frontend tests it for emptiness on its
-endpoints as written, before converting them to the controlling type
-(6.8.4.2p5), and drops one it finds empty, so in a `switch` on an
-`unsigned int`, `case 4294967296UL ... 1:` (`0 ... 1` after the
-conversion) would be lost; `lean-cc` refuses every `case` label of the
+range (`case lo ... hi`): `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
-that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
-TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
+that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69).
+It was added because the frontend tested a range for emptiness on its
+endpoints as written, before converting them to the controlling type
+(6.8.4.2p5), and dropped one it found empty (in a `switch` on an
+`unsigned int`, `case 4294967296UL ... 1:`, `0 ... 1` after the
+conversion, was lost); lean-c-frontend 9a423d8 converts first
+(kim-em/lean-c-frontend#92, fixed), so the refusal is now only a
+restriction, which issue #72 lifts; a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) with a volatile part (`Driver/VolInit.lean`,
 issue #79): the frontend emits the initialisation steps in the list's
@@ -9914,30 +9924,28 @@ checked for compatibility (*Type compatibility*).
   (`slice.init-order`).
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
-  `T a[static n]` to `T *a` and keeps no record of the minimum, so a
+  `T a[static n]` to `T *a` and records the minimum (lean-c-frontend
+  205c176, `Param.outerBound` with `static`), but no rule checks it, so a
   call whose argument points to fewer than `n` elements is defined in
   the semantics, where C makes it undefined; in particular `int
   main(int argc, char *argv[static n])` with `argc + 1 < n`, where the
   model's array has `argc + 1` elements (*The
   program's arguments*). More defined than C, the safe direction. <a id="c17-102"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals). TODO:
-  the frontend to keep the minimum on the elaborated parameter
-  (kim-em/lean-c-frontend#148), then the semantics to check it.
+  the semantics to check the minimum the frontend now records
+  (kim-em/lean-c-frontend#148, fixed in 205c176).
 
 * **Variable length array parameter bounds** (6.9.1p10, 6.7.6.2p5). The
   frontend adjusts `T a[e]` with a non-constant outermost bound `e` to
-  `T *a` (an inner bound is not erased: *The program's arguments*) and keeps
-  `e` only as an entry statement `(void)e;` when it has side effects, so
-  the value is never checked: a bound that is not positive is defined in
-  the semantics where C makes it undefined, and so is a bound without
-  side effects whose evaluation is undefined (`char *argv[1 / argc]`
-  started with no arguments, 6.5.5p5), since the frontend drops it. More
-  defined than C, the safe direction. <a id="c17-103"></a>*More defined than C17 (6.7.6.2p5, 6.5.5p5): forbids* using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements. This includes `int main(int argc, char *argv[argc -
-  1])` started with no arguments (*The program's arguments*). The
-  compiler's intake refuses such parameters (`profile.vla`). TODO: the
-  frontend to keep the bound on the elaborated parameter
-  (kim-em/lean-c-frontend#148), then the semantics to evaluate it on
-  entry, undefined behaviour of the evaluation included, and check its
-  value.
+  `T *a` (an inner bound is not erased: *The program's arguments*) and,
+  since lean-c-frontend 9e5af26, keeps the bound (`Param.outerBound`, a
+  `variable` length), which the body's entry evaluates into a hidden
+  bound by a `vlaBound` statement. The source steps have no rule for it,
+  so such a body is stuck on entry: outside the supported domain, where
+  before the bound went unchecked. <a id="c17-103"></a>*No longer more defined than C17 (6.7.6.2p5, 6.5.5p5):* the frontend evaluates the bound (lean-c-frontend 9e5af26), and the semantics gives such a body no meaning until it has a rule for that evaluation. This includes `int main(int argc, char *argv[argc -
+  1])` (*The program's arguments*). The compiler's intake refuses such
+  parameters (`profile.vla`). TODO: the semantics to evaluate the bound
+  on entry, undefined behaviour of the evaluation included, and check
+  its value (#157).
 
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,

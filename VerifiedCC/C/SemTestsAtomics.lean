@@ -746,8 +746,48 @@ theorem cas_failure :
     (stored (aMem 5 3) 1 (cell 3) 5).blocks 0 = some (cell 5) ∧
     (stored (aMem 5 3) 1 (cell 3) 5).blocks 1 = some (cell 5) := by
   refine ⟨?_, rfl, stored_blocks 5⟩
-  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := false)
     (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (d := .int 7)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
+    (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)
+  rw [int5] at h; exact h
+
+/-- `__sync_val_compare_and_swap(&x, e, d)`'s node: a strong `seq_cst`
+compare-exchange with write-back (lean-c-frontend 88eb88a, #163), whose
+result the frontend reads from `e` (block 1). -/
+def casRW (d : Int) : RExpr :=
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false true) intTy
+    [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int d) []]
+
+/-- **A compare-exchange with write-back that succeeds** (`casOkWB`):
+`x` (block 0) holds 5, as `e` (block 1) does; `e` gets the bytes of `x`'s
+old value 5, then `x` gets 7, and the value is 1. So `e` holds the old
+value, which `__sync_val_compare_and_swap` returns. -/
+theorem cas_writeback_success :
+    AtomicStep ctxA (casRW 7) (aMem 5 5)
+      (.casOk .seqCst 0 0 4 (.int 5) (.int 7) 1 0 (.int 5)) (.val (.int 1) [])
+        (stored (stored (aMem 5 5) 1 (cell 5) 5) 0 (cell 5) 7) ∧
+    (stored (stored (aMem 5 5) 1 (cell 5) 5) 0 (cell 5) 7).blocks 0 = some (cell 7) ∧
+    (stored (stored (aMem 5 5) 1 (cell 5) 5) 0 (cell 5) 7).blocks 1 = some (cell 5) := by
+  refine ⟨?_, stored_blocks 7, by simp [stored, Mem.update, setBytes_cell]⟩
+  have h := AtomicStep.casOkWB (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+    (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadE 5 5 0 (aMem 5 5) rfl) (same_int _ _)
+    (writeBackCell rfl rfl)
+    ⟨loadX 5 5 0, storeCell (m := stored (aMem 5 5) 1 (cell 5) 5) (b := 0) (x := 5) (by simp [stored, Mem.update]; rfl) 7⟩
+  rw [int5] at h; exact h
+
+/-- **A compare-exchange with write-back that fails** (`casFail`, as
+without write-back): `x` holds 5, `e` 3; `e` gets 5, `x` is unchanged,
+and the value is 0, so `e` holds the old value either way. -/
+theorem cas_writeback_failure :
+    AtomicStep ctxA (casRW 7) (aMem 5 3)
+      (.casFail .seqCst 0 0 4 (.int 5) 1 0 (.int 3)) (.val (.int 0) []) (stored (aMem 5 3) 1 (cell 3) 5) ∧
+    (stored (aMem 5 3) 1 (cell 3) 5).blocks 0 = some (cell 5) ∧
+    (stored (aMem 5 3) 1 (cell 3) 5).blocks 1 = some (cell 5) := by
+  refine ⟨?_, rfl, stored_blocks 5⟩
+  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := true)
+    (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
     rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
     (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
@@ -884,7 +924,7 @@ theorem cas_ptr_writeback_bytes :
 theorem cas_weak_spurious :
     AtomicStep ctxA (casR true .seqCst .seqCst 7) (aMem 5 5)
       (.casFail .seqCst 0 0 4 (.int 5) 1 0 (.int 5)) (.val (.int 0) []) (stored (aMem 5 5) 1 (cell 5) 5) := by
-  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := true)
+  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := true) (wb := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
     rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 5 0) ⟨_, rfl, rfl⟩ (loadE 5 5 0 (aMem 5 5) rfl)
     (same_int _ _) (.inr rfl) (fun h => by cases h) (writeBackCell rfl rfl)
@@ -1046,7 +1086,7 @@ theorem cas_indet_desired :
     AtomicStep ctxA (.op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
       [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val .undef []]) (aMem 5 3)
       (.casFail .seqCst 0 0 4 (.int 5) 1 0 (.int 3)) (.val (.int 0) []) (stored (aMem 5 3) 1 (cell 3) 5) := by
-  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+  have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .undef)
     rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
     (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)

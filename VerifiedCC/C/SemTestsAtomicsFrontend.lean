@@ -92,8 +92,8 @@ def parse (src : String) (dialect : Dialect := Dialect.default) : Except (List S
 
 /-- The operands of a node, as the semantics evaluates them (`kidsOf`),
 and the remaining operands of the sequenced operators, and of the buffer
-and write-back forms of the atomic nodes, which have no rule (`kidsOf`
-has none for them; docs/C-SEMANTICS.md, *Atomic operations*). -/
+forms of the atomic nodes, which have no rule (`kidsOf` has none for
+them; docs/C-SEMANTICS.md, *Atomic operations*). -/
 def operands : ExprNode → List Ast.Expr
   | .logAnd a b | .logOr a b | .comma a b => [a, b]
   | .cond c t e => [c, t, e]
@@ -635,8 +635,9 @@ def casShapesOf (src : String) : Except String (List String) :=
 expected value is a compound literal (`__atomic_val.N`, one store of
 `0`), which is the compare-exchange's `expected` lvalue itself, and
 `__sync_val_compare_and_swap`, a write-back compare-exchange
-(`writeBack`, lean-c-frontend 88eb88a, part of #163, which the semantics
-has no rule for yet), yields a read of that object after the operation.
+(`writeBack`, lean-c-frontend 88eb88a, part of #163, which
+`AtomicStep.casOkWB` and `casFail` step), yields a read of that object
+after the operation.
 For `__sync_bool_compare_and_swap`, a value-form compare-exchange, the
 compound-literal rules (`Red.litStart` to `Red.litDone`) make the object
 and give its designator to the node, and a failing exchange writes the

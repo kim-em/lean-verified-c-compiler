@@ -11,16 +11,17 @@ import VerifiedCCSpec.Frontend.Slice
 The initialisation of an automatic object with a volatile part writes its
 volatile subobjects in initialiser list order (C17 6.7.9p19; `C.Step`'s
 `initStore` and `initZeroVol`, each taking only the first step), and those writes are
-observable events. The pinned lean-c-frontend resolves designators and
-brace elision into a tree of the object's subobjects and emits the
-initialisation steps in layout order (`Elab.Body.initList`,
-`autoSteps`): for `volatile int a[2] = { [1] = 2, [0] = 1 };` its steps
-write `a[0]` first, the reverse of the list's order, and the source order
-is not in the elaborated program (Codex's third review of PR #71, issue
-#79).
+observable events. The pinned lean-c-frontend emits the initialisation
+steps in list order since 63fa194 (lean-c-frontend#166; before, in
+layout order, issue #79), so for `volatile int a[2] = { [1] = 2, [0] = 1
+};` the semantics writes `a[1]` first, as C17 orders the explicit
+writes (6.7.9p19; the order of the initialisers' evaluations it leaves
+unspecified, 6.7.9p23). GCC 11 at `-O0` writes in layout order, `a[0]`
+first, so the observable order of the volatile writes would differ from
+the pinned GCC's (decision 43).
 
-Until the frontend keeps the list's order, the driver refuses a
-designator in the initialiser of every automatic object (a block-scope
+So the driver refuses a designator in the initialiser of every automatic
+object (a block-scope
 object or compound literal) whose type has a volatile part
 (`Slice.QualType.volatileHeld`: a volatile-qualified type, or an array
 of one), designators in order included: a restriction, not a semantic
