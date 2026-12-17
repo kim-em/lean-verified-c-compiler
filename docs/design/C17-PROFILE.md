@@ -618,16 +618,22 @@ unreachable, and decision 52 makes it exact.
   write: a later store to another member does not make the nested
   union's tail unspecified again, so no final sweep overwrites it. On
   the first entry into fresh storage, when nothing has written the
-  object's bytes in its lifetime, today's prefill stays: every byte of the object outside its volatile
-  members, judged along the initialiser's known member path: for a
-  union, the bits of the member the initialiser selects (its designated
-  member, or the first named one) when that member is volatile, and
-  elsewhere the bits where `VolatileAt` holds (every leaf volatile). So
-  in section 4.3's `union U { unsigned char c; volatile unsigned char
+  object's bytes in its lifetime, today's prefill stays: every bit of the object outside its volatile
+  subobjects is zeroed before the initialiser's steps. The mask is
+  derived recursively along the initialiser's paths: at a union, the
+  alternative the initialiser selects (its designated member, or the
+  first named one) is followed, and every volatile-qualified subobject
+  on the selected alternatives (its own qualifiers or inherited ones,
+  however deep) is masked; where no alternative is selected (an
+  inactive tail), the bits where `VolatileAt` holds are masked. So in
+  section 4.3's `union U { unsigned char c; volatile unsigned char
   v[2]; } u = { .c = 1 };` byte 1, an inactive tail the union
-  representation leaf covers, is zeroed and readable (6.2.6.1p7), and
-  with `{ .v = { 1, 2 } }` neither byte of the selected volatile `v` is
-  prefilled, so its eventful stores are the only writes to it is zeroed before the initialiser's steps, covered by a step
+  representation leaf covers, is zeroed and readable (6.2.6.1p7); with
+  `{ .v = { 1, 2 } }` neither byte of `v` is prefilled; and in `union {
+  int plain; struct { volatile int x; } s; } u = { .s = { .x = 1 } };`
+  the bytes of `s.x` are not, though `s` is not volatile and `plain`
+  makes `VolatileAt` false there. The eventful stores are then the
+  only writes to a volatile subobject. The rest is zeroed, covered by a step
   or not, so an initialiser reading any of them sees a defined zero
   (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
   };` reads padding byte 1 as 0, and `struct S { unsigned char x; } s =
@@ -1069,11 +1075,24 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
   but PR 4 makes nothing undefined that is defined today. That is one
   proof obligation of PR 4, in its exit criteria (coordinator,
-  2026-12-17), not a list of cases: **definedness preservation**, any
-  execution prefix that does not go `wrong` under today's semantics has
-  a matching prefix under PR 4's semantics that does not go `wrong`,
-  with the same trace, the memories matched where the known bits agree
-  and the unknown bits are consistent with today's concrete ones. The
+  2026-12-17), not a list of cases: **definedness preservation**. It is
+  stated from PR 4's side, since PR 4 drops some of today's executions
+  (those whose concrete choices contradict bits PR 4 knows): a relation
+  between PR 4's states and today's, the memories matched where today's
+  concrete bits agree with PR 4's known bits and PR 4's unknown bits are
+  consistent with them, such that every PR 4 step from a related state
+  is matched by today's steps with the same events to a related state, a
+  PR 4 step to `wrong` by a today step to `wrong`, and a related PR 4
+  state is stuck only when today's is. So every PR 4 execution prefix is
+  one of today's with the same trace, and an execution that does not go
+  `wrong` today keeps a PR 4 counterpart that does not go `wrong` but
+  may differ in those dropped choices: in `struct { unsigned a:8; } s =
+  {0};`, after 42 is written to the low byte of an otherwise
+  uninitialised `unsigned u`, `s.a = u; sink(s.a);` passes only 42
+  under PR 4, where today's `Red.bfAssignIndet` may also pass 0, an
+  outcome C17 excludes; and two foreign reads of one indeterminate byte
+  in one top-level `EnvOps` list agree under PR 4, one of today's
+  choices. The
   rules below are the planned means of meeting it; a case they miss is
   a detail of PR 4's proof unless it shows the lemma cannot hold. The
   load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
