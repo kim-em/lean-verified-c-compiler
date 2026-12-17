@@ -1,7 +1,7 @@
 # Constants the statement of VerifiedCC.Main.TotalStatement depends on (scripts/StatementDeps.lean).
 # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).
 # Changes need human review (PLAN.md, *Ground rules*).
-VerifiedCC.Main.TotalStatement statement 64267169cafcc17b4107547a3b809c1a98935360349d8b1ef1913b2be70061e8 VerifiedCCSpec.Correctness
+VerifiedCC.Main.TotalStatement statement f12601f7594cf4bba70f1eb57b83845f063791c87fafa602e818c2c330bea7f9 VerifiedCCSpec.Correctness
 Add inductive 4898a6830435628171528f5fc4d72f1b8beb6267a7ff896f69d5a35a76bcb4d3 Init.Prelude
 Add.add def 59343c316d4aab0e8a8f89bb3d0a8116e9ade5ee06d8d26f2c4293619cf64de9 Init.Prelude
 Add.mk ctor 03e14d3e4019cf887d5ffa7d57b839821a137b6bb4b48ce9b7acbafe93555d91 Init.Prelude

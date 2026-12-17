@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import Main.LinkOk
+import Driver.CLinkCheck
 
 /-!
 # Totality's link conjunct: its premises (PR #234's first review)
@@ -27,10 +28,13 @@ import Main.LinkOk
 * `pair_fit`, `pair_placed`, `pair_links` (PR #234's third review): the
   weak and the strong foreign `helper`, with `g` and the environment's
   return label, satisfy both premises (`ForeignFor`, `Placed`) of the
-  link conjunct for no units, and so link.
+  link conjunct for no units, and so link; the weak `helper` takes seven
+  arguments, which `ForeignFor.arity` ignores, as it loses resolution.
 * `two_units` (PR #234's fourth review): two compiled units, the first
   calling `h`, which the second defines, and storing to `w`, which
-  foreign code defines in `.data`. `ForeignFor` and `Placed` are decided
+  foreign code defines in `.data`. The units link as C units
+  (`Driver.CLinkCheck.wfCore`, sound by `wfCore_sound`), and
+  `ForeignFor` and `Placed` are decided
   of the compiled objects (by decision procedures proved equivalent to
   them below, so they track the statement), and the objects link.
 -/
@@ -56,10 +60,10 @@ def emptyAt (k : Link.SecKind) : Link.Piece := { foreign := true, kind := k, bas
 #guard decide (Apart (emptyAt .text) (emptyAt .rodata)) == true
 #guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == false
 
-def helperComp (weak : Bool) (base : Nat) : Link.Component where
+def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component where
   foreign := true
   pieces := [{ foreign := true, kind := .text, base, dirs := [⟨.label "helper", 0⟩] }]
-  defs := [{ name := "helper", weak, arity := some 0 }]
+  defs := [{ name := "helper", weak, arity := some arity }]
 
 #guard keptLabels [] [helperComp true 0x1000, helperComp false 0x2000] == ["helper"]
 #guard keptLabels [] [helperComp false 0x1000, helperComp true 0x2000] == ["helper"]
@@ -92,9 +96,11 @@ theorem preempted_by_unit : True := by
       | .ok L => expectEq (L.exported, L.externs) (["helper"], [("g", 0)])
   trivial
 
-/-- The weak `helper`, a strong one, and `g` with the return label. -/
+/-- The weak `helper` (of seven arguments: it loses resolution, so
+`ForeignFor.arity` does not read it), a strong one, and `g` with the
+return label. -/
 def pair : List Link.Component :=
-  [helperComp true 0x1000, helperComp false 0x2000,
+  [helperComp true 0x1000 7, helperComp false 0x2000,
    { foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
@@ -104,7 +110,7 @@ theorem none_writable : writableNames [] = [] := by decide
 theorem none_funs : definedFuns [] = [] := by decide
 
 theorem pair_defs {c : Link.Component} (hc : c ∈ pair) {d : Link.SymDef} (hd : d ∈ c.defs) :
-    d.arity = some 0 ∨ d.arity = none := by
+    d.arity = some 0 ∨ d.arity = none ∨ (d.weak = true ∧ d.name = "helper") := by
   simp only [pair, helperComp, List.mem_cons, List.not_mem_nil, or_false] at hc
   rcases hc with rfl | rfl | rfl <;> simp at hd <;> rcases hd with rfl | rfl <;> simp
 
@@ -130,8 +136,13 @@ theorem pair_fit : ForeignFor [] pair "__vcc_env_ret" where
   definedLabels := by simp [none_defined]
   envRetLabel := ⟨by simp [none_defined], 2, _, rfl, _, List.mem_singleton_self _, rfl, by decide⟩
   arity n j d _ hw _ k hk := by
-    obtain ⟨c, hc, hd, -⟩ := LinkOk.mem_defsOf.mp (LinkOk.winner_mem hw)
-    rcases pair_defs (List.mem_of_getElem? hc) hd with h | h <;> rw [h] at hk <;> cases hk; decide
+    obtain ⟨c, hc, hd, hn⟩ := LinkOk.mem_defsOf.mp (LinkOk.winner_mem hw)
+    rcases pair_defs (List.mem_of_getElem? hc) hd with h | h | ⟨hw', hname⟩
+    · rw [h] at hk; cases hk; decide
+    · rw [h] at hk; cases hk
+    · have hwin : Link.winner pair "helper" = some (1, { name := "helper", arity := some 0 }) := rfl
+      rw [← hn, hname, hwin] at hw
+      cases hw; cases hw'
   hasArity := by simp [none_foreign]
   opaqueDirs c hc p hp d hd := by
     simp only [pair, helperComp, List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -320,6 +331,8 @@ theorem two_units : True := by
     let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1" }, p1), ({ unitTag := "u2" }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
+    -- The source premise: the units link as C units (`wfCore_sound`).
+    expectEq (Driver.CLinkCheck.wfCore (srcOf CFrontend.Target.x86_64_linux units)) true
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>

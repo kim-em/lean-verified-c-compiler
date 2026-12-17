@@ -1420,6 +1420,36 @@ theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
       bs := fun i o b ho hb => hbs i o.toObject b (by simp [List.getElem?_map, ho]) hb }
   exact LinkOk.link_ok hS.oursOk hF hhi hap
 
+/-- **The objects define every name the units define**, strongly and
+with its kind. -/
+theorem defs_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
+    (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
+    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf CFrontend.Target.x86_64_linux units).WF) :
+    ∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+      (d.func = true ↔ n ∈ definedFuns units) := by
+  obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
+    (g := Obj.toObject) hc
+  obtain ⟨lcs, hp⟩ := pipeline_of_compile hcO
+  let bases := objsO.map fun o : Obj => o.sections.map fun _ => (0 : Nat)
+  have hS : Setting units lcs objsO bases :=
+    { pipe := hp, tags := htag, nodup := hnd, wf := hwf, blen := by simp [bases]
+      bs := fun i o b ho hb => by
+        simp only [bases, List.getElem?_map, ho, Option.map_some, Option.some.injEq] at hb
+        subst hb; simp }
+  have hO := hS.oursOk
+  intro n hn
+  obtain ⟨c, hc, d, hd, hdn, hfn⟩ : ∃ c ∈ placedComps (objsO.map Obj.toObject) bases, ∃ d ∈ c.defs, d.name = n ∧
+      (d.func = true ↔ n ∈ definedFuns units) := by
+    by_cases hf : n ∈ definedFuns units
+    · obtain ⟨c, hc, d, hd, hfn, hdn⟩ := (hO.funcs n).mpr hf
+      exact ⟨c, hc, d, hd, hdn, ⟨fun _ => hf, fun _ => hfn⟩⟩
+    · obtain ⟨c, hc, d, hd, hdn⟩ := hO.definedHas n hn
+      refine ⟨c, hc, d, hd, hdn, ⟨fun h => (hO.funcs n).mp ⟨c, hc, d, hd, h, hdn⟩, fun h => absurd h hf⟩⟩
+  have hw := hO.strong c hc d hd
+  unfold placedComps at hc
+  obtain ⟨⟨o, b⟩, hm, rfl⟩ := List.mem_map.mp hc
+  exact ⟨o, (List.of_mem_zip hm).1, d, hd, hdn, hw, hfn⟩
+
 /-- **Theorem 1 from its first conjunct**: units that each compile, with
 distinct tags, that link as C units, compile to objects that link. -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
@@ -1428,7 +1458,8 @@ theorem total_of_compiles {Accepted : Ast.Program → Prop}
   refine ⟨h, fun units hu hnd hwf => ?_⟩
   obtain ⟨objs, hobjs⟩ := mapM_ok_of (f := fun u : Opts × Ast.Program => compileObj u.1 u.2)
     fun u hu' => h u.1 u.2 (hu u hu').1 (hu u hu').2
-  exact ⟨objs, hobjs, fun _ _ _ hP hF => link_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf hP hF⟩
+  exact ⟨objs, hobjs, defs_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf,
+    fun _ _ _ hP hF => link_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf hP hF⟩
 
 /-- Totality for a premise holds for any stronger one. -/
 theorem TotalStatement.mono {compile : Compiler} {A A' : Ast.Program → Prop} (hA : ∀ p, A' p → A p)

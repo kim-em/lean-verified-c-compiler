@@ -669,12 +669,16 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
 ```
 
 **Theorem 1 (totality).** `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
-in outline:
+in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
+`Main.srcOf T units` the C program of their sources at the C-level
+target `T` (not the `srcOf` of plain programs above):
 
 ```lean
 (∀ o p, o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
 ∀ units, (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) → (units.map (·.1.unitTag)).Nodup →
-  (srcOf units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+  (Main.srcOf Target.x86_64_linux units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+    (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+      (d.func = true ↔ n ∈ definedFuns units)) ∧
     ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
       ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
         ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units

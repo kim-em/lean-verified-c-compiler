@@ -376,7 +376,10 @@ foreign`), and that the link exports exactly the functions of external
 linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
 units`; PR #234's fourth review, the coordinator's ruling (B)): a
 compiler that marked its functions as objects would still link, but
-export none. Its premises are statement text, trusted the way `Accepted`
+export none; and that the objects define every name the units define,
+strongly and with its kind (a function definition exactly for
+`definedFuns`; PR #234's sixth review), so a compiler that dropped an
+unreferenced `int counter;` fails it. Its premises are statement text, trusted the way `Accepted`
 is: a stronger premise makes the conjunct weaker. `ForeignFor` is stated
 of the source units and of the link model, never of the compiled
 objects, so that no compiler can make it unsatisfiable by its choice of
@@ -414,7 +417,8 @@ alignment specifiers across units). The premises:
   bases, so it is exactly what the `layout` check asks. It does not ask
   for aligned bases: `Link.link` does not check alignment (the driver's
   `LinkCheck.alignErrors` does, and the refinement statement's
-  `BasesCover`).
+  `LinkedFrom`, which asks every section's base to be a multiple of its
+  alignment).
 - `ForeignFor`, one field per check of `Link.link` on foreign code, each
   named in its docstring: the foreign components are foreign; they
   define every symbol of external linkage the units declare and use and
@@ -450,9 +454,10 @@ alignment specifiers across units). The premises:
   foreign definition preempts thus asks nothing.
 - `Reserved units l`: `l` starts with `.Lv`, with one of
   `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
-  or with a unit's tag and a dot. No C identifier of external linkage
-  is in it (C17 7.1.3 reserves the double underscore, and no identifier
-  starts with `.`), but avoiding it is a requirement on the foreign
+  or with a unit's tag and a dot. No C identifier is in it, since
+  each of its labels holds a dot (C17 7.1.3's reservation of the double
+  underscore would not by itself keep `__vcc_…` from having external
+  linkage), but avoiding it is a requirement on the foreign
   components, not a consequence of C17: `.L` is only the GNU
   assembler's local-label convention (`as -L` keeps such labels, and
   `.globl` can export one), and another compiler's
@@ -498,11 +503,16 @@ Theorem 2's premises (the coordinator's ruling on PR #234's third and
 fourth reviews leaves it out of Theorem 1). Nor does it say that each
 object the units define has storage of its source size in our pieces:
 `Link.link` accepts, for `int counter;`, a `.bss` label with no bytes.
-That too is a premise of the refinement theorem (`Open.LinkLoaded` and
-`ImageStart`, whose `ImageMem` ties each object's block to the image's
-bytes), and no theorem discharges it yet: issue #255 (PR #234's fifth
-review; findings about other extents or contents of the compiled image
-go there).
+Nor is it a premise of the refinement theorem: `ImageMem` compares a
+source block's bytes with the loaded image only for the environment's
+blocks, and `Open.LinkLoaded` checks the loader's state against the
+pieces there are. That each object our units define has a source-sized
+extent in our pieces, holding its contents, is an outstanding
+obligation that no statement asks yet: issue #255 (PR #234's fifth and
+sixth reviews; findings about other extents or contents of the
+compiled image go there). What Theorem 1 does say is that the objects
+define every name the units define, strongly and with its kind, so the
+link resolves each to our definition.
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :

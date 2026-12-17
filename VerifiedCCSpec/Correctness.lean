@@ -314,10 +314,12 @@ with `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv` or `__vcc_bss.Lv`
 (the sections' start labels), or with a unit's tag and a dot
 (`tag.name`, the labels of internal symbols, `Open.localLabel`). It is
 the compiler's own namespace, which the foreign components must avoid
-(`ForeignFor.labelsApart`): C17 7.1.3 reserves the identifiers that
-begin with two underscores to the implementation, so no C identifier
-of external linkage starts with `__vcc_`, and none starts with `.`;
-but C17 constrains identifiers, not the labels of a foreign object.
+(`ForeignFor.labelsApart`). Every label in it holds a dot, which no C
+identifier does, so it is disjoint from the C identifiers of any unit,
+ours or foreign (C17 7.1.3 reserves `__vcc_…` to the implementation,
+but would not keep an implementation from giving such an identifier
+external linkage; the dot does). C17 constrains identifiers, not the
+labels of a foreign object.
 `.L` is only the GNU assembler's convention for local labels (`as -L`
 keeps them, and `.globl` can export one), and another compiler's local
 symbols may fall in the namespace (GCC names a block-scope
@@ -444,7 +446,9 @@ that link as C units (`C.Linked.WF`), compile to objects that link
 among others, defining the symbols the units refer to and do not
 define, `foreignSyms`), at any placement apart from them (`Placed`),
 and the link exports exactly the functions the units define
-(`definedFuns`). The statement takes the premise as a parameter: `TotalIntakeStatement`
+(`definedFuns`); and the objects define, strongly and with its kind,
+every name the units define, so it wins resolution in every link of
+them. The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
 (PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
@@ -458,6 +462,8 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
   ∀ units : List (Opts × Ast.Program), (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) →
     (units.map (·.1.unitTag)).Nodup → (srcOf Target.x86_64_linux units).WF →
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+      (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+        (d.func = true ↔ n ∈ definedFuns units)) ∧
       ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
         Placed objs bases foreign → ForeignFor units foreign envRet →
         ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
