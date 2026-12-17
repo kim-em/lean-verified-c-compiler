@@ -34,9 +34,11 @@ so far (`FCompStage`, `FIncStage`). The lemmas:
   6.3.1.4p1); otherwise this result of the load has no completion, and
   `CombinedLoadUB` applies.
 
-The conversions and the floating arithmetic are nondeterministic in both
-semantics (`C.FltConv`, `C.FltArith`): each lowered instruction's choice
-is one C permits (`LCv`, `conv_lcv`, `lcv_conv`), so C takes the same.
+Each lowered instruction's result is one C permits, and the simulation
+keeps it: C takes the same (`LCv`, `conv_lcv`, `lcv_conv`). The integer
+conversions are functions (`LCv.itof` is `intToFltS`; `LCv.ftoi` is
+`fltToIntS`, with at most one result); there can be several results only
+where `C.FltConv` or `C.FltArith` permits several, as for a NaN operand.
 `Typed` gives the conversions to the computation type and back the kinds
 `usualArith` and `assign` (`FCompTy`).
 
