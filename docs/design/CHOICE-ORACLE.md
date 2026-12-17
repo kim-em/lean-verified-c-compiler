@@ -579,7 +579,16 @@ The other definitions:
   one global witness, consistent with 6.2.4p2 over the whole run (by
   König's lemma). σ_gcc permits every placement, so its predicate is
   closed. Committing one ghost placement per run at startup is the
-  alternative (section 11).
+  alternative (section 11). Closedness needs one fixed policy for the
+  run: `σ.placement` is a single predicate on whole placements of the
+  link (keyed by block origin), and every guard uses its projection onto
+  the blocks present at that step. Its choice point is not the current
+  block set, since an oracle that chose afresh per block set could make
+  an unrevealed `char` array aligned for a cast and then admit misaligned
+  addresses for the same array after another allocation, with a
+  permitted witness at every step. A test casts such an array to `int *`
+  under an aligned-only oracle, allocates another block, then reveals
+  the array's address, which must be aligned.
 
   An allocation keeps a permitted placement. The guard sits on the
   positive transitions that allocate: the `Step` rules that use
@@ -809,8 +818,19 @@ widening prerequisite. For example, the frontend drops `va_start`'s
 second operand (docs/C-SEMANTICS.md, `c17-52`), so in `f(int a, int b,
 ...)` the calls `va_start(ap, a)` and `va_start(ap, b)` reach the same
 AST node, though 7.16.1.4p4 requires `b`. The frontend must retain the
-operand or its validation result, and a paired test checks that the
-first call is undefined in `S_std` and the second is not.
+operand or its validation result, covering all of 7.16.1.4p4's
+restrictions on the rightmost parameter, not only its name: a
+`register` declaration, or a type that the default argument promotions
+change, such as `short`, is undefined too (docs/C-SEMANTICS.md). A
+paired test checks that the first call is undefined in `S_std` and the
+second is not, and a negative case names the rightmost parameter
+correctly when it is declared `register int` or `short`. Likewise for
+`[static n]` parameters: `int a[static 4]` and `int *a` elaborate to
+the same parameter type, but passing a one-element array is undefined
+only for the first (6.7.6.3p7), even if the callee never dereferences
+it. The frontend must retain the minimum bound (docs/C-SEMANTICS.md,
+*Known imprecisions*), and tests pass a short and a sufficient array at
+call entry.
 
 S_std is specified on its own, as a separate trusted definition (decision
 72(d), option c). It does not use the rules of S(std, σ), and it does not
@@ -1455,7 +1475,8 @@ to keep.
 
 * The exact Lean types of `P_f` and `O_f` for each field. Examples are
   the position and the redex for `order.interleave`, a pending store's
-  target for `order.store`, and a block set for `placement`. Also whether
+  target for `order.store`, and, for `placement`, the link and its blocks' origins, with one
+  predicate on whole placements per run (section 6). Also whether
   a free field is stated as a relation, or as `True` at σ_gcc with
   `C17.f` carrying the side conditions. Either way `True` can only mean
   no further filtering of outcomes that are already legal: legality is
