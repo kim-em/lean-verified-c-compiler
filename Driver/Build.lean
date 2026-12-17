@@ -1280,7 +1280,7 @@ def effectiveLazy (items : Array LinkItem) : Bool :=
 
 /-- Why a link of C compiled here with the host C library is outside the
 linked-image check's scope, as the user asked for: a static glibc
-(`-static`: IFUNC, TLS and IRELATIVE relocations the reader refuses;
+(`-static`: IRELATIVE relocations the reader refuses;
 GCC's `-static` also overrides `-pie`) or lazy binding (`-z lazy`). Each
 is decided on the effective options of the link the driver runs
 (`hostLink`: the driver's own flags first, then the user's, in link

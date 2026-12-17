@@ -337,12 +337,11 @@ of these hold:
   (it would cross the `2 ^ 47` user space), but with five-level paging
   it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
-  no symbol. Its field is 8 bytes, under the same rules as the others:
-  inside one writable non-executable section, not in the loader's
-  metadata, and overlapping no other field. A bias relocation's field
-  (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
-  must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
-  ours or foreign: the reader's view at bias 0 writes its link-time
+  no symbol. Its field is 8 bytes, under the same rules as the others
+  (see `File.dynRelocErrors`). A bias relocation's field (a `RELATIVE`
+  one, or a symbolic one that resolves to the PIE itself) must also
+  hold file bytes, not lie in a nonempty `SHT_NOBITS` section of the
+  view, ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
   `@nobits` section has none of. The restriction follows the check's
   classification (`isBiasRelocIn`), which is conservative, not where
@@ -360,7 +359,10 @@ of these hold:
   `PT_GNU_RELRO` and the `.dynamic` placement.
 
 Everything else is refused with a reader error naming it. That covers
-`R_X86_64_IRELATIVE`, TLS, lazy binding and text relocations. The
+`R_X86_64_IRELATIVE`, thread-local dynamic symbols and TLS dynamic
+relocations (another object's `PT_TLS` is accepted: *Foreign
+thread-local storage* in `Target/Elf.lean`), lazy binding and text
+relocations. The
 retained relocations (`--emit-relocs`) are not required, in a PIE as in
 a non-PIE: the check compares the image's bytes with the model, and uses
 the retained relocations it finds only to refuse unsupported static

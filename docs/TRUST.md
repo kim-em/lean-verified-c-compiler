@@ -1627,14 +1627,9 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, the 8 bytes of
-    the pointer GCC's `crtstuff.c` defines it as (`void *__dso_handle =
-    &__dso_handle;`), where they lie in one section
-    (`Elf.File.dsoHandleSize`, in the symbols the check reads; trusted,
-    as the symbol table's other extents are): the model's footprint then holds that storage, which
-    the environment never allocates over, so a foreign function cannot
-    announce it once the loader has made it read-only (#169's
-    nineteenth review);
+  - gives `__dso_handle`, whose symbol records size 0, an extent: see
+    `Elf.File.dsoHandleSize` (trusted, as the symbol table's other
+    extents are; #169's nineteenth review);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
@@ -1850,6 +1845,50 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
+### Foreign thread-local storage (issue #290, item 2)
+
+Our units have no thread-local storage: see `slice.global` and
+`Slice.prune` for what lean-cc refuses at intake (milestone 9). Another
+object of the link may have it, and a Lake executable always does (the
+Lean runtime's), so the image has a `PT_TLS` segment and thread-local
+sections. The reader's rules for them: see `Elf.parse`,
+`Elf.File.tlsErrors`, `Elf.File.tlsBound`, `Elf.File.definedSymbols`,
+`Elf.File.dynDefSymbols`, `Elf.File.readAddr` and
+`Elf.File.dsoHandleSize` (*Foreign thread-local storage* in
+`Target/Elf.lean`). Meeting them removes only the TLS-specific refusal;
+the image's other checks still decide whether it passes. With them, and
+`ImageCheck.place`'s refusal of an anchor in a thread-local section
+(`.anchorTls`), no byte the check relies on is a byte of the
+initialization image, and no proof reads its contents. Trusted, beyond
+the cases above:
+
+- **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
+- **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
+  the main thread, which it allocates outside the image (as it allocates
+  the thread control block of every dynamically linked executable,
+  `PT_TLS` or not; a static glibc's startup sets up its own, the
+  driver's freestanding startup neither, docs/DRIVER.md), the block
+  placed congruent to `p_vaddr` modulo `p_align` (`l_tls_firstbyte_offset`),
+  so a thread-local section's alignment, met at its link address, is met
+  in every copy; before
+  `e_entry` it applies the dynamic relocations, among them any in
+  `.tdata`, and
+  then copies the initialization image from the image's memory into the
+  main thread's block, zero-filling the tail. Threads: see
+  docs/C-SEMANTICS.md, *Restrictions*, 16 (`EnvOp.threadStart`,
+  `EnvOp.threadExit`, which the target's `Open.Ops` has no rule for). `%fs` and the TLS blocks are the
+  environment's: our units have no thread-local symbol reference and
+  no compiler-generated TLS access; an access of ours through a pointer
+  foreign code supplies (`&x` of its own `_Thread_local int x`, which
+  C17 6.2.4p4 lets the same thread use) follows the ordinary rules of
+  the foreign-code contract, as for any foreign storage.
+- **Restrictions** (refused, not assumed): a thread-local dynamic symbol
+  (`Elf.File.dynamicErrors`) and the TLS dynamic relocations
+  (`R_X86_64_DTPMOD64`, `DTPOFF64`, `TPOFF64`: `Elf.File.dynRelocErrors`
+  accepts none), so a TLS block a shared library defines or binds to is
+  not covered; a static glibc, which sets TLS up itself, stays outside
+  the check's scope as before.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):
@@ -1951,8 +1990,8 @@ review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **static
-glibc** (`-static`: IFUNC, TLS and IRELATIVE relocations, which the
-reader refuses) and **lazy binding** (the user's `-z lazy`, as
+glibc** (`-static`: IRELATIVE relocations, which the
+reader refuses; its own `PT_TLS`, which it sets up itself, is not why) and **lazy binding** (the user's `-z lazy`, as
 `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
 effective options of the link the driver runs, in link order
 (`Driver.effectiveLazy`): the last of the linker's `-z lazy` and `-z now`
@@ -2060,7 +2099,8 @@ None of them is used by `spike_correct`:
 - the driver;
 - the native compiler and runtime, with the inventory of native
   primitives;
-- the remaining linker and loader facts: TLS, position-independent code,
+- the remaining linker and loader facts: TLS (but another object's
+  `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
   lazy binding and shared objects (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,

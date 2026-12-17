@@ -380,8 +380,8 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake PIE link guarantee yet.** The Lean runtime's `PT_TLS`
-  segment is not yet accepted by the image check (#290, item 2).
+- **No Lake PIE link guarantee yet.** The image check refuses Lake's
+  default link: lazy binding and lld's layout (#290).
 
 ### What a consumer trusts at `lvcc-compile`
 
