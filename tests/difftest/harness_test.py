@@ -219,6 +219,9 @@ def run(d):
              'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "a warning at an empty #line name does not stop a subset refusal"),
+            ('printf "lean-cc: a\\vb.h:3:9: a \'%%\' (or \'%%=\') that the program does not evaluate at run time is outside the verified subset: ...\\n" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a subset refusal at a #line name holding a vertical tab is a rejection"),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, "chk-" + want + str(len(body)), body)

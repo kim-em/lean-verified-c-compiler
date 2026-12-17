@@ -117,8 +117,10 @@ may contain spaces), or exits 1 with lean-cc's own refusal: one or more
 warnings and notes) whose message, read after its location, is one of
 the driver's subset refusals and says that the input is outside the
 verified subset, and, last, the summary `lean-cc: N of M C inputs
-rejected` (`harness.subset_reason`; no path or `#line` name can change
-the verdict). Those are the driver's refusals of a unit that lean-c-frontend
+rejected` (`harness.subset_reason`; no path or `#line` name can turn a
+failure into a rejection). One case fails closed on purpose: a refusal
+located at a `#line` name that starts with the input's path and `: ` is
+a checker error, since its message cannot be told from the path. Those are the driver's refusals of a unit that lean-c-frontend
 accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
 pointer that may be converted to `_Bool` in a static initialiser, an
 overflowing constant), which are not printed as diagnostics. The

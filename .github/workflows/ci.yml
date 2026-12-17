@@ -54,15 +54,15 @@ jobs:
       # build after GCC's; gcc stays the reference; and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
-      # image lacks; and acl, for the delivery tests of default ACLs
-      # (setfacl). The versions are logged, so that drift is visible.
+      # image lacks; acl, for the delivery tests of default ACLs
+      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time). The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc libc6-dev binutils make python3.11 file unzip xz-utils zstd \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck clang tzdata acl
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang tzdata acl time
           # scripts/check-axioms.sh reads lakefile.toml with tomllib
           # (Python 3.11 or later), and tests/tracker_test.py compares the
           # tracker's TOML reader with it; 22.04's own python3 is 3.10, so

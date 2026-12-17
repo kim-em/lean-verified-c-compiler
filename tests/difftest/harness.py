@@ -286,7 +286,9 @@ def is_driver_refusal(st, err, path=None):
     lean-cc refused the input on purpose, not on a failure of its own or
     of a tool it runs."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
-    lines = [l for l in text.splitlines() if l.strip()]
+    # Split on newlines only: a file name may hold \v, \f or U+2028,
+    # which splitlines would treat as line breaks.
+    lines = [l for l in text.split("\n") if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
     refusals = 0
