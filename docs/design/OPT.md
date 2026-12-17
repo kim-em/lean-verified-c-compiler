@@ -292,7 +292,8 @@ structure Opt.Pass where
 `SilentBad` escape genuine undefined behaviour of the admitted source
 semantics (`Opt.GenuineBad`) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
-standard of some accepted edition defines the behaviour, is reachable in
+admitted source profile (an accepted edition, with the profile's
+specified extensions) defines the behaviour, is reachable in
 the schedule's input. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
 determinate use is model-only in a C17 unit too, and stays in the
@@ -318,8 +319,9 @@ the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
 pass is one that `Some` leaves as it is. `Opt.run_refines` *(to prove,
 PR 1)* composes the links over the global order by `Opt.Refines.trans`,
 for the units' own levels, and so covers every mixture. A later PR adds
-a pass that keeps the header contract by adding it to the order and to
-the levels' lists, with no change to `Main/Compose.lean` (M9: F7).
+a pass that keeps the header and startup contracts by adding it to the
+order and to the levels' lists, with no change to `Main/Compose.lean`
+(M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already derives from
@@ -330,9 +332,10 @@ unit for a foreign function (`none`); every symbol's block is below
 no `alloc` reuses a symbol's block and no object handed back through a
 callback (`Cfg.OfAbi`) shares an identifier with a later allocation.
 Inlining (M9) uses it, since `Cfg.CallStep.internal` finds the callee
-through its function block. A pass needing a further startup fact
-derives it from `C.InitMem` in its own PR; no premise is added to the
-statements.
+through its function block. A pass needing a further startup fact (the
+initial bytes of a `static const` object, say) adds it to `Opt.Start` in
+its own PR and proves it from `C.InitMem` in `Main/Compose.lean`; the
+main theorem's premises are unchanged.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
 each direct call of a function the unit does not define against its
@@ -487,7 +490,7 @@ record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
 an `-O0` object with an `-O1` object (section 3.3). The AST record's
-proof identity (`Driver/AstRecord.lean`, #293) names the theorem's
+proof identity (`Driver/AstRecord.lean`, #298; #293 consumes it) names the theorem's
 `Compile.Opts`, so PR 1 adds the effective level to it, recompiles at
 that level when checking a record, and checks it against the object's
 unit note. The explicit-source image
@@ -718,7 +721,8 @@ signature and slot layout (what `IfaceMx`, the data image and emission
 read; `Mx.init` is given the same flat memory on both sides, so a
 changed initialiser would escape the simulation). Its link goes between `Select.correct` and
 `Alloc.correct` in the chain. No such pass is in the first repertoire.
-It is the home of later machine-level clean-ups (section 3, item B8).
+It is a possible home for later machine-level clean-ups; B8's
+candidates (section 3) each choose their stage when taken up.
 
 ## 3. The repertoire
 
@@ -731,7 +735,7 @@ today and give the same output under `gcc -O0`, `gcc -O1` and `lean-cc
 192 CPUs, unpinned; median of five runs after a warm-up; **not
 protocol-grade**):
 
-| Program | `gcc -O0` / `gcc -O1` | `lean-cc -O1` / `gcc -O1` | `lean-cc` instructions / `gcc -O1` |
+| Program | `gcc -O0` / `gcc -O1` | `lean-cc -O1` / `gcc -O1` | `lean-cc` instructions, with direct branches substituted / `gcc -O1` |
 |---|---|---|---|
 | `fib` (recursive calls) | 1.12 | 3.63 | 5.1 |
 | `sieve` (byte array, nested loops) | 1.47 | 5.72 | 14.9 |
@@ -829,7 +833,7 @@ pass owes (section 6).
 | 1 | M1 | Fold constant subexpressions (with the framework, PR 1) | proved | about 1 % of instructions; its value is the framework | low | none |
 | 2a | B1 | Select identity conversions and same-width copies as 64-bit copies | rule | 12 % less time, with direct branches | low | none |
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
-| 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proof prerequisite | none by itself; enables M5–M7 | medium | none |
+| 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proof prerequisite | none by itself; enables M3 and M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
 | 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
@@ -856,7 +860,7 @@ against its proof cost, subject to its dependencies:
    the cheapest pass that exercises it. Its own benefit is small.
 2. **B1 and B3** have the best ratio of benefit to cost: 12 % and 9 %
    for low and medium cost.
-3. **M2** is a dependency of M5–M7.
+3. **M2** is a dependency of M3 and M5–M7.
 4. **B2** is the largest single measured item, but needs a trusted
    object-model change and a cross-repository change first, so it runs
    in parallel with the middle-end track.
@@ -933,8 +937,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at
   calls and frees reproducing the source's bytes; the temporary related
-  to the stored value's round trip; any further startup fact derived
-  from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+  to the stored value's round trip; any further startup fact, added to
+  `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
@@ -1053,9 +1057,9 @@ changing the benchmark's recorded flags is deferred to the exit work's
 PR (section 3.3). So milestone 8's exit needs, besides a passing
 verdict, `compare.py`'s soft check on the same protocol results to hold:
 `total loadable size geomean <= 1.25`, the unrounded geometric mean of
-`size.exe.load_memsz` over the workloads' size records, one per
-distinct build (`build_id`; CoreMark's validation build is not one), against
-`gcc -O1`, and evidence that each exit executable passed the
+the ratios of `size.exe.load_memsz`, candidate over `gcc -O1`, over the
+workloads' size records, one per distinct build (`build_id`;
+CoreMark's validation build is not one), and evidence that each exit executable passed the
 linked-image check (collection deferred with the reports'), with every
 output check against an independently established expected output
 (not a `recorded` status from the candidate's own run). The exit
