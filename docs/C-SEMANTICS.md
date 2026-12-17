@@ -6162,7 +6162,7 @@ completed by another declaration), except a declaration its unit does
 not use (`Linked.DeclUsed`), which may have any type, `struct s;
 extern struct s g;` included (6.7.2.3p8), as long as it is compatible
 with the others and its alignment divides the definition's (C17
-6.7.5p7 also asks that `_Alignas` specifiers be equivalent, which
+6.7.5p8 also asks that `_Alignas` specifiers be equivalent, which
 neither this nor the driver's link check sees: the elaborated units
 keep only the effective alignment; docs/TRUST.md, issue #91); the units
 were elaborated for the
@@ -6440,7 +6440,7 @@ static storage duration are initialised before program startup):
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
   any definition of it has: 6.7.6.2p1, 6.2.5p20; `extern_array_size`),
-  aligned for every declaration (6.7.5p7: `_Alignas(32) extern int x;`
+  aligned for every declaration (6.7.5p8: `_Alignas(32) extern int x;`
   in one unit and `extern int x;` in another give an alignment of 32,
   `env_obj_align_all_decls`), read-only if its type is `const`;
 * the main thread's instances of the thread-local objects are these
@@ -6832,7 +6832,7 @@ undefined). Model choices are marked *(choice)*.
   a placement check, and `Step.pragmaS` (`pragmaNoop`) continues. <a id="c17-72"></a>*More defined than C17 (7.12.2p2): forbids* treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract. An explicit `#pragma STDC FP_CONTRACT
   ON` differs from the implementation-defined default (the profile's
   `fpContract`): in its scope C17 permits contraction (6.5p8, 7.12.2),
-  and the semantics still rounds each operation. <a id="c17-73"></a>*More defined than C17 (6.5p8, 7.12.2): forbids* forming fused multiply-adds in the scope of an explicit `#pragma STDC FP_CONTRACT ON`.
+  and the semantics still rounds each operation. <a id="c17-73"></a>*More defined than C17 (6.5p8, 7.12.2): forbids* contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed).
 * **A declaration without an initialiser reached again** (6.8p3): its
   object becomes indeterminate (`Step.initIndet`; *`switch`, labels and
   `goto`*).
@@ -6882,15 +6882,19 @@ explicit profile (decision 51): the choices GCC makes selectable by flags
 are named, and every other place where the semantics is more defined
 than C17 says what it forbids (*Conventions*).
 
-**Profile choices.** These are fixed today, with the cost of each; the
-profile record that names them, and the driver flags that select them,
-come next (docs/design/C17-PROFILE.md, section 3).
+**Profile choices.** These are fixed today, with the cost of each. The
+profile record that names them (`C.Profile`, one per unit,
+`Linked.profile`; *Linking*, *The profile of each unit*) and the driver
+flags that select them (docs/DRIVER.md, *The profile*) have landed
+(#232); each field has one value, so no rule reads it yet. The rules
+that will read the fields, with their further values, come later
+(docs/design/C17-PROFILE.md, sections 3 and 8).
 
 | Choice | C17 | Forbids |
 |---|---|---|
 | effective types not enforced (*Effective types*) | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`) |
 | `restrict` ignored: a `restrict`-qualified pointer is an ordinary pointer | 6.7.3.1 | restrict-based alias analysis; vectorising copy loops; hoisting loads past stores through other pointers |
-| no contraction of floating expressions (docs/PROFILE.md, `FP_CONTRACT` off; an explicit `#pragma STDC FP_CONTRACT ON` is not honoured either, its own row below) | 6.5p8 | forming fused multiply-adds (GCC's default for GNU C is `-ffp-contract=fast`) |
+| no contraction of floating expressions (docs/PROFILE.md, `FP_CONTRACT` off; an explicit `#pragma STDC FP_CONTRACT ON` is not honoured either, its own row below) | 6.5p8 | contraction that can change the result relative to separate rounding, such as a fused multiply-add whose product is inexact (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction that gives the separately rounded result stays allowed |
 | an iteration statement that does not terminate diverges, also one whose controlling expression is not a constant expression and that makes no input or output, volatile access, synchronisation or atomic operation in its body, its controlling expression or (for `for`) its third expression | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates |
 | signed overflow undefined, as C17 | 6.5p5 | nothing (C17's own choice; `-fwrapv` would be more defined) |
 
@@ -6970,9 +6974,9 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Small constructs](#c17-70) | 6.2.4p2 | treating the copy or conversion of a pointer to a dead object as grounds to discard the execution (eliminating such a copy as a dead store, when nothing uses it, stays allowed) |
 | [Small constructs](#c17-71) | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
 | [Small constructs](#c17-72) | 7.12.2p2 | treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract |
-| [Small constructs](#c17-73) | 6.5p8, 7.12.2 | forming fused multiply-adds in the scope of an explicit `#pragma STDC FP_CONTRACT ON` |
+| [Small constructs](#c17-73) | 6.5p8, 7.12.2 | contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed) |
 | [Small constructs](#c17-74) | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
-| [Restrictions of the supported domain](#c17-75) | 6.6p4 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow: in the source it is a constraint violation, which asks for a diagnostic and is not undefined behaviour, unlike the erased pointer arithmetic above |
+| [Restrictions of the supported domain](#c17-75) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
 | [Restrictions of the supported domain](#c17-76) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
 | [Known imprecisions (TODO)](#c17-77) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
 | [Known imprecisions (TODO)](#c17-78) | 6.7.2.3p3, 6.5.4p2 | treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates) |
@@ -6985,12 +6989,12 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Known imprecisions (TODO)](#c17-85) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
 | [Known imprecisions (TODO)](#c17-86) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
 | [Known imprecisions (TODO)](#c17-87) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
-| [Known imprecisions (TODO)](#c17-88) | 6.7.5p7 | treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p7's requirement) |
+| [Known imprecisions (TODO)](#c17-88) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-89) | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
 | [Known imprecisions (TODO)](#c17-90) | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
 | [Known imprecisions (TODO)](#c17-91) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-92) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
-| [Known imprecisions (TODO)](#c17-93) | 6.2.7p1, p2, 6.7.5p7 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
+| [Known imprecisions (TODO)](#c17-93) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
 | [Known imprecisions (TODO)](#c17-94) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
 | [Known imprecisions (TODO)](#c17-95) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
 | [Known imprecisions (TODO)](#c17-96) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
@@ -7281,12 +7285,12 @@ And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
-less aligned than a declaration of its object in another unit (6.7.5p7
+less aligned than a declaration of its object in another unit (6.7.5p8
 makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`). The
 declaration's alignment is the one the frontend gives it, the ABI's 16
 for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in
-another unit is unlinkable here too, although C17 6.7.5p7 asks no
+another unit is unlinkable here too, although C17 6.7.5p8 asks no
 specifier of the declaration and GCC links it; a refusal. The intake
 refuses the matrix by its type (`Slice.checkObjTy`), but not the
 one-dimensional array: `Slice.checkAlign` admits an explicit alignment
@@ -7297,7 +7301,7 @@ a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
-shows the overflow and `InitExprsOK` cannot see it. <a id="c17-75"></a>*More defined than C17 (6.6p4): forbids*, for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow: in the source it is a constraint violation, which asks for a diagnostic and is not undefined behaviour, unlike the erased pointer arithmetic above. `lean-cc` rejects
+shows the overflow and `InitExprsOK` cannot see it. <a id="c17-75"></a>*More defined than C17 (6.6p4, 6.5p5): forbids*, for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow. In the source the overflow is both a constraint violation (6.6p4, which asks for a diagnostic) and an undefined evaluation (6.5p5); the elaborated AST has neither the operation nor the overflow to exploit. `lean-cc` rejects
 the file at intake instead, with or without `-w`, also inside a system
 header: the frontend drops the warnings of system headers, and user code
 can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
@@ -7668,11 +7672,11 @@ checked for compatibility (*Type compatibility*).
   (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
   its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern
   _Alignas(4) int g[2][3];` in another unit links, as `_Alignas(8) int
-  x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p7 makes
+  x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p8 makes
   different specifiers undefined. The link check compares the
   effective alignments (`GlobalVar.align`), not the specifiers that the
   frontend also records per declaration (`GlobalVar.declLocs`:
-  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-88"></a>*More defined than C17 (6.7.5p7): forbids* treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p7's requirement). The intake refuses
+  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-88"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
   every array of arrays (`Slice.checkObjTy`), but not every such pair:
   `Slice.checkAlign` admits an alignment equal to the element type's or,
   for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
@@ -7954,7 +7958,7 @@ checked for compatibility (*Type compatibility*).
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations
-  describe the same bytes, and every access agrees. <a id="c17-93"></a>*More defined than C17 (6.2.7p1, p2, 6.7.5p7): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
+  describe the same bytes, and every access agrees. <a id="c17-93"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
   reach of the driver, which refuses alignment specifiers on members of
   structures and unions before elaboration (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its

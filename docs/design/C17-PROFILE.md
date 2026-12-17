@@ -195,9 +195,16 @@ lifetime. For a block-scope declaration without `extern`, or a
 parameter, it is the block that declares the pointer (or the function
 body); for a file-scope `int *restrict p`, and for a block-scope
 `extern int *restrict p;` (which 6.7.3.1p2 excludes from the block
-rule), it is the block of `main`, so the association lives for the
-whole execution, whichever unit declares `p` and whichever defines
-`main`. The
+rule), it is the block of `main`, whichever unit declares `p` and
+whichever defines `main`. The association lasts as long as the
+automatic objects of that block (6.7.3.1p5), so it ends when `main`
+returns: the `atexit` callbacks that `Closed.lean`'s `mainRet` runs
+after the return are outside it (5.1.2.2.3 and its footnote tell
+returning from `main` apart from calling `exit` in it), and a callback
+modifying a global both through a file-scope `restrict` pointer and by
+its name is not undefined on that ground. A call of `exit` inside
+`main` leaves `main`'s block active, so the association covers the
+exit processing that call starts. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -520,16 +527,20 @@ unreachable, and decision 52 makes it exact.
   under the convention; decision 52's designated subobject makes it
   exact.
   `Step.initAgg`'s prefill changes with this: in PR 3 it zeroes only
-  the bytes no step of the initialiser writes any bit of, and it becomes
-  a postfill: it runs after the initialiser's steps, not before them.
-  A union's bytes beyond the initialised member and a structure's
-  padding take unspecified values when the member is stored (6.2.6.1p6,
-  p7), not before its initialiser is evaluated, and a backward `goto`
-  keeps the object alive (6.2.4p6), so an initialiser that reads them
-  on re-entry must see the previous pass's bytes: for `union U {
-  unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a pass that
-  stored 42 in `u.bytes[1]`, the initialiser reads 42, and only then is
-  the uncovered byte zeroed. So a byte
+  the bytes no step of the initialiser writes any bit of, and those
+  zero writes move into the member stores that make the bytes
+  unspecified (6.2.6.1p6, p7), neither before the initialiser's steps
+  nor in one sweep after them. A union's bytes beyond the initialised
+  member are zeroed in the step that stores that member; a structure's
+  padding is zeroed in the step of the first store into that structure.
+  A backward `goto` keeps the object alive (6.2.4p6), so an initialiser
+  evaluated before that store sees the previous pass's bytes (for
+  `union U { unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a
+  pass that stored 42 in `u.bytes[1]`, the initialiser reads 42, and
+  the store of `a` then zeroes the tail), and a later sibling's
+  initialiser that writes into those bytes after the store keeps its
+  write: a later store to another member does not make the nested
+  union's tail unspecified again, so no final sweep overwrites it. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
   fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
@@ -540,8 +551,8 @@ unreachable, and decision 52 makes it exact.
   initialiser reading its own object reads what its own steps left.
   The compiled side follows in the same PR: `C.initPre` and the
   lowering's `Lower.initPreL`, which emit `.zero #[]` over the whole
-  object today, emit the zero steps of the uncovered bits only, after
-  the initialiser's steps, and
+  object today, emit the zero steps of the uncovered bits only, with the
+  member stores that make them unspecified, and
   `SimStmtMain`'s matching of that loop to the source prefill is redone
   for them; otherwise the lowered code would write zeros the source no
   longer writes, breaking the equal-memory simulation.
@@ -809,7 +820,13 @@ the fragment: the byte becomes a `bits` byte whose untouched bits are
 the fragment's bits under its block's placement (placing a live block
 as the comparison does, a dead block's kept or chosen address), so a
 later representation comparison sees the same untouched bits as before
-the write. Storing a value (`encode`: an assignment,
+the write. Unlike the comparison, which only reveals, such a store also
+exposes the block, as `Mem.BFWrite` does today for the fragments whose
+bits it keeps: once a fragment becomes a `bits` byte, a later read of
+the pointer recovers its provenance through `Mem.Decode.ptrInts`, which
+does so only for an exposed block, so a write of zero to the low bit of
+a union holding a pointer to an aligned, unexposed `int` keeps the
+pointer dereferenceable. Storing a value (`encode`: an assignment,
 an initialisation, a structure assignment's `Val.agg`) keeps its known
 bits and its mask but gives its unknown bits fresh identities, as any
 value store does; a representation copy (`memcpy`, `memmove`,
