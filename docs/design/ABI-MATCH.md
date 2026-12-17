@@ -113,12 +113,18 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   clear flag) reachable (Codex's fourth review of PR #230).
   A call in at an address that is no function's is already the environment's
   violation in the C semantics (`EnvViolation`: `¬ CallInTarget`), so the
-  target needs no entry list. Such an address has no signature to give
-  shapes. So the shape rule gives it one canonical payload: the only C
-  call in at an address that is no definition's (the middle of a
-  function, say) is `callIn fa [] ops`, with the environment's `ops`
-  checked as now. It is a violation, and it matches the machine call
-  uniquely (Codex's sixth review of PR #230).
+  target needs no entry list. When `CallInTarget` fails, no signature
+  gives the call shapes. That happens for an address that is no
+  definition's (the middle of a function, say). It also happens for a
+  definition that is not callable from outside: unshared, unrevealed or
+  variadic, such as a private `static int f(int)`. So the shape rule gives
+  every such call one canonical payload, `callIn fa [] ops`, with the
+  environment's `ops` checked as now. It is a violation, and it matches
+  the machine call uniquely (Codex's sixth and seventh reviews of PR
+  #230). The three cases are disjoint:
+  - `¬ CallInTarget`: the canonical `callIn fa [] ops`;
+  - `CallInTarget` but not `SigCovered .in`: `callInUncovered fa ops`;
+  - otherwise, `callIn fa vs ops` with the callee's shapes.
 - `retOut`: as now, labelled `.retOut (retState s)`.
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
 
@@ -142,7 +148,13 @@ because `AbiMatch` uses the classifier directly.
   every foreign function symbol lies outside `ourText`.
 
 The closed LTS (`CStep`) boots at `L.addr "main"`. `exitCtl` records the
-address of `exit`.
+address of `exit`. On return from `main`, `CStep.mainRet` makes the C
+event `extCall "exit" [status]` from `%rax` without executing a call.
+So its machine label is a dedicated `X64Event.mainExit (status : BitVec 32)`,
+and `AbiMatch` has the one case
+`.extCall "exit" [.mk 32 s], .mainExit s' => s = s'`. It is not a
+`callOut`, which would read the status from `%rdi` and check the call
+entry's state (Codex's seventh review of PR #230).
 
 ## 4. `AbiMatch` (`VerifiedCCSpec/Target/X64/Abi.lean`, new, trusted)
 
@@ -252,7 +264,8 @@ Notes:
   matching C event is unique.
 - A call in through a signature `AbiMatch` does not cover (an aggregate
   parameter) must not make the theorem false. So the C semantics gets one
-  predicate, `Abi.SigCovered : Target → composites → FunType → Bool`, in a
+  predicate, `Abi.SigCovered : Dir → Target → composites → FunType → Bool`
+  (`Dir := in | out`, §8), in a
   small shared module `VerifiedCCSpec/C/AbiDomain.lean` that `AbiMatch`'s file
   also cites. A call in to an uncovered definition is an `EnvViolation`.
   The violating call is in the source trace (`C.Step.envBad`), so the
@@ -310,7 +323,7 @@ Notes:
   with a fixed aggregate argument or result. `noAbiTy` only checks
   floating types and `VarAggs` only variadic arguments, so neither stops
   it. PR C therefore makes the gate explicit: the compiler refuses a call
-  to an external whose type is not `SigCovered` (the selection's
+  to an external whose type is not `SigCovered .out` (the selection's
   `Sigs.refused`, as for floats). The theorems are about compiled units,
   so such a unit is outside them by the compiler's refusal (Codex's sixth
   review of PR #230). `SigCovered` is the one place the domain is
@@ -469,7 +482,8 @@ label is a `mem` event".
   area and the overflow-area blocks.
 - **Cursors.** One Mem field replaces `vaSlots` and `vaLive`:
   `vaCursors : BlockId → Nat → Option VaCur`, keyed by the location of the
-  `va_list` object, with `VaCur := { token : Nat, args : List VaArg }`. If
+  `va_list` object, with
+  `VaCur := { token : Nat, args : List VaArg, spent : Bool }`. If
   c17-profile introduces a generic ghost component of `Mem`/`State`, the
   table goes there instead and Mem loses both va fields (to coordinate).
 - `va_start(ap)` resolves `ap`'s object (24 bytes, aligned 8, as now). It
@@ -481,7 +495,14 @@ label is a `mem` event".
   `void*`/`char*` exceptions. No cursor, a stale token, or no argument left is
   undefined behaviour (C17 7.16.1.1p2).
 - `va_copy(d, s)` makes a new cursor at `d` with `s`'s remaining arguments.
-  `va_end(ap)` needs a live cursor and removes it.
+  `va_end(ap)` needs a cursor at the location, live or spent, and removes
+  it. A cursor passed to the environment (`vprintf`) becomes *spent*. Its
+  object is indeterminate, so `va_arg` on it is UB. It still needs
+  `va_end`, whatever the environment wrote over its bytes. C17 7.16p3
+  requires the caller to pass it to `va_end`, and the current semantics
+  supports that sequence (Codex's seventh review of PR #230). Whether a
+  list can supply another argument and whether it still needs `va_end`
+  are tracked separately.
 - **Bytes.** Reading the bytes gives the token, an unspecified value. Writing
   them, or a `memcpy` copy, leaves no cursor at the destination, so a later
   `va_arg` there is UB. C17 7.16 makes `va_list` an opaque object type, and
@@ -510,16 +531,29 @@ label is a `mem` event".
   writes the fields back. On the machine these are ABI bytes; in C the
   object holds a token, and the areas are no C object at all. If they were
   compared as ordinary `ops`, a correct `vprintf` would be unmatchable, or
-  would look like a violation. So `AbiMatch`'s `extRet` case compares
-  `ops` *modulo the `va_list`'s footprint* when the call it answers passed
-  `vaList p rest`. The footprint is the 24 bytes at `p`, and the save-area
-  and overflow-area bytes `VaListAt` located. The machine's operations
-  inside it are dropped before the comparison, and the C side lists none
-  there. `AbiMatch` relates one event at a time, so both events carry what
-  it needs:
-  - the C `extRet` carries the pending call's arguments, which the C
-    semantics has;
-  - the machine `extRet` carries the machine data at the call, which the
+  would look like a violation. So, while a call that passed `vaList p rest`
+  is pending, `AbiMatch` compares the environment's `ops` *modulo the
+  `va_list`'s footprint*. The footprint is the 24 bytes at `p`, and the
+  save-area and overflow-area bytes `VaListAt` located. This applies to
+  every event that reports environment operations during the call:
+  `envStep`, a `callIn` (a callback), `exit`, `abort`, and the `extRet`
+  that ends it. An early read of `gp_offset` reported in an `envStep` must
+  match too (Codex's seventh review of PR #230). Only *reads* in the
+  footprint are dropped: those are what decoding the arguments needs.
+  Writes are compared as they are (Codex's seventh review of PR #230).
+  - A write to the 24 bytes at `p`, such as `va_arg` updating
+    `gp_offset`, is a write to an exposed C object. It matches, and it
+    overwrites the token.
+  - A write to the save or overflow area is to bytes that are no C shared
+    object, so the C side's `EnvBadOps` makes it a violation (`writeBad`).
+    A retained `va_copy`, whose machine cursor may share those slots, is
+    therefore never silently changed under C.
+
+  `AbiMatch` relates one event at a time, so the events carry what it
+  needs:
+  - the C events carry the innermost pending call's arguments, which the
+    C semantics has;
+  - the machine events carry the machine data at that call, which the
     target keeps in its pending `Ctl.ext` frame. That is a machine fact.
 
   From these, `VaListAt` recomputes the footprint. The C object is
@@ -529,7 +563,14 @@ label is a `mem` event".
 - **Restriction (new):** a `va_list` that the environment started and passed
   in (a callback or exported `myvprintf(const char *, va_list)`) has no
   cursor, so `va_arg` on it is UB in the model. Today `VaEnvArea` admits it.
-  `SigCovered` excludes such definitions from calls in (envBad), and the
+  The restriction is inbound only. `myvprintf(const char *, va_list)` has
+  exactly `vprintf`'s signature, and a call *out* to `vprintf` must stay
+  covered. So coverage has a direction:
+  `Abi.SigCovered : Dir → Target → composites → FunType → Bool`, with
+  `Dir := in | out`. `SigCovered .in` excludes a `va_list` parameter,
+  which makes calls in to such definitions `callInUncovered` (envBad).
+  `SigCovered .out` admits it through `vaList`. The compiler's outbound
+  gate (§4) uses `.out` (Codex's seventh review of PR #230). The
   restriction is documented. A later case of `AbiMatch` can lift it
   (Q4).
 - **Removed:**
@@ -633,8 +674,11 @@ These sizes are lines in the file, not lines to change.
     `DriverTests`, `LinkPipelineTests` and `ImageCheck`: label and
     `ifaceOf` adjustments.
 
-The proof work is more than mechanical, but it is confined to the emission
-layer and Compose. I do not expect an inner-chain proof to change.
+The proof work is more than mechanical. Most of it is in the emission
+layer and Compose. The inner chain changes only in its environment rules:
+the response-shape rule, `callInUncovered` and the canonical non-entry
+payload, with their preservation proofs (`Proof/Lower/SimEnv` and its
+counterparts; see the bullet above).
 
 ## 12. Coordination with in-flight agents
 
