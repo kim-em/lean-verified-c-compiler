@@ -84,8 +84,9 @@ node's own value computation (C17 6.5p1, p2). Not a call or a builtin
 (the operands come before the call, 6.5.2.2p10), not the first operand
 of `&&`, `||`, `?:` or the comma (a sequence point follows it, 6.5.13p4,
 6.5.14p4, 6.5.15p4, 6.5.17p2), not a compound literal (its initialisers
-are indeterminately sequenced, 6.7.9p23), nor any other node,
-conservatively. -/
+are indeterminately sequenced with each other, 6.7.9p23; the store of
+the last one evaluated could come later, a known imprecision,
+docs/C-SEMANTICS.md), nor any other node, conservatively. -/
 def liftThrough : ExprNode → Bool
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .bitField ..
   | .arith .. | .cmp .. | .ptrAdd .. | .ptrDiff .. | .assign .. | .compoundAssign ..

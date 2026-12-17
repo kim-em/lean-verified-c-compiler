@@ -2098,7 +2098,8 @@ effects of the right operand (6.5p2), but sequenced after any call in the
 right operand: with respect to an indeterminately sequenced call, the
 operation is a single evaluation (6.5.16.2p3, 6.5.2.2p10). The rules of
 the operators make the store when the node reduces, and the read once
-the right operand is a value. Two generic rules give every other order.
+the right operand is a value. Two generic rules give the other orders,
+except those listed in *Known imprecisions*.
 They change no footprint, so the conflict checks are those of the
 step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
 
@@ -2180,15 +2181,16 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   the right operand (`RExpr.earlyOk false`: with one, the read comes
   after it if it is made, conservatively). The memory is left as it
   is (`compound_read_pure`): the read's exposures are made when the
-  compound steps, and the bytes are held undecoded, except a pointer's:
-  its value may depend on when its bytes are decoded (an integer's bytes,
-  `Mem.Decode.ptrInts`), so the pointer read is held, copied whole
-  (`heldBytes`, `compound_read_ptr_ints_whole`). An indeterminate one is
-  not read early, conservatively, nor an ambiguous one (`Ptr.amb`, an
-  address both one past an exposed object and the start of the next:
-  its identifier is reserved, `Mem.ambNext`, only in the load's memory,
-  which the read does not keep, so a later conversion in the right
-  operand could share it; `held_amb_refused`).
+  compound steps, and the bytes are held undecoded. Bytes read as a
+  pointer are held only when they are a pointer copied whole
+  (`heldBytes`, `Mem.wholePtr`), which decode to it whatever the memory.
+  Other bytes read as a pointer are an integer's (`Mem.Decode.ptrInts`,
+  `Mem.Decode.fnInts`), whose conversion depends on the memory when it
+  is made: the objects exposed and alive, the placement it reveals, and
+  the ambiguity identifier it takes (`Mem.ambNext`), none of which the
+  early read keeps, as it leaves the memory as it is. So such a read, or
+  an indeterminate one, is not made early, conservatively, but when the
+  compound steps (`compound_read_ptr_ints_refused`).
   The right operand must have no builtin left to evaluate, as the read
   comes after the builtin's accesses (`RExpr.earlyOk true`, also in the
   later operands of a sequenced operator past its first,
@@ -7038,6 +7040,17 @@ checked for compatibility (*Type compatibility*).
   counterpart is (*Deferred stores and early reads*), while the
   semantics only makes the store first. The compiler's order is among
   the allowed ones, but undefined executions are missed.
+* **Stores pending in a compound literal's initialiser.** A store
+  pending in the value of a compound literal's initialiser is made before
+  that value is held (`Red.litEval`): `liftThrough` and `liftSeqd` are
+  false for a literal. C17 orders the initialisers' evaluations only with
+  respect to each other (6.7.9p23), and an initialiser is no full
+  expression (6.8p4). So the store of the last initialiser evaluated may
+  come after the literal's value computation and after the accesses that
+  value selects: with `g.i` 0, `a[g.b[(int){g.i++}]]++ + a[0]` is
+  undefined in C17 in the order that reads `g.b[0]` before the store
+  (6.5p2), while the semantics makes the store first. Undefined
+  executions are missed. The compiler's order is among the allowed ones.
 * **Volatile and bit-field compound assignments read last.** The read of
   a compound assignment to a volatile object (`VolRMW`) or a bit-field
   is made only once its right operand is a value. C17 also allows it
@@ -7051,7 +7064,7 @@ checked for compatibility (*Type compatibility*).
   read is made early only with no builtin, statement expression or
   atomic operation left in its right operand, counting both arms of `?:`
   (`RExpr.earlyOk`), and of a pointer only when it reads one, not
-  indeterminate bytes, nor an ambiguous pointer (`heldBytes`); and a failing early read is
+  an integer's or indeterminate bytes (`heldBytes`); and a failing early read is
   undefined only with no call left either (`RedUB.earlyRead`). C17
   allows the read before a builtin or call that is not reached, so
   orders, and undefined executions, are missed in those programs.

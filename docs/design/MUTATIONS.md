@@ -4165,8 +4165,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
 | `eo-compoundread-pure` | C/Expr | Red.compoundRead: the early read leaves the memory its load gives (its exposures made at once) | C/SemTestsEvalOrder `compound_read_pure` | not measured |
-| `eo-compoundread-wholeptr` | C/Expr | heldBytes: a pointer read early is held as its bytes, decoded again when the compound steps | C/SemTestsEvalOrder `compound_read_ptr_ints_whole` | not measured |
-| `eo-heldbytes-amb` | C/Expr | heldBytes: an ambiguous pointer read early is held, its identifier not reserved | C/SemTestsEvalOrder `held_amb_refused` | not measured |
+| `eo-compoundread-wholeptr` | C/Expr | heldBytes: bytes read as a pointer are held early when they are an integer's | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
 | `eo-earlyok-lit` | C/EvalOrder | exprEarlyOk: a compound literal holds an early read back | C/SemTestsEvalOrder `compound_read_lit` | not measured |
 | `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-compoundread-ready` | C/Expr | Red.compoundRead: a read is made with a call ready in the right operand, so it may alternate with compoundDrop | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |

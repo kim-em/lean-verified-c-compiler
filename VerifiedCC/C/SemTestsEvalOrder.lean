@@ -35,8 +35,8 @@ before the side effects of its right operand (`Red.compoundRead`,
   is undefined (`order_compound_member_ub`); with a call left in the
   right operand the read is given up when the call is ready,
   nor is one made with a builtin left in a later operand of a sequenced operator
-  (`seq_rest_call`); a pointer is held only as a whole one
-  (`compound_read_ptr_ints_whole`), and an early read exposes nothing
+  (`seq_rest_call`); a pointer is read early only when copied whole
+  (`compound_read_ptr_ints_refused`), and an early read exposes nothing
   (`compound_read_pure`);
 * a held read is given up when a call is ready in the right operand
   (`compound_read_call_drop`); no read is made with a builtin left
@@ -354,34 +354,28 @@ def ptrTy : QualType := .mk (.pointer intTy) {} none
 def pMem : Mem := SemTests.mem1 (SemTests.blk0 8 8 (.object true) .unit none false)
 def pN : ExprNode := .ptrCompoundAssign (ex (.var (.global "p")) ptrTy) (rv (.intConst 1) intTy) 4 false
 
-/-- **A pointer read early is held as the pointer read** (`Red.compoundRead`,
-`heldBytes`): `p`'s bytes, read as a pointer, are an integer's, whose
-conversion to a pointer may depend on the memory when it is made, so
-`p += (g.i = 2, 1)` holds the pointer it read then, copied whole, not
-the integer's bytes. -/
-theorem compound_read_ptr_ints_whole (r : RExpr) (m' : Mem) :
+/-- **A pointer whose bytes are an integer's is not read early**
+(`Red.compoundRead`, `heldBytes`): `p`'s bytes, read as a pointer, are
+an integer's, whose conversion to a pointer depends on the memory when
+it is made (the objects exposed, the placement it reveals, the ambiguity
+identifier it takes), so `p += (g.i = 2, 1)` reads `p` when the compound
+steps. A pointer copied whole is held as its bytes, which decode to it
+whatever the memory. -/
+theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) (b : BlockId) :
     ¬ Red X (.op pN ptrTy [.loc (.blk 0 0) [], r]) pMem
-      (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg (Mem.getBytes (SemTests.blk0 8 8 (.object true) .unit none false) 0 8)) []]) m' := by
-  intro h
+      (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' ∧
+    heldBytes .ptr ((List.range 8).map fun i => .frag (.blk b 0) i) =
+      some ((List.range 8).map fun i => .frag (.blk b 0) i) := by
+  refine ⟨fun h => ?_, by simp [heldBytes, Mem.wholePtr, List.range, List.range.loop]⟩
   cases h with
-  | compoundRead hl _ ha _ _ _ _ _ hh =>
+  | compoundRead hl _ ha _ _ _ _ hb hh =>
     simp only [compoundLhs, pN, Option.some.injEq] at hl; subst hl
     have : accessOf X.L.target (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
     rw [this] at ha; cases ha
-    simp only [heldBytes, Mem.encode] at hh
-    split at hh <;> simp_all [List.range, List.range.loop, Mem.getBytes, SemTests.blk0]
-
-/-- **An ambiguous pointer is not read early** (`heldBytes`): the
-identifier of a pointer `Mem.IntToPtr.two` gives, at the boundary of two
-exposed adjacent objects, is reserved only in the load's memory, which
-the early read does not keep, so a conversion in the right operand of
-`p += ((int *)addr - a, 1)` could take the same one and commit it to the
-lower object first. Such a read is made when the compound steps. A
-pointer with a provenance is held. -/
-theorem held_amb_refused (raw : List AByte) (b₁ b₂ : BlockId) (i : Nat) :
-    heldBytes .ptr raw (.ptr (.amb b₁ b₂ i)) = none ∧
-      heldBytes .ptr raw (.ptr (.blk 0 0)) = Mem.encode .ptr (.ptr (.blk 0 0)) :=
-  ⟨rfl, rfl⟩
+    simp only [pMem, SemTests.mem1] at hb
+    split at hb
+    · cases hb; simp [heldBytes, Mem.wholePtr, Mem.getBytes, SemTests.blk0, Chunk.size, List.range, List.range.loop] at hh
+    · cases hb
 
 /-- **A compound literal does not hold the read back**: `g.c += (g.i = 2,
 (int){1})` may read `g.c` before the store to `g.i`, as with `1`; its
@@ -449,6 +443,41 @@ theorem early_read_dead_ub : RedUB X (.op cN charTy [.loc (.blk 0 0) [], .src rh
   cases hl with | mk hr =>
   cases hr with
   | blk hb ha => cases hb; exact absurd ha (by decide)
+
+/-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;
+_Bool b; }`: the node's type, not the member table, gives the access),
+`u.b += (u.i = 1, 0)`, and the right operand unevaluated. -/
+def gBool : Ast.Expr := ex (.member (ex (.var (.global "g")) uTy) 3 1) (.mk (.int .bool) {} none)
+def bN : ExprNode := .compoundAssign .add kInt gBool (rv (.intConst 0) intTy) intTy .intPromotion .assign false
+def rhsB : Ast.Expr :=
+  rv (.comma (rv (.assign gI (rv (.intConst 1) intTy)) intTy) (rv (.intConst 0) intTy)) intTy
+
+/-- **An early read undefined where the late one is not**
+(`RedUB.earlyRead`): with `u.i` 2, `u.b += (u.i = 1, 0)` may read `u.b`
+before the store to `u.i`, and that read sees the byte 2, no `_Bool`
+value (6.2.6.1p5): undefined in that order. After the store the byte is
+1, a `_Bool` value, so the late read has a result. -/
+theorem early_read_order_ub :
+    RedUB X (.op bN (.mk (.int .bool) {} none) [.loc (.blk 0 0) [], .src rhsB]) (uMem 2) ∧
+      Mem.Load (uMem 1) .bool 1 (.blk 0 0) 0 0 (uMem 1) (.int 1) := by
+  refine ⟨.earlyRead (c := .bool) (al := 1) rfl rfl rfl
+    (by simp only [NodeInSlice, bN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl .refl ?_, ?_⟩
+  · rintro ⟨_, _, _, _, hl⟩
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb' =>
+        simp [uMem, SemTests.mem1, Mem.update] at hb hb'
+        subst hb'; subst hb
+        rw [show Mem.getBytes (uBlk 2) 0 Chunk.bool.size = [.int 2] from rfl] at hd
+        cases hd with
+        | bool _ hi hv =>
+          simp [Mem.intBytes, Mem.intByte] at hi
+          subst hi; exact absurd hv (by decide)
+        | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
+  · refine .mk (blk := uBlk 1) (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+    rw [show Mem.getBytes (uBlk 1) 0 Chunk.bool.size = [.int 1] from rfl]
+    exact .bool (v := 1) (.other (fun _ _ h => nomatch h) .nil) rfl (by decide)
 
 /-! ### Where a pending store waits, and its end -/
 
