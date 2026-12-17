@@ -260,7 +260,7 @@ for f in "-Xpreprocessor -m32" "-Xpreprocessor -mx32" "-Xpreprocessor -m16" -Wp,
   rejected $f
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null) | has "__i386__" \
+env -C "$work" "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null | has "__i386__" \
   && fail "-Xpreprocessor -m32 reached the preprocessor (__i386__ defined)" || pass "-Xpreprocessor -m32 does not reach the preprocessor"
 macros_as_gcc -Wp,-DX=1,-UY -Xpreprocessor -O2
 same_as_gcc "-Wp,-MT with an operand that looks like an option" -E -MD -Wp,-MT,-m32 t.c -o out.i

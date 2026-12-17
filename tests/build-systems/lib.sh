@@ -396,9 +396,13 @@ make_workspace() {
 # to OUTDIR cannot redirect a write. Sets RESULTS.
 publish_results() {
   RESULTS=$(mktemp -d "$2/logs.XXXXXX") || return 1
+  publish_archive "$1" | tar -C "$RESULTS" -xf - --no-same-owner --no-same-permissions
+}
+# The logs under $1 as a tar stream (a function, so that the subshell that
+# changes directory is no part of the pipeline: the pipefail lint's subset).
+publish_archive() {
   (set -o pipefail; cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
-     | tar --null -T - -cf -) \
-    | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
+     | tar --null -T - -cf -)
 }
 
 # finish_run OUTDIR: the EXIT trap of run.sh and selftest.sh: the logs
