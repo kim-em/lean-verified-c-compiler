@@ -40,7 +40,9 @@ inductive Restrict where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Contraction of floating expressions (C17 6.5p8, 7.12.2). Planned:
-`within`, contraction within one expression (GCC's `-ffp-contract=on`).
+`within`, contraction within one expression (GCC's `-ffp-contract=on`
+from GCC 14; GCC 11 to 13, the baseline's 11.5 among them, document
+`on` as `off`).
 GCC's `-ffp-contract=fast` permits more, contraction across statements
 (`d = a * b; return d + c;`), which no planned value matches. -/
 inductive FpContract where
@@ -62,8 +64,8 @@ inductive LoopProgress where
 
 /-- Signed integer overflow (C17 6.5p5). Planned: `wraps`, reduction
 modulo `2 ^ N` of signed addition, subtraction and multiplication (GCC's
-`-fwrapv`). Pointer arithmetic past its object (`-fwrapv-pointer`) is
-not this field's. -/
+`-fwrapv`). Pointer arithmetic that wraps around the address space
+(`-fwrapv-pointer`) is not this field's. -/
 inductive SignedOverflow where
   /-- Undefined, as C17 has it (GCC's default, `-fno-wrapv`). -/
   | undefined

@@ -138,7 +138,7 @@ def rangeShape (d : FunctionBody) (ss : List Stmt) : Nat × List (Option Nat) ×
       (match st with
         | .store _ (.mk (.assign (.mk (.var (.local t)) _ _ _) _) _ _ _) => isT t
         | _ => false),
-      rest.all (stepsShareTemp isT · st))
+      rest.all fun st' => InitStep.namesLocalL (fun t => isT t && InitStep.namesLocalL (· == t) [st]) [st'])
   | _ => (temps.length, [], false, false)
 
 /-- `[0 ... 2] = g()`: one temporary, three stores (elements 0, 1 and

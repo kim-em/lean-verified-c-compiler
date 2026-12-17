@@ -256,7 +256,7 @@ def classifyF (a body : String) : Verdict :=
   -- Changes the meaning of programs.
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
-  | "wrapv-pointer" => rej "it makes pointer arithmetic wrap, which the C semantics leaves undefined past the object (no profile field covers it)"
+  | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
   | "no-strict-overflow" => rej "it implies -fwrapv and -fwrapv-pointer: signed and pointer arithmetic wrap, which the C semantics leaves undefined on overflow (no profile value covers either yet)"
   | "trapv" => rej "it traps on overflow of signed addition, subtraction and multiplication, which the C semantics leaves undefined (no value of the profile's `overflow` traps)"
   | "no-delete-null-pointer-checks" | "no-aggressive-loop-optimizations" => rej whySemantics

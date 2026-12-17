@@ -52,14 +52,14 @@ requested semantics allows.
 | `-fno-strict-aliasing` | `aliasing` | effective types not enforced | the same (`unchecked`) |
 | `-fstrict-aliasing` (GCC's default from `-O2`) | `aliasing` | 6.5p7 may be assumed | the stricter `unchecked`, sound by refinement |
 | `-ffp-contract=off` | `fpContract` | no contraction | the same (`off`) |
-| `-ffp-contract=on` | `fpContract` | contraction within an expression (6.5p8) | the stricter `off`, sound by refinement |
+| `-ffp-contract=on` | `fpContract` | contraction within an expression (6.5p8) from GCC 14; GCC 11 to 13, the baseline's 11.5 among them, treat `on` as `off` | `off`: the same as GCC 11 to 13, the stricter choice for GCC 14 on, sound by refinement |
 | `-ffp-contract=fast` | `fpContract` | contraction also across statements (more than 6.5p8 allows) | the stricter `off`, sound by refinement |
 | `-fno-finite-loops` | `loops` | loops kept | the same (`preserved`) |
 | `-ffinite-loops` | `loops` | a loop with an exit may be assumed to take it, whatever its controlling expression (more than 6.8.5p6 allows) | the stricter `preserved`, sound by refinement |
 | `-fno-wrapv`, `-fno-trapv`, `-fstrict-overflow` | `overflow` | signed overflow undefined | the same (`undefined`) |
 | `-fwrapv` | `overflow` | signed `+`, `-`, `*` wrap | rejected: `overflow` has no `wraps` value yet |
 | `-ftrapv` | `overflow` | signed `+`, `-`, `*` trap on overflow | rejected: no value of `overflow` traps |
-| `-fwrapv-pointer` | none | pointer arithmetic wraps | rejected: no profile field covers pointer arithmetic |
+| `-fwrapv-pointer` | none | pointer addition and subtraction wrap around the address space | rejected: no profile field covers it |
 | `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
 
 `-fno-wrapv-pointer` is accepted as a default (pointer arithmetic past its
