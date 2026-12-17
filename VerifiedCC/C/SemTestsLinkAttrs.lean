@@ -137,7 +137,7 @@ def weakA : SymbolAttrs := { weak := true }
 def unitOf (gs : Array GlobalVar) (fs : Array FunctionDecl) : Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := gs, functions := fs }
 
-def LOf (us : List Program) : Linked := { target := T, units := us }
+def LOf (us : List Program) : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := us }
 
 /-- `int f(void) { return n; }`, weak or not. -/
 def fDef (n : Int) (weak : Bool) : FunctionDecl :=

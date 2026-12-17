@@ -99,7 +99,7 @@ def parseOk (src : String) : TacticM Ast.Program :=
 def check (what : String) (b : Bool) : TacticM Unit :=
   unless b do throwError m!"failed: {what}"
 
-def linked (ps : List Ast.Program) : Linked := { target := Target.x86_64_linux, units := ps }
+def linked (ps : List Ast.Program) : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
 
 def glob? (P : Ast.Program) (s : String) : Option GlobalVar := P.globals.toList.find? (·.symbol == s)
 def fun? (P : Ast.Program) (s : String) : Option FunctionDecl := P.functions.toList.find? (·.symbol == s)
