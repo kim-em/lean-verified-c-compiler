@@ -5184,7 +5184,11 @@ meets.
   not always reach that undefinedness, so such an initialiser is refused instead
   (`ResolveOK.nullItems`: an external reference to a null symbol only
   with offset 0, a unit's own `static` of that name being another
-  entity; `weak_null_offset_refused`). For the same reason a typed
+  entity; `weak_null_offset_refused`). Neither check looks at a
+  block-scope `static` that GCC does not emit (`deadStatic`), which
+  resolution drops: `static int *const p = w + 1;` in an unused
+  inline-only body using the pack links with `w` undefined
+  (`pack_static_null_resolves`). For the same reason a typed
   initialiser's scalar may refer to a null symbol only as `&w` itself,
   as the decay of the weak array or function (`int (*p)(void) = f;`),
   as a pointer conversion of one of those (`int *p = (int *)&w;`,
@@ -5869,7 +5873,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
 | an alias whose target is the symbol of a string literal of a unit | `aliasStrings` | `alias_string_refused` |
 | an inline-only definition with symbol attributes | `inlineAttrs` | `inline_attrs_refused` |
-| an inline-only definition with an assembler name | `inlineAsm` | `inline_asm_refused` |
+| an inline-only definition whose assembler name changes its symbol (not one repeating the C name, `__asm__("f")` on `f`) | `inlineAsm` | `inline_asm_refused` |
 | incompatible external declarations of a symbol that resolution removes | `goneDecls` | `null_decls_refused` |
 | a symbol that resolution removes declared both an object and a function | `goneKind` | `null_kind_refused` |
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |

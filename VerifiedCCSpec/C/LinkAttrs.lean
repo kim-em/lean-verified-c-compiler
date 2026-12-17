@@ -1088,16 +1088,20 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- A null symbol (`Linked.nullSym`) is in a static initialiser only
   with offset 0 (`&w`). With another offset the address would be
   pointer arithmetic on a null pointer (6.5.6p8), whose undefinedness
-  the typed initialiser does not always reach. -/
-  nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, ∀ i, g.init = some i → ∀ s off,
+  the typed initialiser does not always reach. A block-scope `static`
+  that GCC does not emit (`deadStatic`), which resolution drops, is not
+  checked. -/
+  nullItems : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, deadStatic P g = false → ∀ i, g.init = some i → ∀ s off,
     DataItem.addr s off ∈ i.flat.toList → declLinkage P s = some .external → L.nullSym LE s = true → off = 0
   /-- A scalar of a typed static initialiser that refers to a null
   symbol is `&w` itself, the decay of the weak function or array, or a
   pointer conversion of one of those (`nullInitOK`). Anything else
   (`(int *)&w + 0`) would be arithmetic on a null pointer, or an
   operation on it, whose undefinedness the typed initialiser does not
-  always reach, while the flat form would boot with a null pointer. -/
-  nullTyped : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+  always reach, while the flat form would boot with a null pointer. Not
+  for a `deadStatic`, which resolution drops. -/
+  nullTyped : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, deadStatic P g = false →
+    ∀ i, g.init = some i →
     ∀ e ∈ staticScalars i.typed, (exprRefs e).any (L.refMap LE ch u P).null = true →
       nullInitOK (L.refMap LE ch u P) e = true
   /-- No component of the environment refers to the bounds of a section
@@ -1432,8 +1436,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · rcases (hf P hP f hf').1 with e | ⟨-, e⟩
       · rw [e] at ht; cases ht
       · rw [ht] at e; cases e
-  · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro u P _ g _ i _ e _ hn
+  · intro P _ g _ _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ _ i _ e _ hn
     simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
   · intro u P' _ s _ hr; first | (rw [hres]; exact hr) | trivial

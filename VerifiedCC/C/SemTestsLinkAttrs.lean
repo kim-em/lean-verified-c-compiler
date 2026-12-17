@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `pack_static_null_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
@@ -426,7 +426,7 @@ theorem weak_null_offset_refused :
     ¬ ∃ ch, (LOf [unitOf #[wDecl, { pW with init := some { pInitW with flat := #[.addr "w" 4] } }] #[]]).ResolveOK
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.nullItems _ List.mem_cons_self _ (List.mem_cons_of_mem _ List.mem_cons_self) _ rfl "w" 4
+  exact absurd (h.nullItems _ List.mem_cons_self _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) _ rfl "w" 4
     List.mem_cons_self (by decide)) (by decide)
 
 /-- An undefined weak `w` declared `int` in one unit and `long` in
@@ -478,7 +478,7 @@ theorem null_typed_refused :
       typed := .scalar (.mk (.ptrAdd castAddrW (ex (.intConst 0)) 4 false) ptrTy .rvalue default) } }] #[]]).ResolveOK
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.nullTyped 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) _ rfl _ List.mem_cons_self
+  exact absurd (h.nullTyped 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) _ rfl _ List.mem_cons_self
     (of_decide_eq_true rfl)) (of_decide_eq_true rfl)
 
 /-- `int *p = &w;` holds a null pointer: eight zero bytes. -/
@@ -561,7 +561,7 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
     rcases u with _ | _ | u <;> simp only [LAl, LOf, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> simp [unitOf] at hf
     subst hf; simp [useA, mainFd, fd] at ht
-  · intro P hP g hg i hi s off hs _ _
+  · intro P hP g hg _ i hi s off hs _ _
     rcases al_unit hP with rfl | rfl <;> simp [unitOf] at hg
     · rcases hg with rfl | rfl
       · simp [aAlias, gv] at hi
@@ -1199,7 +1199,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
     exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => by
       rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht⟩
   · intro P hP g hg; exact (mix_glob (mix_unit hP) hg).elim
-  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
+  · intro u P _ g _ _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; rcases mix_unit hQ with rfl | rfl <;> revert n <;> decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LMix.resolveWith LinkEnv.plain ch).units, typedRefs Q = [] := by
@@ -1548,8 +1548,8 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro P hP
     exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
-  · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
+  · intro P _ g _ _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; obtain rfl := hidden_unit hQ; revert n; decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LHidden.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
@@ -1666,8 +1666,8 @@ theorem noop_attrs_dropped :
   · intro P hP; obtain rfl := noop_unit hP
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
       fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
-  · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro u P _ g _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
+  · intro P _ g _ _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro u P _ g _ _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
   · intro Q hQ n hn; obtain rfl := noop_unit hQ; revert n; decide
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LNoop.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
@@ -2227,7 +2227,7 @@ theorem pack_static_resolves :
     rcases hg with rfl | rfl <;> simp [gv, pDead, pW] at ht
   · intro u P hP f hf t ht; obtain rfl := ps_unit' hP; simp [unitOf] at hf
     rcases hf with rfl | rfl <;> simp [sqVar, sqInl, mainFd, fd] at ht
-  · intro P hP g hg i hi s off hs _ hn; simp [Linked.nullSym, LinkEnv.plain] at hn
+  · intro P hP g hg _ i hi s off hs _ hn; simp [Linked.nullSym, LinkEnv.plain] at hn
   · intro u P' hP' s hs _
     have : ∀ Q ∈ (LPackStatic.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
     rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
@@ -2265,6 +2265,95 @@ theorem pack_static_resolves :
         simp [pDead, pW] at hi; subst hi
         refine ⟨fun s off h => ?_, by decide⟩
         simp [pInitW] at h; obtain ⟨rfl, rfl⟩ := h; decide
+    · cases hi
+
+/-- `EXT int w[] __attribute__((weak));` and, in the unused pack body,
+`static int *const p = w + 1;`: the flat initialiser has `w` with
+addend 4. GCC 11 links it with `w` undefined, emitting neither `p` nor a
+relocation for `w`. -/
+def wArr : GlobalVar := { gv "w" .external .declaration with attrs := weakA }
+
+def pDeadOff : GlobalVar :=
+  { pDead with init := some { typed := .scalar (.mk (.ptrAdd addrW (ex (.intConst 1)) 4 false) ptrTy .rvalue default),
+                              flat := #[.addr "w" 4] } }
+
+def LPackNull : Linked :=
+  LOf [unitOf #[wArr, pDeadOff] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0]]
+
+theorem pn_unit {P : Program} (h : P ∈ LPackNull.units) :
+    P = unitOf #[wArr, pDeadOff] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0] :=
+  List.mem_singleton.1 h
+
+theorem pn_unit' {u : Nat} {P : Program} (h : LPackNull.units[u]? = some P) :
+    P = unitOf #[wArr, pDeadOff] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0] :=
+  pn_unit (List.mem_of_getElem? h)
+
+/-- **`LPackNull` resolves with `w` undefined** (`Linked.Resolves`):
+`nullItems` and `nullTyped` do not look at the dead static `p.0`
+(`deadStatic`), which resolution drops. -/
+theorem pack_static_null_resolves :
+    LPackNull.Resolves (undefEnv "w") (LPackNull.resolveWith (undefEnv "w") noInl) := by
+  refine ⟨noInl, ?_, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (unfold Linked.LdEnvOK; decide)
+    | (intro _ P hP; obtain rfl := pn_unit hP; decide; done)
+    | (intro P hP; obtain rfl := pn_unit hP; decide; done)
+    | (intro u P hP; rcases u with _ | u <;> simp only [LPackNull, LOf, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> decide; done)
+    | (intro P hP; obtain rfl := pn_unit hP; intro g hg; simp [unitOf] at hg;
+        (try rcases hg with rfl | rfl) <;> (try subst hg) <;> decide; done)
+    | (intro s h; cases h; done)
+    | (intro s ⟨h, _⟩; cases h; done)
+    | skip
+  · intro s ⟨_, h2⟩; simp [undefEnv] at h2
+  · intro u P hP g hg t ht; obtain rfl := pn_unit' hP; simp [unitOf] at hg
+    rcases hg with rfl | rfl <;> simp [wArr, gv, weakA, pDeadOff, pDead, pW] at ht
+  · intro u P hP f hf t ht; obtain rfl := pn_unit' hP; simp [unitOf] at hf
+    rcases hf with rfl | rfl <;> simp [sqVar, sqInl, mainFd, fd] at ht
+  · intro P hP g hg hd i hi s off hs _ _; obtain rfl := pn_unit hP; simp [unitOf] at hg
+    rcases hg with rfl | rfl
+    · simp [wArr, gv] at hi
+    · exact absurd hd (by decide)
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LPackNull.resolveWith (undefEnv "w") noInl).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LPackNull.syms, x.unit = none → x ∉ (LPackNull.resolveWith (undefEnv "w") noInl).syms →
+        LPackNull.objDecls x = [] ∨ LPackNull.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LPackNull) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LPackNull.syms, x.unit = none → x ∉ (LPackNull.resolveWith (undefEnv "w") noInl).syms →
+        (∀ d ∈ LPackNull.objDecls x, ∀ d' ∈ LPackNull.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+          tyCompatIn (fun _ _ => false) (LPackNull.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+        (∀ d ∈ LPackNull.funDecls x, ∀ d' ∈ LPackNull.funDecls x,
+          tyCompatIn (fun _ _ => false) (LPackNull.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
+      decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩,
+        fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
+    · rw [funAliasDef_false (L := LPackNull) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LPackNull.syms, x.unit = none →
+        (LPackNull.anyDef x.name = true ∨ LPackNull.usedExt x.name = true) →
+        Linked.nullSym (undefEnv "w") LPackNull x.name = false →
+        Linked.aliasOf? (undefEnv "w") LPackNull x.name = none →
+        x ∈ (LPackNull.resolveWith (undefEnv "w") noInl).syms := by decide
+    intro s h1 hu hn ha; rcases h1 with h1 | h1
+    · exact key _ h1 rfl hu hn ha
+    · rw [funAliasDef_false (L := LPackNull) (by decide) s] at h1; cases h1
+  · intro P hP f hf hi b hb; obtain rfl := pn_unit hP; simp [unitOf] at hf
+    rcases hf with rfl | rfl
+    · cases hb
+      refine ⟨by decide, fun g hg ho => ?_⟩
+      simp [unitOf] at hg; rcases hg with rfl | rfl
+      · exact absurd ho (by decide)
+      · refine ⟨by decide, fun i hi => ?_⟩
+        simp [pDeadOff] at hi; subst hi
+        refine ⟨fun s off h => ?_, by decide⟩
+        simp at h; obtain ⟨rfl, rfl⟩ := h; decide
     · cases hi
 
 /-- A dead `static const int` in section `sec` (`deadStatic`) beside a
@@ -2435,11 +2524,11 @@ theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
     simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [wDecl, pW, gv, weakA] at ht
   · intro s h; simp [undefEnv] at h
   · intro u P hP; obtain rfl := lp_unit' hP; exact visOK_of (by decide) (by decide)
-  · intro P hP g hg i hi s off hs _ _; obtain rfl := lp_unit hP
+  · intro P hP g hg _ i hi s off hs _ _; obtain rfl := lp_unit hP
     simp [unitOf] at hg; rcases hg with rfl | rfl
     · simp [wDecl, gv] at hi
     · simp [pW] at hi; subst hi; simp [pInitW] at hs; exact hs.2
-  · intro u P hP g hg i hi e he _; obtain rfl := lp_unit' hP
+  · intro u P hP g hg _ i hi e he _; obtain rfl := lp_unit' hP
     simp [unitOf] at hg; rcases hg with rfl | rfl
     · simp [wDecl, gv] at hi
     · simp [pW] at hi; subst hi; simp [pInitW, staticScalars] at he; subst he; rfl
