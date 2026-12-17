@@ -1417,8 +1417,10 @@ inductive Step : State → Option Event → State → Prop
   /-- The zero initialisation of a volatile scalar subobject whose object
   cannot be revealed, no address being left below `Mem.addrBound` for it
   (explicit restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b);
-  issue #309): undefined. Before #309 every live block had an address
-  below the bound, so this state was unreachable. -/
+  issue #309): undefined. Before #309 a live block could be unrevealed
+  here too, but a bounded placement always gave it an address for the
+  reveal, so this state was unreachable (C17 6.7.9p10, p21 give the
+  implicit zero). -/
   | initZeroVolUB {b ty path rest k a stk m off sty n blk w} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk →
@@ -1923,9 +1925,12 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
-  /-- Returning to the environment when what the value reaches cannot all
-  be shared: some block it reaches cannot be revealed, no address being
-  left below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
+  /-- Returning to the environment when what the environment can then
+  reach cannot all be shared (`ExposeClosure` of the value, after the
+  conversion and `freeAll`: the blocks the value reaches, the exposed
+  ones, and those a pointer stored whole in shared memory reaches, so it
+  can fail with `return 0`): some block cannot be revealed, no address
+  being left below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309). Unrevealed blocks are not bounded
   in total (`Block.Fits`), so a reveal can find the revealed blocks
   filling the address space. The value converts, but no conversion is
@@ -2204,7 +2209,11 @@ inductive Step : State → Option Event → State → Prop
   `asmS0`, `Mem.AllPlaced`) when no reveal can place them all below the
   bound: the live objects do not fit the address space together (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309).
-  The block may read any address, so every live object needs one. -/
+  The model completes the placement before it checks the operands
+  (`AsmItemsOK`, `AsmOutsDisjoint`) and the contract, whatever the
+  block's memory permission, even for a block that can access no memory
+  (`asm("" :: "r"(n))`), so none of those is reached here. As for every
+  placement fallback, only when no completion exists. -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong

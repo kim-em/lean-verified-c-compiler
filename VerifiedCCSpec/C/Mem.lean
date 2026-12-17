@@ -348,19 +348,24 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
 
 /-- The bound of the address space every revealed block lies in: the
 lower canonical half `[0, 2 ^ 47)` of x86-64, which is the only memory a
-loaded image maps (`Target.X64.Canonical`). An address beyond it is no
-address of any execution, so it cannot make a conversion undefined
-(`RedUB.ptrToIntRange`: `(long)&x` is defined for every object `x`, as
-`2 ^ 47 ≤ 2 ^ 63 - 1`). One past the end of a revealed block is at most
-the bound. An unrevealed block is bounded only by its size (`Block.Fits`):
-its address is never observed, so it never needs to be one (issue #309,
+loaded image maps (`Target.X64.Canonical`). A revealed block lies below
+it, the whole block: its base plus its size is at most the bound, so the
+bound itself is an address only one past the end of a block (or as the
+base of a zero-sized one, GNU `char z[0]`). So the address a successful
+reveal gives a pointer into or one past an object is representable as a
+`long` (`2 ^ 47 ≤ 2 ^ 63 - 1`, C17 6.3.2.3p6: `RedUB.ptrToIntRange` does
+not fire); the conversion `(long)&x` itself can still fail, for want of
+an address (docs/C-SEMANTICS.md, *Restrictions*, 1 (b)). An unrevealed
+block is bounded only by its size (`Block.Fits`): its address is never
+observed, so it never needs to be one (issue #309,
 docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
 /-- A block fits the address space: on its own, at the least nonzero
-multiple of its (positive) alignment, the whole block, one past its end
-included, lies below the bound (`addrBound`); and if its address is
-revealed, it lies below the bound there. It does not depend on where the
+multiple of its (positive) alignment, the whole block lies below the
+bound (`addrBound`: its base plus its size at most the bound, so one past
+its end may be the bound itself); and if its address is revealed, it
+lies below the bound there. It does not depend on where the
 other blocks are: an unrevealed block need not be below the bound in a
 placement (`Consistent`), so the live automatic objects of an execution
 are not bounded in total, and a recursion as deep as C17's abstract
@@ -401,21 +406,25 @@ def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   ∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq
 
 /-- Every block of `m` lies below the bound in the placement `pl`, the
-whole block, one past its end included: the placements before issue
-#309, when every block had to fit below `addrBound`. -/
+whole block (its base plus its size at most `addrBound`, so one past its
+end may be the bound itself): the placements before issue #309, when
+every block had to fit below `addrBound`. -/
 def Bounded (m : Mem) (pl : BlockId → Nat) : Prop :=
   ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ addrBound
 
 /-- **The placements that observations range over** (issue #309): the
 consistent ones, but **while any bounded placement exists, only bounded
 placements count**. A reveal (`ValidAddr`), a comparison (`PlaceWith`)
-and an alignment check (`Aligned`) quantify over these. So in a memory
-whose blocks all fit below the bound together, which is every memory the
-semantics reached before #309, they mean exactly what they meant then:
-placing an unrevealed block above the bound never makes such a memory
-less defined (decision 72). Only once the live blocks no longer fit
-together, where an allocation used to be undefined, may a placement put
-unrevealed blocks above the bound. Some placement counts whenever some
+and an alignment check (`Aligned`) quantify over these. The test is a
+bounded consistent placement of all the blocks `m` records, dead ones
+included (their lifetime intervals stay), and of its recorded
+comparisons: it is not a test of the live bytes alone. So in a memory
+with one, which is every memory the semantics reached before #309, they
+mean exactly what they meant then: placing an unrevealed block above the
+bound never makes such a memory less defined (decision 72). Only once
+the memory has none, which only an allocation of the units' own objects
+that used to be undefined reaches (the others keep the bound,
+`KeepsBound`), may a placement put unrevealed blocks above the bound. Some placement counts whenever some
 consistent one exists (`placement_of_consistent`). -/
 def Placement (m : Mem) (pl : BlockId → Nat) : Prop :=
   Consistent m pl ∧ ((∃ pl', Consistent m pl' ∧ Bounded m pl') → Bounded m pl)
@@ -619,10 +628,12 @@ inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat �
 
 /-- `p` is aligned to `al` in every placement that counts (`Placement`:
 the bounded ones while any exists). An access
-through a pointer that some consistent placement misaligns is undefined:
-in that execution the conversion that produced the pointer was undefined
-(C11 6.3.2.3p7), and the placement is unspecified, so the program cannot
-rely on any one (docs/C-SEMANTICS.md, *Alignment*). For a pointer into an
+through a pointer that some placement that counts misaligns is
+undefined: in that execution the conversion that produced the pointer
+was undefined (C11 6.3.2.3p7), and the placement is unspecified, so the
+program cannot rely on any one (docs/C-SEMANTICS.md, *Alignment*). A
+placement that does not count (an unbounded one, while a bounded one
+exists) does not make it undefined (`SemTestsPlacement.forced_aligned`). For a pointer into an
 object whose alignment is a multiple of `al`, this is `al ∣ off`. -/
 def Aligned (m : Mem) (p : Ptr) (al : Nat) : Prop :=
   ∀ pl, Placement m pl → locOf pl p % al = 0
