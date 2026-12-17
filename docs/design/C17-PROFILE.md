@@ -254,7 +254,12 @@ bytes the environment wrote) has an unknown relation: `foreign(p)`
 may forward `p` to a compiled callback, whose read of `*q` is then
 based on `p`, and the address alone cannot tell forwarding from an
 independent route. The same holds for a pointer formed from an
-integer (`Conv.intToPtr`): the integer may have crossed the boundary
+integer (`Conv.intToPtr`), or decoded from integer bytes
+(`Mem.Decode.ptrInts`, as after an `unsigned char` loop copies the
+representation of an `int *restrict p` into `int *q`: `Mem.Decode.int`
+exposes and reads the fragments as integers, and `q`, still based on
+`p` by 6.7.3.1p3, is decoded from them, so `*p = 1; *q = 2;` is no
+violation): the integer may have crossed the boundary
 (`OfAbi.int`: `(int *)foreign_bits(p)` where the foreign function
 returns `p`'s address as a `uintptr_t`, which is based on `p`,
 6.7.3.1p3) or been computed in compiled code, and an integer carries
@@ -736,6 +741,16 @@ unreachable, and decision 52 makes it exact.
   the declaration and a store into the object (`goto set; init: ;
   struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto
   init;` returns 42, 6.2.4p6, 6.8p3, which a prefill would make 0).
+  Such a run still zeroes, before the initialiser's steps, every byte
+  outside the mask that is indeterminate when it starts (in PR 4, every
+  byte with an `.indet` bit), as today's prefill does; only determinate
+  bytes keep their earlier values until the member stores. So after a
+  jump past `struct S { unsigned char a; int b; } s = { ((unsigned char
+  *)&s)[1] == 0, 0 };`, a store `s.b = 42` and a jump back, the
+  comparison reads padding byte 1 as 0, as on main, not an indeterminate
+  byte: C17 gives it an unspecified value (6.2.6.1p6), and the zero is
+  the choice c17-11 and c17-44 name. The intake refuses these jumps
+  anyway (`slice.jump-init`, `slice.goto-reinit`).
   The semantics tells them apart by a per-object fresh flag, set when
   scope entry allocates the block and cleared by any store into the
   block or by the end of its initialisation, not by whether the
@@ -1243,7 +1258,18 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   today's concrete bits agree with PR 4's known bits and PR 4's unknown
   bits are consistent with them), if some PR 4 execution goes `wrong` or
   gets stuck, some execution of today's semantics from the related state
-  goes `wrong` or gets stuck. There is no trace matching. PR 4 is a
+  goes `wrong` or gets stuck. There is no trace matching. The relation
+  covers the environment's contracts too, since a contract's memory
+  predicate (`Contract.pre`, given `Mem.envView`) can inspect stored
+  bytes and the memory type changes: the lemma relates a contract of
+  today's semantics to the PR 4 contract whose `pre` holds of a PR 4
+  memory exactly when today's holds of some today memory related to it,
+  the fields that see no memory being the same. So a precondition that
+  asks byte 1 of `out` to be indeterminate (`Mem.intByte = none`) in the
+  c17-9 example below holds under PR 4 too, the related today memory
+  having that byte indeterminate, and a failed PR 4 precondition fails
+  today in every related memory, the one today's execution has
+  included. PR 4 is a
   representation change: filled bits (`UndefSrc.fill`) have one value
   per identity for the run, and copies keep the chosen values, so PR 4
   adds no variation today lacks (a per-use choice would let `if (p->b)
