@@ -813,6 +813,15 @@ theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
   | _, _, _, _, _, .cons (e := e) h hs, ht =>
     .cons (lowR_valOk hT e h (ht e (by simp))) (lowArgs_valOk hT hs fun x hx => ht x (by simp [hx]))
 
+/-- **The lowered arguments of a typed call are of their types**, with
+the flag: of their slice types or their floating types. -/
+theorem lowArgs_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
+    ∀ {es n c vs n'}, LowArgsAt X true es n c vs n' → (∀ e ∈ es, Typed.expr Y e true = true) →
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v) ∧ FltOk e.ty (some v)) es vs
+  | _, _, _, _, _, .nil, _ => .nil
+  | _, _, _, _, _, .cons (e := e) h hs, ht =>
+    .cons (lowR_valOkT hT e h (ht e (by simp))) (lowArgs_valOkT hT hs fun x hx => ht x (by simp [hx]))
+
 theorem LowArgs.toM {ρ' : Cfg.Temps} {m' : C.Mem} :
     ∀ {es n c vs n'}, LowArgs X es n c vs n' → MArgs X G ρ' m' (es.map .src) n c vs n'
   | _, _, _, _, _, .nil => .nil

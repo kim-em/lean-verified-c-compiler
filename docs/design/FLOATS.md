@@ -941,6 +941,13 @@ flag; so do the syntactic facts of the lowered code (`lowR_jf`,
 `lowR_atoms`, `lowR_temps`, `lowR_plain`; `lowR_good`, from the typing
 without the flag).
 
+**Status (floats PR 3b-2b, the result types with the flag on).**
+`lowR_valOkT` (`Proof/Lower/LowRTy.lean`) and `lowArgs_valOkT`: with the
+typing facts of `Typed` with the flag, a lowered expression's result has
+the lowered type of its slice type (`ValOk`) or of its floating type
+(`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
+the instance without the flag.
+
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`
 only. Before
