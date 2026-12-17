@@ -887,7 +887,8 @@ end
 /-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
 are compatible up to enumerated types (C17 6.7.2.2p4: an enumerated type
 is compatible with its compatible integer type, which `Linked.CompatTy`
-does not see): compatible once each enumerated type facing a type other
+also sees since #220, so this is redundant with it until a follow-up
+removes it): compatible once each enumerated type facing a type other
 than an enumerated one is replaced by its compatible integer type, at
 every position (`alignEnums`), while two enumerated types facing each
 other are still compared by `Linked.enumRel`. So `enum E *` and
@@ -936,8 +937,7 @@ definition with a structure or union parameter with a volatile part
 valid into a definition with a parameter of enumerated type
 (`IntEnumCall`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
-with it (C17 6.7.2.2p4, 6.7.6.3p15), which `CallReady`'s
-`Linked.CompatTy` does not see. One into such a definition that could
+with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
 not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, the
 wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
 to pass) stays undefined. -/

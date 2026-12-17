@@ -167,6 +167,7 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
                     | int k =>
                       simp only [C.tyCompatIn] at hc
                       obtain rfl := IntKind.eq_of_beq' hc; rfl
+                    | enum e => exact absurd hab₁.1 (by simp [styOf?])
                     | _ => simp [C.tyCompatIn] at hc
                   subst hcint
                   have : t = sty (.int K) := by

@@ -537,8 +537,9 @@ theorem erase_e0 : eraseEnums (L2e.enums 1) (.enum 0) = .int .uint ∧
 
 /-- An enumerated type and its compatible integer type are compatible
 (C17 6.7.2.2p4, `EnumCompatTy`), either way round and under a pointer
-(`enum u *` and `unsigned *`, 6.7.6.1p2), though `Linked.CompatTy` does
-not see it; another integer type or `double` is not, nor is another
+(`enum u *` and `unsigned *`, 6.7.6.1p2), as `Linked.CompatTy` now sees
+too (#220; `EnumCompatTy` is then redundant, a follow-up drops it);
+another integer type or `double` is not, nor is another
 enumerated type with the same compatible type (`enum u *` and `enum x
 *`: `alignEnums` keeps enumerated types facing each other), nor is an
 incomplete enumerated type compatible with its placeholder compatible
@@ -546,15 +547,14 @@ type (`enum p *` and `unsigned *`: `eraseEnums` keeps it). -/
 theorem enum_compat_ty :
     EnumCompatTy L2e 1 1 (.enum 0) (.int .uint) ∧ EnumCompatTy L2e 1 1 (.int .uint) (.enum 0) ∧
       EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (.mk (.int .uint) {} none)) ∧
-      ¬ L2e.CompatTy 1 1 (.enum 0) (.int .uint) ∧
+      L2e.CompatTy 1 1 (.enum 0) (.int .uint) ∧
       ¬ EnumCompatTy L2e 1 1 (.enum 0) (.int .uchar) ∧ ¬ EnumCompatTy L2e 1 1 (.enum 0) (.float .double) ∧
       ¬ EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (eTy 3)) ∧
       ¬ EnumCompatTy L2e 1 1 (.pointer (eTy 4)) (.pointer (.mk (.int .uint) {} none)) := by
   refine ⟨.inr (Linked.compatTy_none (by decide)), .inr (Linked.compatTy_none (by decide)),
-    .inr (Linked.compatTy_none (by decide)), ?_, ?_, ?_, ?_, ?_⟩
-  · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+    .inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
   · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [tyCompatIn] at h
+    · simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
     · rw [show alignEnums (L2e.enums 1) (.enum 0) (.int .uchar) = .int .uint from rfl,
         show alignEnums (L2e.enums 1) (.int .uchar) (.enum 0) = .int .uchar from rfl] at h
       simp [tyCompatIn] at h; exact absurd h (by decide)
@@ -569,15 +569,15 @@ theorem enum_compat_ty :
         show alignEnums (L2e.enums 1) (.pointer (eTy 0)) (.pointer (eTy 3)) = .pointer (eTy 0) from rfl] at h
       simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
   · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [eTy, tyCompatIn, qtCompatIn] at h
+    · simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
     · rw [show alignEnums (L2e.enums 1) (.pointer (eTy 4)) (.pointer (.mk (.int .uint) {} none)) =
           .pointer (eTy 4) from rfl,
         show alignEnums (L2e.enums 1) (.pointer (.mk (.int .uint) {} none)) (.pointer (eTy 4)) =
           .pointer (.mk (.int .uint) {} none) from rfl] at h
-      simp [eTy, tyCompatIn, qtCompatIn] at h
+      simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
 
 /-- Function types against `cb`'s `void (enum u)`: `void (*)(unsigned)`
-is compatible (`EnumCompatTy`), though not by `Linked.CompatTy`;
+is compatible (`EnumCompatTy`, and by `Linked.CompatTy` since #220);
 `void (*)(double)` by neither. `void (enum u, enum u *)` and
 `void (unsigned, unsigned *)` are compatible, and so are `void (enum u,
 enum x *)` and `void (unsigned, enum x *)` (an enumerated type against
@@ -596,15 +596,15 @@ def u3Ty : FunType := .mk (.mk .void {} none) [.mk (.int .uint) {} none, .mk (.p
 def npTy : FunType := .mk (.mk .void {} none) [] false false
 
 theorem enum_fun_compat :
-    EnumCompatTy L2e 1 1 (.function cbTy) (.function uTy) ∧ ¬ L2e.CompatTy 1 1 (.function cbTy) (.function uTy) ∧
+    EnumCompatTy L2e 1 1 (.function cbTy) (.function uTy) ∧ L2e.CompatTy 1 1 (.function cbTy) (.function uTy) ∧
       ¬ EnumCompatTy L2e 1 1 (.function cbTy) (.function dTy) ∧
       EnumCompatTy L2e 1 1 (.function cb2Ty) (.function u2Ty) ∧
       EnumCompatTy L2e 1 1 (.function cbTy) (.function npTy) ∧
       ¬ EnumCompatTy L2e 0 0 (.function cbTy) (.function npTy) ∧
       EnumCompatTy L2e 1 1 (.function cb3Ty) (.function u3Ty) := by
-  refine ⟨.inr (Linked.compatTy_none (by decide)), ?_, ?_, .inr (Linked.compatTy_none (by decide)),
-    .inr (Linked.compatTy_none (by decide)), ?_, .inr (Linked.compatTy_none (by decide))⟩
-  · rintro ⟨R, -, -, h⟩; simp [cbTy, uTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
+  refine ⟨.inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide), ?_,
+    .inr (Linked.compatTy_none (by decide)), .inr (Linked.compatTy_none (by decide)), ?_,
+    .inr (Linked.compatTy_none (by decide))⟩
   · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
     · simp [cbTy, dTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
     · rw [show alignEnums (L2e.enums 1) (.function cbTy) (.function dTy) = .function uTy from rfl,
@@ -620,8 +620,8 @@ theorem enum_fun_compat :
 
 /-- A call from the units into a definition with a parameter of
 enumerated type that could be valid (`IntEnumCall`: through a function
-type with the compatible integer type as its parameter, which
-`Linked.CompatTy` does not see, C17 6.7.2.2p4) is not undefined, whether
+type with the compatible integer type as its parameter, C17 6.7.2.2p4)
+is not undefined, whether
 or not it is otherwise ready (`CallReady`): the guard of `Step.callUB`
 fails (outside the domain). -/
 theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
@@ -769,17 +769,17 @@ theorem cbka_knr_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
 
 /-- Through arrays and atomic types too (`alignEnums`): `enum u (*)[2]`
 and `unsigned (*)[2]`, and `_Atomic enum u` and `_Atomic unsigned`, are
-compatible up to enumerated types, though not by `Linked.CompatTy`. -/
+compatible up to enumerated types (and by `Linked.CompatTy` since
+#220). -/
 theorem enum_compat_array_atomic :
     EnumCompatTy L2e 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
         (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
-      ¬ L2e.CompatTy 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
+      L2e.CompatTy 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
         (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
       EnumCompatTy L2e 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) ∧
-      ¬ L2e.CompatTy 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) := by
-  refine ⟨.inr (Linked.compatTy_none (by decide)), ?_, .inr (Linked.compatTy_none (by decide)), ?_⟩
-  · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn] at h
-  · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+      L2e.CompatTy 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) :=
+  ⟨.inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide),
+    .inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide)⟩
 
 /-- But one through an incompatible function type
 (`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `EnumCompatTy` fails,
