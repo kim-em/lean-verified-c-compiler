@@ -35,12 +35,12 @@ def sty : Ty → Sty
   | .comp _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    ∃ t qs w, q = .mk t qs w ∧ qs.isNone = true ∧ Slice.CType.slice? t = some τ := by
+    ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
   obtain ⟨t, qs, w⟩ := q
   simp only [Slice.QualType.slice?] at h
   split at h
   · rename_i hq
-    simp only [Slice.plainQuals, Bool.and_eq_true] at hq
+    simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq
     exact ⟨t, qs, w, rfl, hq.1, h⟩
   · cases h
 

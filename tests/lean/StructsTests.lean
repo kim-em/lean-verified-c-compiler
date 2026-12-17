@@ -73,9 +73,11 @@ def accepted (src : String) : Bool :=
 -- An unpacked structure holding a packed one, initialised through it.
 #guard ids? "struct __attribute__((packed)) in { char c; int i; }; struct out { struct in n; };
   int f(void) { struct out o = { { 1, 2 } }; return 0; }" == some ["slice.type"]
--- A const member, initialised (no internal error) or not.
+-- A const member, initialised (no internal error) or not: the structure
+-- is refused (its object and its member), though the member's `const int`
+-- store is a type of the slice (the qualifiers slice).
 #guard ids? "struct s { const int x; int y; }; int f(void) { struct s v = { 1, 2 }; return v.y; }" ==
-  some ["slice.type", "slice.init", "slice.member"]
+  some ["slice.type", "slice.member"]
 -- Pointer arithmetic on a pointer to a structure with a flexible array member.
 #guard ids? "struct f { int n; char t[]; }; struct f *g(struct f *p) { return p + 1; }" == some ["slice.type"]
 -- A member of an over-aligned structure, though no object of it is declared.

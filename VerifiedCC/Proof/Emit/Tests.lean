@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64
 import VerifiedAsm.Program.Print
+import X86Asm.Elf.Object
 
 /-!
 # Emission tests
@@ -291,14 +292,14 @@ def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothe
   { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none)
 
 -- A directive is placeable: an instruction of size zero (an encoding
--- failure) is not; zero-size data and words are inert, a zero-size label
--- is fine, nonempty data of size zero is not.
+-- failure) is not; zero-size data is inert, a zero-size label is fine,
+-- nonempty data and words of size zero are not.
 #guard !dirPlaceable ⟨movReg .rax .rcx, 0⟩
 #guard dirPlaceable ⟨movReg .rax .rcx, dirSize (movReg .rax .rcx)⟩
 #guard dirPlaceable ⟨.label "x", 0⟩
 #guard dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩
 #guard !dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩
-#guard dirPlaceable ⟨.word 0 (.int64 0), 0⟩
+#guard !dirPlaceable ⟨.word 0 (.int64 0), 0⟩
 #guard !dirPlaceable ⟨.word 8 (.int64 0), 0⟩
 #guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
 
@@ -321,14 +322,13 @@ theorem undef_internal_unchecked :
         { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none) = true := by
   decide
 
-/-- An instruction of size zero, nonempty data of size zero and a
-nonzero-width word of size zero are not placeable; labels, empty data and
-zero-width words of size zero are; a model section of them fails
+/-- An instruction of size zero, nonempty data of size zero and a word
+of size zero are not placeable; labels and empty data of size zero are; a model section of them fails
 emission's checks. -/
 theorem placeable_cases :
     dirPlaceable ⟨movReg .rax .rcx, 0⟩ = false ∧ dirPlaceable ⟨movReg .rax .rcx, 3⟩ = true ∧
       dirPlaceable ⟨.label "x", 0⟩ = true ∧ dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩ = true ∧
-      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = true ∧
+      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = false ∧
       dirPlaceable ⟨.word 8 (.int64 0), 0⟩ = false ∧ dirPlaceable ⟨.word 8 (.int64 0), 8⟩ = true ∧
       unitChecks (manyParams 1) [{ kind := .text, start := "s", dirs := [⟨movReg .rax .rcx, 0⟩] }] = false := by
   decide
@@ -426,16 +426,22 @@ theorem seven_args_unchecked :
   decide
 
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
-if its unit defines the label `tag.name`; an internal declaration the unit
-does not define (`static int ghost;` without a definition, unused) has
-none, so no address, whatever labels other components define. A symbol
-of external linkage is named by its name. -/
+if its unit defines the label `tag.name`; an internal object the unit
+declares and does not define (synthetic IR: in C, an unused `static int
+ghost;` would be a tentative definition, C17 6.9.2p2, so the C case is
+an unused `static` function declaration, 6.9p3) has none, so no address,
+whatever labels its own or other components define. A symbol of external
+linkage is named by its name. `namesUnit` also defines an external
+object `ghost`, a label of the internal name's bare spelling in the same
+unit. -/
 def namesUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := [
     { name := { name := "kept", internal := true }, size := 4, align := 4, readOnly := false,
       init := some #[.int 4 7] },
-    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none }]
+    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none },
+    { name := { name := "ghost", internal := false }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 1] }]
   decls := []
   funcs := []
 
@@ -443,28 +449,30 @@ def namesUnit : Mx.Unit where
 #guard ((emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
-/-- An object of tag `t` defining the label `t.kept` (as `namesUnit`'s
-does), and a foreign-looking `ghost` label elsewhere in its code. -/
-def namesObj : Obj where
-  asm := { sections := [], symbols := [] }
-  checked := by decide
-  sections := [{ kind := .data, start := "t.data", dirs := [⟨.label "t.data", 0⟩, ⟨.label "t.kept", 0⟩] },
-    { kind := .text, start := "t.text", dirs := [⟨.label "ghost", 0⟩] }]
-  defs := []
-  frames := []
-  tag := "t"
+/-- A unit of tag `g` whose object `t.ghost` (external linkage) is a label
+of exactly the qualified spelling of `namesUnit`'s internal `ghost`. -/
+def ghostUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "t.ghost", internal := false }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 1] }]
+  decls := []
+  funcs := []
 
-/-- **An internal symbol is named only if its unit defines its label**:
-`kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name although
-`ghost` is a label (C11 6.9p3: an unused internal declaration need not be
-defined); a unit that does not exist names nothing; the external `ghost`
-is `ghost`. -/
-theorem symName_internal_defined :
-    Emit.symName [namesObj] ⟨some 0, "kept"⟩ = some "t.kept" ∧
-      Emit.symName [namesObj] ⟨some 0, "ghost"⟩ = none ∧
-      Emit.symName [namesObj] ⟨some 1, "kept"⟩ = none ∧
-      Emit.symName [namesObj] ⟨none, "ghost"⟩ = some "ghost" := by
-  decide +kernel
+/-! **An internal symbol is named only if its unit defines its label**,
+on the emitted objects of `namesUnit` (tag `t`) and `ghostUnit` (tag
+`g`): `kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name
+although unit 0 defines the label `ghost` and unit 1 the label `t.ghost`;
+a unit that does not exist names nothing; the external `ghost` is
+`ghost`. -/
+#guard match emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll, emit { unitTag := "g", profile := VerifiedCC.C.Profile.base } ghostUnit spillAll with
+  | .ok o0, .ok o1 =>
+    o0.labels.contains "ghost" && o1.labels.contains "t.ghost" &&
+    Emit.symName [o0, o1] ⟨some 0, "kept"⟩ == some "t.kept" &&
+      Emit.symName [o0, o1] ⟨some 0, "ghost"⟩ == none &&
+      Emit.symName [o0, o1] ⟨some 2, "kept"⟩ == none &&
+      Emit.symName [o0, o1] ⟨none, "ghost"⟩ == some "ghost"
+  | _, _ => false
 
 /-! A direct call of an external function the unit does not define has a
 declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,
@@ -749,5 +757,26 @@ def capFn : Mx.Func where
     (9, { params := [], body := [], term := .ret none })]
 
 #guard Place.depths capFn == [0, 6, 6, 6, 5, 4, 3, 2, 1, 0]
+
+/-! The emitter's instructions are none of the forms GNU `as` assembles to
+another length than the asm library's encoder (`X86Asm.Elf.asLengthDiffers`;
+docs/TRUST.md, *Known imprecisions*, the object model's sizes): checked
+on emitted units (spilled and with registers) and on the general lowering
+of large frame offsets and displacements. -/
+def noAsMismatch (c : List Directive) : Bool := c.all fun d => match d with
+  | .instr i => (X86Asm.Elf.asLengthDiffers i).isNone && !layoutBranch i | _ => true
+
+def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
+  match e with
+  | .ok o => o.sections.all fun s => noAsMismatch (s.dirs.map (·.directive))
+  | .error _ => false
+
+#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base } regsUnit regsAl)
+#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base } regsUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "a", profile := VerifiedCC.C.Profile.base } alignUnit spillAll)
+#guard objNoAsMismatch (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll)
+#guard noAsMismatch (ldRsp .rax (2 ^ 33) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++
+  stRsp 8 .rdx ++ ldRsp .rax 0 ++ stRsp 127 .rax ++ ldRsp .rax 128 ++ leaRsp .rcx (2 ^ 31) ++
+  ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))
 
 end VerifiedCC.Proof.Emit.Tests
