@@ -8,10 +8,15 @@ level, every source is compiled separately with -c by each compiler, and
 timed. Where every unit compiles and the program links, it is linked; a
 row with `run = true` (a classic, or a package row such as sqlite3-shell)
 is also run, and its output is compared with gcc -O1's. lean-cc's
-diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
-locations relative to the program's record. The inputs come from
-bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
-verified (bench/fetch.sh --verify-only) before anything is compiled.
+diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
+uncoded refusals as driver.option or driver.refusal) are recorded, with
+their locations relative to the program's record, to this repository or,
+for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
+inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
+.cache/bench), which is verified (bench/fetch.sh --verify-only) before
+anything is compiled; a row may also use this repository's files, what
+its generation step writes, and (the Lean rows) the toolchain's lean.h
+and runtime archives.
 
 Run with python3 -I. Usage:
   collect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]
@@ -425,8 +430,8 @@ def join_refusals(lines, src=None):
 # The driver's own refusals without a diagnostic code are recorded with
 # this code, so that they are classified like the others.
 DRIVER_CODE = "driver.refusal"
-# The driver's refusal of an option it rejects by design (Driver/Flags.lean:
-# `lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# The driver's or backend's refusal of a requested option or setting
+# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
 # the program's build needs it, so the unit is refused, with this code.
 # The driver quotes the whole argument, which may hold spaces or quotes
 # (`-fprofile-generate=/a b`), so the line is matched against the
@@ -1238,6 +1243,8 @@ def main(argv=None):
             why = prog.generate(tmp, gcc)
             if why:
                 entry["missing"] = [f"generated inputs ({why})"]
+                # The configured units, the ones it would have generated too.
+                entry["units"] += [f"generated/{s}" for s in prog.gen_srcs]
                 out["programs"].append(entry)
                 print(f"  generation failed: {why}", flush=True)
                 continue

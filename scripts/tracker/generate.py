@@ -13,7 +13,9 @@ HTML-escaped.
 
 Run with python3 -I. Usage:
   generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
-              [--repo-url URL]
+              [--repo-url URL] [--check-witnesses]
+With --check-witnesses it exits 3, after writing every page, when an
+unblocker that blocks some program is the only blocker of none.
 """
 import argparse
 import html
@@ -741,8 +743,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
-               'reasons below, each grouped under its kind: the planned work that removes it, or a '
-               'refusal by design.</p>')
+               'reasons below, each grouped under its kind: the planned work that removes it, a '
+               'refusal by design, or <em>unclassified</em> when the reason is not known.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
@@ -758,29 +760,31 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
                 f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
     out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
-               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark harness's results files "
+               + "".join(tool) + "<li>Benchmark-protocol runtimes and code sizes come from the benchmark harness's results files "
                f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>): '
                "median wall-clock time of lean-cc's <code>-O1</code> build against each baseline "
                "level, and total loadable size (PT_LOAD memsz). A ratio is shown only between files "
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
-               "with the same arguments, on the same host.</li>"
+               "with the same arguments, on the same host. Host runtimes (any row that runs) are the "
+               "collector's own timed runs on the collection host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
                "intake check each translation unit in stages, so each unit shows only the reasons of "
                "its own first refusing stage, and a program's reasons are its units' together; more "
                "may appear once those are removed.</li></ul></details>")
 
-    # Programs table. The runtime and size columns appear once there is a
-    # lean-cc benchmark results file to compare; until then a note says so.
+    # Programs table. The benchmark runtime columns appear once there is a
+    # lean-cc benchmark results file to compare (code sizes are on the
+    # program pages); until then a note says so.
     perf = any(k[0] == "lean-cc" for k in bench)
     out.append("<h2>Programs</h2>")
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
-                   "or code-size columns; each benchmark's page shows its gcc baselines.</p>")
+                   "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
-                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, "
-                   "are in the runtime columns and on the program pages.</p>")
+                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, are "
+                   + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
              "<th colspan=2 class=\"text-center\">compile time vs</th>")
@@ -831,8 +835,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "kind observed so far, as far as each unit's first refusing stage shows. A program whose "
                "diagnostics were capped is no kind's only-blocker program, as a reason not kept could be "
                "another kind; a unit refused without a code adds <em>unclassified</em> to its program's "
-               "kinds, so a coded kind beside it is not the only one. Removing a kind lets the "
-               "later stages run on them, which may refuse them for other reasons (an option refused "
+               "kinds, so a coded kind beside it is not the only one. A unit whose stage has no reasons left "
+               "goes on to the later stages, which may refuse it for other reasons (an option refused "
                "before any unit is read hides everything after it). A kind that blocks programs but is the only blocker of "
                "none is flagged: no collected program has it as its only observed blocker. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
@@ -868,7 +872,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     # Reasons.
     out.append("<h2>Refusal reasons</h2>")
     out.append("<p>lean-cc's diagnostics, deduplicated: a reason is a diagnostic code and its "
-               "message with the identifiers masked; <em>Count</em> is the number of diagnostics.</p>")
+               "message with the identifiers masked; <em>Count</em> is the number of diagnostics. "
+               "<em>refused without a diagnostic code</em> lists the programs with a unit refused "
+               "without one, and counts 0, as it has no diagnostic.</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
                "<th>Code</th><th>Reason</th><th class=\"num\">Count</th><th>Programs</th><th>Unblocker</th>"
                "<th class=\"spacer-col\"></th></tr></thead><tbody>")

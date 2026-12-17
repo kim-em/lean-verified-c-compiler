@@ -335,8 +335,7 @@ static void test_crc32(void)
 	printf("crc32_be check: %08lx\n", (unsigned long)be);
 	if (le != 0xcbf43926u || c != 0xe3069283u || be != 0xfc891918u)
 		failed = 1;
-	/* Every starting offset modulo 8, and lengths that are not multiples
-	 * of the table width. */
+	/* Every starting offset modulo 8, with lengths that vary with it. */
 	for (i = 0; i < 8; i++)
 		printf("crc32 at %lu: le %08lx be %08lx c %08lx\n", (unsigned long)i,
 		       (unsigned long)crc32_le(0u, buf + i, LEN - 2 * i),

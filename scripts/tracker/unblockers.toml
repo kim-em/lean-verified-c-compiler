@@ -6,8 +6,9 @@
 #
 # [[unblocker]]: a category of refusals, named for the piece of work that
 # removes them. The categories cover lean-cc's coded diagnostics, the
-# synthesized driver.option refusal of an unsupported option (collect.py),
-# and "unclassified" for a refusal no rule matches or one without a code.
+# synthesized driver.option refusal of an unsupported option and
+# driver.refusal for the driver's own uncoded rejections (collect.py), and
+# "unclassified" for a refusal no rule matches or one without a code.
 #   id         unique key, referenced by the rules below
 #   title      what the work is
 #   order      rough order in which we will get to it (lower is sooner);
@@ -21,7 +22,9 @@
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
 # error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
-# repository's intake, or profile.* and the like from lean-c-frontend).
+# repository's intake, or profile.* and the like from lean-c-frontend), or
+# one the collector synthesizes for an uncoded line: driver.option (the
+# driver's refusal of an option) or driver.refusal (its other rejections).
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
 #              with that prefix; or "*" for any code
 #   match      optional regex (Python syntax), searched in the message
@@ -243,6 +246,15 @@ prs = [169, 187]
 issues = []
 
 [[unblocker]]
+id = "codegen-settings"
+title = "Code-generation settings the verified backend does not implement yet (sections, frame pointer, unwind tables, -fexceptions, -fno-plt)"
+order = 41
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+
+[[unblocker]]
 id = "vla"
 title = "VLAs and alloca"
 order = 50
@@ -306,7 +318,7 @@ plan = "the-compiler"
 milestone = ""
 prs = []
 issues = []
-note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon merges them as common symbols, the extension of C17 J.5.11."
+note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon emits each tentative definition that supplies its unit's definition as a common symbol, which the linker merges with the others or resolves to the one initialised definition, the extension of C17 J.5.11."
 
 [[unblocker]]
 id = "unsupported"
@@ -353,7 +365,7 @@ frontend_issues = [230]
 
 [[unblocker]]
 id = "return-void-expr"
-title = "return of a void expression from a void function (a GNU C extension)"
+title = "return with an expression in a void function (the GNU C extension of returning a void expression)"
 order = 94
 plan = "coordination-between-the-four-repositories"
 milestone = ""
@@ -535,9 +547,13 @@ unblocker = "aggregates"
 code = "slice.discarded-lvalue"
 unblocker = "aggregates"
 
+# lean-c-frontend's stmt.return-value refuses any return with an
+# expression in a void function (C17 6.8.6.4p1); the GNU C extension,
+# returning a void expression, is what #231 would admit, and the intake's
+# slice.return-void then refuses it too: two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
-unblocker = "functions"
+unblocker = "return-void-expr"
 
 [[rule]]
 code = "slice.global"
@@ -648,7 +664,7 @@ unblocker = "pic"
 
 # The hardening options (-fstack-protector*, -fcf-protection, -mshstk,
 # ...), split DWARF and the verified backend's debug information (-g at
-# any level): milestone 11 (Driver/Flags.lean, whyHardening; docs/DRIVER.md).
+# any level above 0): milestone 11 (Driver/Flags.lean, whyHardening; docs/DRIVER.md).
 [[rule]]
 code = "driver.option"
 match = "is not supported: (the hardening options arrive in milestone 11|split DWARF .*debug information is milestone 11)"
@@ -658,6 +674,20 @@ unblocker = "hardening-debug"
 code = "driver.option"
 match = "^'-g[0-9]?' is not supported: the verified backend that compiles "
 unblocker = "hardening-debug"
+
+# The verified backend's other refusals (Driver/Build.lean,
+# verifiedRefusal; docs/DRIVER.md, Code-generation settings): planned
+# work, not refusals by design. A visibility other than default matters
+# for shared objects, milestone 6.
+[[rule]]
+code = "driver.option"
+match = "^'-fvisibility=[^']*' is not supported: the verified backend that compiles "
+unblocker = "pic"
+
+[[rule]]
+code = "driver.option"
+match = "is not supported: the verified backend that compiles "
+unblocker = "codegen-settings"
 
 # What lean-c-frontend cannot take yet with C input (-Werror,
 # -pedantic-errors and the like: Driver/Frontend.lean): frontend work.

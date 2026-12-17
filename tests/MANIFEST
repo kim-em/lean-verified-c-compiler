@@ -4,14 +4,17 @@
 # Every third-party input used by this repository's tests, benchmarks and
 # software tracker (programs, test suites, benchmarks, generators and their
 # runtime headers, and the tracker's package sources) has exactly one
-# record here. The Lean rows of the tracker also use lean.h and the Lean
-# runtime archives, which come from the Lean toolchain that lean-toolchain
-# selects, not from a record here (their records give the pinned Lean
-# sources and the licence). Nothing listed here is committed to this
-# repository: it is
-# fetched at test time (or, for the tracker, at collection time), at the
-# pinned revision, and
-# checked against the sha256 checksums below. CI redistributes nothing.
+# record here, with two exceptions. The tracker page's stylesheets are
+# vendored: chota.css as scripts/tracker/static/chota.min.css, with its
+# licence, and style.css, adapted from the Lean Kernel Arena's (Apache
+# 2.0, its commit in its header) (docs/TRACKER.md, *Look*). The Lean rows of the tracker use
+# lean.h and the Lean runtime archives of the toolchain lean-toolchain
+# selects, not a record here (their record gives the pinned Lean sources
+# and the licence). Nothing listed here is committed to this repository:
+# it is fetched at test time (or, for the tracker, at collection time), at
+# the pinned revision, and checked against the sha256 checksums below. CI
+# redistributes nothing listed here (the tracker page publishes the two
+# vendored stylesheets).
 #
 # This file is also the machine-readable input of bench/fetch.sh, which is
 # why the format is strict.
@@ -306,8 +309,8 @@ select: 217fa78f0380669c91a565f3e414d0a8be0f7a7fdfd1e3839f213e86aa574a95 inih-r5
 kind: tool
 upstream: https://users.cecs.anu.edu.au/~bdm/nauty/
 revision: release 2.9.3 (nauty2_9_3.tar.gz)
-licence: Apache-2.0
-licence-evidence: nauty2_9_3/COPYRIGHT (categories A to G of the package's files; every file the tracker compiles is in category A, "copyright Brendan McKay (1984-)", licensed under the Apache License, Version 2.0; only nausha.c, category G, is public domain and it is not compiled) and nauty2_9_3/LICENSE-2.0.txt (the Apache License 2.0 text), read by hand; checksums below
+licence: Apache-2.0 (naurng.c: unverified, see licence-evidence)
+licence-evidence: nauty2_9_3/COPYRIGHT (categories A to G of the package's files; every file the tracker compiles falls in category A, "All files not listed as B-G below, copyright Brendan McKay (1984-)", licensed under the Apache License, Version 2.0; only nausha.c, category G, is public domain and it is not compiled) and nauty2_9_3/LICENSE-2.0.txt (the Apache License 2.0 text), read by hand; checksums below. The two conflict for one compiled file: nauty2_9_3/naurng.c's own header says its 64-bit KISS generator was written by the late George Marsaglia and published on an open forum without stated restrictions, and that the maintainer could not get his permission to distribute it with nauty. No grant from its author is known, so naurng.c's licence is recorded as unverified rather than as Apache-2.0. The tracker only compiles it and redistributes nothing
 redistributed: nothing; fetched by "bench/fetch.sh nauty" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "nauty-geng" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
@@ -326,7 +329,7 @@ upstream: https://github.com/id-Software/Quake
 revision: git bf4ac424ce754894ac8f1dae6a3981954bc9852d (master; GitHub's archive of the commit)
 licence: GPL-2.0-or-later
 licence-evidence: Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/readme.txt ("The code is all licensed under the terms of the GPL"), Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/gnu.txt (the GNU GPL version 2 text), and the header of every WinQuake source the tracker compiles ("either version 2 of the License, or (at your option) any later version"), read by hand; checksums below
-redistributed: nothing; fetched by "bench/fetch.sh quake" in the tracker workflow and local collect runs only. No game data is fetched or used
+redistributed: nothing; fetched by "bench/fetch.sh quake" in the tracker workflow and local collect runs only. The archive is the whole repository, which holds no WinQuake game assets (pak files) but does hold QuakeWorld's compiled game code (QW/progs/qwprogs.dat, qw-qc/qwprogs.dat); the row compiles WinQuake's C sources only and uses none of it
 used-by: scripts/tracker/programs.toml program "quake" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: WinQuake with its null drivers (sys_null.c, vid_null.c, snd_null.c, cd_null.c, in_null.c, net_none.c), compiled with -fcommon and linked but not run (without game data it stops at startup): its headers define variables (tentative definitions in more than one unit, C17 6.9.2), so it links only with -fcommon, which lean-cc rejects by design (docs/DRIVER.md); the tracker shows that refusal as its blocker.

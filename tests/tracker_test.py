@@ -247,8 +247,9 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        ("unsupported.builtin", "the builtin '__builtin_ceil' is not supported", "math-builtins"),
        ("unsupported.builtin", "the builtin '__builtin_copysign' is not supported", "math-builtins"),
        ("stmt.return-value", "'return' with a value, in function returning void", "return-void-expr"),
-       ("unsupported.builtin", "the builtin '__builtin_floorl' is not supported", "frontend"),
-       ("unsupported.builtin", "the builtin '__builtin_trap' is not supported", "frontend")]
+       # The intake's check of the same extension, once the frontend admits it.
+       ("slice.return-void", "a return statement with a void expression is outside the slice", "return-void-expr"),
+       ("unsupported.builtin", "the builtin '__builtin_floorl' is not supported", "frontend")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
       + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
@@ -813,7 +814,7 @@ try:
                                               "(flagged on the page)\n"
           and wso1_.getvalue() == f"generate: wrote {wout_}1/index.html and 2 program pages\n")
     # Once every blocking unblocker is some program's only blocker, the
-    # check passes (the tracker's samples are written to make it so).
+    # check passes (these fixture rows give each one a witness).
     wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
     with open(wpath_, "w") as f:
         json.dump(wres2_, f)
@@ -1049,13 +1050,13 @@ try:
     def refused_m_(name, code, message):
         return dict(refused_(name), diagnostics=[dict(code=code, message=message, repeats=1)])
     wres3_ = dict(wres_, programs=[refused_m_("b-floor", "unsupported.builtin", "the builtin '__builtin_floor' is not supported"),
-                                   refused_m_("b-trap", "unsupported.builtin", "the builtin '__builtin_trap' is not supported")])
+                                   refused_m_("b-long", "unsupported.builtin", "the builtin '__builtin_floorl' is not supported")])
     wpp3_, wst3_, wrs3_ = gen.analyse(wres3_, wubs_, wrules_)
-    check("analyse: __builtin_floor and __builtin_trap mask alike but are separate reasons, each under its unblocker",
-          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-trap"]) == {"frontend"}
+    check("analyse: __builtin_floor and __builtin_floorl mask alike but are separate reasons, each under its unblocker",
+          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-long"]) == {"frontend"}
           and len(wrs3_) == 2
           and {r["unblocker"]: r["programs"] for r in wrs3_.values()}
-          == {"math-builtins": {"b-floor"}, next(iter(wpp3_["b-trap"])): {"b-trap"}}
+          == {"math-builtins": {"b-floor"}, next(iter(wpp3_["b-long"])): {"b-long"}}
           and len({(k[1], k[2]) for k in wrs3_}) == 1)
     with open(wpath_, "w") as f:
         json.dump(wres3_, f)
@@ -1065,9 +1066,9 @@ try:
     check("generate: the two builtin reasons are two rows, linked to their own unblockers",
           wreason5_.count("<tr><td><code>unsupported.builtin</code>") == 2
           # Each row links its own program and its own unblocker.
-          and any("b-floor" in r_ and 'href="#u-math-builtins"' in r_ and "b-trap" not in r_
+          and any("b-floor" in r_ and 'href="#u-math-builtins"' in r_ and "b-long" not in r_
                   for r_ in re.findall(r"<tr><td><code>unsupported\.builtin</code>.*?</tr>", wreason5_, re.S))
-          and any("b-trap" in r_ and f'href="#u-{next(iter(wpp3_["b-trap"]))}"' in r_
+          and any("b-long" in r_ and f'href="#u-{next(iter(wpp3_["b-long"]))}"' in r_
                   and 'href="#u-math-builtins"' not in r_ and "b-floor" not in r_
                   for r_ in re.findall(r"<tr><td><code>unsupported\.builtin</code>.*?</tr>", wreason5_, re.S)))
     # On the page, each frontend unblocker's row links its own
@@ -1177,7 +1178,7 @@ try:
           prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
     pp = {p["name"]: gen.reasons(p, rules) for p in ps}
     order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]
-    check("program_groups: compiling first (by kind, then file order); refused by when they will compile",
+    check("program_groups: compiling first (by kind, then file order); refused ordered by observed blockers",
           order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
           "\">runtime vs<" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
@@ -1684,7 +1685,7 @@ try:
                         'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
                         f'exec {host_gcc} "$@"\n', "cg.json")
     pg_ = cg_["programs"][0]
-    check("collect: a generation step's sources, headers and link arguments are used, for every compiler",
+    check("collect: a generation step's sources and headers are used by gcc, and lean-cc gets the include path",
           rcg_ == 0 and pg_["units"][-1] == "generated/gen.c" and len(pg_["units"]) == 2
           and pg_["results"]["gcc"]["-O1"]["status"] == "ok" and pg_["results"]["gcc"]["-O1"]["run"] == "reference"
           and os.path.isfile(os.path.join(work, "gen-inc")))
@@ -1800,6 +1801,7 @@ try:
     rcb_, cb_ = run_gen(f'exec {host_gcc} "$@"\n', "cb.json")
     check("collect: a generation step that fails (with undecodable output) leaves the program not collected, saying so",
           rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (gen-bad.sh exited with status 7)"]
+          and cb_["programs"][0]["units"][-1] == "generated/gen.c" and len(cb_["programs"][0]["units"]) == 2
           and cb_["programs"][0]["results"] == {} and work not in json.dumps(cb_))
     # A generation step that exits 0 without writing a declared source is
     # a generation failure, not a compile error in every compiler.
@@ -1940,7 +1942,7 @@ try:
             collect._CANCEL.update(defer=False, pending=None)
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
-        check(f"collect: a {sig_.name} between a step's launch and its cleanup is held, and the step's group is still killed",
+        check(f"collect: a {sig_.name} as a step's launch returns is held until the cleanup owns it, and the step's group is still killed",
               twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: the collection resets it and goes on.
@@ -2123,7 +2125,7 @@ try:
     uelines_ = open(uelog_).read().splitlines() if os.path.isfile(uelog_) else []
     with open(os.path.join(work, "envtest.json")) as f:
         uer_ = json.load(f)["programs"][0]["results"]
-    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of every compiler",
+    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of gcc and lean-cc",
           uerc_ == 0 and uelines_ == ["unset"] * 6
           and uer_["gcc"]["-O1"]["run"] == "reference" and uer_["lean-cc"]["-O1"]["run"] == "same"
           and uer_["gcc"]["-O1"]["runtime"]["median"] is not None)
@@ -2253,7 +2255,8 @@ try:
           and collect.terminal_option_refusal(["x", "lean-cc: '-fa", "b' is not supported: y", ""], ["-fa\nb"])
           == ("lean-cc: '-fa\nb' is not supported: y", ["lean-cc: '-fa", "b' is not supported: y"])
           and collect.terminal_option_refusal(["lean-cc: '-fa", "b' is not supported: y", "later"], ["-fa\nb"]) is None)
-    check("unblockers: hardening, split DWARF and the backend's -g refusals go to hardening-debug (milestone 11)",
+    check("unblockers: hardening, split DWARF and the backend's -g refusals go to hardening-debug (milestone 11); "
+          "its visibility refusal to pic and its other refusals to codegen-settings, not by design",
           gen.classify("driver.option", "'-fstack-protector-strong' is not supported: the hardening options arrive in "
                        "milestone 11, each with its stated guarantee; accepting one now would silently drop the "
                        "protection", ru46_) == "hardening-debug"
@@ -2261,9 +2264,14 @@ try:
                            "produced; debug information is milestone 11", ru46_) == "hardening-debug"
           and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
                            "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
+          # The backend's other refusals are planned work, not by design.
           and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
-          == "unsupported")
+          == "pic"
+          and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
+                           "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
+          == "codegen-settings"
+          and gen.classify("driver.option", "'-mfoo' is not supported: it changes the ABI", ru46_) == "unsupported")
     check("unblockers: -ftls-model= refusals go to the tls unblocker",
           gen.classify("driver.option", "'-ftls-model=local-exec' is not supported: TLS arrives in milestone 9", ru46_)
           == "tls")
@@ -3070,7 +3078,7 @@ newer_steps = {k: [re.sub(r"(?:\n(?: *#.*)?)+\Z", "\n", st)
 check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs",
       all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "ready", "deploy"))
       and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
-check("tracker.yml: only an eligible run newer than the published page builds",
+check("tracker.yml: only an eligible run whose revision is main's current head builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main')"
                       " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
@@ -3223,7 +3231,7 @@ fetch_ = re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).spli
 check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
       all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
           for p_ in progs_))
-check("packages: each package record is of kind tool, with a licence and its evidence, and is used by a row",
+check("packages: each of the five new tool records is of kind tool, with a licence and its evidence, and is used by a row",
       all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
           for r_ in PACKAGE_RECORDS)
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
@@ -3423,15 +3431,15 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
         check("packages: emit.sh passes lean's error on stdout through when the emission fails",
               lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
 shutil.rmtree(lfake_, ignore_errors=True)
-# (4) fetched only by the tracker workflow: not by the gate, CI, the
-# nightly job or tests/run.sh.
+# (4) the five new tool records are fetched only by the tracker workflow:
+# not by the gate, CI, the nightly job or tests/run.sh.
 others_ = {}
 for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
     if rel_.endswith("tracker.yml"):
         continue
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-check("packages: fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
+check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
       all(r_ in fetch_ for r_ in PACKAGE_RECORDS)
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
                if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
