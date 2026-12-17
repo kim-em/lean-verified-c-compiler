@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, reproducibility, the time report, tests/driver (flags, tooltables, probes)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: scripts/spec-imports.sh, scripts/main-theorems.sh, tests/mutation_check_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "emit: tests/emit/smoke.sh"
@@ -1962,15 +1962,17 @@ done
 # Either half of the self-test mode alone is refused: an inherited
 # VCC_RUN_SH_SELFTEST, and --selftest-areas without it.
 for half in env arg; do
-  if [ "$half" = env ]; then VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --only driver > "$out/selector.out" 2> "$out/selector.err"; r=$?
-  else env -u VCC_RUN_SH_SELFTEST timeout 20 "$root/tests/run.sh" --selftest-areas --only driver > "$out/selector.out" 2> "$out/selector.err"; r=$?; fi
+  # With --list, which exits before tests/out is touched, so that a
+  # regressed guard cannot clear this run's output or start tests.
+  if [ "$half" = env ]; then VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --list > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  else env -u VCC_RUN_SH_SELFTEST timeout 20 "$root/tests/run.sh" --selftest-areas --list > "$out/selector.out" 2> "$out/selector.err"; r=$?; fi
   if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has 'internal to the self-test' < "$out/selector.err"; then
     pass "run.sh: the self-test mode's $half half alone is refused"
   else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
 done
 # The blocks themselves: every `if area NAME; then` names a listed area
 # and is closed by its own `fi # NAME` before the next block opens, and
-# every listed area has a block.
+# every listed area has a block, or is one of the guarded harness loop.
 blocks=$(python3 -I - "$root/tests/run.sh" <<'PY'
 import re, sys
 open_, bad, seen = None, [], set()
@@ -1984,11 +1986,16 @@ for n, l in enumerate(open(sys.argv[1]), 1):
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
+# difftest and abi are the areas of one loop, guarded on its first line.
+text = open(sys.argv[1]).read()
+loop = re.search(r"^for h in ([a-z -]+); do\n  area \"\$h\" \|\| continue\n", text, re.M)
+if loop: seen.update(loop[1].split())
+else: bad.append("no guarded harness loop")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
 PY
 )
-want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | grep -v -x -e difftest -e abi | sort | paste -sd' ' -) | "
-if [ "$blocks" = "$want_blocks" ] && has -F 'for h in difftest abi; do' < "$root/tests/run.sh"; then
+want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
+if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 fi # scripts
