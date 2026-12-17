@@ -362,6 +362,11 @@ theorem noInexact_void {u : Nat} : ¬ VaInexact L u .void := by
   intro h; cases h with
   | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
 
+theorem noInexact_atomic {t : CType} {s a u : Nat} (ht : ¬ VaInexact L u t) : ¬ VaInexact L u (.atomic t s a) := by
+  intro h; cases h with
+  | atomic h => exact ht h
+  | aligned ht' => rcases ht' with ht' | ⟨_, ht'⟩ <;> cases ht'
+
 /-- **A compatible type is read**; **`int` and `long` are not compatible**
 (distinct types, 6.2.7p1; on x86-64 `int` is 4 bytes and `long` 8), so
 `va_arg(ap, long)` of an `int` argument is undefined. -/
@@ -478,7 +483,7 @@ theorem ok_struct_aligned_member_ptr (v : Val) :
 
 /-- `struct F { long n; char tag; char data[]; }` (`flex`), or with
 `char data[1]` as the last member: compatible across units (C11 6.2.7p1,
-6.7.6.2p6), though `compMatch` compares the flexible-array flag. -/
+6.7.6.2p6), though `CompMatch` compares the flexible-array flag. -/
 def compF (flex : Bool) : Composite :=
   { tag := some "F", isUnion := false,
     members := #[{ name := some "n", type := .mk (.int .long) {} none, offset := 0 },
@@ -508,33 +513,175 @@ def unionU (swap : Bool) : Composite :=
 def LU : Linked :=
   { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionU true] }] }
 
-/-- **And pointers naming a union:** `union U *` from one unit read as
-`union U *` in the other, which declares the members in the other order,
-which `tyCompatIn`'s in-order comparison does not relate. -/
+/-- **Pointers naming a union:** `union U *` from one unit read as
+`union U *` in the other, which declares the members in the other order:
+compatible (C17 6.2.7p1, `MembersCorrespond`), so the first case of
+`VaArgOK`. -/
 theorem ok_union_ptr (v : Val) :
-    VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.union rfl rfl))⟩)))
+    VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v := by
+  refine .inl ⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨unionU false, unionU true, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
+  exact ⟨(unionU false).members.toList, .swap _ _ [], rfl, by decide⟩
 
-/-- **And pointers to atomic types:** `(_Atomic int *)0` passed and read
-as `_Atomic int *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to atomic types:** `(_Atomic int *)0` passed and read as
+`_Atomic int *`: the same type, compatible (`Linked.CompatTy`). -/
 theorem ok_atomic_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .atomic)⟩)))
+  .inl (Linked.compatTy_none (by decide))
+
+/-- `union U { int a; long c; }`: another member name than `unionU`'s. -/
+def unionUC : Composite :=
+  { unionU false with members := #[{ name := some "a", type := intTy, offset := 0 },
+      { name := some "c", type := longTy, offset := 0 }] }
+
+def LUC : Linked :=
+  { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionUC] }] }
+
+/-- **Pointers to incompatible unions are not read**: `union U *` read
+as a `union U *` whose second member has another name is undefined (C17
+6.2.7p1; no case of `VaInexact`). -/
+theorem not_ok_union_ptr (v : Val) :
+    ¬ VaArgOK LUC 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · obtain ⟨R, hR, -, h⟩ := hc
+    simp only [tyCompatIn, qtCompatIn, Bool.and_eq_true] at h
+    obtain ⟨c, c', h1, h2, -, -, hm⟩ := hR 0 0 h.2
+    have e1 : (LUC.comps 0)[0]? = some (unionU false) := rfl
+    have e2 : (LUC.comps 1)[0]? = some unionUC := rfl
+    rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
+    obtain ⟨-, -, -, hc⟩ := hm rfl
+    change MembersCorrespond R _ [{ name := some "a", type := intTy, offset := 0 }, { name := some "b", type := longTy, offset := 0 }]
+      [{ name := some "a", type := intTy, offset := 0 }, { name := some "c", type := longTy, offset := 0 }] at hc
+    obtain ⟨σ, hp, hl, ha⟩ := hc
+    match σ, hp, hl, ha with
+    | [_, y], hp, _, ha =>
+      have hy := hp.mem_iff.mp (List.mem_cons_of_mem _ (List.mem_singleton_self y))
+      simp only [List.zip_cons_cons, List.zip_nil_right, List.all_cons, List.all_nil, Bool.and_true,
+        Bool.and_eq_true] at ha
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl <;> simp [memberMatch] at ha
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · have hint : ∀ {k u}, ¬ VaInexact LUC u (.int k) := by
+      intro k u h; cases h with
+      | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+    have hu : ∀ {u} {c : Composite}, (LUC.comps u)[0]? = some c → (∀ m ∈ c.members.toList, ∃ k, m.type = .mk (.int k) {} none) →
+        c.hasFlexibleArray = false → ¬ VaInexact LUC u (.composite 0) := by
+      intro u c hc hms hf h
+      cases h with
+      | member hc' hm hi =>
+        rw [hc] at hc'; cases hc'
+        obtain ⟨k, hk⟩ := hms _ hm
+        rw [hk] at hi; exact hint hi
+      | flexible hc' hf' => rw [hc] at hc'; cases hc'; rw [hf] at hf'; cases hf'
+      | memberAligned hc' hm ha =>
+        rw [hc] at hc'; cases hc'
+        obtain ⟨k, hk⟩ := hms _ hm
+        rw [hk] at ha; exact ha rfl
+      | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+    have hp : ∀ {u} {c : Composite}, (LUC.comps u)[0]? = some c → (∀ m ∈ c.members.toList, ∃ k, m.type = .mk (.int k) {} none) →
+        c.hasFlexibleArray = false → ¬ VaInexact LUC u (.pointer (.mk (.composite 0) {} none)) := by
+      intro u c hc hms hf h
+      cases h with
+      | pointer h => exact hu hc hms hf h
+      | aligned ht ha => rcases ht with ht | ⟨_, ht⟩ <;> cases ht; exact ha rfl
+    rcases he with h | h
+    · exact hp (c := unionU false) rfl (by simp [unionU, intTy, longTy]) rfl h
+    · exact hp (c := unionUC) rfl (by simp [unionUC, unionU, intTy, longTy]) rfl h
+
+/-- **Pointers to incompatible complex types are not read**: `double
+_Complex *` read as `float _Complex *` is undefined (no case of
+`VaInexact`). -/
+theorem not_ok_complex_ptr (v : Val) :
+    ¬ VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .float) {} none)) v := by
+  have hcx : ∀ {k u}, ¬ VaInexact L u (.complex k) := by
+    intro k u h; cases h with
+    | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h <;> exact noInexact_ptr hcx rfl h
+
+/-- **Pointers to incompatible atomic types are not read**: `_Atomic int *`
+read as `_Atomic long *` is undefined (6.2.5p27: `_Atomic int` and
+`_Atomic long` are not compatible; no case of `VaInexact`). -/
+theorem not_ok_atomic_int_long (v : Val) :
+    ¬ VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .long) 8 8) {} none)) v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h <;> exact noInexact_ptr (noInexact_atomic noInexact_int) rfl h
+
+/-- **And a structure with a flexible array member, held atomically:**
+`_Atomic(struct F) *` from the unit with `char data[]` read as
+`_Atomic(struct F) *` in the one with `char data[1]` (compatible, C17
+6.7.6.2p6, which `CompMatch`'s flexible-array flag does not relate):
+`VaInexact` reaches the structure through `_Atomic`. -/
+theorem ok_atomic_flexible_ptr (v : Val) :
+    VaArgOK LF 0 (.pointer (.mk (.atomic (.composite 0) 16 16) {} none)) 1
+      (.pointer (.mk (.atomic (.composite 0) 16 16) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.atomic (.flexible (cs := compF true)
+    (by simp [LF, Linked.comps, unitS]) rfl)))⟩)))
 
 /-- `int (*)(int, int (*)[k])`, for an array length `k`. -/
 def fnPtrArr (k : ArrayLen) : CType :=
   .pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array intTy k) {} none)) {} none] false true)) {} none)
 
-/-- **Pointers naming a variable length array are compatible by their
-types:** `int (*)(int, int (*)[2])` read as `int (*)(int, int (*)[*])`
-(C11 6.7.6.2p6, 6.7.6.3p15), and `int (*)[n]`, the decayed `int a[2][n]`,
-read as `int (*)[2]`, whatever `n` holds: `tyCompatIn` relates a run-time
-or `[*]` length to any length. -/
-theorem ok_vla_fn_ptr (v : Val) :
-    VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v ∧
+/-- **Function pointers whose array parameters have incompatible element
+types are not read**: `int (*)(int, int (*)[2])` read as `int (*)(int,
+long (*)[*])` is undefined (the lengths are compatible, the element
+types not; no case of `VaInexact`). -/
+theorem not_ok_vla_fn_ptr (v : Val) :
+    ¬ VaArgOK L 0 (fnPtrArr (.fixed 2))
+      0 (.pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array longTy .unspecified) {} none)) {} none]
+        false true)) {} none)) v := by
+  have harr : ∀ {t : QualType} {n u}, t.quals.align = 0 → ¬ VaInexact L u t.ty → ¬ VaInexact L u (.array t n) := by
+    intro t n u hq ht h; cases h with
+    | array h => exact ht h
+    | aligned ht' ha => rcases ht' with ht' | ⟨_, ht'⟩ <;> cases ht'; exact ha hq
+  have hfn : ∀ {e : QualType} {u}, e.quals.align = 0 → ¬ VaInexact L u e.ty →
+      ¬ VaInexact L u (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array e .unspecified) {} none)) {} none] false true)) ∧
+      ¬ VaInexact L u (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array e (.fixed 2)) {} none)) {} none] false true)) := by
+    intro e u hq he
+    constructor <;>
+    · intro h; cases h with
+      | ret h => exact noInexact_int h
+      | param hq' h =>
+        simp only [FunType.params, List.mem_cons, List.not_mem_nil, or_false] at hq'
+        rcases hq' with rfl | rfl
+        · exact noInexact_int h
+        · exact noInexact_ptr (harr hq he) rfl h
+      | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h
+    · exact noInexact_ptr (hfn (e := intTy) rfl noInexact_int).2 rfl h
+    · exact noInexact_ptr (hfn (e := longTy) rfl noInexact_int).1 rfl h
+
+/-- **Pointers naming a variable length array:** `int (*)(int, int
+(*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C17 6.7.6.2p6,
+6.7.6.3p15; `arrayLenCompat`). -/
+theorem ok_vla_fn_ptr (v : Val) : VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v :=
+  .inl (Linked.compatTy_none (by decide))
+
+/-- **And a variable length array's pointer:** `int (*)[n]`, the decayed
+`int a[2][n]`, read as `int (*)[2]`, is compatible by its type whatever
+`n` holds (`arrayLenCompat`, C17 6.7.6.2p6); the lengths are compared by
+value by `VaShape` (`va_shape_vla`). -/
+theorem ok_vla_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.array intTy (.variable "n")) {} none)) 0
       (.pointer (.mk (.array intTy (.fixed 2)) {} none)) v :=
-  ⟨.inl (Linked.compatTy_none rfl), .inl (Linked.compatTy_none rfl)⟩
+  .inl (Linked.compatTy_none (by decide))
 
 theorem noInexact_arr {t : CType} {q : Quals} {n : ArrayLen} {u : Nat} (ht : ¬ VaInexact L u t) (hq : q.align = 0) :
     ¬ VaInexact L u (.array (.mk t q none) n) := by
@@ -565,11 +712,11 @@ theorem ok_aligned_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.int .int) { align := 8 } (some "AI"))) 0 (.pointer (.mk (.int .int) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.aligned (.inl rfl) (by decide))⟩)))
 
-/-- **And pointers to complex types:** `(double _Complex *)0` passed and
-read as `double _Complex *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to complex types:** `(double _Complex *)0` passed and read
+as `double _Complex *`: the same type, compatible (`Linked.CompatTy`). -/
 theorem ok_complex_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .double) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .complex)⟩)))
+  .inl (Linked.compatTy_none (by decide))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -1650,7 +1797,8 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨compS 0, compS 0, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
-      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; decide⟩,
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
+      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by

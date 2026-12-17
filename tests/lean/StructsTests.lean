@@ -101,7 +101,7 @@ def accepted (src : String) : Bool :=
 -- A volatile member, even if never stored to.
 #guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice.type"]
 
--- a member of an enumerated type (compared across units by index only)
+-- a member of an enumerated type (no values of the type in the semantics)
 #guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
 #guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice.type", "slice.type"]
 -- a volatile member (and an initialiser of it: no store of the slice)
@@ -281,9 +281,8 @@ theorem comp_bool_member :
   decide +kernel
 
 /-- A complex or atomic member, or a pointer to one, is refused
-(`Slice.memberOk`, `CType.unmodelled`): `C.tyCompatIn` compares neither,
-so two units declaring the structure would not link. A pointer to `int`
-is accepted. -/
+(`Slice.memberOk`, `CType.unmodelled`): the semantics has no values of
+either. A pointer to `int` is accepted. -/
 def atomicInt : CType := .atomic (.int .int) 4 4
 def memOf (t : CType) (al : Nat) : Member := { name := some "x", type := .mk t {} none, offset := 0, align := al }
 
@@ -553,7 +552,7 @@ def sOut : Composite := comp #[{ name := some "s", type := compTy 0, offset := 0
 def sOut1 : Composite := comp #[{ name := some "s", type := compTy 1, offset := 0, align := 4 }] 8 4
 
 /-- Composite types are compatible across units member by member (C17
-6.2.7p1, `C.compMatch`), not by table index: one structure at different
+6.2.7p1, `C.CompMatch`), not by table index: one structure at different
 indices links; members in another order, at another offset, or of a
 member structure in another order do not. -/
 theorem link_structural :

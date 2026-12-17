@@ -20,9 +20,9 @@ open CFrontend CFrontend.Ast
 
 /-- An array length that is not an integer constant: a variable length
 array (`variable b`, its length held by the hidden object `b`) or one of
-unspecified size (`[*]`, in the parameter types of a function type). A
-type with one is compatible with an array type of any length (C11
-6.7.6.2p6), as an incomplete one is. -/
+unspecified size (`[*]`, in the parameter types of a function type): an
+array type with one at any depth is variably modified (`runtimeArray`,
+C17 6.7.6p3). Its compatibility with other lengths is `arrayLenCompat`'s. -/
 def lenRuntime : ArrayLen → Bool
   | .variable _ | .unspecified => true
   | _ => false

@@ -1273,13 +1273,15 @@ system headers too, but for GCC's `max_align_t` exactly as printed
 program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
-so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated types by their tags and
-constants (C17 6.2.7p1), but the semantics has no enumerated objects, so
-as a restriction of the slice the gate refuses any declaration of a linked symbol, used
-or not, whose type reaches a structure or union with an enumerated member
-(`Driver.CLinkCheck.enumUnitsOK`, one walk of each unit's table;
-`enumOK` names the symbol at fault; the intake refuses those of the
-symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
+so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated
+types with each other, and atomic and complex types, as C17 6.2.7p1
+does, but not an enumerated type with its compatible integer type
+(6.7.2.2p4; docs/C-SEMANTICS.md, *Known imprecisions*), and the
+semantics has no values of them, so, as a restriction of the slice, the gate refuses any
+declaration of a linked symbol, used or not, whose type reaches a
+structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
+one walk of each unit's table; `enumOK` names the symbol at fault; the
+intake refuses those of the symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p7, that
 the `_Alignas` specifiers of an object's declarations are equivalent

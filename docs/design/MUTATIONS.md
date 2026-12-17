@@ -2901,7 +2901,15 @@ One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
 `CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
 that every `va_arg` step reads a slot holding an argument of an agreeing
 type; the tests of the undefined cases (`va_arg_past_last_no_step`,
-`va_arg_int_as_long_no_step`, ...) are built on it.
+`va_arg_int_as_long_no_step`, ...) are built on it. `va-inexact-union`, `va-inexact-atomic`, `va-inexact-complex`
+and `va-inexact-vla` were retired by #183, which makes `tyCompatIn`
+compare unions, atomic, complex and variable length array types as C17
+6.2.7p1 asks and drops those cases of `VaInexact`: `ok_union_ptr`,
+`ok_atomic_ptr`, `ok_complex_ptr` and `ok_vla_fn_ptr` now hold by
+`Linked.CompatTy`, the first case of `VaArgOK`, and `not_ok_union_ptr` and
+`not_ok_atomic_int_long` check that incompatible ones are not read.
+`VaInexact` reaches through an atomic type to the cases it keeps
+(`va-inexact-atomic-base`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2938,14 +2946,12 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
 | `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
+| `va-inexact-atomic-base` | C/Varargs | VaInexact: does not reach through an atomic type (added by #183) | C/SemTestsVarargs `ok_atomic_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
-| `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
-| `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
-| `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
@@ -3387,7 +3393,9 @@ each killed by a definitions-only test of
 `sg-slice-null-nullptr` after round 2, `sg-nullptr-placed` and
 `sg-noreturn-ext-abi` after round 3, `sg-pragma-word` and
 `sg-intptradd-read` after round 4, `sg-slice-intptradd-fun` after round
-5, `sg-enum-names`, `sg-intptradd-funptr` and `sg-cast-ptr-same` after
+5, `sg-enum-names`, `sg-intptradd-funptr` and `sg-cast-ptr-same` (retired
+by #183, which drops `Conv.castPtr`'s `CType.same` alternative: `tyCompat`
+now relates pointers to atomic and complex types to themselves) after
 round 6 (with `sg-cast-ptr` and `sg-intptradd-noconv` retargeted and run
 again, killed), `sg-nullptr-zero-vol` after round 7 (first written as
 `True`, which other tests' proofs of the premise reject; it now weakens
@@ -3448,7 +3456,6 @@ The compiler's proofs were not run against the mutants.
 | `sg-pragma-word` | C/SmallGaps | pragmaWords: only a space separates words (a tab hides `FENV_ACCESS`) | C/SemTestsSmallGaps `pragma_fenv_stuck` | not measured |
 | `sg-enum-names` | C/SmallGaps | enumMatch: the constants' names not compared | C/SemTestsSmallGaps `enum_match` | not measured |
 | `sg-intptradd-funptr` | C/Expr | Red.intPtrAdd: a function-pointer operand with an object's provenance steps | C/SemTestsSmallGaps `intPtrAdd_funPtr_no_step` | not measured |
-| `sg-cast-ptr-same` | C/Value | Conv.castPtr: only types `tyCompat` relates (not `CType.same`) | C/SemTestsSmallGaps `cast_ptr_identity_atomic` | not measured |
 | `sg-nullptr-zero-vol` | C/Step | Step.initZeroVol: a volatile `nullptr_t` subobject's zero a volatile write | C/SemTestsSmallGaps `nullptr_zero_vol_none` | not measured |
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
@@ -3559,8 +3566,7 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
 | `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
 | `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
-| `vla-compat` | C/Value | tyCompat: a variable length is compatible only with an equal length | VerifiedCC/C/SemTestsVla `vla_len_compat` | not measured |
-| `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] is not a run-time length | VerifiedCC/C/SemTestsVla `vla_len_compat` | not measured |
+| `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
 | `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-align` | C/Vla | allocaAlign: alloca's block is not aligned to 16 | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
@@ -3623,6 +3629,39 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
+
+## Type compatibility follows C17 6.2.7p1
+
+`tyCompatIn`, `CompMatch`, `memberMatch`, `MembersCorrespond`,
+`arrayLenCompat`, `promoChanges` and `Linked.WF.knrProto`
+(docs/C-SEMANTICS.md, *Type compatibility*): union members in any
+order, one to one; atomic, complex and variable length array types; and
+the refusal of old-style definitions with atomic parameters that the
+promotions could change. One
+mutation per change, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsCompat.lean`. Enumerated types are compared by
+their definitions since #176 (`Linked.enumRel`, `enumMatch`; the
+`sg-enum-*` mutations of *Small constructs, C semantics*); this PR adds
+`sg-enum-tag` there, killed by `enum_match`. The milestone-4 mutations
+`m4s-r1-compmatch-name`, `-offset` and `-type` now apply to `memberMatch`
+(`compMatch` is now `CompMatch`). Run once each (`-j 8`): all killed in
+their named tests. Only the named tests were measured, not the
+compiler's proofs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sg-enum-tag` | C/SmallGaps | enumMatch: the tags not compared | C/SemTestsSmallGaps `enum_match` | not measured |
+| `tc-union-order` | C/Value | CompMatch: union members matched in order | C/SemTestsCompat `compat_union_any_order` | not measured |
+| `tc-union-perm` | C/Value | MembersCorrespond: any list, not a reordering of the other's members | C/SemTestsCompat `compat_union_any_order` | not measured |
+| `tc-union-onto` | C/Value | MembersCorrespond: each member of the other union's in the list, not one to one | C/SemTestsCompat `compat_union_one_to_one` | not measured |
+| `tc-atomic` | C/Value | tyCompatIn: an atomic type compatible with nothing | C/SemTestsCompat `compat_atomic` | not measured |
+| `tc-atomic-promo` | C/Value | promoChanges: an atomic parameter never changed by the promotions | C/SemTestsCompat `compat_atomic_promo` | not measured |
+| `tc-vla` | C/Value | arrayLenCompat: a variable or `[*]` length only with itself | C/SemTestsCompat `compat_vla` | not measured |
+| `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
+| `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
+| `tc-packed` | C/Value | CompMatch: whether `packed` was written compared, not only the layout | C/SemTestsCompat `compat_packed_layout` | not measured |
+| `tc-member-align` | C/Value | memberMatch: a member's recorded alignment compared, not only the layout | C/SemTestsCompat `compat_member_align` | not measured |
+| `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |
 
 ## Milestone 4, structures and unions as values (the ABI step)
 

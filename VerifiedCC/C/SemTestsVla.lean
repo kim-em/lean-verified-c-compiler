@@ -1395,7 +1395,17 @@ theorem vla_len_compat (R E : Nat → Nat → Bool) :
       tyCompat (arrTy (.fixed 3)) (arrTy .unspecified) = true ∧
       tyCompatIn R E (arrTy (.variable bnd)) (arrTy (.fixed 3)) = true ∧
       tyCompatIn R E (arrTy (.fixed 3)) (arrTy .unspecified) = true := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [arrTy, tyCompat, tyCompatIn, qtCompat, qtCompatIn, intTy, lenRuntime]
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [arrTy, tyCompat, tyCompatIn, qtCompat, qtCompatIn, intTy, arrayLenCompat]
+
+/-- A variable length (`int[n]`) and an unspecified one (`int[*]`), at any
+depth, make an array type variably modified (`runtimeArray`, through
+`lenRuntime`), so its alignment is the declared one with the innermost
+element's (`innerAlign`); a constant length does not. -/
+theorem vla_runtime_array :
+    runtimeArray (arrTy (.variable bnd)) = true ∧
+      runtimeArray (.array (.mk (arrTy .unspecified) {} none) (.fixed 2)) = true ∧
+      runtimeArray (arrTy (.fixed 3)) = false := by
+  refine ⟨?_, ?_, ?_⟩ <;> rfl
 
 /-- The arguments of `sum(n, b)` (`frontend_vm_param`) against the
 definition's incoming parameter types, as `CallStep.internal` checks
