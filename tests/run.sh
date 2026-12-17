@@ -2517,7 +2517,7 @@ assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   elif grep -qF .note.vcc.unit "$out/emitU.s"; then
     fail "--emit-c-unit: the standalone text carries a unit record note"
-  elif [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s"; then
+  elif [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" && [ -s "$out/emitS.why" ]; then
     # The text agrees, the note does not (Codex round 47 on PR #206).
     fail "-S: the note after --emit-c-unit's text is not the unit's record: $(tail -1 "$out/emitS.why")"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi

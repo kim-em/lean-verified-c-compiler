@@ -329,6 +329,12 @@ selftest_list "an executable that runs the compiler outside the pipeline's modul
 selftest_list "an executable that runs the entry point of a data module is refused" reject \
   'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" \
   "$(set_line exe probe-bypass AxiomProbeExe.Bypass)\ndata AxiomProbe\n"
+selftest_list "an allowed check that is the entry point is refused" reject \
+  'the allowed check probeEntry is the entry point itself' "$ok" \
+  "$(set_line exe probe-bypass AxiomProbeExe.Bypass | sed 's|^allow .*|allow probeCheck probeEntry|')"
+selftest_list "an allowed check that is the compiler is refused" reject \
+  'the allowed check probeCompiler is the compiler itself' "$ok" \
+  "$(set_line exe probe-bypassc AxiomProbeExe.BypassC | sed 's|^allow .*|allow probeCheck probeCompiler|')"
 selftest_list "an executable that runs the compiler of a data module is refused" reject \
   'other than through probeDriver: main → probeMainBypassC → probeCompiler$' "$ok" \
   "$(set_line exe probe-bypassc AxiomProbeExe.BypassC)\ndata AxiomProbe\n"

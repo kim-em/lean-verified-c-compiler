@@ -43,7 +43,7 @@ about*):
   modules (`--pipeline=`, module prefixes, comma-separated, except the
   data modules `--data=`), nor `E` or `C` wherever they are defined, is
   reached other than through `D` or a listed
-  check that produces no object (`--allow=`), and `D` is reached; and the
+  check that produces no object (`--allow=`, neither `E` nor `C`), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
   That the emission path's IO writes what `T` returns is not checked (a
   reference check cannot see data flow; docs/TRUST.md).
@@ -251,6 +251,10 @@ unsafe def main (args : List String) : IO UInt32 := do
     else
       for a in allowed do
         unless env.contains a do IO.eprintln s!"check-statement-type: the allowed check {a} is not a constant of {mod}"; ok := false
+        -- An allowed check stops the walk, so neither the entry point nor
+        -- the compiler may be one (issue #110; Codex round 51 on PR #206).
+        if a == e.toName || a == c.toName then
+          IO.eprintln s!"check-statement-type: the allowed check {a} is the {if a == e.toName then "entry point" else "compiler"} itself, which no check may be"; ok := false
       match reach env exe.toName stop inPipe d.toName with
       | (some path, _) =>
         IO.eprintln s!"check-statement-type: the executable reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false

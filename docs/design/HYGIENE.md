@@ -48,9 +48,10 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    `Quot.sound`, and each main theorem and the two equations must be, by
    name, a theorem of it, so the theorems the kernels check are the ones
    listed (about 20 s). Their types are not compared here:
-   `check-axioms.sh` checks each proved milestone-3 theorem's type (its
-   statement applied to the compiler) and the two equations' types
-   against their committed text, and `statement-deps.sh` fingerprints the
+   `check-axioms.sh` checks each proved milestone-3 theorem's type to be
+   its statement constant of `main-proved.txt` applied to the compiler,
+   and each equation's type to be its committed text of
+   `main-compiler.txt`, elaborated, and `statement-deps.sh` fingerprints the
    statements and their dependencies;
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,

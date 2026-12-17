@@ -6,7 +6,8 @@
 # scripts/main-compiler.txt (`compileProgram_eq`, `emitText_eq`), with the
 # toolchain's `leanexport`, reads the export itself to refuse any axiom
 # beyond propext, Classical.choice and Quot.sound and to require each main
-# theorem to be a theorem of it, and checks the export with
+# theorem and each of the two equations to be a theorem of it, and checks
+# the export with
 #   - con-leche (`con-leche`) and con-ron (`con-ron`), two independent
 #     kernels, which also decline non-standard axioms, with exceptions
 #     (an unused `sorryAx` declaration is accepted), so the scan's
@@ -49,9 +50,10 @@ th_names=("${mt_names[@]}"); th_mods=("${mt_mods[@]}")
 mt_list=scripts/main-proved.txt mt_stmt=1; . scripts/main-theorems.sh
 for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=("$m") ;; esac; done
 # With the driver's equations of scripts/main-compiler.txt (issue #110):
-# `driver-eq` and `emit-eq` name them, in the `driver` line's module or
-# the `exe` line's root, which check-axioms.sh imports too (Codex round 7
-# on PR #206).
+# `driver-eq` and `emit-eq` name them; the `driver` line's module and the
+# `exe` line's root are imported (as check-axioms.sh imports them; Codex
+# round 7 on PR #206), and the names are resolved in the environment they
+# give.
 # Each of the four keys it reads (driver, driver-eq, emit-eq, exe) exactly
 # once, with a value (Codex round 2 on PR #206). Only the names and modules
 # are read here: the manifest's full format, the statement texts

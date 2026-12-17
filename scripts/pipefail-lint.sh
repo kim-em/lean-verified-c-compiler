@@ -30,8 +30,10 @@
 # word. Inside a compound command that reads a pipe (a loop, an `if`, a
 # group or a subshell after `|`, and a command substitution in one, or in
 # the piped command itself), a quiet grep is reported unless it cannot
-# read the pipe: its operands are all files other than `-`, or its
-# standard input is redirected. An
+# read the pipe: its operands are all files other than `-`, it is
+# recursive (-r, -R and their long forms) with no operand, so searching
+# `.`, or its standard input is redirected. (A substitution in an array
+# assignment is not followed.) An
 # output process substitution, `>(...)`, is outside the subset (below):
 # refused, exit 2, whatever it holds. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
@@ -62,7 +64,10 @@
 # --quiet or --silent. It does not see through
 # functions or aliases (a function that runs `grep -q`, piped into, is
 # missed), nested backquotes, or the text of strings run by eval or a
-# shell elsewhere. Two false reports are kept, each to be exempted: a
+# shell elsewhere. These checks match a word containing grep (under a
+# wrapper, env with options or in a string run by a shell) and any
+# `--s...` option of an expanded command, so they also report some
+# commands that run no grep. Two false reports are kept, each to be exempted: a
 # group whose standard input is redirected after its `}` (`{ grep -q p;
 # } < f` after a pipe), and a wrapper whose operand is named grep
 # (`timeout 5 cat grep`).
