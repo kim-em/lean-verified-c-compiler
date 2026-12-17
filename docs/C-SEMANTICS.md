@@ -3628,8 +3628,8 @@ size (`Red.loadNullptr`, `Red.assignNullptr`, `volAccessOf`,
 `nullptr_vol_read_ub`), and the store of an overflow-checking
 builtin, whose object is named when its pointer operand is `&e`,
 `addrObj`, so `__builtin_add_overflow(a, b, &u.i)` stores to `u.i`,
-`ovf_member_not_volObj`; `accessed`; an atomic operation, *Atomics*,
-`AtomicUBSome.volLoad` to `volExpected`; a bit-field access, at the bytes
+`ovf_member_not_volObj`; `accessed`; a compare-exchange's `*expected`,
+*Atomics*, `AtomicUBSome.volExpected`; a bit-field access, at the bytes
 of the field's bits, `RedUB.volBitField`, `bfAccessed`, judged, when
 the structure or union is named, by the field itself (`BFTouch`: its
 object or the member declared `volatile`, so `s.f` sharing a byte with
@@ -3737,7 +3737,11 @@ expression, with `cast_read_plain_steps` for a plain `int v`;
 five cases: a non-volatile access through a pointer to bytes that a
 union's non-volatile member shares with a volatile member, as in
 `int *p = &u.i; *p = 1;`, is undefined here, where C makes it defined
-(`union_ptr_residual_ub`), and the designation follows a pointer only
+(`union_ptr_residual_ub`), and so is a whole copy through a pointer of a
+union whose ordinary member shares bytes with another member's volatile
+flexible array member, `v = *p` with `p = &u`, which leaves that member
+out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
+`tests/intake/reject/union-flex-volatile-copy.c`); the designation follows a pointer only
 through conversions, `&*`, `+ 0` at a `void *` or character pointer and
 the right operand of a comma expression (`comma_designation`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
@@ -3767,6 +3771,7 @@ it), and the storage of foreign code, the only other way to hold one,
 has no volatile bytes (tests `tests/intake/reject/union-volatile-member.c`,
 `union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
 `struct-volatile-enum-member.c`, `union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
+`union-flex-volatile-copy.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
 statement too). A slice
 that admits volatile members must remove them first. The
@@ -4446,14 +4451,23 @@ object is volatile, success reads and writes it and failure only reads
 it. If `*expected` is volatile, success reads it once and failure reads
 it and writes it. *Multi-event steps* (`State.emit`) now give such a
 step its events in order; using them for these operations is a
-follow-up. An atomic operation through a non-volatile lvalue of an
-object defined `volatile` is undefined (6.7.3p6), as an ordinary access
-is (`RedUB.volObj`, *Volatile accesses*): `AtomicUBSome.volLoad`,
-`volStore`, `volExchange`, `volRMW` and `volCas` judge the object's
-bytes, and `volExpected` a compare-exchange's `*expected`, by `VolTouch`
-at the bytes the access would resolve, so
-`atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v` is
-undefined (`atomic_vol_ub`).
+follow-up. A compare-exchange's read of `*expected` through a
+non-volatile lvalue of an object defined `volatile` is undefined
+(6.7.3p6), as an ordinary access is (`RedUB.volObj`, *Volatile
+accesses*): `expected` is a `C *` (7.17.7.4p1), and
+`AtomicUBSome.volExpected` judges its bytes by `VolTouch`
+(`atomic_vol_expected_ub`, with `atomic_plain_expected_not_touch` for the
+same object operand and a plain `expected`). *Model choice:* the object
+operand is not judged so. The generic functions take it as a `volatile A
+*` (7.17.7), so `atomic_load((_Atomic int *)(void *)&v)` for `volatile
+_Atomic int v` accesses `v` through a volatile lvalue, which is defined,
+and the nodes do not tell them from the operators on an `_Atomic`
+lvalue, `*(_Atomic int *)(void *)&v`, which C17 makes undefined. The
+semantics gives both the step of a non-volatile atomic access, with no
+volatile event: more defined than C17 for the operator, and without the
+volatile access the function makes. No program the intake accepts
+reaches either: the frontend's profile rejects atomic types and
+operations (reject test `tests/intake/reject/atomic-cast-away-volatile.c`).
 
 **Outside, and why.** Atomic structures, unions, enumerations and
 complex types, and `long double` on the baseline target (no chunk); objects that are not lock-free and

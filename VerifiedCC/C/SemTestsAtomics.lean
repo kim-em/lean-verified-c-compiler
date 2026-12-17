@@ -889,7 +889,7 @@ theorem cas_weak_spurious :
   rw [int5] at h; exact h
 
 /-- No block of `aMem` is volatile, so no access to one touches an object
-defined `volatile` (`AtomicUBSome.volLoad` to `AtomicUBSome.volExpected`). -/
+defined `volatile` (`AtomicUBSome.volExpected`). -/
 theorem aMem_noTouch {x e : Int} {t : QualType} {b : BlockId} {blk : Block} {off n : Nat}
     (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n := by
   have hv : blk.volatile = [] := by
@@ -915,7 +915,7 @@ theorem cas_weak_writable_no_ub : ¬ AtomicUBSome ctxA (casR true .seqCst .seqCs
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 1) rfl he
     cases hs
     exact hnw ⟨_, writeBackCell rfl rfl⟩
-  | volCas _ _ _ _ hb hv | volExpected _ _ _ _ hb hv => exact aMem_noTouch hb hv
+  | volExpected _ _ _ _ hb hv => exact aMem_noTouch hb hv
 
 /-- The failure order may not be `release` or `acq_rel`, nor stronger
 than the success order (7.17.7.4p2): no step, succeeding or failing. -/
@@ -1198,7 +1198,6 @@ theorem rmw_one_no_ubsome :
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw => cases hs; exact absurd hw (by decide)
     | fltToWide _ hs => cases hs
-  | volRMW _ _ _ hb hv => exact aMem_noTouch hb hv
 
 /-- The comparison of a compare-exchange on a floating object is by bit
 pattern (7.17.7.4p4's `memcmp`): `-0.0` is not `+0.0`, and a NaN is

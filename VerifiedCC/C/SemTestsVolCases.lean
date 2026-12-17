@@ -55,12 +55,13 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   (`aggCopyRanges`), and `aggCopy_unnamed_bitfield` an unnamed bit-field
   of a union; `agg_vol_union_member_not_ub`: a copy of a named union is
   judged by the object, not the bytes a member shares with another's
-  volatile tail (`VolTouchAgg`); `aggCopy_named_bitfield`: a named
+  volatile tail (`VolTouchAgg`), and `union_ptr_copy_flex_bytes`: one
+  through a pointer by the bytes (stricter than C17); `aggCopy_named_bitfield`: a named
   bit-field gives a union's copy the bytes of its bits;
-* `atomic_vol_ub`: an atomic load, store, exchange, read-modify-write or
-  compare-exchange through a non-volatile lvalue of a volatile object,
-  and a compare-exchange's `*expected` read through one, are undefined
-  (`AtomicUBSome.volLoad` to `AtomicUBSome.volExpected`);
+* `atomic_vol_expected_ub`: a compare-exchange's `*expected` read
+  through a non-volatile lvalue of a volatile object is undefined
+  (`AtomicUBSome.volExpected`); `atomic_plain_expected_not_touch`: with a
+  plain `expected` it does not apply;
 * `volRanges_unnamed_bitfield`: an unnamed volatile bit-field, padding,
   has no volatile bytes;
 * `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
@@ -580,7 +581,33 @@ theorem bfAt0 (vol : List (Nat × Nat)) : BFAt (XB.L.comps XB.act.unit) (memB vo
 its bytes volatile) is undefined, by the bytes. -/
 theorem bf_vol_read_ub : RedUB XB (bfRead starP) (memB [(0, 8)]) :=
   .volBitField rfl rfl (bfAt0 _) rfl (show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide,
-    by decide, by decide⟩)
+    by decide, by decide⟩) (.load rfl rfl)
+
+def ldQT : QualType := .mk (.float .longDouble) {} none
+
+/-- `(*p).f += 1.0L`: the computation is in `long double`. -/
+def bfLd : RExpr :=
+  .op (.compoundAssign .add .longDouble (.mk (.bitField starP 0 0) uintTy .lvalue default) (rv ldQT) ldQT .usualArith
+      .assign false) uintTy
+    [.op (.bitField starP 0 0) uintTy [.loc (.blk 0 0) []], .val (.int 1) []]
+
+/-- **A bit-field access the semantics does not cover stays a refusal on
+a volatile structure**: `(*p).f += 1.0L` computes in `long double`,
+outside the slice on the baseline target (`BFRedex`), so
+`RedUB.volBitField` does not apply, though its bytes are volatile. -/
+theorem bf_vol_ld_not_ub : ¬ RedUB XB bfLd (memB [(0, 8)]) := by
+  have hnf : ∀ f, fltFmt T .longDouble ≠ some f := fun f h => by cases h
+  have hnb : ¬ BFRedex T bfLd := by
+    intro hb
+    cases hb with
+    | compound _ _ _ _ hc => obtain ⟨_, hc⟩ := hc; cases hc
+    | fcompound _ _ hf => obtain ⟨-, ⟨fk, f, hfk, hf, -⟩, -⟩ := hf; cases hfk; exact hnf f hf
+  intro h
+  cases h with
+  | placed _ hs => exact absurd (hs.1 _ List.mem_cons_self) (by decide)
+  | bitField => exact hnb ‹_›
+  | volBitField => exact hnb ‹_›
+  | _ => simp_all [NullptrRedex, accessed, vaAccessed, bfLd, arithFltOf]
 
 /-- **`s.f` beside the volatile member `s.v` touches nothing**: `s` is
 named, and the field is not declared `volatile` (`BFTouch`). -/
@@ -874,6 +901,19 @@ theorem agg_vol_union_member_not_ub :
     ¬ VolTouchAgg Xuf (some varUf) { blk 4 with volatile := [(2, 4)] } 0 4 :=
   ⟨by decide, Or.inr (by decide), fun h => by cases h⟩
 
+/-- `*p`, for `union uf *p`: it names no object. -/
+def starPuf : Ast.Expr :=
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) (.mk (.pointer ufTy) {} none) .lvalue default) false false)
+    (.mk (.pointer ufTy) {} none) .rvalue default) false) ufTy .lvalue default
+
+/-- **Through a pointer, such a copy is judged by the bytes** (stricter
+than C17, docs/C-SEMANTICS.md): `v = *p` with `p = &u` copies `i`'s
+bytes 0 to 4, which meet the bytes of `s.tail`, so it touches them,
+though the copy leaves `s.tail` out (6.7.2.1p18). The intake refuses
+the union (`union-flex-volatile-copy.c`). -/
+theorem union_ptr_copy_flex_bytes : VolTouchAgg Xuf (some starPuf) { blk 4 with volatile := [(2, 4)] } 0 4 :=
+  show VolHit _ _ _ from ⟨by decide, (2, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩
+
 /-- **An unnamed bit-field adds no bytes to a union's copy** (C17
 6.7.2.1p12; `aggCopyRanges`): `union ub`'s are `s`'s, bytes 0 to 2,
 the unnamed `unsigned : 24` none. -/
@@ -892,40 +932,34 @@ theorem aggCopy_named_bitfield :
 
 def aIntTy : QualType := .mk (.atomic (.int .int) 4 4) {} none
 
-/-- `atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v`
-(its bytes at 4 of block 0). -/
-def avLoad : RExpr := .op (.atomicLoad (lv aIntTy) .seqCst) intTy [.loc (.blk 0 4) []]
-
-/-- The same object's store, exchange and GCC fetch-nand of `1`. -/
-def avStore : RExpr := .op (.atomicStore (lv aIntTy) (rv intTy) .seqCst) intTy [.loc (.blk 0 4) [], .val (.int 1) []]
-def avXchg : RExpr := .op (.atomicExchange (lv aIntTy) (rv intTy) .seqCst) intTy [.loc (.blk 0 4) [], .val (.int 1) []]
-def avNand : RExpr :=
-  .op (.atomicRMW (.nand (.signed 32) intTy .usualArith .assign) (lv aIntTy) (rv intTy) true .seqCst) intTy
-    [.loc (.blk 0 4) [], .val (.int 1) []]
-
-/-- `atomic_compare_exchange_strong((_Atomic int *)(void *)&v, (int
-*)(void *)&v, 1)`: the object, and the `expected` lvalue, an `int`, are
-`v`'s bytes at 4 of block 0. -/
+/-- `atomic_compare_exchange_strong(&a, (int *)(void *)&v, 1)` for an
+`_Atomic int a` (block 1) and a `volatile int v` (block 0, at 4): the
+`expected` lvalue, an `int`, reads `v`'s bytes. -/
 def avCas : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) (rv intTy) false .seqCst .seqCst) intTy
-    [.loc (.blk 0 4) [], .loc (.blk 0 4) [], .val (.int 1) []]
+    [.loc (.blk 1 0) [], .loc (.blk 0 4) [], .val (.int 1) []]
 
-theorem v4_hit : VolHit (blk 8 seven).volatile 4 4 :=
-  ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+/-- Block 0, volatile, as `mem 8 seven`, and block 1, `a`, not. -/
+def avMem (vol : List (Nat × Nat)) : Mem :=
+  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := vol }
+      else if b = 1 then some { blk 4 with volatile := [] } else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- **An atomic operation through a non-volatile lvalue of an object
-defined `volatile` is undefined** (C17 6.7.3p6), as an ordinary access
-is: a load, a store, an exchange, a read-modify-write and a
-compare-exchange (`AtomicUBSome.volLoad` to `AtomicUBSome.volCas`), and
-so is a compare-exchange's read of `*expected` through one
-(`AtomicUBSome.volExpected`). -/
-theorem atomic_vol_ub (a : Act) :
-    AtomicUBSome ⟨L, a⟩ avLoad (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avStore (mem 8 seven) ∧
-      AtomicUBSome ⟨L, a⟩ avXchg (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avNand (mem 8 seven) ∧
-      AtomicUBSome ⟨L, a⟩ avCas (mem 8 seven) ∧ AtomicUBSome ⟨L, a⟩ avCas (mem 8 seven) :=
-  ⟨.volLoad rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit, .volStore rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
-    .volExchange rfl (resolve4 (Nat.le_refl _)) rfl v4_hit, .volRMW rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
-    .volCas rfl rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit,
-    .volExpected rfl rfl rfl (resolve4 (Nat.le_refl _)) rfl v4_hit⟩
+theorem avMem_resolve (vol : List (Nat × Nat)) : (avMem vol).Resolve (.blk 0 4) 4 4 0 4 :=
+  .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
+
+/-- **A compare-exchange's read of `*expected` through a non-volatile
+lvalue of an object defined `volatile` is undefined** (C17 6.7.3p6;
+`expected` is a `C *`, 7.17.7.4p1; `AtomicUBSome.volExpected`), though
+the atomic object `a` is not volatile. -/
+theorem atomic_vol_expected_ub (a : Act) : AtomicUBSome ⟨L, a⟩ avCas (avMem [(0, 8)]) :=
+  .volExpected rfl rfl rfl (avMem_resolve _) rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+
+/-- **With a plain `expected`, `volExpected` does not apply**: the bytes
+it would resolve, `v`'s, touch no volatile object when `v`'s block has
+none (the object operand is not judged by its bytes, *Atomics*). -/
+theorem atomic_plain_expected_not_touch (a : Act) :
+    ¬ VolTouch ⟨L, a⟩ (some (lv intTy)) { blk 8 seven with volatile := [] } 4 4 := by
+  intro h; obtain ⟨_, _, hm, _⟩ := h; cases hm
 
 end VerifiedCC.C.SemTestsVolCases

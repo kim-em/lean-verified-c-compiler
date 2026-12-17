@@ -2343,11 +2343,13 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the lvalue `x.f` is a member of when `x` names it, so
   `(*(struct S *)&vs).f = 1` for `volatile struct S vs` is undefined and
   `s.f` beside a volatile member `s.v` is not; otherwise by the bytes),
-  as `volObj` for an ordinary access (C17 6.7.3p6). -/
+  as `volObj` for an ordinary access (C17 6.7.3p6). Only an access the
+  semantics covers (`BFRedex`): `(*p).f += 1.0L`, with a `long double`
+  computation outside the slice, stays a refusal. -/
   | volBitField {r m x c i bty p bf b o blk} : bfAccessed r = some (x, c, i, bty, p) → bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
       BFTouch X x c i blk (o + bf.unitOffset + bf.bitPos / 8) ((bf.bitPos + bf.width + 7) / 8 - bf.bitPos / 8) →
-      RedUB X r m
+      BFRedex X.L.target r → RedUB X r m
   /-- A `va_start`, `va_end`, `va_copy` or `va_arg` (`vaAccessed`) whose
   `va_list` operand's structure (`vaListSize` bytes, `Mem.Resolve` as
   the rules resolve it) touches an object defined `volatile`

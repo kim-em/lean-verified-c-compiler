@@ -1380,8 +1380,9 @@ inductive Step : State → Option Event → State → Prop
       Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
   (`AtomicUBSome`: a floating read-modify-write with a result that does
-  not convert back, a compare-exchange's undefined write-back, an access
-  through a non-volatile lvalue to an object defined `volatile`), as
+  not convert back, a compare-exchange's undefined write-back, or its
+  `*expected` read through a non-volatile lvalue of an object defined
+  `volatile`), as
   `Step.exprUBSome`. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m →
       Step (.expr e c k a stk m) none .wrong

@@ -4351,12 +4351,8 @@ was run once and killed by its named test.
 | `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-union` | C/Volatile | aggCopyRanges: a union's structure member gives all its bytes, its flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-unnamed` | C/Volatile | aggCopyRanges: an unnamed bit-field of a union gives all its type's bytes | C/SemTestsVolCases `aggCopy_unnamed_bitfield` | not measured |
-| `m4vc1-atomic-volload` | C/Atomic | AtomicUBSome.volLoad: an atomic load through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
-| `m4vc1-atomic-volstore` | C/Atomic | AtomicUBSome.volStore: an atomic store through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
-| `m4vc1-atomic-volexchange` | C/Atomic | AtomicUBSome.volExchange: an atomic exchange through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
-| `m4vc1-atomic-volrmw` | C/Atomic | AtomicUBSome.volRMW: an atomic read-modify-write through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
-| `m4vc1-atomic-volcas` | C/Atomic | AtomicUBSome.volCas: a compare-exchange through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
-| `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_ub` | not measured |
+| `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_expected_ub` | not measured |
+| `m4vc1-volbitfield-slice` | C/Expr | RedUB.volBitField: a bit-field access outside the slice (`(*p).f += 1.0L`) is undefined, not a refusal | C/SemTestsVolCases `bf_vol_ld_not_ub` | not measured |
 | `m4vc1-aggcopy-named-bf` | C/Volatile | aggCopyRanges: a named bit-field of a union gives all its type's bytes, not its bits' | C/SemTestsVolCases `aggCopy_named_bitfield` | not measured |
 | `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
 | `m4vc1-tls-mask` | C/Tls | Linked.tlsBlockOf: a thread's instance of a thread-local object has no volatile bytes | C/SemTestsTls `tlsBlockOf_init` | not measured |
